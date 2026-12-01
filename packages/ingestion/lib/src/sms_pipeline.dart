@@ -13,22 +13,33 @@ import 'template_rule.dart';
 final class RuleBook {
   final Map<String, List<TemplateRule>> _bySignature = {};
 
+  /// Rules built with an older signature version: tried by pattern alone.
+  final List<TemplateRule> _legacy = [];
+
   RuleBook([Iterable<TemplateRule> rules = const []]) {
     rules.forEach(add);
   }
 
-  void add(TemplateRule r) => (_bySignature[r.signature] ??= []).add(r);
+  void add(TemplateRule r) {
+    if (r.legacy) {
+      _legacy.add(r);
+    } else {
+      (_bySignature[r.signature] ??= []).add(r);
+    }
+  }
 
   bool covers(String signature) => _bySignature.containsKey(signature);
 
-  int get length => _bySignature.values.fold(0, (a, l) => a + l.length);
+  int get length => _bySignature.values.fold(0, (a, l) => a + l.length) + _legacy.length;
 
-  Iterable<TemplateRule> get rules => _bySignature.values.expand((l) => l);
+  Iterable<TemplateRule> get rules => [..._bySignature.values.expand((l) => l), ..._legacy];
+
+  Iterable<TemplateRule> get legacyRules => _legacy;
 
   bool hasRule(String id) => rules.any((r) => r.id == id);
 
   SmsObservation parse(String body) {
-    for (final r in _bySignature[templateSignature(body)] ?? const <TemplateRule>[]) {
+    for (final r in [..._bySignature[templateSignature(body)] ?? const <TemplateRule>[], ..._legacy]) {
       final o = r.apply(body);
       if (o != null) return o;
     }

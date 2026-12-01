@@ -85,7 +85,8 @@ final _accountContext = RegExp(
     r'\s*[:.]?\s*[x*]*$',
     caseSensitive: false);
 
-bool _accountInContext(String body, FieldSpan span) {
+/// True when [span] follows account wording (see [_accountContext]).
+bool accountInContext(String body, FieldSpan span) {
   final before = body.substring(span.start < 30 ? 0 : span.start - 30, span.start);
   return _accountContext.hasMatch(before);
 }
@@ -205,7 +206,7 @@ ValidatedProposal validateProposal(
   String? account;
   final accSpan = locate(p.account);
   final accDigits = p.account == null ? null : RegExp(r'(\d{4})$').firstMatch(p.account!);
-  if (accSpan != null && accDigits != null && _accountInContext(body, accSpan)) {
+  if (accSpan != null && accDigits != null && accountInContext(body, accSpan)) {
     account = accDigits.group(1);
     spans[SmsField.account] = accSpan;
   } else if (p.account != null) {

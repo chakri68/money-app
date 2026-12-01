@@ -1,0 +1,85 @@
+import 'package:money_ingestion/money_ingestion.dart';
+import 'package:test/test.dart';
+
+List<String> texts(List<FieldChoice> c) => [for (final x in c) x.text];
+
+void main() {
+  test('UPI mandate debit', () {
+    const b = 'UPI Mandate:\nSent Rs.130.00\nfrom HDFC Bank A/c 7709\nTo Google Play\n29/11/26\n'
+        'Ref 612300004403\nNot You? Call 18002586161/SMS BLOCK UPI to 7308080808';
+    final c = fieldCandidates(b);
+    expect(texts(c.amounts), ['130.00']);
+    expect(texts(c.accounts), ['7709']);
+    expect(texts(c.references), containsAll(['612300004403', '18002586161']));
+    expect(texts(c.payees), contains('Google Play'));
+  });
+
+  test('card UPI with a split VPA and masked card', () {
+    const b = 'A transaction of Rs. 270.00 was made using your HDFC Bank Acme Plus Credit Card at '
+        'me10000001 mairtel via UPI 612300004401 on 06/11/26 at 23:25. Not you?';
+    final c = fieldCandidates(b);
+    expect(texts(c.amounts), ['270.00']);
+    expect(c.accounts, isEmpty);
+    expect(texts(c.payees), contains('me10000001 mairtel'));
+    expect(texts(c.references), contains('612300004401'));
+  });
+
+  test('debit card spend', () {
+    const b = 'Spent Rs.2194.39 From HDFC Bank Card x1469 At OPENAI *CHATGPT SUBSCR On '
+        '2026-12-01:16:26:21 Bal Rs.111521.60 Not You?';
+    final c = fieldCandidates(b);
+    expect(texts(c.amounts), ['2194.39', '111521.60']);
+    expect(texts(c.accounts), ['1469']);
+    expect(texts(c.payees), contains('OPENAI *CHATGPT SUBSCR'));
+  });
+
+  test('a rule can be built from chosen candidates', () {
+    const b = 'UPI Mandate:\nSent Rs.130.00\nfrom HDFC Bank A/c 7709\nTo Google Play\n29/11/26\n'
+        'Ref 612300004403\nNot You? Call 18002586161/SMS BLOCK UPI to 7308080808';
+    final c = fieldCandidates(b);
+    final rule = TemplateRule.compile(
+      id: 'u',
+      body: b,
+      spans: {
+        SmsField.amount: c.amounts.single.span,
+        SmsField.account: c.accounts.single.span,
+        SmsField.reference: c.references.firstWhere((x) => x.text == '612300004403').span,
+        SmsField.counterparty: c.payees.firstWhere((x) => x.text == 'Google Play').span,
+      },
+      direction: Direction.debit,
+    );
+    final o = rule.apply(b.replaceAll('130.00', '499.00').replaceAll('Google Play', 'NETFLIX COM'))!;
+    expect(o.amountMinor, 49900);
+    expect(o.counterparty, 'NETFLIX COM');
+    expect(o.accountLast4, '7709');
+  });
+
+  test('ignore rules ignore the whole format and round-trip', () {
+    const promo = 'Welcome Bonus\nGet 10% cashback up to Rs.50 on your first load of min Rs.100 on '
+        'HDFC Bank Digital Rupee app. Load: https://1.hdfc.bank.in/HDFCBK/s/smpl0001 T&C';
+    final r = TemplateRule.fromJson(TemplateRule.ignore(id: 'p', body: promo).toJson());
+    expect(r.kind, RuleKind.ignore);
+    final o = RuleBook([r]).parse(promo.replaceAll('smpl0001', 'smpl0002'));
+    expect(o.status, ObservationStatus.ignored);
+    expect(ruleIdOf(o), 'p');
+  });
+
+  test('links with and without digits share one format', () {
+    String promo(String code) => 'Welcome Bonus\nGet 10% cashback on HDFC Bank Digital Rupee app. '
+        'Load: https://1.hdfc.bank.in/HDFCBK/s/$code T&C';
+    expect(templateSignature(promo('smpl0001')), templateSignature(promo('smpl0002')));
+  });
+
+  test('legacy rules still match and can be re-keyed', () {
+    const b = 'Sent Rs.10.00\nFrom HDFC Bank A/C *7709\nTo REKHA\nOn 30/11/26';
+    final v = validateProposal(b, const FieldProposal(amount: '10.00', direction: 'debit'), parserId: 't');
+    final fresh = TemplateRule.compile(id: 'l', body: b, spans: v.spans, direction: Direction.debit);
+    final old = TemplateRule.fromJson({...fresh.toJson(), 'signature': 'old', 'version': 1});
+    expect(old.legacy, isTrue);
+    final book = RuleBook([old]);
+    expect(ruleIdOf(book.parse(b)), 'l');
+    final up = old.withSignatureOf(b);
+    expect(up.legacy, isFalse);
+    expect(RuleBook([up]).covers(templateSignature(b)), isTrue);
+  });
+}

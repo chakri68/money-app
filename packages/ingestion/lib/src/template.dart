@@ -11,7 +11,11 @@
 /// * every other run of words (payee names, merchants, places) is a wildcard.
 library;
 
-enum TokenKind { vpa, amount, id, word, number, space, text }
+enum TokenKind { url, vpa, amount, id, word, number, space, text }
+
+/// Bumped whenever [templateSignature] changes; rules record the version they
+/// were built with (see TemplateRule.legacy).
+const signatureVersion = 2;
 
 final class Token {
   final TokenKind kind;
@@ -52,15 +56,16 @@ const smsVocabulary = <String>{
   'hdfcbank', 'netbanking', 'net', 'banking', 'mobile', 'call', 'sms',
   'block', 'dear', 'customer', 'alert', 'update', 'thank', 'thanks', 'team',
   'regards', 'valid', 'share', 'min', 'total', 'statement', 'generated',
-  'date', 'dt', 'successfully', 'visit', 'click', 'http', 'https', 'www',
-  'com', 'mins', 'minutes', 'security', 'reasons', 'never', 'anyone',
+  'date', 'dt', 'successfully', 'visit', 'click', 'mins', 'minutes', 'security', 'reasons', 'never', 'anyone',
   'a/c', 'e-mandate', 'a', 'i',
 };
 
 bool isVocabWord(String w) => smsVocabulary.contains(w.toLowerCase());
 
 final _tokenizer = RegExp(
-  r'(?<vpa>[A-Za-z0-9._\-]+@[A-Za-z0-9._\-]*[A-Za-z0-9])'
+  // Whole links: their random codes must not split a format.
+  r'(?<url>https?://\S+)'
+  r'|(?<vpa>[A-Za-z0-9._\-]+@[A-Za-z0-9._\-]*[A-Za-z0-9])'
   '|(?<amount>$amountPrefix\\s*[0-9][0-9,]*(?:\\.[0-9]+)?)'
   // Mixed letter+digit IDs: link slugs, IFSC codes, masked accounts (XX1234).
   r'|(?<id>\b(?=[A-Za-z]*[0-9])(?=[0-9]*[A-Za-z])[A-Za-z0-9]{4,}\b)'
@@ -130,6 +135,7 @@ String templateSignature(String body) {
       continue;
     }
     b.write(switch (t.kind) {
+      TokenKind.url => '{URL}',
       TokenKind.vpa => '{VPA}',
       TokenKind.amount => '{AMT}',
       TokenKind.id => '{ID}',
@@ -145,6 +151,7 @@ String templateSignature(String body) {
 
 /// Regex for a single token outside any captured field.
 String tokenPattern(Token t) => switch (t.kind) {
+      TokenKind.url => r'https?://\S+',
       TokenKind.vpa => r'[A-Za-z0-9._\-]+@[A-Za-z0-9._\-]*[A-Za-z0-9]',
       TokenKind.amount => '$amountPrefix\\s*[0-9][0-9,]*(?:\\.[0-9]+)?',
       TokenKind.id => r'[A-Za-z0-9]+',

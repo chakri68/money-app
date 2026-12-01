@@ -163,14 +163,29 @@ String proposalKey(String signature) => 'proposal:${formatId(signature)}';
 
 /// Saved proposals for [formats], keyed by signature. A proposal whose sample
 /// message is no longer in the format is dropped (it will be read again).
+///
+/// Readings are found by format id, or else by the message they read, so they
+/// survive changes to how formats are grouped.
 Future<Map<String, FormatProposal>> loadProposals(CaptureApi api, List<FormatCluster> formats) async {
-  final stored = await api.aiGet('proposal:');
+  final stored = <String, Map<String, Object?>>{};
+  for (final e in (await api.aiGet('proposal:')).entries) {
+    try {
+      stored[e.key] = jsonDecode(e.value) as Map<String, Object?>;
+    } on Object {
+      continue;
+    }
+  }
+  final byEvent = <int, Map<String, Object?>>{
+    for (final j in stored.values)
+      if (j['eventId'] is int) j['eventId']! as int: j,
+  };
   final out = <String, FormatProposal>{};
   for (final f in formats) {
-    final s = stored[proposalKey(f.signature)];
-    if (s == null) continue;
+    final j = stored[proposalKey(f.signature)] ??
+        f.events.map((e) => byEvent[e.id]).nonNulls.firstOrNull;
+    if (j == null) continue;
     try {
-      final p = proposalFrom(f, jsonDecode(s) as Map<String, Object?>);
+      final p = proposalFrom(f, j);
       if (p != null) out[f.signature] = p;
     } on Object {
       continue;
@@ -178,6 +193,10 @@ Future<Map<String, FormatProposal>> loadProposals(CaptureApi api, List<FormatClu
   }
   return out;
 }
+
+/// Saves [p] under its format's current key (it may have been found by message).
+Future<void> _resaveProposal(CaptureApi api, FormatCluster f, Map<String, Object?> j) =>
+    api.aiPut(proposalKey(f.signature), jsonEncode(j));
 
 /// Stable id for a format signature (FNV-1a 32-bit).
 String formatId(String signature) {
@@ -188,6 +207,19 @@ String formatId(String signature) {
   }
   return 'f${h.toRadixString(16).padLeft(8, '0')}';
 }
+
+/// Marks a format as not a transaction: all its messages are ignored. Undo
+/// like any rule. Messages are re-parsed by the `apply` job.
+Future<void> ignoreFormat(CaptureApi api, FormatCluster c) async {
+  final rule = TemplateRule.ignore(id: formatId(c.signature), body: c.sample.body);
+  await api.saveRule(rule.id, jsonEncode(rule.toJson()));
+  await api.aiDelete(proposalKey(c.signature));
+}
+
+/// Formats where no message has any money-movement wording: promotions,
+/// offers, notices. Offered for bulk ignore (the user still ticks them).
+bool hasNoTransactionWording(FormatCluster f) => f.events.every(
+    (e) => !debitEvidence.hasMatch(e.body) && !creditEvidence.hasMatch(e.body));
 
 /// Saves the rule for a confirmed format. Messages are re-parsed by the
 /// `apply` job (start it afterwards).
@@ -201,20 +233,49 @@ Future<void> confirmFormat(CaptureApi api, FormatCluster c, FormatProposal p) as
 /// A confirmed rule and the messages it currently parses.
 class RuleSummary {
   final String id;
+  final RuleKind kind;
   final List<(StoredEvent, SmsObservation)> messages;
-  const RuleSummary(this.id, this.messages);
+  const RuleSummary(this.id, this.kind, this.messages);
 }
 
 List<RuleSummary> ruleSummaries(List<(StoredEvent, SmsObservation)> items, RuleBook book) {
   final by = <String, List<(StoredEvent, SmsObservation)>>{
     for (final r in book.rules) r.id: [],
   };
+  final kinds = {for (final r in book.rules) r.id: r.kind};
   for (final it in items) {
     final id = ruleIdOf(it.$2);
     if (id != null) by[id]?.add(it);
   }
-  return [for (final e in by.entries) RuleSummary(e.key, e.value)]
+  return [for (final e in by.entries) RuleSummary(e.key, kinds[e.key]!, e.value)]
     ..sort((a, b) => b.messages.length.compareTo(a.messages.length));
+}
+
+/// Builds a transaction rule from the user's own field choices.
+TemplateRule ruleFromChoices({
+  required FormatCluster format,
+  required String body,
+  required Direction direction,
+  required FieldChoice amount,
+  FieldChoice? account,
+  FieldChoice? reference,
+  FieldChoice? payee,
+}) =>
+    TemplateRule.compile(
+      id: formatId(format.signature),
+      body: body,
+      spans: {
+        SmsField.amount: amount.span,
+        if (account != null) SmsField.account: account.span,
+        if (reference != null) SmsField.reference: reference.span,
+        if (payee != null) SmsField.counterparty: payee.span,
+      },
+      direction: direction,
+    );
+
+Future<void> saveRule(CaptureApi api, FormatCluster c, TemplateRule rule) async {
+  await api.saveRule(rule.id, jsonEncode(rule.toJson()));
+  await api.aiDelete(proposalKey(c.signature));
 }
 
 // --- Jobs (run in AiJobWorker's headless engine) ---------------------------
@@ -254,6 +315,8 @@ Future<void> runFormatsJob(CaptureApi api) async {
     if (j == null) {
       j = {...await read(f.sample), 'model': model};
       await api.aiPut(proposalKey(f.signature), jsonEncode(j));
+    } else {
+      await _resaveProposal(api, f, j);
     }
     final p = proposalFrom(f, j);
     final second = p == null ? null : secondSample(f, p.eventId);
@@ -279,8 +342,34 @@ Future<void> runApplyJob(CaptureApi api, {bool verifiedOnly = false}) async {
       if (p != null && p.verified) await confirmFormat(api, f, p);
     }
   }
-  final book = await loadRuleBook(api);
-  final events = await api.events();
+  var book = await loadRuleBook(api);
+  var events = await api.events();
+
+  // Re-key rules built with an older signature version, using a message they
+  // parsed (or match).
+  if (book.legacyRules.isNotEmpty) {
+    for (final r in book.legacyRules) {
+      final e = events.where((e) => r.apply(e.body) != null).firstOrNull;
+      if (e != null) await api.saveRule(r.id, jsonEncode(r.withSignatureOf(e.body).toJson()));
+    }
+    book = await loadRuleBook(api);
+  }
+
+  // Drop readings of formats that no longer need one.
+  final open = {
+    for (final f in unconfirmedFormats(events, book))
+      for (final e in f.events) e.id,
+  };
+  for (final e in (await api.aiGet('proposal:')).entries) {
+    try {
+      final id = (jsonDecode(e.value) as Map<String, Object?>)['eventId'];
+      if (!open.contains(id)) await api.aiDelete(e.key);
+    } on Object {
+      await api.aiDelete(e.key);
+    }
+  }
+  events = await api.events();
+
   final changes = <(StoredEvent, SmsObservation)>[];
   for (final e in events) {
     final current = SmsObservation.fromJson(jsonDecode(e.resultJson) as Map<String, Object?>);

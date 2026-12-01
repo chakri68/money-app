@@ -201,4 +201,94 @@ void main() {
     expect((await api.observations()).every((o) => ruleIdOf(o) == null), isTrue);
     expect(unconfirmedFormats(await api.events(), await loadRuleBook(api)), hasLength(1));
   });
+
+  test('ignoring a format hides it, and undo brings it back', () async {
+    const promo =
+        'Welcome Bonus\nGet 10% cashback up to Rs.50 on HDFC Bank Digital Rupee app. '
+        'Load: https://1.hdfc.bank.in/HDFCBK/s/smpl0001 T&C';
+    const promo2 =
+        'Welcome Bonus\nGet 10% cashback up to Rs.50 on HDFC Bank Digital Rupee app. '
+        'Load: https://1.hdfc.bank.in/HDFCBK/s/smpl0002 T&C';
+    final events = [stored(1, promo), stored(2, promo2), stored(3, upiA)];
+    final api = JobApi(events);
+    final formats = unconfirmedFormats(events, RuleBook());
+    final notPay = formats.where(hasNoTransactionWording).toList();
+    expect(notPay.single.events, hasLength(2), reason: 'links no longer split the format');
+
+    await ignoreFormat(api, notPay.single);
+    await runApplyJob(api);
+    final obs = await api.observations();
+    expect(obs[0].status, ObservationStatus.ignored);
+    expect(obs[1].status, ObservationStatus.ignored);
+    expect(unconfirmedFormats(await api.events(), await loadRuleBook(api)), hasLength(1));
+
+    final items = [
+      for (final e in await api.events())
+        (e, SmsObservation.fromJson(jsonDecode(e.resultJson) as Map<String, Object?>)),
+    ];
+    final r = ruleSummaries(items, await loadRuleBook(api)).single;
+    expect(r.kind, RuleKind.ignore);
+    await api.deleteRule(r.id);
+    await runApplyJob(api);
+    expect(unconfirmedFormats(await api.events(), await loadRuleBook(api)), hasLength(2));
+  });
+
+  test('a rule from the user\'s own choices parses the whole format', () async {
+    const m1 =
+        'UPI Mandate:\nSent Rs.130.00\nfrom HDFC Bank A/c 7709\nTo Google Play\n29/11/26\n'
+        'Ref 612300004403\nNot You? Call 18002586161/SMS BLOCK UPI to 7308080808';
+    const m2 =
+        'UPI Mandate:\nSent Rs.499.00\nfrom HDFC Bank A/c 7709\nTo NETFLIX COM\n21/11/26\n'
+        'Ref 612300004404\nNot You? Call 18002586161/SMS BLOCK UPI to 7308080808';
+    final events = [stored(1, m1), stored(2, m2)];
+    final api = JobApi(events);
+    final f = unconfirmedFormats(events, RuleBook()).single;
+    final c = fieldCandidates(m1);
+    final rule = ruleFromChoices(
+      format: f,
+      body: m1,
+      direction: Direction.debit,
+      amount: c.amounts.single,
+      account: c.accounts.single,
+      reference: c.references.firstWhere((x) => x.text == '612300004403'),
+      payee: c.payees.firstWhere((x) => x.text == 'Google Play'),
+    );
+    await saveRule(api, f, rule);
+    await runApplyJob(api);
+    final o = (await api.observations())[1];
+    expect(o.amountMinor, 49900);
+    expect(o.counterparty, 'NETFLIX COM');
+    expect(o.reference, '612300004404');
+  });
+
+  test('legacy rules are re-keyed by the apply job', () async {
+    final events = [stored(1, upiA), stored(2, upiB)];
+    final api = JobApi(events);
+    await runFormatsJob(api);
+    final f = unconfirmedFormats(events, RuleBook()).single;
+    final p = (await loadProposals(api, [f]))[f.signature]!;
+    final old = {...p.rule!.toJson(), 'signature': 'old-style', 'version': 1};
+    api.savedRules[p.rule!.id] = jsonEncode(old);
+
+    await runApplyJob(api);
+    final upgraded = TemplateRule.fromJson(jsonDecode(api.savedRules[p.rule!.id]!) as Map<String, Object?>);
+    expect(upgraded.legacy, isFalse);
+    expect(upgraded.signature, f.signature);
+    expect((await api.observations()).every((o) => ruleIdOf(o) == p.rule!.id), isTrue);
+  });
+
+  test('saved readings are found again after format ids change', () async {
+    final events = [stored(1, upiA), stored(2, upiB)];
+    final api = JobApi(events);
+    await runFormatsJob(api);
+    final f = unconfirmedFormats(events, RuleBook()).single;
+    final key = api.store.keys.single;
+    api.store['proposal:fOLDID00'] = api.store.remove(key)!;
+    final p = await loadProposals(api, [f]);
+    expect(p[f.signature], isNotNull);
+
+    final again = JobApi(events)..store.addAll(api.store);
+    await runFormatsJob(again);
+    expect(again.proposeCalls, 0, reason: 'nothing re-read');
+  });
 }

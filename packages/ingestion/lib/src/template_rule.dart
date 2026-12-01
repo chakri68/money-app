@@ -14,13 +14,32 @@ class RuleCompileError implements Exception {
   String toString() => 'RuleCompileError: $message';
 }
 
+/// What a confirmed format means.
+enum RuleKind {
+  /// Completed transactions: fields are extracted by the pattern.
+  transaction,
+
+  /// Not a transaction (promotions, reminders, notices): every message of the
+  /// format is ignored.
+  ignore,
+}
+
 final class TemplateRule {
   final String id;
   final String signature;
   final String pattern;
-  final Direction direction;
+  final RuleKind kind;
+
+  /// Null only for [RuleKind.ignore].
+  final Direction? direction;
   final Set<SmsField> fields;
+
+  /// [signatureVersion] the rule was built with. Rules from an older version
+  /// are matched by their pattern alone until upgraded with [withSignatureOf].
+  final int version;
   late final RegExp _re = RegExp(pattern, dotAll: true);
+
+  bool get legacy => version != signatureVersion;
 
   TemplateRule({
     required this.id,
@@ -28,7 +47,30 @@ final class TemplateRule {
     required this.pattern,
     required this.direction,
     required this.fields,
-  });
+    this.kind = RuleKind.transaction,
+    this.version = signatureVersion,
+  }) : assert(kind == RuleKind.ignore || direction != null);
+
+  /// This rule re-keyed to the current signature of [body], a message it
+  /// matches. Used to upgrade legacy rules.
+  TemplateRule withSignatureOf(String body) => TemplateRule(
+        id: id,
+        signature: templateSignature(body),
+        pattern: pattern,
+        direction: direction,
+        fields: fields,
+        kind: kind,
+      );
+
+  /// Ignores every message with the same format as [body].
+  factory TemplateRule.ignore({required String id, required String body}) => TemplateRule(
+        id: id,
+        signature: templateSignature(body),
+        pattern: '',
+        direction: null,
+        fields: const {},
+        kind: RuleKind.ignore,
+      );
 
   /// Builds a rule from a confirmed message and its accepted field spans.
   ///
@@ -137,7 +179,11 @@ final class TemplateRule {
 
   /// Returns null when the message is not in this rule's format.
   SmsObservation? apply(String body) {
-    if (templateSignature(body) != signature) return null;
+    if (!legacy && templateSignature(body) != signature) return null;
+    if (kind == RuleKind.ignore) {
+      return SmsObservation(status: ObservationStatus.ignored, parser: 'rule:$id', reason: 'ignored format');
+    }
+    if (pattern.isEmpty) return null;
     final m = _re.firstMatch(body);
     if (m == null) return null;
     String? g(SmsField f) => fields.contains(f) ? m.namedGroup(f.name) : null;
@@ -164,7 +210,9 @@ final class TemplateRule {
         'id': id,
         'signature': signature,
         'pattern': pattern,
-        'direction': direction.name,
+        'kind': kind.name,
+        'version': version,
+        'direction': direction?.name,
         'fields': [for (final f in fields) f.name],
       };
 
@@ -172,7 +220,9 @@ final class TemplateRule {
         id: j['id']! as String,
         signature: j['signature']! as String,
         pattern: j['pattern']! as String,
-        direction: Direction.values.byName(j['direction']! as String),
+        kind: RuleKind.values.byName(j['kind'] as String? ?? 'transaction'),
+        version: j['version'] as int? ?? 1,
+        direction: j['direction'] == null ? null : Direction.values.byName(j['direction']! as String),
         fields: {for (final f in j['fields']! as List) SmsField.values.byName(f as String)},
       );
 }

@@ -6,18 +6,13 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
 
 ## Next
 
-1. **Correct a field** when the AI read it wrong: pick the right text in the
-   message (amount, payee, account, reference) or flip "not a completed
-   payment" (e.g. HDFC "UPI Mandate: Sent Rs…", which Gemma calls upcoming,
-   about 50 messages). Build the rule from the corrected reading.
-2. **Ignore a format** (promos like "Welcome Bonus" and SmartEMI offers,
-   "Mandate Set", "Clear your dues"): store an ignore rule so it leaves the
-   list. Offer "Ignore all N promotional" in bulk for formats with no
-   transaction wording.
-3. **Payee quality**: HDFC writes some UPI IDs with a space instead of '@'
-   ("me10000001 mairtel"); the AI then picks one half. Normalise or widen the
-   span. PayZapp wallet debits name the wallet as the payee.
-4. **Transfers between own accounts** (card → PayZapp wallet → merchant) must
+1. **Payee quality**: HDFC writes some UPI IDs with a space instead of '@'
+   ("me10000001 mairtel"); show them as one VPA. PayZapp wallet debits name
+   the wallet as the payee.
+2. **Upcoming charges**: E-Mandate "will be deducted" reminders are held back
+   as not completed; keep them as upcoming items for the Overview instead of
+   only ignoring them.
+3. **Transfers between own accounts** (card → PayZapp wallet → merchant) must
    not count twice once the ledger exists.
 
 ## Later
@@ -43,3 +38,6 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
 - Verify each format on a second message, preview, "Apply all verified", undo per rule,
   re-parse stored messages on app start; card wording and "will be deducted" handled
   in code (`1e82e4a`)
+- Fix a reading (pick fields from the message, live preview, pre-filled from the AI),
+  ignore formats (single or bulk "not payments" checklist), links no longer split
+  formats (versioned signatures; legacy rules re-keyed; saved readings kept) (this commit)

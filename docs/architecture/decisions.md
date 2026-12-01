@@ -53,6 +53,9 @@ the bottom of the right section, with the date.
 | Model agreement is not proof: code also checks each field's context (an account number must follow "A/c", "Card x", "*"…) and a field the model gave that fails validation counts as disagreement | The model can repeat the same mistake on both messages |
 | Direction, "not completed" wording and account context live in code shared by the generic parser and the validator (`direction_words.dart`) | The two can never disagree; the model's "kind" can only downgrade |
 | Every rule can be undone; the apply job re-parses its messages the ordinary way | Bulk actions must be reversible |
+| "Not a payment" is a rule kind (`ignore`), confirmed and undone like any rule; bulk ignore is offered only for formats with no money-movement wording, as a checklist | Promotions and notices leave the list without a separate mechanism |
+| User corrections pick fields from spans actually in the message (no free typing) | A corrected rule can never invent data |
+| Signatures are versioned; rules from an older version match by pattern until the apply job re-keys them from a message they parsed. Saved AI readings are found by message id as well as format id | Improving grouping must not break confirmed rules or throw away model work |
 
 ## App architecture ([ADR-002](adr-002-background-work.md))
 

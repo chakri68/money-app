@@ -5,6 +5,8 @@ import 'package:money_ingestion/money_ingestion.dart';
 import '../../capture/ai_jobs.dart';
 import '../../capture/capture_api.dart';
 import '../../capture/formats.dart';
+import 'bulk_ignore_sheet.dart';
+import 'fix_format_page.dart';
 
 /// Unconfirmed message formats. A background job has the local model read one
 /// message of each and verify the resulting rule on a second one; verified
@@ -57,6 +59,7 @@ class _FormatsCardState extends State<FormatsCard> {
     final verified = formats.where((f) => jobs.proposals[f.signature]?.verified ?? false).toList();
     final verifiedMsgs = verified.fold<int>(0, (a, f) => a + f.events.length);
     final unfinished = formats.length - read;
+    final notPayments = formats.where(hasNoTransactionWording).toList();
 
     return Card.outlined(
       margin: EdgeInsets.zero,
@@ -99,6 +102,12 @@ class _FormatsCardState extends State<FormatsCard> {
                   label: Text('Apply ${verified.length} verified ($verifiedMsgs messages)'),
                   onPressed: () => jobs.start('applyVerified'),
                 ),
+              if (applying == null && notPayments.isNotEmpty)
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.block),
+                  label: Text('Ignore ${notPayments.length} that aren\'t payments'),
+                  onPressed: () => showBulkIgnoreSheet(context, api: widget.api, jobs: jobs, formats: notPayments),
+                ),
             ]),
             if (reading != null || applying != null)
               Padding(
@@ -125,6 +134,12 @@ class _FormatsCardState extends State<FormatsCard> {
                 proposal: jobs.proposals[f.signature],
                 error: _errors[f.signature],
                 onConfirm: (p) => _confirm(f, p),
+                onFix: () => Navigator.of(context).push(MaterialPageRoute<bool>(
+                  builder: (_) => FixFormatPage(
+                      api: widget.api, jobs: jobs, format: f, proposal: jobs.proposals[f.signature]),
+                )).then((saved) {
+                  if (saved ?? false) setState(() => _confirmed.add(f.signature));
+                }),
               ),
           ],
         ),
@@ -146,7 +161,8 @@ String _describe(SmsObservation o) => [
     ].join(' · ');
 
 class _FormatTile extends StatelessWidget {
-  const _FormatTile({required this.format, this.proposal, this.error, this.onConfirm});
+  const _FormatTile({required this.format, this.proposal, this.error, this.onConfirm, this.onFix});
+  final VoidCallback? onFix;
   final FormatCluster format;
   final FormatProposal? proposal;
   final String? error;
@@ -203,16 +219,20 @@ class _FormatTile extends StatelessWidget {
                 Text(po == null ? '  — does not match' : '  ${_describe(po)}',
                     style: t.bodySmall, maxLines: 1, overflow: TextOverflow.ellipsis),
             ],
-            if (p.confirmable)
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton.icon(
-                  icon: const Icon(Icons.check),
-                  label: Text('Correct — apply to ${format.events.length}'),
-                  onPressed: onConfirm == null ? null : () => onConfirm!(p),
-                ),
-              ),
           ],
+          Wrap(spacing: 4, children: [
+            if (p != null && p.confirmable)
+              TextButton.icon(
+                icon: const Icon(Icons.check),
+                label: Text('Correct — apply to ${format.events.length}'),
+                onPressed: onConfirm == null ? null : () => onConfirm!(p),
+              ),
+            TextButton.icon(
+              icon: const Icon(Icons.edit_outlined),
+              label: Text(p != null && p.confirmable ? 'Fix' : 'Fix reading'),
+              onPressed: onFix,
+            ),
+          ]),
         ],
       ),
     );

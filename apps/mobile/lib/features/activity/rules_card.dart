@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:money_ingestion/money_ingestion.dart';
 
 import '../../capture/ai_jobs.dart';
 import '../../capture/capture_api.dart';
@@ -28,7 +29,7 @@ class RulesCard extends StatelessWidget {
       child: ExpansionTile(
         shape: const Border(),
         title: Text('${rules.length} confirmed formats', style: t.titleMedium),
-        subtitle: Text('$total messages parsed by rules · tap to review or undo', style: t.bodySmall),
+        subtitle: Text('$total messages handled by rules · tap to review or undo', style: t.bodySmall),
         childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
         children: [
           for (final r in rules)
@@ -40,7 +41,9 @@ class RulesCard extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: t.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
               ),
-              subtitle: Text('${r.messages.length} messages', style: t.labelSmall),
+              subtitle: Text(
+                  '${r.kind == RuleKind.ignore ? 'Ignored' : 'Payment'} · ${r.messages.length} messages',
+                  style: t.labelSmall),
               trailing: TextButton(onPressed: () => _undo(r), child: const Text('Undo')),
             ),
         ],

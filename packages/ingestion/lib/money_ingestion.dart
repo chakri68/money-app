@@ -1,5 +1,7 @@
 library;
 
+export 'src/direction_words.dart';
+export 'src/field_candidates.dart';
 export 'src/generic_sms_parser.dart';
 export 'src/llm_eval.dart';
 export 'src/llm_prompt.dart';

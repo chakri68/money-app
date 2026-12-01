@@ -42,4 +42,4 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
 - Activity opens fast: envelope encryption, 15.1 s -> 0.37 s for 690 rows (`1604fd2`)
 - Verify each format on a second message, preview, "Apply all verified", undo per rule,
   re-parse stored messages on app start; card wording and "will be deducted" handled
-  in code (this commit)
+  in code (`1e82e4a`)

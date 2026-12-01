@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:money_ingestion/money_ingestion.dart';
 
@@ -398,7 +399,7 @@ Future<void> runSelfTestJob(CaptureApi api) async {
   final r = await runSelfTest(api, progress: (d, n) => api.jobProgress(d, n), cancelled: api.jobCancelled);
   if (r == null) return;
   await api.aiPut('selftest:$model',
-      jsonEncode({'summary': r.summary, 'at': DateTime.now().millisecondsSinceEpoch}));
+      jsonEncode({'summary': r.summary, 'details': r.details, 'at': DateTime.now().millisecondsSinceEpoch}));
 }
 
 /// Saved self-test summaries by model name.
@@ -421,13 +422,21 @@ class SelfTestReport {
   final Map<EvalOutcome, int> counts;
   final int medianMs;
   final int total;
-  const SelfTestReport(this.counts, this.medianMs, this.total);
+
+  /// Cases with a field (account, reference, payee) read wrong.
+  final int fieldMisses;
+
+  /// Per case: "id outcome [missed fields]" (synthetic cases only).
+  final List<String> details;
+  const SelfTestReport(this.counts, this.medianMs, this.total, {this.fieldMisses = 0, this.details = const []});
 
   String get summary {
     final c = counts;
-    return '${c[EvalOutcome.correct]} correct · ${c[EvalOutcome.correctlyHeld]} held · '
-        '${c[EvalOutcome.review]} review · ${c[EvalOutcome.invalidJson]} bad JSON · '
-        '${c[EvalOutcome.unsafe]} unsafe · ~${(medianMs / 1000).toStringAsFixed(1)} s each';
+    final right = c[EvalOutcome.correct]! + c[EvalOutcome.correctlyHeld]!;
+    return '$right/$total right (${c[EvalOutcome.correctlyHeld]} correctly held back) · '
+        '${c[EvalOutcome.review]} to review · ${c[EvalOutcome.unsafe]} unsafe · '
+        '${c[EvalOutcome.invalidJson]} bad JSON · $fieldMisses with a wrong detail · '
+        '~${(medianMs / 1000).toStringAsFixed(1)} s each';
   }
 }
 
@@ -443,6 +452,8 @@ Future<SelfTestReport?> runSelfTest(
   final cases = [for (final l in lines) EvalCase.fromJson(jsonDecode(l) as Map<String, Object?>)];
   final counts = {for (final o in EvalOutcome.values) o: 0};
   final ms = <int>[];
+  final details = <String>[];
+  var misses = 0;
   for (var i = 0; i < cases.length; i++) {
     if (cancelled != null && await cancelled()) return null;
     progress?.call(i, cases.length);
@@ -450,7 +461,14 @@ Future<SelfTestReport?> runSelfTest(
     ms.add(r.ms);
     final s = scoreOutput(cases[i], r.raw);
     counts[s.outcome] = counts[s.outcome]! + 1;
+    if (s.fieldMisses.isNotEmpty) misses++;
+    final d = '${cases[i].id} ${s.outcome.name}'
+        '${s.fieldMisses.isEmpty ? '' : ' wrong:${s.fieldMisses.join(',')}'}'
+        '${s.outcome == EvalOutcome.review ? ' (${s.validated?.observation.reason})' : ''}';
+    details.add(d);
+    // Self-test messages are synthetic, so the model's answer may be logged.
+    debugPrint('MoneyLlm selftest $d raw=${r.raw.replaceAll('\n', ' ')}');
   }
   ms.sort();
-  return SelfTestReport(counts, ms[ms.length ~/ 2], cases.length);
+  return SelfTestReport(counts, ms[ms.length ~/ 2], cases.length, fieldMisses: misses, details: details);
 }

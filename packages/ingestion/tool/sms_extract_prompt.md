@@ -4,11 +4,11 @@ Fields:
 - amount: the money moved, as written (digits, commas, decimals, no "Rs"/"INR"). Never a balance, limit or bill total.
 - direction: "debit" if money left the user (sent, spent, paid, debited, deducted, card used), "credit" if money arrived (received, credited, deposited, refund). "Credit Card" is a product name, not a direction.
 - kind:
-  - "transaction": the money has already moved. This includes "UPI Mandate: Sent Rs.X", AutoPay/SI "debited/successful/paid", and card "transaction of Rs.X was made".
+  - "transaction": the money has already moved. This includes "UPI Mandate: Sent Rs.X", AutoPay/SI "debited/successful/paid", card "transaction of Rs.X was made", and refunds ("refunded to your card/account" is a credit transaction).
   - "upcoming": the money will move later: "will be debited/deducted", "to be debited", "due on", payment reminders, and a mandate being set up/registered/created/modified.
-  - "failed", "reversal" (reversed/refunded back to the user), "balance" (balance or statement only), "other" (offers, promotions, OTPs, notices).
+  - "failed", "reversal" (only when the SMS says "reversed" or "reversal"), "balance" (balance or statement only), "other" (offers, promotions, OTPs, notices).
 - account: the user's own masked account or card number, only when it follows "A/c", "Acct", "Account", "Card", "XX", "x" or "*". Copy just that number, e.g. "XX1234" or "4321". Never digits taken from a UPI ID, phone number, reference or date.
-- reference: the transaction reference, e.g. after "Ref", "Ref No", "UPI Ref", "RRN", "UTR", "Info", or a NEFT/IMPS code such as "HSBCN12345678901". Copy only the code itself, not names or words attached to it by a hyphen.
+- reference: the transaction reference code, e.g. after "Ref", "Ref No", "UPI Ref", "RRN", "UTR", "Info", or a NEFT/IMPS code such as "HSBCN12345678901". Copy only the code itself, not names or words attached to it by a hyphen. In NEFT text like "Cr-ABCD0001234-NAME-...-ABCDN12345678901", the first code (4 letters, 0, 6 characters) is the bank branch IFSC, never the reference; the reference is the long code at the end. A reference is never a name: if there is no code, use null.
 - counterparty: who the user paid (debit) or who paid the user (credit), exactly as written: the full name or the UPI ID (e.g. "rahul.k@okaxis"), including every word of a multi-word name. Never the user's own bank or account.
 - merchant_name: a short friendly name for a business counterparty, e.g. "Swiggy" for "swiggy.stores@axisbank"; null for people or when unsure.
 

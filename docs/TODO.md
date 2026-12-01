@@ -49,4 +49,4 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   hyphens split words (`98f0347`, `c124b50`, `2f83d9f`, `82c6f0a`, `7f255e8`)
 - Prompt: completed mandates vs reminders, account/reference rules, worked examples;
   self-test 16 cases (`b52601f`)
-- AI-first: the model reads every money message in a background job (ADR-003) (this commit)
+- AI-first: the model reads every money message in a background job (ADR-003) (`7e38036`)

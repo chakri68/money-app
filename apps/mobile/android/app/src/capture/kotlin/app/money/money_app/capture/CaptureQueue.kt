@@ -1,0 +1,142 @@
+package app.money.money_app.capture
+
+import android.content.ContentValues
+import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import org.json.JSONObject
+
+/**
+ * Durable, encrypted inbox for raw capture events. Written by the SMS receiver
+ * without any Flutter engine; drained by Dart. Rows are never deleted by
+ * processing, only marked, so replay is safe and duplicates are rejected by
+ * the UNIQUE hash.
+ *
+ * Spike storage: plain SQLite file with per-row AES-GCM payloads. Metadata
+ * (timestamps, status) is not encrypted. Replace with SQLCipher if the
+ * P0 storage spike adopts it for the native side too.
+ */
+class CaptureQueue private constructor(context: Context) :
+    SQLiteOpenHelper(context, "capture_queue.db", null, 1) {
+
+    companion object {
+        @Volatile private var instance: CaptureQueue? = null
+        fun get(context: Context): CaptureQueue =
+            instance ?: synchronized(this) {
+                instance ?: CaptureQueue(context.applicationContext).also { instance = it }
+            }
+    }
+
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE events (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              hash TEXT NOT NULL UNIQUE,
+              source TEXT NOT NULL,
+              received_at INTEGER NOT NULL,
+              iv BLOB NOT NULL,
+              payload BLOB NOT NULL,
+              status TEXT NOT NULL DEFAULT 'pending',
+              result_iv BLOB,
+              result BLOB,
+              created_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+        db.execSQL("CREATE INDEX events_status ON events(status, received_at)")
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+
+    data class Raw(val sender: String, val body: String, val sentAt: Long)
+
+    /** @return true if inserted, false if this message was already queued. */
+    fun enqueueSms(source: String, sms: Raw, receivedAt: Long): Boolean {
+        // Seconds precision: inbox `date_sent` and SmsMessage.timestampMillis
+        // come from the same service-centre timestamp. Verify on device (P0).
+        val identity = "${SmsFilter.senderCore(sms.sender)}\n${sms.body}\n${sms.sentAt / 1000}"
+        val hash = KeystoreCrypto.hmacHex(identity.toByteArray())
+        val json = JSONObject()
+            .put("sender", sms.sender)
+            .put("body", sms.body)
+            .put("sentAt", sms.sentAt)
+            .toString()
+        val sealed = KeystoreCrypto.encrypt(json.toByteArray())
+        val values = ContentValues().apply {
+            put("hash", hash)
+            put("source", source)
+            put("received_at", receivedAt)
+            put("iv", sealed.iv)
+            put("payload", sealed.ciphertext)
+            put("created_at", System.currentTimeMillis())
+        }
+        return writableDatabase.insertWithOnConflict(
+            "events", null, values, SQLiteDatabase.CONFLICT_IGNORE,
+        ) != -1L
+    }
+
+    fun pending(limit: Int): List<Map<String, Any?>> {
+        val out = mutableListOf<Map<String, Any?>>()
+        readableDatabase.rawQuery(
+            "SELECT id, source, received_at, iv, payload FROM events " +
+                "WHERE status = 'pending' ORDER BY received_at, id LIMIT ?",
+            arrayOf(limit.toString()),
+        ).use { c ->
+            while (c.moveToNext()) {
+                val json = JSONObject(String(KeystoreCrypto.decrypt(c.getBlob(3), c.getBlob(4))))
+                out += mapOf(
+                    "id" to c.getLong(0),
+                    "source" to c.getString(1),
+                    "receivedAt" to c.getLong(2),
+                    "sender" to json.getString("sender"),
+                    "body" to json.getString("body"),
+                    "sentAt" to json.getLong("sentAt"),
+                )
+            }
+        }
+        return out
+    }
+
+    /** Idempotent: completing an already-completed row just overwrites it. */
+    fun complete(id: Long, status: String, resultJson: String) {
+        require(status == "processed" || status == "rejected")
+        val sealed = KeystoreCrypto.encrypt(resultJson.toByteArray())
+        writableDatabase.update(
+            "events",
+            ContentValues().apply {
+                put("status", status)
+                put("result_iv", sealed.iv)
+                put("result", sealed.ciphertext)
+            },
+            "id = ?",
+            arrayOf(id.toString()),
+        )
+    }
+
+    fun processed(limit: Int): List<Map<String, Any?>> {
+        val out = mutableListOf<Map<String, Any?>>()
+        readableDatabase.rawQuery(
+            "SELECT id, received_at, result_iv, result FROM events " +
+                "WHERE status = 'processed' ORDER BY received_at DESC, id DESC LIMIT ?",
+            arrayOf(limit.toString()),
+        ).use { c ->
+            while (c.moveToNext()) {
+                out += mapOf(
+                    "id" to c.getLong(0),
+                    "receivedAt" to c.getLong(1),
+                    "result" to String(KeystoreCrypto.decrypt(c.getBlob(2), c.getBlob(3))),
+                )
+            }
+        }
+        return out
+    }
+
+    fun counts(): Map<String, Int> {
+        val out = mutableMapOf("pending" to 0, "processed" to 0, "rejected" to 0)
+        readableDatabase.rawQuery(
+            "SELECT status, COUNT(*) FROM events GROUP BY status", null,
+        ).use { c -> while (c.moveToNext()) out[c.getString(0)] = c.getInt(1) }
+        return out
+    }
+}

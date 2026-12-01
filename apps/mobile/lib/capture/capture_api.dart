@@ -1,0 +1,101 @@
+import 'package:flutter/services.dart';
+
+/// Typed wrapper over the "money/capture" platform channel.
+class CaptureApi {
+  const CaptureApi();
+
+  static const _ch = MethodChannel('money/capture');
+
+  Future<CaptureStatus> capabilities() async {
+    final m = await _ch.invokeMapMethod<String, Object?>('capabilities');
+    return CaptureStatus.fromMap(m ?? const {});
+  }
+
+  Future<bool> requestPermissions() async =>
+      await _ch.invokeMethod<bool>('requestPermissions') ?? false;
+
+  Future<HistoryImport> importHistory({required int days}) async {
+    final m = await _ch
+        .invokeMapMethod<String, Object?>('importHistory', {'days': days});
+    return HistoryImport(
+      scanned: m?['scanned'] as int? ?? 0,
+      candidates: m?['candidates'] as int? ?? 0,
+      added: m?['added'] as int? ?? 0,
+    );
+  }
+
+  Future<void> scheduleProcessing() => _ch.invokeMethod('scheduleProcessing');
+
+  Future<List<PendingEvent>> pending({int limit = 50}) async {
+    final l = await _ch.invokeListMethod<Map>('pending', {'limit': limit});
+    return [for (final m in l ?? const <Map>[]) PendingEvent.fromMap(m)];
+  }
+
+  Future<void> complete(int id, {required String status, required String resultJson}) =>
+      _ch.invokeMethod('complete', {'id': id, 'status': status, 'result': resultJson});
+
+  Future<List<ProcessedEvent>> processed({int limit = 200}) async {
+    final l = await _ch.invokeListMethod<Map>('processed', {'limit': limit});
+    return [for (final m in l ?? const <Map>[]) ProcessedEvent.fromMap(m)];
+  }
+
+  Future<void> notify({required int id, required String title, required String text}) =>
+      _ch.invokeMethod('notify', {'id': id, 'title': title, 'text': text});
+
+  Future<void> backgroundDone() => _ch.invokeMethod('backgroundDone');
+}
+
+class CaptureStatus {
+  final bool supported;
+  final bool smsGranted;
+  final bool notificationsGranted;
+  final int pending;
+  final int processed;
+
+  const CaptureStatus({
+    required this.supported,
+    this.smsGranted = false,
+    this.notificationsGranted = false,
+    this.pending = 0,
+    this.processed = 0,
+  });
+
+  factory CaptureStatus.fromMap(Map<String, Object?> m) => CaptureStatus(
+        supported: m['supported'] as bool? ?? false,
+        smsGranted: m['smsGranted'] as bool? ?? false,
+        notificationsGranted: m['notificationsGranted'] as bool? ?? false,
+        pending: m['pending'] as int? ?? 0,
+        processed: m['processed'] as int? ?? 0,
+      );
+}
+
+class HistoryImport {
+  final int scanned, candidates, added;
+  const HistoryImport({required this.scanned, required this.candidates, required this.added});
+}
+
+class PendingEvent {
+  final int id;
+  final String source;
+  final DateTime receivedAt;
+  final String sender;
+  final String body;
+
+  PendingEvent.fromMap(Map m)
+      : id = m['id'] as int,
+        source = m['source'] as String,
+        receivedAt = DateTime.fromMillisecondsSinceEpoch(m['receivedAt'] as int),
+        sender = m['sender'] as String,
+        body = m['body'] as String;
+}
+
+class ProcessedEvent {
+  final int id;
+  final DateTime receivedAt;
+  final String resultJson;
+
+  ProcessedEvent.fromMap(Map m)
+      : id = m['id'] as int,
+        receivedAt = DateTime.fromMillisecondsSinceEpoch(m['receivedAt'] as int),
+        resultJson = m['result'] as String;
+}

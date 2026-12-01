@@ -38,6 +38,8 @@ dependencies:
   cupertino_icons: ^1.0.8
   money_domain:
     path: ../../packages/domain
+  money_ingestion:
+    path: ../../packages/ingestion
 
 dev_dependencies:
   flutter_test:

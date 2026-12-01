@@ -60,3 +60,9 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    // capture flavor: background processing of the SMS queue.
+    "captureImplementation"("androidx.work:work-runtime:2.10.1")
+    "captureImplementation"("androidx.core:core:1.15.0")
+}

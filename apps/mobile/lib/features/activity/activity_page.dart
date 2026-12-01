@@ -1,0 +1,179 @@
+import 'dart:convert';
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:money_domain/money_domain.dart';
+import 'package:money_ingestion/money_ingestion.dart';
+
+import '../../app/theme.dart';
+import '../../capture/capture_api.dart';
+import '../../capture/process_queue.dart';
+
+/// Spike screen: capture status, history import and the parsed queue.
+/// Replaced by the ledger-backed Activity list in P1.
+class ActivityPage extends StatefulWidget {
+  const ActivityPage({super.key, this.api = const CaptureApi()});
+  final CaptureApi api;
+
+  @override
+  State<ActivityPage> createState() => _ActivityPageState();
+}
+
+class _ActivityPageState extends State<ActivityPage> {
+  CaptureStatus? _status;
+  List<(ProcessedEvent, SmsObservation)> _items = const [];
+  String? _message;
+  bool _busy = false;
+  late final AppLifecycleListener _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(onResume: _refresh);
+    _refresh();
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
+  }
+
+  Future<void> _refresh() async {
+    try {
+      var status = await widget.api.capabilities();
+      if (status.supported && status.pending > 0) {
+        // Process here too, so an open app doesn't wait for the worker.
+        await processPendingQueue(widget.api);
+        status = await widget.api.capabilities();
+      }
+      final items = status.supported
+          ? [
+              for (final e in await widget.api.processed())
+                (e, SmsObservation.fromJson(jsonDecode(e.resultJson) as Map<String, Object?>)),
+            ]
+          : <(ProcessedEvent, SmsObservation)>[];
+      if (!mounted) return;
+      setState(() {
+        _status = status;
+        _items = items;
+      });
+    } on MissingPluginException {
+      if (mounted) setState(() => _status = const CaptureStatus(supported: false));
+    } on PlatformException catch (e) {
+      if (mounted) setState(() => _message = 'Error: ${e.code}');
+    }
+  }
+
+  Future<void> _run(Future<String?> Function() action) async {
+    setState(() => _busy = true);
+    try {
+      final msg = await action();
+      if (msg != null && mounted) setState(() => _message = msg);
+    } on PlatformException catch (e) {
+      if (mounted) setState(() => _message = 'Error: ${e.code} ${e.message ?? ''}');
+    } finally {
+      await _refresh();
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final s = _status;
+    return RefreshIndicator(
+      onRefresh: _refresh,
+      child: ListView(
+        padding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
+        children: [
+          Text('Activity', style: t.headlineMedium),
+          const SizedBox(height: 12),
+          if (s == null)
+            const LinearProgressIndicator()
+          else if (!s.supported)
+            Text('SMS capture is not included in this build (core).',
+                style: t.bodyMedium)
+          else ...[
+            Text(
+              'SMS ${s.smsGranted ? 'allowed' : 'not allowed'} · '
+              'notifications ${s.notificationsGranted ? 'on' : 'off'} · '
+              '${s.processed} captured · ${s.pending} pending',
+              style: t.bodySmall,
+            ),
+            const SizedBox(height: 12),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              if (!s.smsGranted || !s.notificationsGranted)
+                FilledButton(
+                  onPressed: _busy
+                      ? null
+                      : () => _run(() async {
+                            final ok = await widget.api.requestPermissions();
+                            return ok ? null : 'SMS permission was not granted';
+                          }),
+                  child: const Text('Allow SMS access'),
+                ),
+              if (s.smsGranted)
+                OutlinedButton(
+                  onPressed: _busy
+                      ? null
+                      : () => _run(() async {
+                            final r = await widget.api.importHistory(days: 90);
+                            return 'Scanned ${r.scanned} SMS · '
+                                '${r.candidates} from bank · ${r.added} new';
+                          }),
+                  child: const Text('Import last 90 days'),
+                ),
+            ]),
+          ],
+          if (_message != null) ...[
+            const SizedBox(height: 8),
+            Text(_message!, style: t.bodySmall),
+          ],
+          const SizedBox(height: 16),
+          for (final (e, o) in _items) _ObservationTile(event: e, obs: o),
+        ],
+      ),
+    );
+  }
+}
+
+class _ObservationTile extends StatelessWidget {
+  const _ObservationTile({required this.event, required this.obs});
+  final ProcessedEvent event;
+  final SmsObservation obs;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
+    final amount = obs.amountMinor == null
+        ? '—'
+        : '${obs.direction == Direction.credit ? '+' : obs.direction == Direction.debit ? '−' : ''}'
+            '${formatInr(obs.amountMinor!)}';
+    final d = event.receivedAt;
+    final when = '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')} '
+        '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+    final subtitle = switch (obs.status) {
+      ObservationStatus.parsed => [
+          when,
+          if (obs.accountLast4 != null) '••${obs.accountLast4}',
+          if (obs.reference != null) 'ref ${obs.reference}',
+        ].join(' · '),
+      ObservationStatus.needsReview => '$when · review: ${obs.reason}',
+      ObservationStatus.ignored => '$when · ignored: ${obs.reason}',
+    };
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      title: Text(obs.counterparty ?? 'Unknown', maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Text(subtitle, style: t.bodySmall),
+      trailing: Text(
+        amount,
+        style: t.titleMedium?.copyWith(
+          fontFeatures: tabularFigures,
+          color: obs.status == ObservationStatus.parsed ? null : scheme.outline,
+        ),
+      ),
+    );
+  }
+}

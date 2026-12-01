@@ -6,4 +6,5 @@ environment:
 
 workspace:
   - packages/domain
+  - packages/ingestion
   - apps/mobile

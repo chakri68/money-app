@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../features/activity/activity_page.dart';
 import '../features/splits/splits_page.dart';
 
 class AppShell extends StatefulWidget {
@@ -14,7 +15,7 @@ class _AppShellState extends State<AppShell> {
 
   static const _pages = <Widget>[
     _Placeholder('Overview', 'Spend, upcoming charges, coverage meter'),
-    _Placeholder('Activity', 'Transactions with search and filters'),
+    ActivityPage(),
     SplitsPage(),
     _Placeholder('Review', 'Ambiguous matches and unknown formats'),
   ];

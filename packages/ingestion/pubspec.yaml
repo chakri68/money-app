@@ -1,0 +1,16 @@
+name: money_ingestion
+description: SMS/email/statement parsers producing untrusted observations. Pure Dart.
+version: 0.1.0
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  money_domain:
+    path: ../domain
+
+dev_dependencies:
+  test: any
+  lints: any

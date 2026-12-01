@@ -1,0 +1,114 @@
+/// Placeholder parser for the P0 capture spike.
+///
+/// Deliberately conservative: it extracts only what it can find without
+/// ambiguity and sends everything else to review. Bank-specific rule parsers
+/// built from the fixture corpus replace it in P1.
+library;
+
+import 'package:money_domain/money_domain.dart';
+
+import 'observation.dart';
+
+const genericParserId = 'generic-v0';
+
+final _otp = RegExp(
+    r'\b(otp|one[\s-]?time[\s-]?password|verification code|do not share)\b',
+    caseSensitive: false);
+
+final _amount = RegExp(
+    r'(?:rs\.?|inr|₹)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?![0-9])',
+    caseSensitive: false);
+
+final _malformedAmount = RegExp(
+    r'(?:rs\.?|inr|₹)\s*[0-9][0-9,]*\.[0-9]{3,}', caseSensitive: false);
+
+final _debit = RegExp(
+    r'\b(debited|spent|sent|paid|withdrawn|deducted|purchase)\b',
+    caseSensitive: false);
+
+final _credit = RegExp(
+    r'\b(credited|received|deposited|refunded|refund)\b',
+    caseSensitive: false);
+
+final _account = RegExp(
+    r'(?:a/?c|acct|account|card)(?:\s*(?:no\.?|number|ending(?:\s+with)?))?'
+    r'\s*[:.]?\s*(?:[x*]+)?(\d{4})\b',
+    caseSensitive: false);
+
+final _reference = RegExp(
+    r'(?:upi(?:\s*ref(?:erence)?)?|ref(?:erence)?(?:\s*no)?|rrn|txn(?:\s*id)?)'
+    r'[\s:#.\-]*(?:no\.?\s*)?(\d{9,16})',
+    caseSensitive: false);
+
+RegExp _party(String keywords) => RegExp(
+    '(?:$keywords)\\s+'
+    r'([A-Za-z0-9@._\-]+(?:\s+[A-Z][A-Za-z0-9&._\-]*){0,3})',
+    caseSensitive: false);
+
+// Payee for debits, payer for credits. "From Bank A/C" style phrases name
+// the user's own account, so "from" is only used for credits.
+final _payee = _party(r'\bto\b|\bat\b|\bvpa\b');
+final _payer = _party(r'\bfrom\b|\bby\b|\bvpa\b');
+
+SmsObservation parseGenericSms(String body) {
+  SmsObservation review(String reason, {int? amount, Direction? dir}) =>
+      SmsObservation(
+        status: ObservationStatus.needsReview,
+        parser: genericParserId,
+        amountMinor: amount,
+        direction: dir,
+        reason: reason,
+      );
+
+  if (_otp.hasMatch(body)) {
+    return const SmsObservation(
+        status: ObservationStatus.ignored,
+        parser: genericParserId,
+        reason: 'otp');
+  }
+
+  if (_malformedAmount.hasMatch(body)) return review('malformed amount');
+
+  final amounts = _amount.allMatches(body).toList();
+  if (amounts.isEmpty) {
+    return const SmsObservation(
+        status: ObservationStatus.ignored,
+        parser: genericParserId,
+        reason: 'no amount');
+  }
+
+  final isDebit = _debit.hasMatch(body);
+  final isCredit = _credit.hasMatch(body);
+  final Direction? dir = isDebit == isCredit
+      ? null
+      : (isDebit ? Direction.debit : Direction.credit);
+
+  int amount;
+  try {
+    amount = Money.parse(amounts.first.group(1)!, 'INR').minor;
+  } on FormatException {
+    return review('amount not parseable', dir: dir);
+  }
+  if (amount <= 0) return review('non-positive amount', dir: dir);
+
+  // Several amounts (e.g. "Rs 500 debited ... Avl bal Rs 12,000") are common;
+  // without a bank-specific rule we cannot be sure the first is the
+  // transaction amount, so ask.
+  if (amounts.length > 1) {
+    return review('multiple amounts', amount: amount, dir: dir);
+  }
+  if (dir == null) return review('direction unclear', amount: amount);
+
+  return SmsObservation(
+    status: ObservationStatus.parsed,
+    parser: genericParserId,
+    amountMinor: amount,
+    direction: dir,
+    accountLast4: _account.firstMatch(body)?.group(1),
+    reference: _reference.firstMatch(body)?.group(1),
+    counterparty: (dir == Direction.debit ? _payee : _payer)
+        .firstMatch(body)
+        ?.group(1)
+        ?.trim(),
+  );
+}

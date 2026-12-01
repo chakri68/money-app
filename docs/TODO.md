@@ -6,13 +6,17 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
 
 ## Next
 
-1. **Payee quality**: HDFC writes some UPI IDs with a space instead of '@'
+1. **Measure the new prompt** on the phone: self-test (16 cases) and the first
+   AI reading run over the backlog; compare with the old 8/12.
+2. **Live notifications from the model**: a new SMS is notified from the instant
+   parse; update or delay it until the model's reading (a few seconds).
+3. **Payee quality**: HDFC writes some UPI IDs with a space instead of '@'
    ("me10000001 mairtel"); show them as one VPA. PayZapp wallet debits name
    the wallet as the payee.
-2. **Upcoming charges**: E-Mandate "will be deducted" reminders are held back
+4. **Upcoming charges**: E-Mandate "will be deducted" reminders are held back
    as not completed; keep them as upcoming items for the Overview instead of
    only ignoring them.
-3. **Transfers between own accounts** (card → PayZapp wallet → merchant) must
+5. **Transfers between own accounts** (card → PayZapp wallet → merchant) must
    not count twice once the ledger exists.
 
 ## Later
@@ -41,3 +45,8 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
 - Fix a reading (pick fields from the message, live preview, pre-filled from the AI),
   ignore formats (single or bulk "not payments" checklist), links no longer split
   formats (versioned signatures; legacy rules re-keyed; saved readings kept) (`d4f3b50`)
+- Fix reading: whole-phrase payee suggestions, dropdowns, select text in the message;
+  hyphens split words (`98f0347`, `c124b50`, `2f83d9f`, `82c6f0a`, `7f255e8`)
+- Prompt: completed mandates vs reminders, account/reference rules, worked examples;
+  self-test 16 cases (`b52601f`)
+- AI-first: the model reads every money message in a background job (ADR-003) (this commit)

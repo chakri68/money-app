@@ -8,7 +8,7 @@ Read before changing anything:
 ## Rules
 - **Long or must-not-lose work runs in a background job, never in a screen** (ADR-002). Screens only start/stop jobs and show saved state. Jobs save results as they go and are resumable.
 - Money is `int` paise. `packages/domain` must not import Flutter.
-- The LLM proposes, code validates, and the user confirms once per format, which turns it into a deterministic rule. Never post an LLM reading without validation.
+- The local model reads every money message (ADR-003); code validates every reading, and confirmed formats cross-check it. Never post an LLM reading without validation.
 - Never log or commit SMS/email content. `fixtures/raw/` is git-ignored and must stay so.
 - Flutter: `$HOME/development/flutter/bin`. Material comes from `package:material_ui/material_ui.dart`.
 - Run `dart test` in each package and `flutter analyze && flutter test` in `apps/mobile` before committing.

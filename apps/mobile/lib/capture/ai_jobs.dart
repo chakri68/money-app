@@ -26,7 +26,7 @@ class AiJobs extends ChangeNotifier {
   bool _disposed = false;
 
   /// A model job (formats, selftest) is running: model files must not change.
-  bool get modelBusy => status.running('formats') || status.running('selftest');
+  bool get modelBusy => status.running('read') || status.running('formats') || status.running('selftest');
   bool runningKind(String kind) => status.running(kind);
   JobProgress? progress(String kind) => status[kind];
 

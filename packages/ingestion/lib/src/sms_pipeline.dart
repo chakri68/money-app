@@ -38,12 +38,15 @@ final class RuleBook {
 
   bool hasRule(String id) => rules.any((r) => r.id == id);
 
-  SmsObservation parse(String body) {
+  SmsObservation parse(String body) => match(body)?.$2 ?? parseGenericSms(body);
+
+  /// The confirmed rule that reads [body], with its reading, or null.
+  (TemplateRule, SmsObservation)? match(String body) {
     for (final r in [..._bySignature[templateSignature(body)] ?? const <TemplateRule>[], ..._legacy]) {
       final o = r.apply(body);
-      if (o != null) return o;
+      if (o != null) return (r, o);
     }
-    return parseGenericSms(body);
+    return null;
   }
 }
 

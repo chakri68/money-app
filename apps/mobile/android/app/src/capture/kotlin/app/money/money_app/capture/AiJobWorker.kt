@@ -44,6 +44,7 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
          * can run while the model is reading formats. One job per lane.
          */
         private val LANES = mapOf(
+            "read" to "model",
             "formats" to "model",
             "selftest" to "model",
             "apply" to "rules",
@@ -155,6 +156,7 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
         }
         val title = when (kind) {
             "selftest" -> "Testing local model"
+            "read" -> "Reading messages with AI"
             "formats" -> "Reading message formats"
             else -> "Applying confirmed formats"
         }

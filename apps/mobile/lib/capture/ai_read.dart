@@ -1,0 +1,109 @@
+import 'dart:convert';
+
+import 'package:money_ingestion/money_ingestion.dart';
+
+import 'capture_api.dart';
+import 'formats.dart';
+
+/// ADR-003: the local model reads every money message. Each reading is saved
+/// under `read:<eventId>` as soon as it is made, and the message's stored
+/// observation is updated from it (see [resolveReading]).
+
+String readKey(int eventId) => 'read:$eventId';
+
+/// Changes whenever the prompt does, so improved prompts re-read messages.
+final String promptVersion = formatId(smsExtractSystemPrompt);
+
+class AiRead {
+  const AiRead({required this.raw, required this.model, required this.prompt, required this.ms});
+  final String raw;
+  final String model;
+  final String prompt;
+  final int ms;
+
+  FieldProposal get proposal => FieldProposal.fromJson(parseModelJson(raw) ?? const {});
+  bool isCurrent(String activeModel) => model == activeModel && prompt == promptVersion;
+
+  Map<String, Object?> toJson() => {'raw': raw, 'model': model, 'prompt': prompt, 'ms': ms};
+  static AiRead? fromJson(String s) {
+    try {
+      final j = jsonDecode(s) as Map<String, Object?>;
+      return AiRead(
+        raw: j['raw'] as String,
+        model: j['model'] as String,
+        prompt: j['prompt'] as String? ?? '',
+        ms: (j['ms'] as num?)?.toInt() ?? 0,
+      );
+    } on Object {
+      return null;
+    }
+  }
+}
+
+Future<Map<int, AiRead>> loadReads(CaptureApi api) async {
+  final out = <int, AiRead>{};
+  for (final e in (await api.aiGet('read:')).entries) {
+    final id = int.tryParse(e.key.substring(5));
+    final r = AiRead.fromJson(e.value);
+    if (id != null && r != null) out[id] = r;
+  }
+  return out;
+}
+
+/// The reading to store for [body]: the model's, cross-checked by rules.
+SmsObservation readingFor(String body, RuleBook book, AiRead? read) =>
+    resolveReading(body, book, ai: read?.proposal, model: read?.model ?? 'model');
+
+/// Messages the model should (re-)read with [model], newest first. Formats
+/// the user marked "not a payment" are skipped.
+List<StoredEvent> toRead(List<StoredEvent> events, Map<int, AiRead> reads, RuleBook book, String model) =>
+    [
+      for (final e in events)
+        if (needsAiReading(e.body) &&
+            !(reads[e.id]?.isCurrent(model) ?? false) &&
+            book.match(e.body)?.$1.kind != RuleKind.ignore)
+          e,
+    ]..sort((a, b) => b.receivedAt.compareTo(a.receivedAt));
+
+class ReadStats {
+  const ReadStats(this.read, this.total);
+  final int read;
+  final int total;
+  int get left => total - read;
+}
+
+ReadStats readStats(List<StoredEvent> events, Map<int, AiRead> reads, RuleBook book, String? model) {
+  final money = events.where((e) => needsAiReading(e.body) && book.match(e.body)?.$1.kind != RuleKind.ignore);
+  final read = model == null ? 0 : money.where((e) => reads[e.id]?.isCurrent(model) ?? false).length;
+  return ReadStats(read, money.length);
+}
+
+/// Background job: the model reads every money message not yet read with the
+/// active model and prompt, newest first, saving each reading and the
+/// resulting observation as it goes. Picks up messages that arrive meanwhile.
+Future<void> runReadJob(CaptureApi api) async {
+  final model = await activeModelName(api);
+  if (model == null) return;
+  while (true) {
+    final events = await api.events();
+    final reads = await loadReads(api);
+    final book = await loadRuleBook(api);
+    final todo = toRead(events, reads, book, model);
+    if (todo.isEmpty) break;
+    final total = readStats(events, reads, book, model).total;
+    var done = total - todo.length;
+    for (final e in todo) {
+      if (await api.jobCancelled()) return;
+      await api.jobProgress(done, total);
+      final r = await api.llmPropose(smsExtractSystemPrompt, 'SMS: ${e.body}');
+      final read = AiRead(raw: r.raw, model: model, prompt: promptVersion, ms: r.ms);
+      await api.aiPut(readKey(e.id), jsonEncode(read.toJson()));
+      await api.complete(e.id,
+          status: 'processed', resultJson: observationJson(readingFor(e.body, book, read), e.body));
+      done++;
+    }
+  }
+  final events = await api.events();
+  final s = readStats(events, await loadReads(api), await loadRuleBook(api), model);
+  await api.jobProgress(s.total, s.total);
+}

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/services.dart';
 import 'package:money_ingestion/money_ingestion.dart';
 
+import 'ai_read.dart';
 import 'capture_api.dart';
 
 /// Messages sharing one format signature.
@@ -36,6 +37,8 @@ List<FormatCluster> unconfirmedFormats(List<StoredEvent> events, RuleBook book) 
     final o = SmsObservation.fromJson(jsonDecode(e.resultJson) as Map<String, Object?>);
     if (o.status == ObservationStatus.ignored) continue;
     if (o.parser.startsWith('rule:')) continue;
+    // Read by the model and validated: nothing to confirm.
+    if (o.parser.startsWith('ai:') && o.status == ObservationStatus.parsed) continue;
     final sig = templateSignature(e.body);
     if (book.covers(sig)) continue;
     (groups[sig] ??= []).add(e);
@@ -370,11 +373,13 @@ Future<void> runApplyJob(CaptureApi api, {bool verifiedOnly = false}) async {
   }
   events = await api.events();
 
+  // Every stored reading is recomputed from the model's reading (if any),
+  // the current rules and the current parser code; only changes are written.
+  final reads = await loadReads(api);
   final changes = <(StoredEvent, SmsObservation)>[];
   for (final e in events) {
-    final current = SmsObservation.fromJson(jsonDecode(e.resultJson) as Map<String, Object?>);
-    final next = reparseIfStale(e.body, current, book);
-    if (next != null) changes.add((e, next));
+    final next = readingFor(e.body, book, reads[e.id]);
+    if (observationJson(next, e.body) != e.resultJson) changes.add((e, next));
   }
   for (var i = 0; i < changes.length; i++) {
     if (i % 25 == 0) {

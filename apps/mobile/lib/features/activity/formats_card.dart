@@ -55,10 +55,8 @@ class _FormatsCardState extends State<FormatsCard> {
     final total = formats.fold<int>(0, (a, f) => a + f.events.length);
     final reading = jobs.progress('formats');
     final applying = jobs.progress('applyVerified') ?? jobs.progress('apply');
-    final read = formats.where((f) => jobs.proposals.containsKey(f.signature)).length;
     final verified = formats.where((f) => jobs.proposals[f.signature]?.verified ?? false).toList();
     final verifiedMsgs = verified.fold<int>(0, (a, f) => a + f.events.length);
-    final unfinished = formats.length - read;
     final notPayments = formats.where(hasNoTransactionWording).toList();
 
     return Card.outlined(
@@ -68,11 +66,13 @@ class _FormatsCardState extends State<FormatsCard> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('${formats.length} formats to confirm', style: t.titleMedium),
-            Text('$total messages · $read read by AI · ${verified.length} verified', style: t.bodySmall),
+            Text('${formats.length} formats need your help', style: t.titleMedium),
+            Text(
+              '$total messages the AI has not settled yet (unread, or held back by checks). '
+              'Fix a format once and its messages are read your way.',
+              style: t.bodySmall,
+            ),
             const SizedBox(height: 8),
-            if (!widget.hasModel)
-              Text('Install a local model above to read formats automatically.', style: t.bodySmall),
             Wrap(spacing: 8, runSpacing: 8, children: [
               if (widget.hasModel && reading != null)
                 FilledButton.tonalIcon(
@@ -81,12 +81,6 @@ class _FormatsCardState extends State<FormatsCard> {
                       ? 'Loading model… (stop)'
                       : 'Reading ${reading.done}/${reading.total} (stop)'),
                   onPressed: () => jobs.cancel('formats'),
-                )
-              else if (widget.hasModel && (unfinished > 0 || _hasPendingChecks(formats)))
-                FilledButton.tonalIcon(
-                  icon: const Icon(Icons.auto_awesome),
-                  label: Text(read == 0 ? 'Read with AI' : 'Continue reading with AI'),
-                  onPressed: jobs.modelBusy ? null : () => jobs.start('formats'),
                 ),
               if (applying != null)
                 OutlinedButton.icon(
@@ -147,10 +141,6 @@ class _FormatsCardState extends State<FormatsCard> {
     );
   }
 
-  bool _hasPendingChecks(List<FormatCluster> formats) => formats.any((f) {
-        final p = widget.jobs.proposals[f.signature];
-        return p != null && p.rule != null && p.check == FormatCheck.pending;
-      });
 }
 
 String _describe(SmsObservation o) => [

@@ -22,7 +22,10 @@ object CaptureBridge {
         // Bring stored readings in line with the current parser and rules
         // (e.g. after an update). Cheap when nothing changed.
         val ctx = activity.applicationContext
-        Thread { runCatching { AiJobWorker.start(ctx, "apply") } }.start()
+        Thread {
+            runCatching { AiJobWorker.start(ctx, "apply") }
+            runCatching { AiJobWorker.start(ctx, "read") }
+        }.start()
     }
 
     fun onPermissionsResult(requestCode: Int, grantResults: IntArray) {

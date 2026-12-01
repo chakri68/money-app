@@ -1,0 +1,73 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:money_app/capture/ai_read.dart';
+import 'package:money_app/capture/formats.dart';
+import 'package:money_ingestion/money_ingestion.dart';
+
+import 'formats_test.dart' show JobApi, stored, upiA, upiB, otherFormat;
+
+Future<List<SmsObservation>> observations(JobApi api) async => [
+      for (final e in await api.events())
+        SmsObservation.fromJson(jsonDecode(e.resultJson) as Map<String, Object?>),
+    ];
+
+void main() {
+  const notice = 'Your HDFC Bank statement is ready. Login to NetBanking to view it.';
+
+  test('the model reads every money message, and the reading is what is stored', () async {
+    final api = JobApi([stored(1, upiA), stored(2, upiB), stored(3, otherFormat), stored(4, notice)]);
+    await runReadJob(api);
+    expect(api.proposeCalls, 3, reason: 'no amount, no reading');
+    final model = (await activeModelName(api))!;
+    final obs = await observations(api);
+    for (final o in obs.take(3)) {
+      expect(o.status, ObservationStatus.parsed);
+      expect(o.parser, 'ai:$model');
+    }
+    expect(obs[2].direction, Direction.credit);
+
+    // Nothing left to read; nothing left to confirm.
+    await runReadJob(api);
+    expect(api.proposeCalls, 3);
+    expect(unconfirmedFormats(await api.events(), await loadRuleBook(api)), isEmpty);
+    expect(readStats(await api.events(), await loadReads(api), await loadRuleBook(api), model).left, 0);
+  });
+
+  test('the reading job resumes where it stopped', () async {
+    final events = [stored(1, upiA), stored(2, upiB), stored(3, otherFormat)];
+    final api = JobApi(events, cancelAfter: 1);
+    await runReadJob(api);
+    expect(api.proposeCalls, 1);
+    final again = JobApi(events)..store.addAll(api.store);
+    await runReadJob(again);
+    expect(again.proposeCalls, 2);
+  });
+
+  test('a reading that fails checks goes to review and to the formats list', () async {
+    final api = JobApi([stored(1, upiA), stored(2, upiB)], wrongOn: {upiA});
+    await runReadJob(api);
+    final obs = await observations(api);
+    expect(obs[0].status, ObservationStatus.needsReview);
+    expect(obs[1].status, ObservationStatus.parsed);
+    expect(unconfirmedFormats(await api.events(), await loadRuleBook(api)).single.events.single.id, 1);
+  });
+
+  test('the startup job keeps model readings instead of re-parsing them', () async {
+    final api = JobApi([stored(1, upiA), stored(2, upiB)]);
+    await runReadJob(api);
+    final before = (await api.events()).map((e) => e.resultJson).toList();
+    await runApplyJob(api);
+    expect((await api.events()).map((e) => e.resultJson).toList(), before);
+  });
+
+  test('a new prompt or model means messages are read again', () async {
+    final api = JobApi([stored(1, upiA)]);
+    await runReadJob(api);
+    final k = readKey(1);
+    final j = jsonDecode(api.store[k]!) as Map<String, Object?>;
+    api.store[k] = jsonEncode({...j, 'prompt': 'old'});
+    await runReadJob(api);
+    expect(api.proposeCalls, 2);
+  });
+}

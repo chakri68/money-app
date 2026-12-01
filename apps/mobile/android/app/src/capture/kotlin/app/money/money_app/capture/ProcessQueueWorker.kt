@@ -62,6 +62,9 @@ class ProcessQueueWorker(context: Context, params: WorkerParameters) :
         val finished = done.await(60, TimeUnit.SECONDS)
         main.post { engine?.destroy() }
         Log.i("MoneyCapture", "worker ran ${System.currentTimeMillis() - started}ms finished=$finished")
+        // New messages get the model's reading (ADR-003). No-op if the model is busy;
+        // a running read job picks new messages up before it ends.
+        if (finished) runCatching { AiJobWorker.start(applicationContext, "read") }
         return if (finished) Result.success() else Result.retry()
     }
 }

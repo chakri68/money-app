@@ -43,7 +43,9 @@ the bottom of the right section, with the date.
 
 | Decision | Why |
 |---|---|
-| **The LLM proposes, code validates, the user confirms once per format, and the confirmation becomes a deterministic rule** | Accuracy: the model is only a helper, and confirmed formats need no model at all |
+| ~~The LLM proposes, code validates, the user confirms once per format, and the confirmation becomes a deterministic rule~~ (superseded 2026-12-01 by ADR-003) | |
+| **The model reads every money message; code validates each reading; confirmed formats are a cross-check** ([ADR-003](adr-003-ai-first-reading.md), 2026-12-01) | User's call: the AI does the heavy lifting. Cost is small and local |
+| The prompt has explicit rules and worked examples (synthetic); readings record the prompt hash so prompt changes re-read messages (2026-12-01) | The "mandate = upcoming" prompt wording caused 47 misses |
 | Messages are grouped by format signature: bank vocabulary stays literal; names, amounts, numbers, VPAs and mixed IDs are wildcards | One confirmation covers a whole format (689 SMS became 73 formats); direction words can never be wildcarded |
 | Validation: spans must be verbatim, the amount must be one of the message's amounts, direction needs a verb, and "will be debited/failed/reversed" downgrades to review | Never post a wrong or non-posted transaction |
 | Default model: Gemma 4 E2B via LiteRT-LM on GPU | 8/8 correct, 0 unsafe, ~6.5 s/message (ADR-001) |
@@ -66,6 +68,6 @@ the bottom of the right section, with the date.
 | Jobs save results as they go and resume where they stopped | Model work is slow; restarts must be cheap |
 | Long jobs run in the foreground with a progress notification and a Stop action | Survive screen-off; visible and cancellable |
 | One parser, in Dart; Kotlin only stores, schedules and notifies | No duplicated parsing logic |
-| Two job lanes: `model` (formats, selftest) and `rules` (apply, applyVerified); they run independently | Applying or undoing rules never waits minutes for the model |
+| Two job lanes: `model` (read, formats, selftest) and `rules` (apply, applyVerified); they run independently | Applying or undoing rules never waits minutes for the model |
 | The apply job reconciles stored readings with current rules **and** current parser code, and runs on every app start | Parser fixes and interrupted confirms/undos repair themselves |
 | Never log message content | Privacy; logs are readable over adb |

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'app/shell.dart';
 import 'app/theme.dart';
+import 'capture/ai_read.dart';
 import 'capture/capture_api.dart';
 import 'capture/formats.dart';
 import 'capture/process_queue.dart';
@@ -31,6 +32,8 @@ Future<void> aiJobMain(List<String> args) async {
   const api = CaptureApi();
   try {
     switch (args.firstOrNull) {
+      case 'read':
+        await runReadJob(api);
       case 'formats':
         await runFormatsJob(api);
       case 'selftest':

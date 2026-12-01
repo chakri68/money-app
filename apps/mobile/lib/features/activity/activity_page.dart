@@ -7,9 +7,11 @@ import 'package:money_ingestion/money_ingestion.dart';
 
 import '../../app/theme.dart';
 import '../../capture/ai_jobs.dart';
+import '../../capture/ai_read.dart';
 import '../../capture/capture_api.dart';
 import '../../capture/formats.dart';
 import '../../capture/process_queue.dart';
+import 'ai_read_card.dart';
 import 'formats_card.dart';
 import 'model_card.dart';
 import 'rules_card.dart';
@@ -30,13 +32,25 @@ class _ActivityPageState extends State<ActivityPage> {
   List<FormatCluster> _formats = const [];
   List<RuleSummary> _rules = const [];
   bool _hasModel = false;
+  ReadStats _reads = const ReadStats(0, 0);
+  int _readRefreshedAt = 0;
   String? _message;
   bool _busy = false;
   late final AppLifecycleListener _lifecycle;
   late final AiJobs _jobs = AiJobs(widget.api, onFinished: (kind) {
-    // Applying rules changes stored messages: show the new state.
-    if (kind == 'apply' || kind == 'applyVerified') _refresh();
-  });
+    // These jobs change stored messages: show the new state.
+    if (kind == 'apply' || kind == 'applyVerified' || kind == 'read') _refresh();
+  })
+    ..addListener(_onJobs);
+
+  /// While the model reads, show its readings every 10 messages.
+  void _onJobs() {
+    final done = _jobs.progress('read')?.done ?? 0;
+    if (done >= _readRefreshedAt + 10) {
+      _readRefreshedAt = done;
+      _refresh();
+    }
+  }
 
   @override
   void initState() {
@@ -67,6 +81,8 @@ class _ActivityPageState extends State<ActivityPage> {
       final events = await widget.api.events();
       final book = await loadRuleBook(widget.api);
       final models = await widget.api.llmModels();
+      final model = models.where((m) => m.active).firstOrNull?.name;
+      final reads = readStats(events, await loadReads(widget.api), book, model);
       final items = [
         for (final e in events)
           (e, SmsObservation.fromJson(jsonDecode(e.resultJson) as Map<String, Object?>)),
@@ -79,6 +95,7 @@ class _ActivityPageState extends State<ActivityPage> {
         _formats = formats;
         _rules = ruleSummaries(items, book);
         _hasModel = models.isNotEmpty;
+        _reads = reads;
       });
       await _jobs.setFormats(formats);
     } on MissingPluginException {
@@ -155,6 +172,13 @@ class _ActivityPageState extends State<ActivityPage> {
             const SizedBox(height: 16),
             ModelCard(api: widget.api, jobs: _jobs, onChanged: _refresh),
             const SizedBox(height: 16),
+            AiReadCard(
+              jobs: _jobs,
+              stats: _reads,
+              hasModel: _hasModel,
+              review: _items.where((i) => i.$2.status == ObservationStatus.needsReview).length,
+            ),
+            const SizedBox(height: 16),
             FormatsCard(
               key: ValueKey(_formats.length),
               api: widget.api,
@@ -189,7 +213,11 @@ class _ObservationTile extends StatelessWidget {
     final d = event.receivedAt;
     final when = '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')} '
         '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
-    final source = obs.parser.startsWith('rule:') ? 'rule' : 'generic';
+    final source = obs.parser.startsWith('ai:')
+        ? 'AI'
+        : obs.parser.startsWith('rule:')
+            ? 'your format'
+            : 'basic parser';
     final subtitle = switch (obs.status) {
       ObservationStatus.parsed => [
           when,

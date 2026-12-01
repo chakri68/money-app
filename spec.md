@@ -13,7 +13,7 @@ Principles kept: deterministic code for money, integer paise, source journal →
 | Secondary goal | **Splits with weighted tax/fee allocation, applied automatically by rules** | One allocation engine shared by splits and category allocation (§5) |
 | Tertiary | Receipts / document vault | Minimal: attach image/PDF to transaction in P2; OCR later |
 | Flutter Web preview | Dropped | Use widget tests + device. Saves a whole fixture-adapter layer |
-| Local LLM / Ask | Deferred to P4+ | Rules + learned memory cover categorization; Ask v1 is filter chips + deterministic parser |
+| Local LLM | **P1, for unknown formats and merchant names** (§4). Natural-language Ask stays P4 | LLM proposes, code validates, user confirms once per format, confirmation compiles to a deterministic rule. llama.cpp + small open model (optional download) as primary; Gemini Nano opportunistically (foreground-only, limited devices) |
 | Gmail OAuth | Dropped | Replaced by IMAP + Gmail app password (§3). **Promoted to P1**: HDFC alert emails close the small-UPI SMS gap, and merchant receipt emails (Zomato, Swiggy, Uber, Rapido, Amazon) carry itemized bills for splits |
 
 ## 2. Distribution reality (must verify in P0)
@@ -44,9 +44,19 @@ Per account and month: `statement rows matched / statement rows`, SMS-only items
 ## 4. Accuracy engine
 
 **Parsing**
-- Per-bank/per-app rule parsers (regex + templates) as data files, versioned, with a golden fixture corpus (synthetic/redacted, committed). Parser output is untrusted; validated observation or review queue. Unknown format → review, never guessed.
+- **Format clustering first.** Every message gets a *template signature* (amounts → `{AMT}`, digits → `#`, UPI IDs → `{VPA}`, whitespace normalized). Messages sharing a signature share a format. ~700 HDFC SMS should collapse to tens of formats, so expensive work happens per format, not per message.
+- **Known format → template rule.** Rules are data (signature + field spans), versioned, stored locally; deterministic, instant, background-safe. Golden fixtures (synthetic/redacted) keep them honest.
+- **Unknown format → LLM proposal** for one representative message. The model returns *spans*, never values. Validation, all in code:
+  - every field must be a verbatim substring of the message, else dropped;
+  - amount parsed from its span by `Money.parse` (no model arithmetic);
+  - direction must be an enum value backed by a debit/credit keyword in the message;
+  - if the generic parser's single unambiguous amount disagrees → review.
+  The proposal shows immediately, marked *AI-read*, with one-tap ✓ / fix.
+- **Confirmation compiles a rule.** ✓ or a correction turns the spans into a template rule for that signature; all past messages in the cluster are re-parsed and future ones skip the model. User effort ≈ one tap per format.
+- **Merchant naming:** model suggests a display name for raw payees (`zomato.payu@…` → Zomato); confirmed names go to alias memory.
+- **No model available** (not downloaded, unsupported device, Gemini Nano in background): generic parser amount + review item, as today. Live SMS of an unknown format in the background gets a provisional notification; the model runs when allowed.
 - Recognize and never ingest OTPs. Separate states: pending / settled / failed / reversed / unknown. Card mandate pre-debit notices and UPI AutoPay notices → **upcoming** items, not transactions.
-- "Teach this format": from a review item, user highlights amount/merchant/ref in the message; app generates a local template rule and re-tests it against the corpus. This replaces the LLM fallback for the personal case.
+- "Teach this format" (manual highlight of spans) remains the fallback when the model is absent or wrong; it produces the same kind of rule.
 
 **Reconciliation** (unchanged from v0.2 §5, keep all of it): source identity → reference match (UPI RRN, card auth code, IMPS/NEFT ref) scoped by account → scored candidates (amount, time window, merchant alias, account hint) → auto-link only with a unique strong match and margin → otherwise review. Many-to-many links with explicit allocated amounts. Revision/undo, never silent delete.
 
@@ -120,21 +130,22 @@ Tabs: **Overview · Activity · Splits · Review** (Settings from Overview). Vau
 - Export ~10 `.eml` each: HDFC alerts, Zomato, Swiggy, Uber, Rapido, Amazon (redacted) into the corpus.
 - Build 30-case SMS fixture corpus from your banks (redacted).
 - Register as Android developer (limited distribution account).
+- **LLM spike:** llama.cpp built with the NDK, run on the Pixel 8 against synthetic HDFC-style SMS with JSON-schema-constrained output. Measure per-message latency, tokens/s, peak RAM, model size for Qwen2.5 0.5B and 1.5B (Q4). Pick the smallest model whose span proposals pass validation on the fixture set. Check whether Gemini Nano Prompt API is available on the device.
 
 ### P1 — Capture + accuracy alpha
-SMS history + live, statement import (CSV/XLS/PDF), manual + widget, accounts, rule parsers + corpus, reconciliation, transfers/refunds/failed, categories + correction memory, review inbox, coverage meter + month close, overview/activity, encrypted backup/restore, motion system basics.
-**Acceptance:** replay → no duplicates; SMS + statement for the same payment counted once; failed/reversed not counted; self-transfer not expense; 0 rounding drift; ≥98% statement coverage after month close on your real data; kill/restart/reboot loses nothing.
+SMS history + live, statement import (CSV/XLS/PDF), manual + widget, accounts, format clustering + template rules + LLM span proposals + confirm-to-rule, optional model download (consent, progress, checksum, delete), corpus, reconciliation, transfers/refunds/failed, categories + correction memory, review inbox, coverage meter + month close, overview/activity, encrypted backup/restore, motion system basics.
+**Acceptance:** an LLM proposal with a non-verbatim or disagreeing field never becomes a parsed observation; one confirmation per format re-parses its whole cluster; everything works with no model installed; replay → no duplicates; SMS + statement for the same payment counted once; failed/reversed not counted; self-transfer not expense; 0 rounding drift; ≥98% statement coverage after month close on your real data; kill/restart/reboot loses nothing.
 
 ### P2 — Splits + merchant receipts
 Allocation engine (§5), itemized manual entry, GST/service-charge weighting, split rules + auto-apply, people + VPA memory, settlement matching, UPI request link, groups/trips. Merchant receipt email parsers (Zomato, Swiggy, Uber, Rapido, Amazon) → line items, taxes, fees, discounts, tip → linked to the payment and pre-filled into the split editor. Gmail/GPay notification listener as IMAP trigger + provisional hint. Share-to-app, attach receipt image/PDF to transaction.
 **Acceptance (added):** a Gmail notification for an HDFC alert produces a confirmed transaction within ~1 min via targeted IMAP fetch; with the listener disabled, periodic IMAP still captures everything; a Zomato order email (items @5% GST, delivery fee, platform fee, packaging, coupon, tip) matches its UPI payment and splits exactly; Amazon order confirmation without a matching debit stays *evidence*, not spend; a refund email links to the original order.
-**Acceptance:** property tests on allocation; a restaurant bill with mixed GST rates + service charge + discount splits exactly; auto-split undo; partial repayment updates receivable; listener catches UPI Lite payments with no SMS and doesn't double count when SMS exists.
+**Acceptance:** property tests on allocation; a restaurant bill with mixed GST rates + service charge + discount splits exactly; auto-split undo; partial repayment updates receivable.
 
 ### P3 — Receipts + extra signals
 Receipt OCR (ML Kit) for paper bills → editable items → allocation engine, document search, more merchant parsers, Google Takeout Google Pay import.
 
-### P4 — Optional intelligence
-Local model (llama.cpp small model or Gemini Nano where available) for fallback extraction and natural-language Ask; never required.
+### P4 — Ask and richer intelligence
+Natural-language Ask (typed read-only query plans over deterministic aggregation), semantic categorization/group suggestions, local embeddings if useful. Never required.
 
 ## 9. Initial source set (owner's accounts → P0 corpus)
 

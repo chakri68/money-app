@@ -1,0 +1,14 @@
+{
+  "type": "object",
+  "properties": {
+    "amount": {"type": ["string", "null"]},
+    "direction": {"enum": ["debit", "credit", null]},
+    "kind": {"enum": ["transaction", "upcoming", "failed", "reversal", "balance", "other"]},
+    "account": {"type": ["string", "null"]},
+    "reference": {"type": ["string", "null"]},
+    "counterparty": {"type": ["string", "null"]},
+    "merchant_name": {"type": ["string", "null"]}
+  },
+  "required": ["amount", "direction", "kind", "account", "reference", "counterparty", "merchant_name"],
+  "additionalProperties": false
+}

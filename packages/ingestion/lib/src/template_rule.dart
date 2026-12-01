@@ -1,0 +1,155 @@
+/// Deterministic rules compiled from one confirmed message.
+library;
+
+import 'package:money_domain/money_domain.dart';
+
+import 'observation.dart';
+import 'proposal.dart';
+import 'template.dart';
+
+class RuleCompileError implements Exception {
+  final String message;
+  const RuleCompileError(this.message);
+  @override
+  String toString() => 'RuleCompileError: $message';
+}
+
+final class TemplateRule {
+  final String id;
+  final String signature;
+  final String pattern;
+  final Direction direction;
+  final Set<SmsField> fields;
+  late final RegExp _re = RegExp(pattern, dotAll: true);
+
+  TemplateRule({
+    required this.id,
+    required this.signature,
+    required this.pattern,
+    required this.direction,
+    required this.fields,
+  });
+
+  /// Builds a rule from a confirmed message and its accepted field spans.
+  ///
+  /// Field spans must align with token boundaries, except an amount span
+  /// that is exactly the number inside an "Rs.123.45" token.
+  factory TemplateRule.compile({
+    required String id,
+    required String body,
+    required Map<SmsField, FieldSpan> spans,
+    required Direction direction,
+  }) {
+    if (!spans.containsKey(SmsField.amount)) {
+      throw const RuleCompileError('amount span required');
+    }
+    final tokens = tokenize(body);
+    final buf = StringBuffer('^');
+    var i = 0;
+    final ordered = spans.entries.toList()
+      ..sort((a, b) => a.value.start.compareTo(b.value.start));
+    var next = 0;
+
+    while (i < tokens.length) {
+      final t = tokens[i];
+      final span = next < ordered.length ? ordered[next] : null;
+
+      if (span != null && span.value.start < t.end && span.value.start >= t.start) {
+        final field = span.key;
+        final s = span.value;
+        // Amount inside an "Rs.123" token.
+        if (field == SmsField.amount &&
+            t.kind == TokenKind.amount &&
+            s.end == t.end &&
+            s.start > t.start) {
+          final prefix = body.substring(t.start, s.start);
+          if (!RegExp('^$amountPrefix\\s*\$').hasMatch(prefix)) {
+            throw const RuleCompileError('amount span misaligned');
+          }
+          buf.write('$amountPrefix\\s*(?<amount>$amountNumber)');
+          i++;
+          next++;
+          continue;
+        }
+        if (s.start != t.start) throw RuleCompileError('${field.name} span misaligned');
+        // Find the token where the span ends.
+        var j = i;
+        while (j < tokens.length && tokens[j].end < s.end) {
+          j++;
+        }
+        if (j >= tokens.length || tokens[j].end != s.end) {
+          throw RuleCompileError('${field.name} span misaligned');
+        }
+        final inner = switch (field) {
+          SmsField.amount => amountNumber,
+          SmsField.counterparty => r'.+?',
+          _ => [for (var k = i; k <= j; k++) tokenPattern(tokens[k])].join(),
+        };
+        buf.write('(?<${field.name}>$inner)');
+        i = j + 1;
+        next++;
+        continue;
+      }
+      if (span != null && span.value.start < t.start) {
+        throw RuleCompileError('${span.key.name} span overlaps previous field');
+      }
+      buf.write(tokenPattern(t));
+      i++;
+    }
+    buf.write(r'$');
+
+    final rule = TemplateRule(
+      id: id,
+      signature: templateSignature(body),
+      pattern: buf.toString(),
+      direction: direction,
+      fields: spans.keys.toSet(),
+    );
+    // A rule must at least reproduce its own source message.
+    if (rule.apply(body) == null) {
+      throw const RuleCompileError('rule does not match its source');
+    }
+    return rule;
+  }
+
+  /// Returns null when the message is not in this rule's format.
+  SmsObservation? apply(String body) {
+    if (templateSignature(body) != signature) return null;
+    final m = _re.firstMatch(body);
+    if (m == null) return null;
+    String? g(SmsField f) => fields.contains(f) ? m.namedGroup(f.name) : null;
+
+    final int amount;
+    try {
+      amount = Money.parse(g(SmsField.amount)!, 'INR').minor;
+    } on FormatException {
+      return null;
+    }
+    final acc = g(SmsField.account);
+    return SmsObservation(
+      status: ObservationStatus.parsed,
+      parser: 'rule:$id',
+      amountMinor: amount,
+      direction: direction,
+      accountLast4: acc == null ? null : RegExp(r'(\d{4})$').firstMatch(acc)?.group(1),
+      reference: g(SmsField.reference),
+      counterparty: g(SmsField.counterparty)?.trim(),
+    );
+  }
+
+  Map<String, Object?> toJson() => {
+        'id': id,
+        'signature': signature,
+        'pattern': pattern,
+        'direction': direction.name,
+        'fields': [for (final f in fields) f.name],
+      };
+
+  factory TemplateRule.fromJson(Map<String, Object?> j) => TemplateRule(
+        id: j['id']! as String,
+        signature: j['signature']! as String,
+        pattern: j['pattern']! as String,
+        direction: Direction.values.byName(j['direction']! as String),
+        fields: {for (final f in j['fields']! as List) SmsField.values.byName(f as String)},
+      );
+}

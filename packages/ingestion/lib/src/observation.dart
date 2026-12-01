@@ -25,6 +25,9 @@ final class SmsObservation {
   final String? accountLast4;
   final String? reference;
   final String? counterparty;
+
+  /// Model-suggested display name; shown, never matched on until confirmed.
+  final String? merchantSuggestion;
   final String? reason;
 
   const SmsObservation({
@@ -36,6 +39,7 @@ final class SmsObservation {
     this.accountLast4,
     this.reference,
     this.counterparty,
+    this.merchantSuggestion,
     this.reason,
   });
 
@@ -48,6 +52,7 @@ final class SmsObservation {
         'accountLast4': accountLast4,
         'reference': reference,
         'counterparty': counterparty,
+        'merchantSuggestion': merchantSuggestion,
         'reason': reason,
       };
 
@@ -62,6 +67,7 @@ final class SmsObservation {
         accountLast4: j['accountLast4'] as String?,
         reference: j['reference'] as String?,
         counterparty: j['counterparty'] as String?,
+        merchantSuggestion: j['merchantSuggestion'] as String?,
         reason: j['reason'] as String?,
       );
 }

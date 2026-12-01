@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.pm.PackageManager
 import android.content.Intent
 import app.money.money_app.capture.CaptureMethodHandler
+import app.money.money_app.capture.CryptoMigrationWorker
 import app.money.money_app.capture.importPickedModel
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
@@ -15,6 +16,8 @@ object CaptureBridge {
 
     fun attach(activity: Activity, messenger: BinaryMessenger) {
         CaptureMethodHandler(activity.applicationContext, activity).attach(messenger)
+        // Cheap no-op once everything is migrated.
+        CryptoMigrationWorker.schedule(activity.applicationContext)
     }
 
     fun onPermissionsResult(requestCode: Int, grantResults: IntArray) {

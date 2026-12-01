@@ -1,6 +1,8 @@
 package app.money.money_app.capture
 
+import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
+import android.util.Base64
 import android.security.keystore.KeyProperties
 import java.security.KeyStore
 import javax.crypto.Cipher
@@ -8,16 +10,67 @@ import javax.crypto.KeyGenerator
 import javax.crypto.Mac
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+import java.security.SecureRandom
 
 /**
- * Non-exportable Android Keystore keys for the capture queue:
- * AES-256-GCM for payloads and HMAC-SHA256 for dedupe hashes (so the hash of
- * a low-entropy SMS cannot be brute-forced from the database file alone).
+ * Encryption for the capture queue.
+ *
+ * Envelope scheme (v2): rows are sealed with a random AES-256 data key held in
+ * memory. On disk the data key exists only wrapped (AES-GCM) by a
+ * non-exportable Android Keystore key, and it is unwrapped once per process.
+ * This avoids one Keystore operation per row, which made reads take ~15 s.
+ * The database file alone is still useless without this device's Keystore.
+ *
+ * v2 rows store `[0x02] + 12-byte nonce` as their IV; 12-byte IVs are v1 rows
+ * sealed directly with the Keystore key, still readable until migrated
+ * ([CaptureQueue.migrateToDataKey]).
+ *
+ * HMAC-SHA256 dedupe hashes stay on a Keystore key (one call per SMS).
  */
 object KeystoreCrypto {
     private const val AES_ALIAS = "money.capture.queue.aes.v1"
     private const val HMAC_ALIAS = "money.capture.queue.hmac.v1"
     private const val PROVIDER = "AndroidKeyStore"
+    private const val PREFS = "money.crypto"
+    private const val WRAPPED_KEY = "data_key_v2"
+    private const val V2: Byte = 2
+    private val random = SecureRandom()
+
+    @Volatile private var appContext: Context? = null
+    @Volatile private var dataKey: SecretKey? = null
+
+    fun init(context: Context) {
+        if (appContext == null) appContext = context.applicationContext
+    }
+
+    /** Unwraps (or creates and wraps) the data key; once per process. */
+    @Synchronized
+    private fun dataKey(): SecretKey {
+        dataKey?.let { return it }
+        val ctx = appContext ?: throw IllegalStateException("crypto not initialised")
+        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val stored = prefs.getString(WRAPPED_KEY, null)
+        val key = if (stored != null) {
+            val (iv, ct) = stored.split(":").map { Base64.decode(it, Base64.NO_WRAP) }
+            val c = Cipher.getInstance("AES/GCM/NoPadding")
+            c.init(Cipher.DECRYPT_MODE, aesKey(), GCMParameterSpec(128, iv))
+            SecretKeySpec(c.doFinal(ct), "AES")
+        } else {
+            val raw = ByteArray(32).also { random.nextBytes(it) }
+            val c = Cipher.getInstance("AES/GCM/NoPadding")
+            c.init(Cipher.ENCRYPT_MODE, aesKey())
+            val wrapped = Base64.encodeToString(c.iv, Base64.NO_WRAP) + ":" +
+                Base64.encodeToString(c.doFinal(raw), Base64.NO_WRAP)
+            // commit(), not apply(): the key must be on disk before any row uses it.
+            check(prefs.edit().putString(WRAPPED_KEY, wrapped).commit()) { "could not store data key" }
+            SecretKeySpec(raw, "AES")
+        }
+        dataKey = key
+        return key
+    }
+
+    fun isV2(iv: ByteArray) = iv.size == 13 && iv[0] == V2
 
     private val keyStore: KeyStore by lazy {
         KeyStore.getInstance(PROVIDER).apply { load(null) }
@@ -51,14 +104,19 @@ object KeystoreCrypto {
     class Sealed(val iv: ByteArray, val ciphertext: ByteArray)
 
     fun encrypt(plain: ByteArray): Sealed {
+        val nonce = ByteArray(12).also { random.nextBytes(it) }
         val c = Cipher.getInstance("AES/GCM/NoPadding")
-        c.init(Cipher.ENCRYPT_MODE, aesKey())
-        return Sealed(c.iv, c.doFinal(plain))
+        c.init(Cipher.ENCRYPT_MODE, dataKey(), GCMParameterSpec(128, nonce))
+        return Sealed(byteArrayOf(V2) + nonce, c.doFinal(plain))
     }
 
     fun decrypt(iv: ByteArray, ciphertext: ByteArray): ByteArray {
         val c = Cipher.getInstance("AES/GCM/NoPadding")
-        c.init(Cipher.DECRYPT_MODE, aesKey(), GCMParameterSpec(128, iv))
+        if (isV2(iv)) {
+            c.init(Cipher.DECRYPT_MODE, dataKey(), GCMParameterSpec(128, iv.copyOfRange(1, 13)))
+        } else {
+            c.init(Cipher.DECRYPT_MODE, aesKey(), GCMParameterSpec(128, iv))
+        }
         return c.doFinal(ciphertext)
     }
 

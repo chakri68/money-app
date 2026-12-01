@@ -19,6 +19,10 @@ import org.json.JSONObject
 class CaptureQueue private constructor(context: Context) :
     SQLiteOpenHelper(context, "capture_queue.db", null, 3) {
 
+    init {
+        KeystoreCrypto.init(context)
+    }
+
     companion object {
         @Volatile private var instance: CaptureQueue? = null
         fun get(context: Context): CaptureQueue =
@@ -141,6 +145,7 @@ class CaptureQueue private constructor(context: Context) :
 
     /** Processed events with bodies, for grouping by format and re-parsing. */
     fun events(limit: Int): List<Map<String, Any?>> {
+        val t0 = System.currentTimeMillis()
         val out = mutableListOf<Map<String, Any?>>()
         readableDatabase.rawQuery(
             "SELECT id, source, received_at, iv, payload, result_iv, result FROM events " +
@@ -159,6 +164,7 @@ class CaptureQueue private constructor(context: Context) :
                 )
             }
         }
+        android.util.Log.i("MoneyCapture", "events: ${out.size} rows in ${System.currentTimeMillis() - t0}ms")
         return out
     }
 
@@ -243,6 +249,56 @@ class CaptureQueue private constructor(context: Context) :
             }
         }
         return out
+    }
+
+    /**
+     * Re-seals v1 rows (Keystore key) with the data key, in small transactions.
+     * Idempotent and safe to interrupt. Returns the number of rows migrated.
+     */
+    fun migrateToDataKey(): Int {
+        // table, key column, then (iv, ciphertext) column pairs
+        val specs = listOf(
+            Triple("events", "id", listOf("iv" to "payload", "result_iv" to "result")),
+            Triple("rules", "id", listOf("iv" to "json")),
+            Triple("ai_store", "key", listOf("iv" to "json")),
+        )
+        var total = 0
+        val db = writableDatabase
+        for ((table, key, pairs) in specs) {
+            for ((ivCol, ctCol) in pairs) {
+                while (true) {
+                    val batch = mutableListOf<Triple<String, ByteArray, ByteArray>>()
+                    db.rawQuery(
+                        "SELECT $key, $ivCol, $ctCol FROM $table WHERE length($ivCol) = 12 LIMIT 100",
+                        null,
+                    ).use { c ->
+                        while (c.moveToNext()) batch += Triple(c.getString(0), c.getBlob(1), c.getBlob(2))
+                    }
+                    if (batch.isEmpty()) break
+                    db.beginTransaction()
+                    try {
+                        for ((k, iv, ct) in batch) {
+                            val sealed = KeystoreCrypto.encrypt(KeystoreCrypto.decrypt(iv, ct))
+                            db.update(
+                                table,
+                                ContentValues().apply {
+                                    put(ivCol, sealed.iv)
+                                    put(ctCol, sealed.ciphertext)
+                                },
+                                // Skip rows rewritten since the SELECT (already v2).
+                                "$key = ? AND length($ivCol) = 12",
+                                arrayOf(k),
+                            )
+                        }
+                        db.setTransactionSuccessful()
+                    } finally {
+                        db.endTransaction()
+                    }
+                    total += batch.size
+                }
+            }
+        }
+        return total
     }
 
     fun counts(): Map<String, Int> {

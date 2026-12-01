@@ -39,39 +39,70 @@ class _FixFormatPageState extends State<FixFormatPage> {
   FieldChoice? reference;
   bool saving = false;
 
-  /// Field being marked by tapping words in the message, and the first word tapped.
-  SmsField? selecting;
-  Token? anchor;
   late final List<Token> tokens = tokenize(body);
 
-  void _tapToken(Token t) {
-    final field = selecting;
-    if (field == null) return;
-    final FieldChoice ch;
-    final a = anchor;
-    if (a == null) {
-      ch = FieldChoice(FieldSpan(t.start, t.end), t.text);
-      anchor = t;
-    } else {
-      final start = a.start < t.start ? a.start : t.start;
-      final end = a.end > t.end ? a.end : t.end;
-      ch = FieldChoice(FieldSpan(start, end), body.substring(start, end));
-      anchor = null;
+  /// Widens a text selection to whole words, ignoring spaces at either end.
+  FieldChoice? _snap(TextSelection sel) {
+    final words = tokens.where((t) => t.kind != TokenKind.space && t.end > sel.start && t.start < sel.end);
+    if (words.isEmpty) return null;
+    final start = words.first.start;
+    final end = words.last.end;
+    return FieldChoice(FieldSpan(start, end), body.substring(start, end));
+  }
+
+  void _assign(SmsField field, TextSelection sel) {
+    var ch = _snap(sel);
+    if (ch != null && field == SmsField.amount) ch = _asAmount(ch);
+    final text = body.substring(sel.start, sel.end).trim().replaceAll('\n', ' ');
+    final name = _fieldName(field);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          duration: const Duration(seconds: 2),
+          content: Text(
+            ch == null
+                ? '"$text" is not an amount'
+                : '${name[0].toUpperCase()}${name.substring(1)}: ${ch.text.replaceAll('\n', ' ')}',
+          ),
+        ),
+      );
+    if (ch == null) return;
+    setState(
+      () => switch (field) {
+        SmsField.amount => amount = ch,
+        SmsField.counterparty => payee = ch,
+        SmsField.account => account = ch,
+        SmsField.reference => reference = ch,
+      },
+    );
+  }
+
+  Widget _menu(BuildContext context, EditableTextState state) {
+    final sel = state.textEditingValue.selection;
+    void set(SmsField f) {
+      _assign(f, TextSelection(baseOffset: sel.start, extentOffset: sel.end));
+      state.hideToolbar();
+      state.userUpdateTextEditingValue(
+        state.textEditingValue.copyWith(selection: TextSelection.collapsed(offset: sel.end)),
+        SelectionChangedCause.toolbar,
+      );
     }
-    if (field == SmsField.amount) {
-      final a = _asAmount(ch);
-      setState(() {
-        selectError = a == null ? '"${ch.text}" is not an amount' : null;
-        if (a != null) amount = a;
-      });
-      return;
-    }
-    setState(() {
-      selectError = null;
-      if (field == SmsField.counterparty) payee = ch;
-      if (field == SmsField.account) account = ch;
-      if (field == SmsField.reference) reference = ch;
-    });
+
+    return AdaptiveTextSelectionToolbar.buttonItems(
+      anchors: state.contextMenuAnchors,
+      buttonItems: [
+        if (!sel.isCollapsed && meaning != _Meaning.notTransaction)
+          for (final (f, label) in const [
+            (SmsField.amount, 'Amount'),
+            (SmsField.counterparty, 'Payee'),
+            (SmsField.account, 'Account'),
+            (SmsField.reference, 'Reference'),
+          ])
+            ContextMenuButtonItem(label: label, onPressed: () => set(f)),
+        ...state.contextMenuButtonItems.where((i) => i.type == ContextMenuButtonType.copy),
+      ],
+    );
   }
 
   /// "Rs.130.00" -> its number part; "130.00" as is; null if not an amount.
@@ -88,14 +119,6 @@ class _FixFormatPageState extends State<FixFormatPage> {
     }
     return FieldChoice(FieldSpan(start, ch.span.end), text);
   }
-
-  String? selectError;
-
-  void _select(SmsField? f) => setState(() {
-    selecting = f;
-    anchor = null;
-    selectError = null;
-  });
 
   @override
   void initState() {
@@ -185,50 +208,25 @@ class _FixFormatPageState extends State<FixFormatPage> {
         children: [
           Text('$n messages in this format. Example:', style: t.labelMedium),
           const SizedBox(height: 6),
-          if (selecting != null)
-            Container(
-              margin: const EdgeInsets.only(bottom: 8),
-              padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
-              decoration: BoxDecoration(
-                color: scheme.secondaryContainer,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      selectError ??
-                          (anchor == null
-                              ? 'Tap the first word of the ${_fieldName(selecting!)}'
-                              : 'Now tap the last word (or the same word again)'),
-                      style: t.bodyMedium?.copyWith(color: scheme.onSecondaryContainer),
-                    ),
-                  ),
-                  TextButton(onPressed: () => _select(null), child: const Text('Done')),
-                ],
-              ),
-            ),
           Card.outlined(
             margin: EdgeInsets.zero,
-            shape: selecting == null
-                ? null
-                : RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    side: BorderSide(color: scheme.primary, width: 2),
-                  ),
             child: Padding(
               padding: const EdgeInsets.all(12),
-              child: selecting == null
-                  ? Text.rich(_highlighted(body, highlights, t.bodyMedium!))
-                  : _TappableMessage(
-                      tokens: tokens,
-                      highlights: highlights,
-                      anchor: anchor,
-                      style: t.bodyLarge!,
-                      onTap: _tapToken,
-                    ),
+              child: SelectableText.rich(
+                _highlighted(body, highlights, t.bodyLarge!),
+                key: const ValueKey('message'),
+                contextMenuBuilder: _menu,
+              ),
             ),
           ),
+          if (meaning != _Meaning.notTransaction)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                'Something missing below? Long-press the message, drag to select it, then choose what it is.',
+                style: t.bodySmall,
+              ),
+            ),
           const SizedBox(height: 20),
           Text('This message is', style: t.titleSmall),
           const SizedBox(height: 8),
@@ -257,33 +255,24 @@ class _FixFormatPageState extends State<FixFormatPage> {
               choices: c.amounts,
               value: amount,
               optional: false,
-              selecting: selecting == SmsField.amount,
-              onSelectInMessage: () => _select(selecting == SmsField.amount ? null : SmsField.amount),
               onChanged: (v) => setState(() => amount = v),
             ),
             _Picker(
               label: 'Paid to / received from',
               choices: c.payees,
               value: payee,
-              selecting: selecting == SmsField.counterparty,
-              onSelectInMessage: () =>
-                  _select(selecting == SmsField.counterparty ? null : SmsField.counterparty),
               onChanged: (v) => setState(() => payee = v),
             ),
             _Picker(
               label: 'Your account or card',
               choices: c.accounts,
               value: account,
-              selecting: selecting == SmsField.account,
-              onSelectInMessage: () => _select(selecting == SmsField.account ? null : SmsField.account),
               onChanged: (v) => setState(() => account = v),
             ),
             _Picker(
               label: 'Reference number',
               choices: c.references,
               value: reference,
-              selecting: selecting == SmsField.reference,
-              onSelectInMessage: () => _select(selecting == SmsField.reference ? null : SmsField.reference),
               onChanged: (v) => setState(() => reference = v),
             ),
             const SizedBox(height: 8),
@@ -358,18 +347,12 @@ class _Picker extends StatelessWidget {
     required this.value,
     required this.onChanged,
     this.optional = true,
-    this.onSelectInMessage,
-    this.selecting = false,
   });
   final String label;
   final List<FieldChoice> choices;
   final FieldChoice? value;
   final bool optional;
   final ValueChanged<FieldChoice?> onChanged;
-
-  /// Offers "Select in message": mark the field by tapping words.
-  final VoidCallback? onSelectInMessage;
-  final bool selecting;
 
   /// Suggestions plus anything marked by hand, without duplicates.
   List<FieldChoice> get items => [
@@ -401,7 +384,7 @@ class _Picker extends StatelessWidget {
                     isDense: true,
                     contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                   ),
-                  hint: Text(items.isEmpty ? 'Nothing found — select in message' : 'Choose'),
+                  hint: Text(items.isEmpty ? 'Nothing found — select it in the message' : 'Choose'),
                   items: [
                     if (optional) const DropdownMenuItem(value: null, child: Text('None')),
                     for (final c in items)
@@ -413,88 +396,10 @@ class _Picker extends StatelessWidget {
                   onChanged: onChanged,
                 ),
               ),
-              if (onSelectInMessage != null) ...[
-                const SizedBox(width: 8),
-                IconButton.filledTonal(
-                  tooltip: selecting ? 'Stop selecting' : 'Select in message',
-                  isSelected: selecting,
-                  icon: const Icon(Icons.touch_app_outlined),
-                  onPressed: onSelectInMessage,
-                ),
-              ],
             ],
           ),
         ],
       ),
-    );
-  }
-}
-
-/// The message as tappable words, line by line, for marking a field.
-class _TappableMessage extends StatelessWidget {
-  const _TappableMessage({
-    required this.tokens,
-    required this.highlights,
-    required this.anchor,
-    required this.style,
-    required this.onTap,
-  });
-  final List<Token> tokens;
-  final List<(FieldChoice, Color)> highlights;
-  final Token? anchor;
-  final TextStyle style;
-  final void Function(Token) onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final lines = <List<Token>>[[]];
-    for (final t in tokens) {
-      if (t.kind == TokenKind.space) {
-        if (t.text.contains('\n')) lines.add([]);
-        continue;
-      }
-      lines.last.add(t);
-    }
-    Color? colorOf(Token t) {
-      for (final (c, color) in highlights) {
-        if (t.start < c.span.end && t.end > c.span.start) return color;
-      }
-      return null;
-    }
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (final line in lines.where((l) => l.isNotEmpty))
-          Padding(
-            padding: const EdgeInsets.only(bottom: 4),
-            child: Wrap(
-              spacing: 4,
-              runSpacing: 4,
-              children: [
-                for (final t in line)
-                  InkWell(
-                    key: ValueKey('word-${t.start}'),
-                    borderRadius: BorderRadius.circular(6),
-                    onTap: () => onTap(t),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: colorOf(t),
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(
-                          color: identical(t, anchor) ? scheme.primary : scheme.outlineVariant,
-                          width: identical(t, anchor) ? 2 : 1,
-                        ),
-                      ),
-                      child: Text(t.text, style: style),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-      ],
     );
   }
 }

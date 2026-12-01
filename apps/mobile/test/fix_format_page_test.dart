@@ -29,11 +29,6 @@ String? chosen(WidgetTester t, String label) => t
     .initialValue
     ?.text;
 
-Future<void> selectButton(WidgetTester t, String label) async {
-  await t.tap(find.descendant(of: find.byKey(ValueKey('field-$label')), matching: find.byType(IconButton)));
-  await t.pump();
-}
-
 Future<void> pickFromDropdown(WidgetTester t, String label, String item) async {
   await t.tap(
     find.descendant(
@@ -46,85 +41,84 @@ Future<void> pickFromDropdown(WidgetTester t, String label, String item) async {
   await t.pumpAndSettle();
 }
 
-void main() {
-  testWidgets('payee suggestion is the whole phrase, and tapping words selects a range', (t) async {
-    t.view.physicalSize = const Size(1080, 4000);
-    t.view.devicePixelRatio = 2;
-    addTearDown(t.view.reset);
-    final api = FakeCaptureApi(const []);
-    final f = unconfirmedFormats([stored(1, m1), stored(2, m2)], RuleBook()).single;
-    await t.pumpWidget(
-      MaterialApp(
-        home: FixFormatPage(api: api, jobs: AiJobs(api), format: f),
-      ),
-    );
+/// Selects [start, end) of the message as a long-press and drag would, then
+/// taps [menuItem] in the selection toolbar.
+Future<void> selectAndChoose(WidgetTester t, int start, int end, String menuItem) async {
+  final state = t.state<EditableTextState>(
+    find.descendant(of: find.byKey(const ValueKey('message')), matching: find.byType(EditableText)),
+  );
+  state.userUpdateTextEditingValue(
+    state.textEditingValue.copyWith(selection: TextSelection(baseOffset: start, extentOffset: end)),
+    SelectionChangedCause.longPress,
+  );
+  await t.pump();
+  state.showToolbar();
+  await t.pumpAndSettle();
+  await t.tap(find.widgetWithText(TextSelectionToolbarTextButton, menuItem));
+  await t.pumpAndSettle();
+}
 
-    // Suggested as one whole option.
+Future<FormatCluster> open(WidgetTester t, List<String> bodies) async {
+  t.view.physicalSize = const Size(1080, 4000);
+  t.view.devicePixelRatio = 2;
+  addTearDown(t.view.reset);
+  final api = FakeCaptureApi(const []);
+  final f = unconfirmedFormats([
+    for (final (i, b) in bodies.indexed) stored(i + 1, b),
+  ], RuleBook()).single;
+  await t.pumpWidget(
+    MaterialApp(
+      home: FixFormatPage(api: api, jobs: AiJobs(api), format: f),
+    ),
+  );
+  return f;
+}
+
+void main() {
+  testWidgets('payee is suggested whole; a selection, even a sloppy one, sets it', (t) async {
+    final f = await open(t, [m1, m2]);
+    final body = f.sample.body;
+
     await pickFromDropdown(t, payeeLabel, 'HDFC BANK DIGITAL CREDIT');
     expect(chosen(t, payeeLabel), 'HDFC BANK DIGITAL CREDIT');
 
-    // Select in message: tap first and last word.
-    await selectButton(t, payeeLabel);
-    // Words are keyed by their offset in the message.
-    final payeeStart = m1.indexOf('HDFC BANK');
-    await t.tap(find.byKey(ValueKey('word-$payeeStart')));
-    await t.pump();
-    await t.tap(find.byKey(ValueKey('word-${m1.indexOf('DIGITAL')}')));
-    await t.pump();
+    // Drag from the middle of "HDFC" to the middle of "DIGITAL": snaps to whole words.
+    final from = body.indexOf('HDFC BANK') + 2;
+    final to = body.indexOf('DIGITAL') + 3;
+    await selectAndChoose(t, from, to, 'Payee');
     expect(chosen(t, payeeLabel), 'HDFC BANK DIGITAL');
 
-    // Picking the suggestion instead; the preview reads the other message with it.
-    await t.tap(find.text('Done'));
-    await t.pump();
     await pickFromDropdown(t, payeeLabel, 'HDFC BANK DIGITAL CREDIT');
-    expect(find.textContaining('−₹1.20 · HDFC BANK DIGITAL CREDIT'), findsOneWidget);
+    final other = body == m1 ? '1.20' : '0.44';
+    expect(find.textContaining('−₹$other · HDFC BANK DIGITAL CREDIT'), findsOneWidget);
   });
 
-  testWidgets('reference and amount can be marked in the message too', (t) async {
-    t.view.physicalSize = const Size(1080, 4000);
-    t.view.devicePixelRatio = 2;
-    addTearDown(t.view.reset);
+  testWidgets('reference and amount can be selected in the message too', (t) async {
     const n1 =
         'Update! INR 5,000.00 deposited in HDFC Bank A/c XX7709 on 30-NOV-26 for NEFT Cr '
-        'ref HSBCN33412345678 Avl bal INR 9,000.00';
+        'PQR-HSBCN33412345678 Avl bal INR 9,000.00';
     const n2 =
         'Update! INR 7,500.00 deposited in HDFC Bank A/c XX7709 on 01-DEC-26 for NEFT Cr '
-        'ref HSBCN33499999999 Avl bal INR 16,500.00';
-    final api = FakeCaptureApi(const []);
-    final f = unconfirmedFormats([stored(1, n1), stored(2, n2)], RuleBook()).single;
-    await t.pumpWidget(
-      MaterialApp(
-        home: FixFormatPage(api: api, jobs: AiJobs(api), format: f),
-      ),
-    );
-    Finder word(String w) => find.byKey(ValueKey('word-${f.sample.body.indexOf(w)}'));
+        'XYZ-HSBCN33499999999 Avl bal INR 16,500.00';
+    final f = await open(t, [n1, n2]);
     final body = f.sample.body;
 
-    // Reference: alphanumeric, not suggested, marked by tapping it twice.
-    await selectButton(t, refLabel);
-    final ref = body.contains('HSBCN33412345678') ? 'HSBCN33412345678' : 'HSBCN33499999999';
-    await t.tap(word(ref));
-    await t.pump();
-    await t.tap(word(ref));
-    await t.pump();
-    expect(chosen(t, refLabel), ref);
-    await t.tap(find.text('Done'));
-    await t.pump();
+    // Only the code after the hyphen.
+    final ref = RegExp(r'HSBCN\d+').firstMatch(body)!;
+    await selectAndChoose(t, ref.start, ref.end, 'Reference');
+    expect(chosen(t, refLabel), ref.group(0));
 
-    // Amount: tapping a non-amount is refused; tapping "INR 5,000.00" keeps the number.
-    await selectButton(t, 'Amount');
-    await t.tap(word('Update'));
-    await t.pump();
+    // Not an amount: refused, amount unchanged.
+    final before = chosen(t, 'Amount');
+    await selectAndChoose(t, 0, 6, 'Amount');
     expect(find.textContaining('is not an amount'), findsOneWidget);
-    final amountToken = tokenize(body).firstWhere((x) => x.kind == TokenKind.amount);
-    await t.tap(find.byKey(ValueKey('word-${amountToken.start}')));
-    await t.pump();
-    final number = amountToken.text.replaceFirst(RegExp(r'^INR\s*'), '');
-    expect(chosen(t, 'Amount'), number);
-    await t.tap(find.text('Done'));
-    await t.pump();
+    expect(chosen(t, 'Amount'), before);
 
-    // The preview reads the other message's reference.
+    // "INR 5,000.00" keeps just the number.
+    final amt = RegExp(r'INR [\d,]+\.\d\d').firstMatch(body)!;
+    await selectAndChoose(t, amt.start, amt.end, 'Amount');
+    expect(chosen(t, 'Amount'), amt.group(0)!.substring(4));
+
     final other = body == n1 ? 'HSBCN33499999999' : 'HSBCN33412345678';
     expect(find.textContaining('ref $other'), findsOneWidget);
   });

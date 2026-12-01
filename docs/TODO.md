@@ -21,6 +21,10 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
 
 ## Later
 
+- **UI look**: glassy / frosted surfaces with themed gradients across the app
+  (user's request, 2026-12-01; not now). Applies to the real screens once the
+  ledger-backed Activity replaces the spike screen.
+
 - Measure SMS-to-notification latency in a release build (debug: ~26 s).
 - Find out why the "worker ran" log line from `ProcessQueueWorker` never appears.
 - Masked real HDFC SMS from the user for fixtures (`fixtures/sms/`, redacted).

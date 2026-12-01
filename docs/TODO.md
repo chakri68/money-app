@@ -6,8 +6,8 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
 
 ## Next
 
-1. **Measure the new prompt** on the phone: self-test (16 cases) and the first
-   AI reading run over the backlog; compare with the old 8/12.
+1. **Check the first full AI reading run** over the backlog (~690 messages):
+   how many end in review, and why (self-test is 16/16 as of 2026-12-02).
 2. **Live notifications from the model**: a new SMS is notified from the instant
    parse; update or delay it until the model's reading (a few seconds).
 3. **Payee quality**: HDFC writes some UPI IDs with a space instead of '@'

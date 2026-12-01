@@ -53,8 +53,8 @@ void main() {
   });
 
   test('a reading that fails validation falls back to a confirmed rule', () {
-    expect(resolveReading(sent, RuleBook(), ai: ai(kind: 'upcoming')).status, ObservationStatus.needsReview);
-    final o = resolveReading(sent, RuleBook([ruleFor(sent)]), ai: ai(kind: 'upcoming'));
+    expect(resolveReading(sent, RuleBook(), ai: ai(kind: 'other')).status, ObservationStatus.needsReview);
+    final o = resolveReading(sent, RuleBook([ruleFor(sent)]), ai: ai(kind: 'other'));
     expect(o.parser, 'rule:r');
     expect(o.status, ObservationStatus.parsed);
   });
@@ -62,5 +62,42 @@ void main() {
   test('formats marked "not a payment" stay ignored', () {
     final book = RuleBook([TemplateRule.ignore(id: 'i', body: sent)]);
     expect(resolveReading(sent, book, ai: ai()).status, ObservationStatus.ignored);
+  });
+
+  test('"upcoming" from the model is overruled only by plainly completed text', () {
+    // Past tense, no future wording: a payment.
+    expect(resolveReading(sent, RuleBook(), ai: ai(kind: 'upcoming')).status, ObservationStatus.parsed);
+    // Any future or reminder wording keeps it held.
+    const due = 'Sent Rs.299.00 from HDFC Bank A/c 4455 To Streamly Media. Next payment due on 02/01/27';
+    expect(resolveReading(due, RuleBook(), ai: ai(kind: 'upcoming')).status, ObservationStatus.needsReview);
+    const later = 'Rs.299.00 will be deducted from HDFC Bank A/c 4455 for Streamly Media';
+    expect(
+      resolveReading(later, RuleBook(), ai: ai(kind: 'transaction')).status,
+      ObservationStatus.needsReview,
+    );
+  });
+
+  test('references: letter-digit codes kept, copied chains cut to the code', () {
+    const neft =
+        'Update! INR 18,250.00 deposited in HDFC Bank A/c XX4455 on 02-DEC-26 for NEFT '
+        'Cr-WXYZ0009876-NORTHWIND SYSTEMS LIMITED-RAO-WXYZN98765432101 Avl bal INR 52,000.00';
+    FieldProposal p(String ref) => FieldProposal(
+      amount: '18,250.00',
+      direction: 'credit',
+      kind: 'transaction',
+      account: 'XX4455',
+      reference: ref,
+    );
+    expect(resolveReading(neft, RuleBook(), ai: p('WXYZN98765432101')).reference, 'WXYZN98765432101');
+    expect(
+      resolveReading(
+        neft,
+        RuleBook(),
+        ai: p('WXYZ0009876-NORTHWIND SYSTEMS LIMITED-RAO-WXYZN98765432101'),
+      ).reference,
+      'WXYZN98765432101',
+    );
+    expect(resolveReading(neft, RuleBook(), ai: p('NORTHWIND SYSTEMS LIMITED')).reference, isNull);
+    expect(resolveReading(neft, RuleBook(), ai: p('WXYZ0009876')).reference, isNull, reason: 'IFSC');
   });
 }

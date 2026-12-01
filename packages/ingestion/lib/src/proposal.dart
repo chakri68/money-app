@@ -97,6 +97,17 @@ final _creditWords = creditEvidence;
 final _notPostedWords = notPostedEvidence;
 const _notPostedKinds = {'upcoming', 'failed', 'reversal', 'balance', 'other'};
 
+/// Any hint that money has not moved yet; keeps the model's "upcoming".
+final _futureWords = RegExp(
+  r'\b(?:will|shall|due|dues|scheduled|upcoming|reminder|set ?up|registered|created|modified|'
+  r'mandate set|pending|request(?:ed)?|collect)\b',
+  caseSensitive: false,
+);
+
+/// A reference code: digits, or letters and digits (NEFT/IMPS "HSBCN1234…").
+/// Never a bank branch IFSC ("ABCD0123456").
+final _referenceShape = RegExp(r'^(?![A-Za-z]{4}0[A-Za-z0-9]{6}$)(?=[A-Za-z]*[0-9])[A-Za-z0-9]{6,24}$');
+
 String _alnum(String s) => s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
 
 final _leadingPrefix = RegExp('^$amountPrefix\\s*');
@@ -195,7 +206,11 @@ ValidatedProposal validateProposal(
 
   // Never post something that is not a completed transaction. Either the
   // text or the model saying so is enough; neither can upgrade.
-  if (_notPostedWords.hasMatch(body) || _notPostedKinds.contains(p.kind)) {
+  // The model saying "upcoming" is overruled only when the text is plainly a
+  // completed payment: a past-tense verb (checked above) and no future,
+  // reminder or setup wording anywhere. Small models wobble on "mandate".
+  final modelHolds = _notPostedKinds.contains(p.kind) && !(p.kind == 'upcoming' && !_futureWords.hasMatch(body));
+  if (_notPostedWords.hasMatch(body) || modelHolds) {
     return ValidatedProposal(
         review('not a completed transaction (${p.kind ?? 'text'})', amount: amount, dir: dir),
         spans,
@@ -213,10 +228,16 @@ ValidatedProposal validateProposal(
     dropped.add('account');
   }
 
+  // The model sometimes copies a whole "IFSC-NAME-...-CODE" chain: keep its
+  // last code-like piece.
+  String? refText = p.reference;
+  if (refText != null && !_referenceShape.hasMatch(refText)) {
+    refText = refText.split(RegExp(r'[\s\-:]+')).lastWhere(_referenceShape.hasMatch, orElse: () => refText!);
+  }
   String? reference;
-  final refSpan = locate(p.reference);
-  if (refSpan != null && RegExp(r'^[0-9]{6,20}$').hasMatch(p.reference!)) {
-    reference = p.reference;
+  final refSpan = locate(refText);
+  if (refSpan != null && _referenceShape.hasMatch(refText!)) {
+    reference = refText;
     spans[SmsField.reference] = refSpan;
   } else if (p.reference != null) {
     dropped.add('reference');

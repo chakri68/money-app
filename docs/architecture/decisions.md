@@ -54,6 +54,8 @@ the bottom of the right section, with the date.
 | Bulk confirm only for **verified** formats: the rule from the first reading must match the model's independent reading of a second message (2026-12-01) | Lets hundreds of messages be confirmed at once without blind trust |
 | Model agreement is not proof: code also checks each field's context (an account number must follow "A/c", "Card x", "*"…) and a field the model gave that fails validation counts as disagreement | The model can repeat the same mistake on both messages |
 | Direction, "not completed" wording and account context live in code shared by the generic parser and the validator (`direction_words.dart`) | The two can never disagree; the model's "kind" can only downgrade |
+| Exception (2026-12-02): the model's "upcoming" is overruled when the text has a past-tense money verb and no future/reminder/setup wording at all | Gemma E2B flips "UPI Mandate: Sent" between transaction and upcoming run to run; the text is unambiguous |
+| References may be letter-digit codes (NEFT "HSBCN…"), never an IFSC or a name; a copied "IFSC-NAME-…-CODE" chain is cut to its last code | NEFT references were always dropped by the digits-only check |
 | Every rule can be undone; the apply job re-parses its messages the ordinary way | Bulk actions must be reversible |
 | "Not a payment" is a rule kind (`ignore`), confirmed and undone like any rule; bulk ignore is offered only for formats with no money-movement wording, as a checklist | Promotions and notices leave the list without a separate mechanism |
 | User corrections pick fields from spans actually in the message (no free typing) | A corrected rule can never invent data |

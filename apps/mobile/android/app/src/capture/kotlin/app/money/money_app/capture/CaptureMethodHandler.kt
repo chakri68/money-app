@@ -31,7 +31,9 @@ class CaptureMethodHandler(
         const val CHANNEL = "money/capture"
         const val PERMISSION_REQUEST = 4201
         private val io = Executors.newSingleThreadExecutor()
-        private const val MAX_LIMIT = 500
+        private val llmIo = Executors.newSingleThreadExecutor()
+        const val PICK_MODEL_REQUEST = 4202
+        private const val MAX_LIMIT = 5000
         private const val MAX_HISTORY_DAYS = 730L
     }
 
@@ -44,13 +46,19 @@ class CaptureMethodHandler(
     private fun granted(p: String) =
         ContextCompat.checkSelfPermission(context, p) == PackageManager.PERMISSION_GRANTED
 
-    private fun background(result: MethodChannel.Result, block: () -> Any?) {
-        io.execute {
+    private fun background(
+        result: MethodChannel.Result,
+        executor: java.util.concurrent.Executor = io,
+        block: () -> Any?,
+    ) {
+        executor.execute {
             try {
                 val v = block()
                 main.post { result.success(v) }
             } catch (e: IllegalArgumentException) {
                 main.post { result.error("BAD_ARGS", e.message, null) }
+            } catch (e: IllegalStateException) {
+                main.post { result.error("STATE", e.message, null) }
             } catch (e: Exception) {
                 Log.e("MoneyCapture", "channel op failed: ${e.javaClass.simpleName}")
                 main.post { result.error("FAILED", e.javaClass.simpleName, null) }
@@ -134,6 +142,57 @@ class CaptureMethodHandler(
                 onBackgroundDone?.invoke()
             }
 
+            "rules" -> background(result) { queue.rules() }
+
+            "saveRule" -> background(result) {
+                queue.saveRule(
+                    call.argument<String>("id") ?: throw IllegalArgumentException("id"),
+                    call.argument<String>("json") ?: throw IllegalArgumentException("json"),
+                )
+                null
+            }
+
+            "events" -> background(result) { queue.events(call.limit()) }
+
+            "llmModels" -> background(result) { LlmEngine.models(context) }
+
+            "llmSelect" -> background(result) {
+                LlmEngine.select(context, call.argument<String>("name") ?: throw IllegalArgumentException("name"))
+                null
+            }
+
+            "llmDelete" -> background(result, llmIo) {
+                LlmEngine.delete(context, call.argument<String>("name") ?: throw IllegalArgumentException("name"))
+                null
+            }
+
+            "llmImport" -> {
+                val act = activity
+                if (act == null) {
+                    result.error("NO_ACTIVITY", "UI only", null)
+                    return
+                }
+                CaptureBridge.pendingImportResult?.error("CANCELLED", "superseded", null)
+                CaptureBridge.pendingImportResult = result
+                act.startActivityForResult(
+                    android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(android.content.Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                    },
+                    PICK_MODEL_REQUEST,
+                )
+            }
+
+            "llmPropose" -> background(result, llmIo) {
+                val system = call.argument<String>("system") ?: throw IllegalArgumentException("system")
+                val message = call.argument<String>("message") ?: throw IllegalArgumentException("message")
+                require(system.length < 8_000 && message.length < 4_000) { "input too large" }
+                val backend = call.argument<String>("backend") ?: "gpu"
+                val t0 = System.currentTimeMillis()
+                val raw = LlmEngine.propose(context, system, message, backend)
+                mapOf("raw" to raw, "ms" to (System.currentTimeMillis() - t0))
+            }
+
             else -> result.notImplemented()
         }
     }
@@ -170,4 +229,20 @@ class CaptureMethodHandler(
         if (added > 0) ProcessQueueWorker.schedule(context)
         return mapOf("scanned" to scanned, "candidates" to candidates, "added" to added)
     }
+}
+
+/** Copies a picked model on a background thread and completes the Dart call. */
+fun importPickedModel(context: Context, uri: android.net.Uri, result: MethodChannel.Result) {
+    val main = Handler(Looper.getMainLooper())
+    Thread {
+        try {
+            val name = LlmEngine.import(context, uri)
+            main.post { result.success(name) }
+        } catch (e: IllegalArgumentException) {
+            main.post { result.error("BAD_MODEL", e.message, null) }
+        } catch (e: Exception) {
+            Log.e("MoneyLlm", "import failed: ${e.javaClass.simpleName}")
+            main.post { result.error("FAILED", e.javaClass.simpleName, null) }
+        }
+    }.start()
 }

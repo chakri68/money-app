@@ -9,6 +9,13 @@ class FakeCaptureApi implements CaptureApi {
   final List<Map<String, Object>> rows;
   final completed = <int, String>{};
   final notifications = <String>[];
+  final savedRules = <String, String>{};
+
+  @override
+  Future<List<String>> rules() async => savedRules.values.toList();
+
+  @override
+  Future<void> saveRule(String id, String json) async => savedRules[id] = json;
 
   @override
   Future<List<PendingEvent>> pending({int limit = 50}) async => [

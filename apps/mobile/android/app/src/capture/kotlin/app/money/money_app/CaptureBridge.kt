@@ -2,13 +2,16 @@ package app.money.money_app
 
 import android.app.Activity
 import android.content.pm.PackageManager
+import android.content.Intent
 import app.money.money_app.capture.CaptureMethodHandler
+import app.money.money_app.capture.importPickedModel
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 
 /** capture flavor: wires the SMS capture channel into the UI engine. */
 object CaptureBridge {
     var pendingPermissionResult: MethodChannel.Result? = null
+    var pendingImportResult: MethodChannel.Result? = null
 
     fun attach(activity: Activity, messenger: BinaryMessenger) {
         CaptureMethodHandler(activity.applicationContext, activity).attach(messenger)
@@ -24,5 +27,17 @@ object CaptureBridge {
                 grantResults[0] == PackageManager.PERMISSION_GRANTED &&
                 grantResults[1] == PackageManager.PERMISSION_GRANTED,
         )
+    }
+
+    fun onActivityResult(activity: Activity, requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode != CaptureMethodHandler.PICK_MODEL_REQUEST) return
+        val r = pendingImportResult ?: return
+        pendingImportResult = null
+        val uri = data?.data
+        if (resultCode != Activity.RESULT_OK || uri == null) {
+            r.success(null)
+            return
+        }
+        importPickedModel(activity.applicationContext, uri, r)
     }
 }

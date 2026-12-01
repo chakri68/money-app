@@ -1,0 +1,148 @@
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../capture/capture_api.dart';
+import '../../capture/formats.dart';
+
+/// Choose, import, delete and self-test local LiteRT-LM models.
+class ModelCard extends StatefulWidget {
+  const ModelCard({super.key, required this.api, this.onChanged});
+  final CaptureApi api;
+  final VoidCallback? onChanged;
+
+  @override
+  State<ModelCard> createState() => _ModelCardState();
+}
+
+class _ModelCardState extends State<ModelCard> {
+  List<LlmModel>? _models;
+  String? _status;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final m = await widget.api.llmModels();
+      if (mounted) setState(() => _models = m);
+    } on PlatformException catch (e) {
+      if (mounted) setState(() => _status = 'Error: ${e.code}');
+    }
+  }
+
+  Future<void> _do(String label, Future<String?> Function() action) async {
+    setState(() {
+      _busy = true;
+      _status = label;
+    });
+    try {
+      final msg = await action();
+      if (mounted) setState(() => _status = msg);
+    } on PlatformException catch (e) {
+      if (mounted) setState(() => _status = '${e.code}: ${e.message ?? ''}');
+    } finally {
+      await _load();
+      widget.onChanged?.call();
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  String _gb(int bytes) => '${(bytes / (1 << 30)).toStringAsFixed(1)} GB';
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final models = _models;
+    final active = models?.where((m) => m.active).firstOrNull;
+
+    return Card.outlined(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Local model', style: t.titleMedium),
+            const SizedBox(height: 4),
+            Text(
+              'Reads bank message formats the app does not know yet. Runs on this '
+              'phone only. Any LiteRT-LM chat model (.litertlm) works.',
+              style: t.bodySmall,
+            ),
+            const SizedBox(height: 12),
+            if (models == null)
+              const LinearProgressIndicator()
+            else if (models.isEmpty)
+              Text('No model installed.', style: t.bodyMedium)
+            else
+              RadioGroup<String>(
+                groupValue: active?.name,
+                onChanged: (v) {
+                  if (_busy || v == null) return;
+                  _do('Switching…', () async {
+                    await widget.api.llmSelect(v);
+                    return null;
+                  });
+                },
+                child: Column(children: [
+                  for (final m in models)
+                    RadioListTile<String>(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      value: m.name,
+                      enabled: !_busy,
+                      title: Text(m.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      subtitle: Text('${_gb(m.bytes)}${m.loaded ? ' · loaded' : ''}'),
+                      secondary: IconButton(
+                        tooltip: 'Delete',
+                        icon: const Icon(Icons.delete_outline),
+                        onPressed: _busy
+                            ? null
+                            : () => _do('Deleting…', () async {
+                                  await widget.api.llmDelete(m.name);
+                                  return 'Deleted ${m.name}';
+                                }),
+                      ),
+                    ),
+                ]),
+              ),
+            const SizedBox(height: 8),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              OutlinedButton.icon(
+                icon: const Icon(Icons.file_open_outlined),
+                label: const Text('Import .litertlm'),
+                onPressed: _busy
+                    ? null
+                    : () => _do('Copying model…', () async {
+                          final name = await widget.api.llmImport();
+                          return name == null ? null : 'Imported $name';
+                        }),
+              ),
+              if (active != null)
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.fact_check_outlined),
+                  label: const Text('Self-test'),
+                  onPressed: _busy
+                      ? null
+                      : () => _do('Loading model…', () async {
+                            final r = await runSelfTest(widget.api, progress: (d, n) {
+                              if (mounted) setState(() => _status = 'Self-test $d/$n…');
+                            });
+                            return r.summary;
+                          }),
+                ),
+            ]),
+            if (_status != null) ...[
+              const SizedBox(height: 8),
+              Text(_status!, style: t.bodySmall),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}

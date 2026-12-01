@@ -43,6 +43,69 @@ class CaptureApi {
       _ch.invokeMethod('notify', {'id': id, 'title': title, 'text': text});
 
   Future<void> backgroundDone() => _ch.invokeMethod('backgroundDone');
+
+  // --- Rules and events -------------------------------------------------
+
+  Future<List<String>> rules() async =>
+      await _ch.invokeListMethod<String>('rules') ?? const [];
+
+  Future<void> saveRule(String id, String json) =>
+      _ch.invokeMethod('saveRule', {'id': id, 'json': json});
+
+  Future<List<StoredEvent>> events({int limit = 5000}) async {
+    final l = await _ch.invokeListMethod<Map>('events', {'limit': limit});
+    return [for (final m in l ?? const <Map>[]) StoredEvent.fromMap(m)];
+  }
+
+  // --- Local model (LiteRT-LM) -------------------------------------------
+
+  Future<List<LlmModel>> llmModels() async {
+    final l = await _ch.invokeListMethod<Map>('llmModels');
+    return [for (final m in l ?? const <Map>[]) LlmModel.fromMap(m)];
+  }
+
+  Future<void> llmSelect(String name) => _ch.invokeMethod('llmSelect', {'name': name});
+
+  Future<void> llmDelete(String name) => _ch.invokeMethod('llmDelete', {'name': name});
+
+  /// Opens the system file picker; returns the imported model name or null.
+  Future<String?> llmImport() => _ch.invokeMethod<String>('llmImport');
+
+  Future<({String raw, int ms})> llmPropose(String system, String message) async {
+    final m = await _ch.invokeMapMethod<String, Object?>(
+        'llmPropose', {'system': system, 'message': message});
+    return (raw: m!['raw']! as String, ms: m['ms']! as int);
+  }
+}
+
+class StoredEvent {
+  final int id;
+  final String source;
+  final DateTime receivedAt;
+  final String sender;
+  final String body;
+  final String resultJson;
+
+  StoredEvent.fromMap(Map m)
+      : id = m['id'] as int,
+        source = m['source'] as String,
+        receivedAt = DateTime.fromMillisecondsSinceEpoch(m['receivedAt'] as int),
+        sender = m['sender'] as String,
+        body = m['body'] as String,
+        resultJson = m['result'] as String;
+}
+
+class LlmModel {
+  final String name;
+  final int bytes;
+  final bool active;
+  final bool loaded;
+
+  LlmModel.fromMap(Map m)
+      : name = m['name'] as String,
+        bytes = m['bytes'] as int,
+        active = m['active'] as bool,
+        loaded = m['loaded'] as bool;
 }
 
 class CaptureStatus {

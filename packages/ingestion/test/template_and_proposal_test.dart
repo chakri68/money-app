@@ -191,19 +191,69 @@ void main() {
     });
 
     test('misaligned span is refused rather than guessed', () {
+      final z = cardC.indexOf('ZOMATO');
       expect(
         () => TemplateRule.compile(
           id: 'bad',
           body: cardC,
-          // "ZOMATO" is only part of the "ZOMATO LIMITED" token.
+          // "OMATO" starts inside the word "ZOMATO".
           spans: {
             SmsField.amount: const FieldSpan(9, 12),
-            SmsField.counterparty: FieldSpan(cardC.indexOf('ZOMATO'), cardC.indexOf('ZOMATO') + 6),
+            SmsField.counterparty: FieldSpan(z + 1, z + 6),
           },
           direction: Direction.debit,
         ),
         throwsA(isA<RuleCompileError>()),
       );
+    });
+
+    test('a debit rule never matches a credit with the same layout', () {
+      const debit = 'Sent Rs.140.00\nFrom HDFC Bank A/C *7709\nTo REKHA MANOHAR\nOn 30/11/26\n'
+          'Ref 612345678901\nNot You?\nCall 18002586161/SMS BLOCK UPI to 7308080808';
+      const credit = 'Received Rs.140.00\nFrom HDFC Bank A/C *7709\nTo REKHA MANOHAR\nOn 30/11/26\n'
+          'Ref 612345678901\nNot You?\nCall 18002586161/SMS BLOCK UPI to 7308080808';
+      final rule = ruleFrom(
+          debit,
+          const FieldProposal(
+              amount: '140.00',
+              direction: 'debit',
+              account: '7709',
+              reference: '612345678901',
+              counterparty: 'REKHA MANOHAR'),
+          'upi-sent');
+      expect(rule.apply(credit), isNull);
+      expect(templateSignature(debit), isNot(templateSignature(credit)));
+    });
+
+    test('random link slugs and masked IDs do not split a format', () {
+      String card(String slug, String acct) =>
+          'A transaction of Rs. 766.00 was made using your HDFC Bank Card $acct at '
+          'blinkit.rzp@hdfcbank via UPI 612300004402 on 21/11/26 at 12:26. Not you? '
+          'Block your Card: https://1.hdfc.bank.in/HDFCBK/s/$slug or SMS BLOCK 9732';
+      expect(templateSignature(card('smpl0003', 'XX1234')),
+          templateSignature(card('smpl0004', 'XX9876')));
+    });
+
+    test('account digits inside an XX1234 token', () {
+      const b = 'Rs 10.00 debited from A/c XX1234 on 01-12-26';
+      final rule = ruleFrom(b, const FieldProposal(amount: '10.00', direction: 'debit', account: '1234'), 'r');
+      expect(rule.apply('Rs 99.00 debited from A/c XX5678 on 02-12-26')!.accountLast4, '5678');
+    });
+
+    test('names of any shape share one format', () {
+      String sent(String to) => 'Sent Rs.140.00\nFrom HDFC Bank A/C *7709\nTo $to\n'
+          'On 30/11/26\nRef 612345678901\nNot You?\nCall 18002586161/SMS BLOCK UPI to 7308080808';
+      final names = ['REKHA MANOHAR', 'Zomato Ltd', 'MR. RAHUL K', 'SWIGGY'];
+      final sigs = names.map((n) => templateSignature(sent(n))).toSet();
+      expect(sigs, hasLength(1));
+      final rule = ruleFrom(
+          sent('REKHA MANOHAR'),
+          const FieldProposal(
+              amount: '140.00', direction: 'debit', account: '7709', counterparty: 'REKHA MANOHAR'),
+          'upi-sent');
+      for (final n in names) {
+        expect(rule.apply(sent(n))?.counterparty, n, reason: n);
+      }
     });
   });
 }

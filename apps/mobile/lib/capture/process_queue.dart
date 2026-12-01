@@ -1,9 +1,8 @@
-import 'dart:convert';
-
 import 'package:money_domain/money_domain.dart';
 import 'package:money_ingestion/money_ingestion.dart';
 
 import 'capture_api.dart';
+import 'formats.dart';
 
 /// Drains the native capture queue through the Dart parser.
 ///
@@ -19,14 +18,14 @@ Future<int> processPendingQueue(
   const maxIndividualNotifications = 3;
   final fresh = <(PendingEvent, SmsObservation)>[];
   var count = 0;
+  final book = await loadRuleBook(api);
 
   while (true) {
     final batch = await api.pending(limit: 50);
     if (batch.isEmpty) break;
     for (final e in batch) {
-      final obs = parseGenericSms(e.body);
-      await api.complete(e.id,
-          status: 'processed', resultJson: jsonEncode(obs.toJson()));
+      final obs = book.parse(e.body);
+      await api.complete(e.id, status: 'processed', resultJson: observationJson(obs, e.body));
       count++;
       // History imports must not produce a notification storm.
       if (e.source == 'sms-live' &&

@@ -71,6 +71,18 @@ final class TemplateRule {
           next++;
           continue;
         }
+        // Account digits at the end of an ID token such as "XX1234".
+        if (field == SmsField.account &&
+            t.kind == TokenKind.id &&
+            s.end == t.end &&
+            s.start > t.start &&
+            RegExp(r'^[0-9]+$').hasMatch(body.substring(s.start, s.end)) &&
+            RegExp(r'^[A-Za-z]+$').hasMatch(body.substring(t.start, s.start))) {
+          buf.write('[A-Za-z]*(?<account>[0-9]+)');
+          i++;
+          next++;
+          continue;
+        }
         if (s.start != t.start) throw RuleCompileError('${field.name} span misaligned');
         // Find the token where the span ends.
         var j = i;
@@ -82,7 +94,7 @@ final class TemplateRule {
         }
         final inner = switch (field) {
           SmsField.amount => amountNumber,
-          SmsField.counterparty => r'.+?',
+          SmsField.counterparty => freeRunPattern,
           _ => [for (var k = i; k <= j; k++) tokenPattern(tokens[k])].join(),
         };
         buf.write('(?<${field.name}>$inner)');
@@ -92,6 +104,17 @@ final class TemplateRule {
       }
       if (span != null && span.value.start < t.start) {
         throw RuleCompileError('${span.key.name} span overlaps previous field');
+      }
+      if (t.isFreeWord) {
+        // Names and other free text: wildcard up to the next literal, never
+        // running into the next captured field.
+        final limit = span == null
+            ? null
+            : tokens.indexWhere((x) => x.end > span.value.start, i);
+        final end = freeRunEnd(tokens, i, limit: limit == -1 ? null : limit);
+        buf.write(freeRunPattern);
+        i = end;
+        continue;
       }
       buf.write(tokenPattern(t));
       i++;

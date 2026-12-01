@@ -1,11 +1,17 @@
 /// Message tokenization and template signatures.
 ///
 /// Messages from the same bank format share a signature even when amounts,
-/// dates, references, UPI IDs and upper-case merchant names differ, so work
-/// (LLM proposals, user confirmation) happens once per format.
+/// dates, references, UPI IDs and names differ, so work (LLM proposals, user
+/// confirmation) happens once per format.
+///
+/// Words are split into two groups:
+/// * vocabulary words (bank boilerplate, direction verbs, status words) stay
+///   literal in signatures and rule patterns, so a rule confirmed on a debit
+///   can never match a credit or a failure notice;
+/// * every other run of words (payee names, merchants, places) is a wildcard.
 library;
 
-enum TokenKind { vpa, amount, caps, number, space, text }
+enum TokenKind { vpa, amount, id, word, number, space, text }
 
 final class Token {
   final TokenKind kind;
@@ -13,6 +19,13 @@ final class Token {
   final int start;
   int get end => start + text.length;
   const Token(this.kind, this.text, this.start);
+
+  /// A word that stays literal (see [smsVocabulary]).
+  bool get isVocab => kind == TokenKind.word && isVocabWord(text);
+
+  /// A word that is treated as variable (names, merchants, places).
+  bool get isFreeWord => kind == TokenKind.word && !isVocabWord(text);
+
   @override
   String toString() => '${kind.name}($text)';
 }
@@ -20,10 +33,38 @@ final class Token {
 const amountPrefix = r'(?:[Rr][Ss]\.?|INR|inr|₹)';
 const amountNumber = r'[0-9][0-9,]*(?:\.[0-9]{1,2})?';
 
+/// Boilerplate and meaning-bearing words of Indian bank/UPI messages.
+/// Lower-case. "A/C" is tokenized as one word.
+const smsVocabulary = <String>{
+  // direction and status: must never become wildcards
+  'sent', 'spent', 'paid', 'debited', 'deducted', 'withdrawn', 'purchase',
+  'credited', 'received', 'deposited', 'refunded', 'refund', 'reversed',
+  'reversal', 'failed', 'declined', 'will', 'be', 'to', 'from', 'by',
+  'mandate', 'emandate', 'autopay', 'sip', 'standing', 'instruction',
+  'collect', 'request', 'due', 'bill', 'payment', 'towards', 'otp',
+  // structure
+  'on', 'at', 'for', 'in', 'of', 'is', 'the', 'has', 'been', 'your', 'you',
+  'ur', 'an', 'and', 'or', 'if', 'not', 'do', 'with', 'via', 'now', 'here',
+  'ref', 'no', 'rrn', 'utr', 'id', 'umn', 'vpa', 'info', 'txn',
+  'transaction', 'avl', 'bal', 'balance', 'available', 'limit', 'amount',
+  'acct', 'account', 'ac', 'card', 'credit', 'debit', 'ending', 'upi', 'neft',
+  'imps', 'rtgs', 'atm', 'pos', 'cr', 'dr', 'rs', 'inr', 'hdfc', 'bank',
+  'hdfcbank', 'netbanking', 'net', 'banking', 'mobile', 'call', 'sms',
+  'block', 'dear', 'customer', 'alert', 'update', 'thank', 'thanks', 'team',
+  'regards', 'valid', 'share', 'min', 'total', 'statement', 'generated',
+  'date', 'dt', 'successfully', 'visit', 'click', 'http', 'https', 'www',
+  'com', 'mins', 'minutes', 'security', 'reasons', 'never', 'anyone',
+  'a/c', 'e-mandate', 'a', 'i',
+};
+
+bool isVocabWord(String w) => smsVocabulary.contains(w.toLowerCase());
+
 final _tokenizer = RegExp(
   r'(?<vpa>[A-Za-z0-9._\-]+@[A-Za-z0-9._\-]*[A-Za-z0-9])'
   '|(?<amount>$amountPrefix\\s*[0-9][0-9,]*(?:\\.[0-9]+)?)'
-  r"|(?<caps>[A-Z][A-Z&'\-]+(?:[ ]+[A-Z][A-Z&'\-]+)*)"
+  // Mixed letter+digit IDs: link slugs, IFSC codes, masked accounts (XX1234).
+  r'|(?<id>\b(?=[A-Za-z]*[0-9])(?=[0-9]*[A-Za-z])[A-Za-z0-9]{4,}\b)'
+  r"|(?<word>[A-Za-z][A-Za-z'&\-]*(?:/[A-Za-z]{1,2}\b)?)"
   r'|(?<number>[0-9]+)'
   r'|(?<space>\s+)'
   r'|(?<text>.)',
@@ -53,30 +94,65 @@ List<Token> tokenize(String body) {
   return out;
 }
 
-/// Stable format key: variable parts replaced by placeholders.
-String templateSignature(String body) => tokenize(body).map((t) {
-      switch (t.kind) {
-        case TokenKind.vpa:
-          return '{VPA}';
-        case TokenKind.amount:
-          return '{AMT}';
-        case TokenKind.caps:
-          return '{CAP}';
-        case TokenKind.number:
-          return '#';
-        case TokenKind.space:
-          return ' ';
-        case TokenKind.text:
-          return t.text.toLowerCase();
-      }
-    }).join();
+/// Index just past a run of free words starting at [i]: free words joined by
+/// spaces (not newlines), also across a dot as in "MR. RAHUL K". The run never
+/// reaches index [limit] (used to stop before a captured field).
+/// Returns [i] when tokens[i] is not a free word.
+int freeRunEnd(List<Token> tokens, int i, {int? limit}) {
+  final n = limit ?? tokens.length;
+  if (i >= n || !tokens[i].isFreeWord) return i;
+  bool inlineSpace(int k) =>
+      k < n && tokens[k].kind == TokenKind.space && !tokens[k].text.contains('\n');
+  bool free(int k) => k < n && tokens[k].isFreeWord;
+  var j = i + 1;
+  while (true) {
+    if (inlineSpace(j) && free(j + 1)) {
+      j += 2;
+    } else if (j < n && tokens[j].kind == TokenKind.text && tokens[j].text == '.' &&
+        inlineSpace(j + 1) && free(j + 2)) {
+      j += 3;
+    } else {
+      return j;
+    }
+  }
+}
 
-/// Generic regex for a token outside any captured field.
+/// Stable format key: variable parts replaced by placeholders.
+String templateSignature(String body) {
+  final tokens = tokenize(body);
+  final b = StringBuffer();
+  var i = 0;
+  while (i < tokens.length) {
+    final t = tokens[i];
+    if (t.isFreeWord) {
+      b.write('{X}');
+      i = freeRunEnd(tokens, i);
+      continue;
+    }
+    b.write(switch (t.kind) {
+      TokenKind.vpa => '{VPA}',
+      TokenKind.amount => '{AMT}',
+      TokenKind.id => '{ID}',
+      TokenKind.number => '#',
+      TokenKind.space => t.text.contains('\n') ? '\n' : ' ',
+      TokenKind.word => t.text.toLowerCase(),
+      TokenKind.text => t.text,
+    });
+    i++;
+  }
+  return b.toString();
+}
+
+/// Regex for a single token outside any captured field.
 String tokenPattern(Token t) => switch (t.kind) {
       TokenKind.vpa => r'[A-Za-z0-9._\-]+@[A-Za-z0-9._\-]*[A-Za-z0-9]',
       TokenKind.amount => '$amountPrefix\\s*[0-9][0-9,]*(?:\\.[0-9]+)?',
-      TokenKind.caps => r"[A-Z][A-Z&'\-]+(?:[ ]+[A-Z][A-Z&'\-]+)*",
+      TokenKind.id => r'[A-Za-z0-9]+',
+      TokenKind.word => t.isVocab ? RegExp.escape(t.text) : r"[A-Za-z][A-Za-z'&\-]*",
       TokenKind.number => r'[0-9]+',
-      TokenKind.space => r'\s+',
+      TokenKind.space => t.text.contains('\n') ? r'\s*\n\s*' : r'[ \t]+',
       TokenKind.text => RegExp.escape(t.text),
     };
+
+/// Regex for a run of free words (names): anything up to the next literal.
+const freeRunPattern = r'[^\n]+?';

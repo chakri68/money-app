@@ -7,10 +7,13 @@ import 'package:money_ingestion/money_ingestion.dart';
 
 import '../../app/theme.dart';
 import '../../capture/capture_api.dart';
+import '../../capture/formats.dart';
 import '../../capture/process_queue.dart';
+import 'formats_card.dart';
+import 'model_card.dart';
 
-/// Spike screen: capture status, history import and the parsed queue.
-/// Replaced by the ledger-backed Activity list in P1.
+/// Spike screen: capture status, local model, formats to confirm and the
+/// parsed queue. Replaced by the ledger-backed Activity list in P1.
 class ActivityPage extends StatefulWidget {
   const ActivityPage({super.key, this.api = const CaptureApi()});
   final CaptureApi api;
@@ -21,7 +24,9 @@ class ActivityPage extends StatefulWidget {
 
 class _ActivityPageState extends State<ActivityPage> {
   CaptureStatus? _status;
-  List<(ProcessedEvent, SmsObservation)> _items = const [];
+  List<(StoredEvent, SmsObservation)> _items = const [];
+  List<FormatCluster> _formats = const [];
+  bool _hasModel = false;
   String? _message;
   bool _busy = false;
   late final AppLifecycleListener _lifecycle;
@@ -42,21 +47,28 @@ class _ActivityPageState extends State<ActivityPage> {
   Future<void> _refresh() async {
     try {
       var status = await widget.api.capabilities();
-      if (status.supported && status.pending > 0) {
+      if (!status.supported) {
+        if (mounted) setState(() => _status = status);
+        return;
+      }
+      if (status.pending > 0) {
         // Process here too, so an open app doesn't wait for the worker.
         await processPendingQueue(widget.api);
         status = await widget.api.capabilities();
       }
-      final items = status.supported
-          ? [
-              for (final e in await widget.api.processed())
-                (e, SmsObservation.fromJson(jsonDecode(e.resultJson) as Map<String, Object?>)),
-            ]
-          : <(ProcessedEvent, SmsObservation)>[];
+      final events = await widget.api.events();
+      final book = await loadRuleBook(widget.api);
+      final models = await widget.api.llmModels();
+      final items = [
+        for (final e in events)
+          (e, SmsObservation.fromJson(jsonDecode(e.resultJson) as Map<String, Object?>)),
+      ];
       if (!mounted) return;
       setState(() {
         _status = status;
         _items = items;
+        _formats = unconfirmedFormats(events, book);
+        _hasModel = models.isNotEmpty;
       });
     } on MissingPluginException {
       if (mounted) setState(() => _status = const CaptureStatus(supported: false));
@@ -82,23 +94,23 @@ class _ActivityPageState extends State<ActivityPage> {
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final s = _status;
+    final parsed = _items.where((i) => i.$2.status == ObservationStatus.parsed).length;
     return RefreshIndicator(
       onRefresh: _refresh,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(24, 24, 24, 24),
+        padding: const EdgeInsets.all(24),
         children: [
           Text('Activity', style: t.headlineMedium),
           const SizedBox(height: 12),
           if (s == null)
             const LinearProgressIndicator()
           else if (!s.supported)
-            Text('SMS capture is not included in this build (core).',
-                style: t.bodyMedium)
+            Text('SMS capture is not included in this build (core).', style: t.bodyMedium)
           else ...[
             Text(
               'SMS ${s.smsGranted ? 'allowed' : 'not allowed'} · '
               'notifications ${s.notificationsGranted ? 'on' : 'off'} · '
-              '${s.processed} captured · ${s.pending} pending',
+              '${s.processed} captured · $parsed parsed · ${s.pending} pending',
               style: t.bodySmall,
             ),
             const SizedBox(height: 12),
@@ -125,13 +137,23 @@ class _ActivityPageState extends State<ActivityPage> {
                   child: const Text('Import last 90 days'),
                 ),
             ]),
-          ],
-          if (_message != null) ...[
-            const SizedBox(height: 8),
-            Text(_message!, style: t.bodySmall),
+            if (_message != null) ...[
+              const SizedBox(height: 8),
+              Text(_message!, style: t.bodySmall),
+            ],
+            const SizedBox(height: 16),
+            ModelCard(api: widget.api, onChanged: _refresh),
+            const SizedBox(height: 16),
+            FormatsCard(
+              key: ValueKey(_formats.length),
+              api: widget.api,
+              formats: _formats,
+              hasModel: _hasModel,
+              onConfirmed: _refresh,
+            ),
           ],
           const SizedBox(height: 16),
-          for (final (e, o) in _items) _ObservationTile(event: e, obs: o),
+          for (final (e, o) in _items.take(300)) _ObservationTile(event: e, obs: o),
         ],
       ),
     );
@@ -140,7 +162,7 @@ class _ActivityPageState extends State<ActivityPage> {
 
 class _ObservationTile extends StatelessWidget {
   const _ObservationTile({required this.event, required this.obs});
-  final ProcessedEvent event;
+  final StoredEvent event;
   final SmsObservation obs;
 
   @override
@@ -154,18 +176,20 @@ class _ObservationTile extends StatelessWidget {
     final d = event.receivedAt;
     final when = '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')} '
         '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+    final source = obs.parser.startsWith('rule:') ? 'rule' : 'generic';
     final subtitle = switch (obs.status) {
       ObservationStatus.parsed => [
           when,
           if (obs.accountLast4 != null) '••${obs.accountLast4}',
-          if (obs.reference != null) 'ref ${obs.reference}',
+          source,
         ].join(' · '),
       ObservationStatus.needsReview => '$when · review: ${obs.reason}',
       ObservationStatus.ignored => '$when · ignored: ${obs.reason}',
     };
     return ListTile(
       contentPadding: EdgeInsets.zero,
-      title: Text(obs.counterparty ?? 'Unknown', maxLines: 1, overflow: TextOverflow.ellipsis),
+      title: Text(obs.counterparty ?? obs.merchantSuggestion ?? 'Unknown',
+          maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(subtitle, style: t.bodySmall),
       trailing: Text(
         amount,

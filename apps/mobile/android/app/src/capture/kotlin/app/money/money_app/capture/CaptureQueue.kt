@@ -17,7 +17,7 @@ import org.json.JSONObject
  * P0 storage spike adopts it for the native side too.
  */
 class CaptureQueue private constructor(context: Context) :
-    SQLiteOpenHelper(context, "capture_queue.db", null, 1) {
+    SQLiteOpenHelper(context, "capture_queue.db", null, 2) {
 
     companion object {
         @Volatile private var instance: CaptureQueue? = null
@@ -45,9 +45,73 @@ class CaptureQueue private constructor(context: Context) :
             """.trimIndent(),
         )
         db.execSQL("CREATE INDEX events_status ON events(status, received_at)")
+        createRules(db)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) createRules(db)
+    }
+
+    /** Confirmed template rules (encrypted JSON), one per format signature. */
+    private fun createRules(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE rules (
+              id TEXT PRIMARY KEY,
+              iv BLOB NOT NULL,
+              json BLOB NOT NULL,
+              created_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+    }
+
+    fun saveRule(id: String, json: String) {
+        require(id.length in 1..64 && json.length < 20_000) { "bad rule" }
+        val sealed = KeystoreCrypto.encrypt(json.toByteArray())
+        writableDatabase.insertWithOnConflict(
+            "rules",
+            null,
+            ContentValues().apply {
+                put("id", id)
+                put("iv", sealed.iv)
+                put("json", sealed.ciphertext)
+                put("created_at", System.currentTimeMillis())
+            },
+            SQLiteDatabase.CONFLICT_REPLACE,
+        )
+    }
+
+    fun rules(): List<String> {
+        val out = mutableListOf<String>()
+        readableDatabase.rawQuery("SELECT iv, json FROM rules ORDER BY created_at", null).use { c ->
+            while (c.moveToNext()) out += String(KeystoreCrypto.decrypt(c.getBlob(0), c.getBlob(1)))
+        }
+        return out
+    }
+
+    /** Processed events with bodies, for grouping by format and re-parsing. */
+    fun events(limit: Int): List<Map<String, Any?>> {
+        val out = mutableListOf<Map<String, Any?>>()
+        readableDatabase.rawQuery(
+            "SELECT id, source, received_at, iv, payload, result_iv, result FROM events " +
+                "WHERE status = 'processed' ORDER BY received_at DESC, id DESC LIMIT ?",
+            arrayOf(limit.toString()),
+        ).use { c ->
+            while (c.moveToNext()) {
+                val json = JSONObject(String(KeystoreCrypto.decrypt(c.getBlob(3), c.getBlob(4))))
+                out += mapOf(
+                    "id" to c.getLong(0),
+                    "source" to c.getString(1),
+                    "receivedAt" to c.getLong(2),
+                    "sender" to json.getString("sender"),
+                    "body" to json.getString("body"),
+                    "result" to String(KeystoreCrypto.decrypt(c.getBlob(5), c.getBlob(6))),
+                )
+            }
+        }
+        return out
+    }
 
     data class Raw(val sender: String, val body: String, val sentAt: Long)
 

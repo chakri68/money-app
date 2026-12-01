@@ -18,4 +18,10 @@ class MainActivity : FlutterActivity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         CaptureBridge.onPermissionsResult(requestCode, grantResults)
     }
+
+    @Deprecated("Activity result API; fine for a single document picker")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        CaptureBridge.onActivityResult(this, requestCode, resultCode, data)
+    }
 }

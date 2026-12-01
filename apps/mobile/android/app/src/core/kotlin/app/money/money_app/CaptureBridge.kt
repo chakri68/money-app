@@ -16,4 +16,6 @@ object CaptureBridge {
     }
 
     fun onPermissionsResult(requestCode: Int, grantResults: IntArray) {}
+
+    fun onActivityResult(activity: Activity, requestCode: Int, resultCode: Int, data: android.content.Intent?) {}
 }

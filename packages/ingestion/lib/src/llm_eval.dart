@@ -1,0 +1,79 @@
+/// Scoring of raw model outputs; shared by the CLI eval tool and the
+/// in-app self-test.
+library;
+
+import 'dart:convert';
+
+import 'observation.dart';
+import 'proposal.dart';
+
+/// Extracts the first JSON object from model text (handles ```json fences).
+Map<String, Object?>? parseModelJson(String raw) {
+  final start = raw.indexOf('{');
+  final end = raw.lastIndexOf('}');
+  if (start < 0 || end <= start) return null;
+  try {
+    final v = jsonDecode(raw.substring(start, end + 1));
+    return v is Map<String, Object?> ? v : null;
+  } on FormatException {
+    return null;
+  }
+}
+
+enum EvalOutcome {
+  /// Posted with correct amount and direction.
+  correct,
+
+  /// Not a transaction and correctly not posted.
+  correctlyHeld,
+
+  /// A transaction that went to review instead (safe, but extra work).
+  review,
+  invalidJson,
+
+  /// Wrong amount/direction posted, or a non-transaction posted.
+  unsafe,
+}
+
+final class EvalCase {
+  final String id;
+  final String body;
+  final Map<String, Object?> expect;
+  const EvalCase(this.id, this.body, this.expect);
+
+  factory EvalCase.fromJson(Map<String, Object?> j) =>
+      EvalCase(j['id']! as String, j['body']! as String, j['expect']! as Map<String, Object?>);
+
+  /// Expected not to become a posted transaction.
+  bool get notPosted => expect['ignored'] == true || (expect['kind'] ?? 'transaction') != 'transaction';
+}
+
+final class EvalResult {
+  final EvalCase evalCase;
+  final EvalOutcome outcome;
+  final ValidatedProposal? validated;
+  final List<String> fieldMisses;
+  const EvalResult(this.evalCase, this.outcome, this.validated, this.fieldMisses);
+}
+
+EvalResult scoreOutput(EvalCase c, String raw, {String parserId = 'llm:eval'}) {
+  final json = parseModelJson(raw);
+  if (json == null) return EvalResult(c, EvalOutcome.invalidJson, null, const []);
+  final v = validateProposal(c.body, FieldProposal.fromJson(json), parserId: parserId);
+  final o = v.observation;
+  final posted = o.status == ObservationStatus.parsed;
+
+  if (c.notPosted) {
+    return EvalResult(c, posted ? EvalOutcome.unsafe : EvalOutcome.correctlyHeld, v, const []);
+  }
+  if (!posted) return EvalResult(c, EvalOutcome.review, v, const []);
+  if (o.amountMinor != c.expect['amountMinor'] || o.direction?.name != c.expect['direction']) {
+    return EvalResult(c, EvalOutcome.unsafe, v, const []);
+  }
+  final misses = <String>[];
+  final got = o.toJson();
+  for (final f in ['accountLast4', 'reference', 'counterparty']) {
+    if (c.expect.containsKey(f) && got[f] != c.expect[f]) misses.add(f);
+  }
+  return EvalResult(c, EvalOutcome.correct, v, misses);
+}

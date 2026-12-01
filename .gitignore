@@ -1,0 +1,24 @@
+# Raw, unredacted personal SMS/emails/statements. NEVER commit.
+fixtures/raw/
+
+# Dart / Flutter
+.dart_tool/
+.packages
+build/
+pubspec_overrides.yaml
+coverage/
+*.iml
+.idea/
+.vscode/
+
+# Android
+local.properties
+*.keystore
+*.jks
+key.properties
+.gradle/
+.cxx/
+
+# Secrets
+.env
+*.env

@@ -13,7 +13,7 @@ Principles kept: deterministic code for money, integer paise, source journal →
 | Secondary goal | **Splits with weighted tax/fee allocation, applied automatically by rules** | One allocation engine shared by splits and category allocation (§5) |
 | Tertiary | Receipts / document vault | Minimal: attach image/PDF to transaction in P2; OCR later |
 | Flutter Web preview | Dropped | Use widget tests + device. Saves a whole fixture-adapter layer |
-| Local LLM | **P1, for unknown formats and merchant names** (§4). Natural-language Ask stays P4 | LLM proposes, code validates, user confirms once per format, confirmation compiles to a deterministic rule. llama.cpp + small open model (optional download) as primary; Gemini Nano opportunistically (foreground-only, limited devices) |
+| Local LLM | **P1, for unknown formats and merchant names** (§4). Natural-language Ask stays P4 | LLM proposes, code validates, user confirms once per format, confirmation compiles to a deterministic rule. **Gemma 4 E2B via LiteRT-LM (GPU)**, optional ~2.6 GB download; see `docs/architecture/adr-001-local-llm.md` (llama.cpp + Qwen evaluated and rejected) |
 | Gmail OAuth | Dropped | Replaced by IMAP + Gmail app password (§3). **Promoted to P1**: HDFC alert emails close the small-UPI SMS gap, and merchant receipt emails (Zomato, Swiggy, Uber, Rapido, Amazon) carry itemized bills for splits |
 
 ## 2. Distribution reality (must verify in P0)

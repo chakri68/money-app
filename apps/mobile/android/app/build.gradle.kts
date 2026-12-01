@@ -61,8 +61,14 @@ flutter {
     source = "../.."
 }
 
+configurations {
+    create("captureDebugImplementation")
+}
+
 dependencies {
     // capture flavor: background processing of the SMS queue.
     "captureImplementation"("androidx.work:work-runtime:2.10.1")
     "captureImplementation"("androidx.core:core:1.15.0")
+    // P0 LLM spike: debug-only on-device benchmark (spec §8).
+    "captureDebugImplementation"("com.google.ai.edge.litertlm:litertlm-android:0.20.0")
 }

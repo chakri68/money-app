@@ -3,6 +3,7 @@ package app.money.money_app
 import android.app.Activity
 import android.content.pm.PackageManager
 import android.content.Intent
+import app.money.money_app.capture.AiJobWorker
 import app.money.money_app.capture.CaptureMethodHandler
 import app.money.money_app.capture.CryptoMigrationWorker
 import app.money.money_app.capture.importPickedModel
@@ -18,6 +19,10 @@ object CaptureBridge {
         CaptureMethodHandler(activity.applicationContext, activity).attach(messenger)
         // Cheap no-op once everything is migrated.
         CryptoMigrationWorker.schedule(activity.applicationContext)
+        // Bring stored readings in line with the current parser and rules
+        // (e.g. after an update). Cheap when nothing changed.
+        val ctx = activity.applicationContext
+        Thread { runCatching { AiJobWorker.start(ctx, "apply") } }.start()
     }
 
     fun onPermissionsResult(requestCode: Int, grantResults: IntArray) {

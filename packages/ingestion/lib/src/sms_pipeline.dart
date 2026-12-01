@@ -1,8 +1,11 @@
 /// Message -> observation, using confirmed rules first.
 library;
 
+import 'dart:convert';
+
 import 'generic_sms_parser.dart';
 import 'observation.dart';
+import 'proposal.dart';
 import 'template.dart';
 import 'template_rule.dart';
 
@@ -20,6 +23,10 @@ final class RuleBook {
 
   int get length => _bySignature.values.fold(0, (a, l) => a + l.length);
 
+  Iterable<TemplateRule> get rules => _bySignature.values.expand((l) => l);
+
+  bool hasRule(String id) => rules.any((r) => r.id == id);
+
   SmsObservation parse(String body) {
     for (final r in _bySignature[templateSignature(body)] ?? const <TemplateRule>[]) {
       final o = r.apply(body);
@@ -27,4 +34,51 @@ final class RuleBook {
     }
     return parseGenericSms(body);
   }
+}
+
+/// The rule id an observation came from, or null.
+String? ruleIdOf(SmsObservation o) => o.parser.startsWith('rule:') ? o.parser.substring(5) : null;
+
+/// Re-parse decision for a stored message after rules were added or removed,
+/// or after the generic parser improved: returns the new observation, or null
+/// when the stored one is still what the current code would produce.
+///
+/// * parsed by a rule that still exists: kept (rules are what the user confirmed);
+/// * parsed by a rule that no longer exists: parsed again;
+/// * otherwise: parsed again (a new rule, or an improved generic parser) and
+///   returned if the result differs.
+SmsObservation? reparseIfStale(String body, SmsObservation current, RuleBook book) {
+  final id = ruleIdOf(current);
+  if (id != null && book.hasRule(id)) return null;
+  final next = book.parse(body);
+  if (id == null && jsonEncode(next.toJson()) == jsonEncode(current.toJson())) return null;
+  return next;
+}
+
+/// Outcome of checking a rule against the model's independent reading of a
+/// second message in the same format.
+enum RuleCheck {
+  /// Rule and model agree on every field both read.
+  agrees,
+
+  /// They disagree on at least one field, or one of them could not read it.
+  disagrees,
+}
+
+/// Compares [rule] applied to [body] with the model's validated reading of the
+/// same message. Amount and direction must match exactly; other fields must
+/// match whenever the model gave them. A field the model gave that failed
+/// validation (not in the text) also counts as disagreement.
+RuleCheck checkRule(TemplateRule rule, String body, ValidatedProposal model) {
+  final r = rule.apply(body);
+  final m = model.observation;
+  if (r == null || m.status != ObservationStatus.parsed) return RuleCheck.disagrees;
+  if (model.dropped.isNotEmpty) return RuleCheck.disagrees;
+  if (r.amountMinor != m.amountMinor || r.direction != m.direction) return RuleCheck.disagrees;
+  bool same(String? a, String? b) =>
+      b == null || (a != null && a.trim().toLowerCase() == b.trim().toLowerCase());
+  if (!same(r.accountLast4, m.accountLast4)) return RuleCheck.disagrees;
+  if (!same(r.reference, m.reference)) return RuleCheck.disagrees;
+  if (!same(r.counterparty, m.counterparty)) return RuleCheck.disagrees;
+  return RuleCheck.agrees;
 }

@@ -44,20 +44,115 @@ List<FormatCluster> unconfirmedFormats(List<StoredEvent> events, RuleBook book) 
     ..sort((a, b) => b.events.length.compareTo(a.events.length));
 }
 
-/// The model's reading of one sample message of a format, validated.
+/// Whether a rule built from the model's first reading was confirmed by an
+/// independent reading of a second message in the same format.
+enum FormatCheck {
+  /// The model read a second message exactly as the rule does.
+  verified,
+
+  /// The second reading differs: look before confirming.
+  disagrees,
+
+  /// Only one distinct message in this format: nothing to compare with.
+  single,
+
+  /// Second reading not done yet.
+  pending,
+}
+
+/// The model's reading of one sample message of a format, validated, with
+/// the rule it would become and how that rule reads other messages.
 class FormatProposal {
   final ValidatedProposal validated;
   final int ms;
   final String model;
+  final int eventId;
 
   /// The message the model read; spans are offsets into it.
   final String body;
-  const FormatProposal(this.validated, this.ms, {required this.body, this.model = 'llm'});
-  bool get confirmable =>
-      validated.observation.status == ObservationStatus.parsed &&
-      validated.spans.containsKey(SmsField.amount);
+
+  /// The rule this reading compiles to, or null when it cannot be one.
+  final TemplateRule? rule;
+  final FormatCheck check;
+
+  /// Up to three other messages of the format, as the rule reads them.
+  final List<(StoredEvent, SmsObservation?)> preview;
+
+  /// What is stored in ai_store (updated by the job as checks are added).
+  final Map<String, Object?> stored;
+
+  const FormatProposal(
+    this.validated,
+    this.ms, {
+    required this.body,
+    this.model = 'llm',
+    this.eventId = 0,
+    this.rule,
+    this.check = FormatCheck.pending,
+    this.preview = const [],
+    this.stored = const {},
+  });
+
+  bool get confirmable => rule != null;
+  bool get verified => rule != null && check == FormatCheck.verified;
 }
 
+/// Another message of [f] to cross-check the reading of [sampleId], if any.
+StoredEvent? secondSample(FormatCluster f, int sampleId) {
+  final first = f.events.where((e) => e.id == sampleId).firstOrNull;
+  return f.events.where((e) => e.id != sampleId && e.body != first?.body).firstOrNull;
+}
+
+/// Builds the full proposal for [f] from its stored model output.
+FormatProposal? proposalFrom(FormatCluster f, Map<String, Object?> j) {
+  final e = f.events.where((e) => e.id == j['eventId']).firstOrNull;
+  if (e == null) return null;
+  final model = j['model']! as String;
+  final v = validateProposal(
+      e.body, FieldProposal.fromJson(parseModelJson(j['raw']! as String) ?? const {}),
+      parserId: 'llm:$model');
+
+  TemplateRule? rule;
+  if (v.observation.status == ObservationStatus.parsed && v.spans.containsKey(SmsField.amount)) {
+    try {
+      rule = TemplateRule.compile(
+          id: formatId(f.signature), body: e.body, spans: v.spans, direction: v.observation.direction!);
+    } on RuleCompileError {
+      rule = null;
+    }
+  }
+
+  var check = FormatCheck.pending;
+  final second = secondSample(f, e.id);
+  final c = j['check'] as Map<String, Object?>?;
+  if (second == null) {
+    check = FormatCheck.single;
+  } else if (c != null && rule != null) {
+    final ce = f.events.where((x) => x.id == c['eventId']).firstOrNull;
+    if (ce != null) {
+      final cv = validateProposal(
+          ce.body, FieldProposal.fromJson(parseModelJson(c['raw']! as String) ?? const {}),
+          parserId: 'llm:$model');
+      check = checkRule(rule, ce.body, cv) == RuleCheck.agrees ? FormatCheck.verified : FormatCheck.disagrees;
+    }
+  }
+
+  final preview = <(StoredEvent, SmsObservation?)>[
+    if (rule != null)
+      for (final o in f.events.where((x) => x.id != e.id).take(3)) (o, rule.apply(o.body)),
+  ];
+
+  return FormatProposal(v, j['ms']! as int,
+      body: e.body,
+      model: model,
+      eventId: e.id,
+      rule: rule,
+      check: check,
+      preview: preview,
+      stored: j);
+}
+
+/// Kept for callers that only have raw model output (tests, tools).
 FormatProposal readProposal(String body, String raw, int ms, String model) {
   final json = parseModelJson(raw) ?? const <String, Object?>{};
   final v = validateProposal(body, FieldProposal.fromJson(json), parserId: 'llm:$model');
@@ -75,10 +170,8 @@ Future<Map<String, FormatProposal>> loadProposals(CaptureApi api, List<FormatClu
     final s = stored[proposalKey(f.signature)];
     if (s == null) continue;
     try {
-      final j = jsonDecode(s) as Map<String, Object?>;
-      final e = f.events.where((e) => e.id == j['eventId']).firstOrNull;
-      if (e == null) continue;
-      out[f.signature] = readProposal(e.body, j['raw']! as String, j['ms']! as int, j['model']! as String);
+      final p = proposalFrom(f, jsonDecode(s) as Map<String, Object?>);
+      if (p != null) out[f.signature] = p;
     } on Object {
       continue;
     }
@@ -96,25 +189,32 @@ String formatId(String signature) {
   return 'f${h.toRadixString(16).padLeft(8, '0')}';
 }
 
-/// Turns a confirmed proposal into a rule and re-parses the whole cluster.
-/// Returns how many messages the rule now parses.
-Future<int> confirmFormat(CaptureApi api, FormatCluster c, FormatProposal p) async {
-  final rule = TemplateRule.compile(
-    id: formatId(c.signature),
-    body: p.body,
-    spans: p.validated.spans,
-    direction: p.validated.observation.direction!,
-  );
+/// Saves the rule for a confirmed format. Messages are re-parsed by the
+/// `apply` job (start it afterwards).
+Future<void> confirmFormat(CaptureApi api, FormatCluster c, FormatProposal p) async {
+  final rule = p.rule;
+  if (rule == null) throw const RuleCompileError('reading cannot become a rule');
   await api.saveRule(rule.id, jsonEncode(rule.toJson()));
-  var n = 0;
-  for (final e in c.events) {
-    final o = rule.apply(e.body);
-    if (o == null) continue;
-    await api.complete(e.id, status: 'processed', resultJson: observationJson(o, e.body));
-    n++;
-  }
   await api.aiDelete(proposalKey(c.signature));
-  return n;
+}
+
+/// A confirmed rule and the messages it currently parses.
+class RuleSummary {
+  final String id;
+  final List<(StoredEvent, SmsObservation)> messages;
+  const RuleSummary(this.id, this.messages);
+}
+
+List<RuleSummary> ruleSummaries(List<(StoredEvent, SmsObservation)> items, RuleBook book) {
+  final by = <String, List<(StoredEvent, SmsObservation)>>{
+    for (final r in book.rules) r.id: [],
+  };
+  for (final it in items) {
+    final id = ruleIdOf(it.$2);
+    if (id != null) by[id]?.add(it);
+  }
+  return [for (final e in by.entries) RuleSummary(e.key, e.value)]
+    ..sort((a, b) => b.messages.length.compareTo(a.messages.length));
 }
 
 // --- Jobs (run in AiJobWorker's headless engine) ---------------------------
@@ -122,26 +222,80 @@ Future<int> confirmFormat(CaptureApi api, FormatCluster c, FormatProposal p) asy
 Future<String?> activeModelName(CaptureApi api) async =>
     (await api.llmModels()).where((m) => m.active).firstOrNull?.name;
 
-/// Reads one sample of every unconfirmed format not read yet. Each result is
+bool _formatDone(FormatCluster f, FormatProposal? p) =>
+    p != null && (p.rule == null || p.check != FormatCheck.pending);
+
+/// For every unconfirmed format: has the model read one sample, then, when the
+/// reading can become a rule, a second message to verify it. Each reading is
 /// saved as soon as it is ready, so a restarted job continues where it was.
 Future<void> runFormatsJob(CaptureApi api) async {
   final model = await activeModelName(api);
   if (model == null) return;
   final formats = unconfirmedFormats(await api.events(), await loadRuleBook(api));
   final have = await loadProposals(api, formats);
-  final todo = formats.where((f) => !have.containsKey(f.signature)).toList();
-  for (var i = 0; i < todo.length; i++) {
+  final todo = formats.where((f) => !_formatDone(f, have[f.signature])).toList();
+  var done = formats.length - todo.length;
+
+  Future<Map<String, Object?>> read(StoredEvent e) async {
+    final r = await api.llmPropose(smsExtractSystemPrompt, 'SMS: ${e.body}');
+    return {'eventId': e.id, 'raw': r.raw, 'ms': r.ms};
+  }
+
+  for (final f in todo) {
     if (await api.jobCancelled()) return;
     // Overall progress, so a resumed job doesn't look like it started over.
-    await api.jobProgress(have.length + i, formats.length);
-    final sample = todo[i].sample;
-    final r = await api.llmPropose(smsExtractSystemPrompt, 'SMS: ${sample.body}');
-    await api.aiPut(
-      proposalKey(todo[i].signature),
-      jsonEncode({'eventId': sample.id, 'raw': r.raw, 'ms': r.ms, 'model': model}),
-    );
+    await api.jobProgress(done, formats.length);
+    // Confirmed meanwhile (the apply lane runs alongside)? Skip it.
+    if ((await loadRuleBook(api)).covers(f.signature)) {
+      done++;
+      continue;
+    }
+    var j = have[f.signature]?.stored;
+    if (j == null) {
+      j = {...await read(f.sample), 'model': model};
+      await api.aiPut(proposalKey(f.signature), jsonEncode(j));
+    }
+    final p = proposalFrom(f, j);
+    final second = p == null ? null : secondSample(f, p.eventId);
+    if (p != null && p.rule != null && second != null && j['check'] == null) {
+      if (await api.jobCancelled()) return;
+      j = {...j, 'check': await read(second)};
+      await api.aiPut(proposalKey(f.signature), jsonEncode(j));
+    }
+    done++;
   }
   await api.jobProgress(formats.length, formats.length);
+}
+
+/// Brings stored messages in line with the saved rules: applies new rules and
+/// undoes removed ones. With [verifiedOnly], first saves a rule for every
+/// verified format. Idempotent; an interrupted run is finished by the next.
+Future<void> runApplyJob(CaptureApi api, {bool verifiedOnly = false}) async {
+  if (verifiedOnly) {
+    final formats = unconfirmedFormats(await api.events(), await loadRuleBook(api));
+    final proposals = await loadProposals(api, formats);
+    for (final f in formats) {
+      final p = proposals[f.signature];
+      if (p != null && p.verified) await confirmFormat(api, f, p);
+    }
+  }
+  final book = await loadRuleBook(api);
+  final events = await api.events();
+  final changes = <(StoredEvent, SmsObservation)>[];
+  for (final e in events) {
+    final current = SmsObservation.fromJson(jsonDecode(e.resultJson) as Map<String, Object?>);
+    final next = reparseIfStale(e.body, current, book);
+    if (next != null) changes.add((e, next));
+  }
+  for (var i = 0; i < changes.length; i++) {
+    if (i % 25 == 0) {
+      if (await api.jobCancelled()) return;
+      await api.jobProgress(i, changes.length);
+    }
+    final (e, o) = changes[i];
+    await api.complete(e.id, status: 'processed', resultJson: observationJson(o, e.body));
+  }
+  await api.jobProgress(changes.length, changes.length);
 }
 
 Future<void> runSelfTestJob(CaptureApi api) async {

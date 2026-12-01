@@ -35,64 +35,71 @@ import java.util.concurrent.TimeUnit
  */
 class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
 
-    /** Progress as last reported by Dart; read by the UI via [status]. */
-    object Progress {
-        @Volatile var kind: String? = null
-        @Volatile var done = 0
-        @Volatile var total = 0
-    }
-
     companion object {
-        private const val UNIQUE = "money.ai.job"
         private const val CHANNEL = "ai_jobs"
-        private const val NOTIFICATION_ID = 7301
         private const val KIND = "kind"
-        val KINDS = setOf("formats", "selftest")
 
-        /** Starts a job unless one is already queued or running. */
+        /**
+         * Job kind -> lane. Lanes run independently: applying rules (no model)
+         * can run while the model is reading formats. One job per lane.
+         */
+        private val LANES = mapOf(
+            "formats" to "model",
+            "selftest" to "model",
+            "apply" to "rules",
+            "applyVerified" to "rules",
+        )
+        val KINDS = LANES.keys
+
+        private fun unique(lane: String) = "money.ai.$lane"
+        private fun notificationId(lane: String) = if (lane == "model") 7301 else 7302
+
+        /** lane -> (done, total) as last reported by Dart. */
+        private val progress = java.util.concurrent.ConcurrentHashMap<String, IntArray>()
+
+        /** Starts a job unless its lane is busy. Blocking: call off the main thread. */
         fun start(context: Context, kind: String): Boolean {
-            require(kind in KINDS) { "unknown job" }
-            if (active(context) != null) return false
+            val lane = LANES[kind] ?: throw IllegalArgumentException("unknown job")
+            if (activeKind(context, lane) != null) return false
+            progress.remove(lane)
             WorkManager.getInstance(context).enqueueUniqueWork(
-                UNIQUE,
+                unique(lane),
                 ExistingWorkPolicy.KEEP,
                 OneTimeWorkRequestBuilder<AiJobWorker>()
                     .setInputData(Data.Builder().putString(KIND, kind).build())
+                    .addTag("kind:$kind")
                     .build(),
             )
             return true
         }
 
-        fun cancel(context: Context) {
-            WorkManager.getInstance(context).cancelUniqueWork(UNIQUE)
+        fun cancel(context: Context, kind: String) {
+            val lane = LANES[kind] ?: throw IllegalArgumentException("unknown job")
+            WorkManager.getInstance(context).cancelUniqueWork(unique(lane))
         }
 
-        /** Kind of the queued/running job, or null. Blocking: call off the main thread. */
-        fun active(context: Context): String? =
-            WorkManager.getInstance(context).getWorkInfosForUniqueWork(UNIQUE).get()
+        private fun activeKind(context: Context, lane: String): String? =
+            WorkManager.getInstance(context).getWorkInfosForUniqueWork(unique(lane)).get()
                 .firstOrNull { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.RUNNING }
-                ?.let { Progress.kind ?: "starting" }
+                ?.tags?.firstOrNull { it.startsWith("kind:") }?.removePrefix("kind:")
 
-        fun status(context: Context): Map<String, Any?> {
-            val kind = active(context)
-            return mapOf(
-                "running" to (kind != null),
-                "kind" to kind,
-                "done" to if (kind != null) Progress.done else 0,
-                "total" to if (kind != null) Progress.total else 0,
-            )
-        }
+        /** Running/queued jobs: [{kind, done, total}]. */
+        fun status(context: Context): List<Map<String, Any?>> =
+            LANES.values.toSet().mapNotNull { lane ->
+                val kind = activeKind(context, lane) ?: return@mapNotNull null
+                val p = progress[lane] ?: intArrayOf(0, 0)
+                mapOf("kind" to kind, "done" to p[0], "total" to p[1])
+            }
     }
 
     @Volatile private var engine: FlutterEngine? = null
 
     override fun doWork(): Result {
         val kind = inputData.getString(KIND)?.takeIf { it in KINDS } ?: return Result.failure()
-        Progress.kind = kind
-        Progress.done = 0
-        Progress.total = 0
+        this.kind = kind
+        progress[lane] = intArrayOf(0, 0)
         try {
-            setForegroundAsync(foregroundInfo(kind, 0, 0)).get()
+            setForegroundAsync(foregroundInfo(0, 0)).get()
         } catch (e: Exception) {
             // Still runs, just without the foreground guarantee.
             Log.w("MoneyLlm", "foreground refused: ${e.javaClass.simpleName}")
@@ -126,33 +133,38 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
         // Dart polls isStopped between items, so a cancel ends within one item.
         val finished = done.await(6, TimeUnit.HOURS)
         main.post { engine?.destroy(); engine = null }
-        Progress.kind = null
         Log.i("MoneyLlm", "job $kind finished=$finished stopped=$isStopped")
         return if (finished) Result.success() else Result.retry()
     }
 
+    private var kind = "formats"
+    private val lane get() = LANES.getValue(kind)
+
     /** Called from Dart through the channel. */
     fun reportProgress(done: Int, total: Int) {
-        Progress.done = done
-        Progress.total = total
-        setForegroundAsync(foregroundInfo(Progress.kind ?: "formats", done, total))
+        progress[lane] = intArrayOf(done, total)
+        setForegroundAsync(foregroundInfo(done, total))
     }
 
-    private fun foregroundInfo(kind: String, done: Int, total: Int): ForegroundInfo {
+    private fun foregroundInfo(done: Int, total: Int): ForegroundInfo {
         val nm = applicationContext.getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm.getNotificationChannel(CHANNEL) == null) {
             nm.createNotificationChannel(
                 NotificationChannel(CHANNEL, "Local model", NotificationManager.IMPORTANCE_LOW),
             )
         }
-        val title = if (kind == "selftest") "Testing local model" else "Reading message formats"
+        val title = when (kind) {
+            "selftest" -> "Testing local model"
+            "formats" -> "Reading message formats"
+            else -> "Applying confirmed formats"
+        }
         val launch = applicationContext.packageManager
             .getLaunchIntentForPackage(applicationContext.packageName)
             ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val n = NotificationCompat.Builder(applicationContext, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_popup_sync)
             .setContentTitle(title)
-            .setContentText(if (total > 0) "$done of $total" else "Loading model…")
+            .setContentText(if (total > 0) "$done of $total" else "Starting…")
             .setProgress(total, done, total == 0)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -166,9 +178,9 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
             )
             .build()
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            ForegroundInfo(NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            ForegroundInfo(notificationId(lane), n, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else {
-            ForegroundInfo(NOTIFICATION_ID, n)
+            ForegroundInfo(notificationId(lane), n)
         }
     }
 }

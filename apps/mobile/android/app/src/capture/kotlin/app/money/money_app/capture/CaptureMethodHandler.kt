@@ -154,6 +154,11 @@ class CaptureMethodHandler(
                 null
             }
 
+            "deleteRule" -> background(result) {
+                queue.deleteRule(call.argument<String>("id") ?: throw IllegalArgumentException("id"))
+                null
+            }
+
             "events" -> background(result) { queue.events(call.limit()) }
 
             "llmModels" -> background(result) { LlmEngine.models(context) }
@@ -199,9 +204,9 @@ class CaptureMethodHandler(
                 AiJobWorker.start(context, call.argument<String>("kind") ?: throw IllegalArgumentException("kind"))
             }
 
-            "aiJobCancel" -> {
-                AiJobWorker.cancel(context)
-                result.success(null)
+            "aiJobCancel" -> background(result) {
+                AiJobWorker.cancel(context, call.argument<String>("kind") ?: throw IllegalArgumentException("kind"))
+                null
             }
 
             "aiJobStatus" -> background(result) { AiJobWorker.status(context) }

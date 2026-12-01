@@ -52,6 +52,8 @@ class CaptureApi {
   Future<void> saveRule(String id, String json) =>
       _ch.invokeMethod('saveRule', {'id': id, 'json': json});
 
+  Future<void> deleteRule(String id) => _ch.invokeMethod('deleteRule', {'id': id});
+
   Future<List<StoredEvent>> events({int limit = 5000}) async {
     final l = await _ch.invokeListMethod<Map>('events', {'limit': limit});
     return [for (final m in l ?? const <Map>[]) StoredEvent.fromMap(m)];
@@ -83,10 +85,10 @@ class CaptureApi {
   Future<bool> aiJobStart(String kind) async =>
       await _ch.invokeMethod<bool>('aiJobStart', {'kind': kind}) ?? false;
 
-  Future<void> aiJobCancel() => _ch.invokeMethod('aiJobCancel');
+  Future<void> aiJobCancel(String kind) => _ch.invokeMethod('aiJobCancel', {'kind': kind});
 
   Future<AiJobStatus> aiJobStatus() async =>
-      AiJobStatus.fromMap(await _ch.invokeMapMethod<String, Object?>('aiJobStatus') ?? const {});
+      AiJobStatus.fromList(await _ch.invokeListMethod<Map>('aiJobStatus') ?? const []);
 
   /// Inside a job only.
   Future<void> jobProgress(int done, int total) =>
@@ -103,29 +105,44 @@ class CaptureApi {
       await _ch.invokeMapMethod<String, String>('aiGet', {'prefix': prefix}) ?? const {};
 }
 
-class AiJobStatus {
-  final bool running;
-  final String? kind;
+/// Progress of one background job.
+class JobProgress {
+  final String kind;
   final int done;
   final int total;
-  const AiJobStatus({this.running = false, this.kind, this.done = 0, this.total = 0});
+  const JobProgress(this.kind, this.done, this.total);
 
-  AiJobStatus.fromMap(Map<String, Object?> m)
-      : running = m['running'] as bool? ?? false,
-        kind = m['kind'] as String?,
-        done = m['done'] as int? ?? 0,
-        total = m['total'] as int? ?? 0;
+  @override
+  bool operator ==(Object other) =>
+      other is JobProgress && other.kind == kind && other.done == done && other.total == total;
+
+  @override
+  int get hashCode => Object.hash(kind, done, total);
+}
+
+/// Running or queued background jobs, by kind.
+class AiJobStatus {
+  final Map<String, JobProgress> jobs;
+  const AiJobStatus([this.jobs = const {}]);
+
+  AiJobStatus.fromList(List<Map> l)
+      : jobs = {
+          for (final m in l)
+            m['kind'] as String: JobProgress(m['kind'] as String, m['done'] as int? ?? 0, m['total'] as int? ?? 0),
+        };
+
+  bool get any => jobs.isNotEmpty;
+  bool running(String kind) => jobs.containsKey(kind);
+  JobProgress? operator [](String kind) => jobs[kind];
 
   @override
   bool operator ==(Object other) =>
       other is AiJobStatus &&
-      other.running == running &&
-      other.kind == kind &&
-      other.done == done &&
-      other.total == total;
+      other.jobs.length == jobs.length &&
+      jobs.entries.every((e) => other.jobs[e.key] == e.value);
 
   @override
-  int get hashCode => Object.hash(running, kind, done, total);
+  int get hashCode => Object.hashAllUnordered(jobs.values);
 }
 
 class StoredEvent {

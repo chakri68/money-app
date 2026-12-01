@@ -6,9 +6,9 @@ import '../../capture/ai_jobs.dart';
 import '../../capture/capture_api.dart';
 import '../../capture/formats.dart';
 
-/// Unconfirmed message formats: a background job has the local model read one
-/// sample of each, the user confirms once, and the confirmation becomes a rule
-/// for every message in the format.
+/// Unconfirmed message formats. A background job has the local model read one
+/// message of each and verify the resulting rule on a second one; verified
+/// formats can be applied in bulk, the rest one by one.
 class FormatsCard extends StatefulWidget {
   const FormatsCard({
     super.key,
@@ -16,13 +16,11 @@ class FormatsCard extends StatefulWidget {
     required this.jobs,
     required this.formats,
     required this.hasModel,
-    required this.onConfirmed,
   });
   final CaptureApi api;
   final AiJobs jobs;
   final List<FormatCluster> formats;
   final bool hasModel;
-  final Future<void> Function() onConfirmed;
 
   @override
   State<FormatsCard> createState() => _FormatsCardState();
@@ -30,19 +28,15 @@ class FormatsCard extends StatefulWidget {
 
 class _FormatsCardState extends State<FormatsCard> {
   final _errors = <String, String>{};
-  String? _status;
-  String? _confirming;
+  final _confirmed = <String>{};
 
   Future<void> _confirm(FormatCluster f, FormatProposal p) async {
-    setState(() => _confirming = f.signature);
     try {
-      final n = await confirmFormat(widget.api, f, p);
-      if (mounted) setState(() => _status = 'Rule saved · $n messages parsed');
-      await widget.onConfirmed();
+      await confirmFormat(widget.api, f, p);
+      setState(() => _confirmed.add(f.signature));
+      await widget.jobs.requestApply();
     } on RuleCompileError catch (e) {
-      if (mounted) setState(() => _errors[f.signature] = e.message);
-    } finally {
-      if (mounted) setState(() => _confirming = null);
+      setState(() => _errors[f.signature] = e.message);
     }
   }
 
@@ -55,10 +49,14 @@ class _FormatsCardState extends State<FormatsCard> {
   Widget _card(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final jobs = widget.jobs;
-    final total = widget.formats.fold<int>(0, (a, f) => a + f.events.length);
-    final reading = jobs.runningKind('formats');
-    final read = widget.formats.where((f) => jobs.proposals.containsKey(f.signature)).length;
-    final unread = widget.formats.length - read;
+    final formats = widget.formats.where((f) => !_confirmed.contains(f.signature)).toList();
+    final total = formats.fold<int>(0, (a, f) => a + f.events.length);
+    final reading = jobs.progress('formats');
+    final applying = jobs.progress('applyVerified') ?? jobs.progress('apply');
+    final read = formats.where((f) => jobs.proposals.containsKey(f.signature)).length;
+    final verified = formats.where((f) => jobs.proposals[f.signature]?.verified ?? false).toList();
+    final verifiedMsgs = verified.fold<int>(0, (a, f) => a + f.events.length);
+    final unfinished = formats.length - read;
 
     return Card.outlined(
       margin: EdgeInsets.zero,
@@ -67,50 +65,85 @@ class _FormatsCardState extends State<FormatsCard> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('${widget.formats.length} formats to confirm', style: t.titleMedium),
-            Text('$total messages · $read read by AI · confirm each format once', style: t.bodySmall),
+            Text('${formats.length} formats to confirm', style: t.titleMedium),
+            Text('$total messages · $read read by AI · ${verified.length} verified', style: t.bodySmall),
             const SizedBox(height: 8),
             if (!widget.hasModel)
-              Text('Install a local model above to read formats automatically.', style: t.bodySmall)
-            else if (reading)
-              FilledButton.tonalIcon(
-                icon: const Icon(Icons.stop),
-                label: Text(jobs.status.total == 0
-                    ? 'Loading model… (stop)'
-                    : 'Reading ${jobs.status.done}/${jobs.status.total} (stop)'),
-                onPressed: jobs.cancel,
-              )
-            else if (unread > 0)
-              FilledButton.tonalIcon(
-                icon: const Icon(Icons.auto_awesome),
-                label: Text(read == 0 ? 'Read with AI' : 'Read remaining $unread with AI'),
-                onPressed: jobs.running ? null : () => jobs.start('formats'),
+              Text('Install a local model above to read formats automatically.', style: t.bodySmall),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              if (widget.hasModel && reading != null)
+                FilledButton.tonalIcon(
+                  icon: const Icon(Icons.stop),
+                  label: Text(reading.total == 0
+                      ? 'Loading model… (stop)'
+                      : 'Reading ${reading.done}/${reading.total} (stop)'),
+                  onPressed: () => jobs.cancel('formats'),
+                )
+              else if (widget.hasModel && (unfinished > 0 || _hasPendingChecks(formats)))
+                FilledButton.tonalIcon(
+                  icon: const Icon(Icons.auto_awesome),
+                  label: Text(read == 0 ? 'Read with AI' : 'Continue reading with AI'),
+                  onPressed: jobs.modelBusy ? null : () => jobs.start('formats'),
+                ),
+              if (applying != null)
+                OutlinedButton.icon(
+                  icon: const Icon(Icons.hourglass_top),
+                  label: Text(applying.total == 0
+                      ? 'Applying…'
+                      : 'Applying ${applying.done}/${applying.total}'),
+                  onPressed: null,
+                )
+              else if (verified.isNotEmpty)
+                FilledButton.icon(
+                  icon: const Icon(Icons.done_all),
+                  label: Text('Apply ${verified.length} verified ($verifiedMsgs messages)'),
+                  onPressed: () => jobs.start('applyVerified'),
+                ),
+            ]),
+            if (reading != null || applying != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text('Runs in the background — you can leave this screen or lock the phone.',
+                    style: t.bodySmall),
               ),
-            if (reading)
+            if (verified.isNotEmpty && applying == null)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: Text(
-                  'Runs in the background — you can leave this screen or lock the phone.',
+                  'Verified: the model read a second message of the format exactly as the rule '
+                  'does. You can undo any rule later under Confirmed formats.',
                   style: t.bodySmall,
                 ),
               ),
-            if (_status != null || jobs.error != null) ...[
+            if (jobs.error != null) ...[
               const SizedBox(height: 8),
-              Text(_status ?? jobs.error!, style: t.bodySmall),
+              Text(jobs.error!, style: t.bodySmall),
             ],
-            for (final f in widget.formats.take(40))
+            for (final f in formats.take(40))
               _FormatTile(
                 format: f,
                 proposal: jobs.proposals[f.signature],
                 error: _errors[f.signature],
-                onConfirm: _confirming != null ? null : (p) => _confirm(f, p),
+                onConfirm: (p) => _confirm(f, p),
               ),
           ],
         ),
       ),
     );
   }
+
+  bool _hasPendingChecks(List<FormatCluster> formats) => formats.any((f) {
+        final p = widget.jobs.proposals[f.signature];
+        return p != null && p.rule != null && p.check == FormatCheck.pending;
+      });
 }
+
+String _describe(SmsObservation o) => [
+      '${o.direction == Direction.credit ? '+' : '−'}${formatInr(o.amountMinor!)}',
+      if (o.counterparty != null) o.counterparty!,
+      if (o.accountLast4 != null) '••${o.accountLast4}',
+      if (o.reference != null) 'ref ${o.reference}',
+    ].join(' · ');
 
 class _FormatTile extends StatelessWidget {
   const _FormatTile({required this.format, this.proposal, this.error, this.onConfirm});
@@ -125,6 +158,15 @@ class _FormatTile extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final p = proposal;
     final o = p?.validated.observation;
+
+    final (IconData icon, Color color, String label)? badge = switch (p?.check) {
+      null => null,
+      _ when p!.rule == null => null,
+      FormatCheck.verified => (Icons.verified, scheme.primary, 'Verified on a second message'),
+      FormatCheck.disagrees => (Icons.warning_amber, scheme.error, 'A second message read differently — check'),
+      FormatCheck.single => (Icons.info_outline, scheme.outline, 'Only one message — check it yourself'),
+      FormatCheck.pending => (Icons.schedule, scheme.outline, 'Second check pending'),
+    };
 
     return Padding(
       padding: const EdgeInsets.only(top: 16),
@@ -141,19 +183,26 @@ class _FormatTile extends StatelessWidget {
           if (p != null && o != null) ...[
             const SizedBox(height: 6),
             if (o.status == ObservationStatus.parsed)
-              Text(
-                [
-                  '${o.direction == Direction.credit ? '+' : '−'}${formatInr(o.amountMinor!)}',
-                  if (o.merchantSuggestion != null) o.merchantSuggestion!,
-                  if (o.counterparty != null) o.counterparty!,
-                  if (o.accountLast4 != null) '••${o.accountLast4}',
-                  if (o.reference != null) 'ref ${o.reference}',
-                ].join(' · '),
-                style: t.bodyMedium,
-              )
+              Text(_describe(o), style: t.bodyMedium)
             else
               Text('AI: ${o.reason}', style: t.bodySmall),
             Text('AI-read in ${(p.ms / 1000).toStringAsFixed(1)} s · ${p.model}', style: t.labelSmall),
+            if (badge != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Row(children: [
+                  Icon(badge.$1, size: 16, color: badge.$2),
+                  const SizedBox(width: 4),
+                  Expanded(child: Text(badge.$3, style: t.labelMedium?.copyWith(color: badge.$2))),
+                ]),
+              ),
+            if (p.preview.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text('The rule reads other messages as:', style: t.labelSmall),
+              for (final (_, po) in p.preview)
+                Text(po == null ? '  — does not match' : '  ${_describe(po)}',
+                    style: t.bodySmall, maxLines: 1, overflow: TextOverflow.ellipsis),
+            ],
             if (p.confirmable)
               Align(
                 alignment: Alignment.centerLeft,

@@ -7,6 +7,7 @@ library;
 
 import 'package:money_domain/money_domain.dart';
 
+import 'direction_words.dart';
 import 'generic_sms_parser.dart';
 import 'observation.dart';
 import 'template.dart';
@@ -77,19 +78,22 @@ final class ValidatedProposal {
   const ValidatedProposal(this.observation, this.spans, this.dropped);
 }
 
-// Verbs only: bare "credit"/"debit" appear in "Credit Card"/"Debit Card"
-// and say nothing about the direction of money.
-final _debitWords = RegExp(
-    r'\b(debited|spent|sent|paid|withdrawn|deducted|purchase)\b',
+/// An account/card number must follow account wording ("A/c", "Card x",
+/// "DC", "A/C *"), so digits inside a UPI ID or reference never become one.
+final _accountContext = RegExp(
+    r'\b(?:a/?c|acct|account|card|dc|cc)(?:\s*(?:no\.?|number|ending(?:\s+with)?))?'
+    r'\s*[:.]?\s*[x*]*$',
     caseSensitive: false);
-final _creditWords = RegExp(
-    r'\b(credited|received|deposited|refunded|refund)\b',
-    caseSensitive: false);
+
+bool _accountInContext(String body, FieldSpan span) {
+  final before = body.substring(span.start < 30 ? 0 : span.start - 30, span.start);
+  return _accountContext.hasMatch(before);
+}
+
+final _debitWords = debitEvidence;
+final _creditWords = creditEvidence;
 // Not completed transactions: future debits, failures, reversals.
-final _notPostedWords = RegExp(
-    r'\b(will be debited|to be debited|failed|declined|reversed|reversal|'
-    r'if debited|mandate (?:registered|created))\b',
-    caseSensitive: false);
+final _notPostedWords = notPostedEvidence;
 const _notPostedKinds = {'upcoming', 'failed', 'reversal', 'balance', 'other'};
 
 String _alnum(String s) => s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
@@ -201,7 +205,7 @@ ValidatedProposal validateProposal(
   String? account;
   final accSpan = locate(p.account);
   final accDigits = p.account == null ? null : RegExp(r'(\d{4})$').firstMatch(p.account!);
-  if (accSpan != null && accDigits != null) {
+  if (accSpan != null && accDigits != null && _accountInContext(body, accSpan)) {
     account = accDigits.group(1);
     spans[SmsField.account] = accSpan;
   } else if (p.account != null) {

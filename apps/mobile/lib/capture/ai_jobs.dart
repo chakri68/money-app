@@ -10,8 +10,11 @@ import 'formats.dart';
 /// The job itself runs in AiJobWorker; this only starts, stops and watches it,
 /// so leaving the screen or the app never loses work.
 class AiJobs extends ChangeNotifier {
-  AiJobs(this.api);
+  AiJobs(this.api, {this.onFinished});
   final CaptureApi api;
+
+  /// Called with the kind of each job that finished (or was stopped).
+  final void Function(String kind)? onFinished;
 
   AiJobStatus status = const AiJobStatus();
   Map<String, FormatProposal> proposals = const {};
@@ -22,8 +25,10 @@ class AiJobs extends ChangeNotifier {
   Timer? _timer;
   bool _disposed = false;
 
-  bool get running => status.running;
-  bool runningKind(String kind) => status.running && status.kind == kind;
+  /// A model job (formats, selftest) is running: model files must not change.
+  bool get modelBusy => status.running('formats') || status.running('selftest');
+  bool runningKind(String kind) => status.running(kind);
+  JobProgress? progress(String kind) => status[kind];
 
   Future<void> setFormats(List<FormatCluster> formats) async {
     _formats = formats;
@@ -46,24 +51,35 @@ class AiJobs extends ChangeNotifier {
     _watch();
   }
 
-  Future<void> start(String kind) async {
+  /// Returns false when a job of the same lane is already running.
+  Future<bool> start(String kind) async {
+    var started = false;
     try {
-      await api.aiJobStart(kind);
+      started = await api.aiJobStart(kind);
     } on PlatformException catch (e) {
       error = e.message ?? e.code;
     }
-    status = AiJobStatus(running: true, kind: kind);
+    if (started) status = AiJobStatus({...status.jobs, kind: JobProgress(kind, 0, 0)});
     _notify();
     _watch();
+    return started;
   }
 
-  Future<void> cancel() async {
-    await api.aiJobCancel();
+  bool _applyQueued = false;
+
+  /// Re-parses stored messages against the saved rules. If the rules lane is
+  /// busy, runs again as soon as the current job ends (so no change is missed).
+  Future<void> requestApply() async {
+    if (!await start('apply')) _applyQueued = true;
+  }
+
+  Future<void> cancel(String kind) async {
+    await api.aiJobCancel(kind);
     await reload();
   }
 
   void _watch() {
-    if (!status.running || _timer != null || _disposed) return;
+    if (!status.any || _timer != null || _disposed) return;
     _timer = Timer.periodic(const Duration(seconds: 2), (_) => _poll());
   }
 
@@ -75,14 +91,21 @@ class AiJobs extends ChangeNotifier {
       return;
     }
     if (_disposed || next == status) return;
-    final finished = !next.running;
-    final progressed = next.done != status.done;
+    final ended = status.jobs.keys.where((k) => !next.running(k)).toList();
+    final progressed = next.jobs.entries.any((e) => status[e.key]?.done != e.value.done);
     status = next;
-    if (finished) {
+    if (!next.any) {
       _timer?.cancel();
       _timer = null;
     }
-    if (finished || progressed) {
+    for (final k in ended) {
+      onFinished?.call(k);
+    }
+    if (_applyQueued && !next.running('apply') && !next.running('applyVerified')) {
+      _applyQueued = false;
+      unawaited(requestApply());
+    }
+    if (ended.isNotEmpty || progressed) {
       proposals = await loadProposals(api, _formats);
       selfTests = await loadSelfTests(api);
     }

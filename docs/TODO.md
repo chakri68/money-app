@@ -6,21 +6,19 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
 
 ## Next
 
-1. **Make Activity open fast (now 15–20 s).**
-   Cause: every queue row is decrypted with the Keystore key directly, which
-   is ~1,400 slow Keystore calls per open. Fix: envelope encryption. Use one
-   random data key, wrapped by the Keystore key, unwrapped once per process,
-   with in-memory AES-GCM. Migrate existing rows (rules, events, ai_store) in
-   a background job. Also: avoid re-grouping all events on every refresh.
-2. **Preview before confirming a format.** Under "Correct — apply to N", show
-   how the would-be rule reads 3–4 other messages in the format.
-3. **Undo a rule.** List confirmed rules, delete one, and re-parse its
-   messages with the generic parser (background job).
-4. **Correct a field** when the AI read it wrong: pick the right text in the
-   message for amount, payee, account and reference, then build the rule from
-   that.
-5. **Ignore a format** (OTP-like, mandate reminders, promos): store an ignore
-   rule so it leaves the "formats to confirm" list and isn't posted.
+1. **Correct a field** when the AI read it wrong: pick the right text in the
+   message (amount, payee, account, reference) or flip "not a completed
+   payment" (e.g. HDFC "UPI Mandate: Sent Rs…", which Gemma calls upcoming,
+   about 50 messages). Build the rule from the corrected reading.
+2. **Ignore a format** (promos like "Welcome Bonus" and SmartEMI offers,
+   "Mandate Set", "Clear your dues"): store an ignore rule so it leaves the
+   list. Offer "Ignore all N promotional" in bulk for formats with no
+   transaction wording.
+3. **Payee quality**: HDFC writes some UPI IDs with a space instead of '@'
+   ("me10000001 mairtel"); the AI then picks one half. Normalise or widen the
+   span. PayZapp wallet debits name the wallet as the payee.
+4. **Transfers between own accounts** (card → PayZapp wallet → merchant) must
+   not count twice once the ledger exists.
 
 ## Later
 
@@ -41,3 +39,7 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
 - Local model in the app; user-selectable LiteRT-LM models; self-test (`c388154`, `eefb49b`)
 - Format grouping improved: 410 → 73 formats (`c388154`)
 - AI work as resumable background jobs (`1b5dc1e`)
+- Activity opens fast: envelope encryption, 15.1 s -> 0.37 s for 690 rows (`1604fd2`)
+- Verify each format on a second message, preview, "Apply all verified", undo per rule,
+  re-parse stored messages on app start; card wording and "will be deducted" handled
+  in code (this commit)

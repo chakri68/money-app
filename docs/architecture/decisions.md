@@ -36,6 +36,7 @@ the bottom of the right section, with the date.
 | Per-row AES-GCM, keys in Android Keystore; HMAC dedupe hash | SMS are sensitive; the hash can't be brute-forced from the DB file |
 | Queue rows are marked, never deleted, by processing | Safe replay and re-parsing |
 | Only HDFC senders are captured; OTPs are rejected first | Scope and privacy |
+| Envelope encryption: one random data key, wrapped by the Keystore key, unwrapped once per process (2026-12-01) | Per-row Keystore calls made reads 40x slower; the DB file is still useless without the device Keystore |
 | Notifications are private on the lock screen, only for live SMS under 10 min old, and >3 collapse into one | No storms from history imports |
 
 ## Parsing and the local model ([ADR-001](adr-001-local-llm.md))
@@ -48,6 +49,10 @@ the bottom of the right section, with the date.
 | Default model: Gemma 4 E2B via LiteRT-LM on GPU | 8/8 correct, 0 unsafe, ~6.5 s/message (ADR-001) |
 | The model is user-selectable: any `.litertlm` imported through the file picker | Users can use the models they have; Edge Gallery's files can't be read across apps |
 | A self-test (12 synthetic cases) can be run against any model | Lets users judge a model before trusting it |
+| Bulk confirm only for **verified** formats: the rule from the first reading must match the model's independent reading of a second message (2026-12-01) | Lets hundreds of messages be confirmed at once without blind trust |
+| Model agreement is not proof: code also checks each field's context (an account number must follow "A/c", "Card x", "*"…) and a field the model gave that fails validation counts as disagreement | The model can repeat the same mistake on both messages |
+| Direction, "not completed" wording and account context live in code shared by the generic parser and the validator (`direction_words.dart`) | The two can never disagree; the model's "kind" can only downgrade |
+| Every rule can be undone; the apply job re-parses its messages the ordinary way | Bulk actions must be reversible |
 
 ## App architecture ([ADR-002](adr-002-background-work.md))
 
@@ -57,4 +62,6 @@ the bottom of the right section, with the date.
 | Jobs save results as they go and resume where they stopped | Model work is slow; restarts must be cheap |
 | Long jobs run in the foreground with a progress notification and a Stop action | Survive screen-off; visible and cancellable |
 | One parser, in Dart; Kotlin only stores, schedules and notifies | No duplicated parsing logic |
+| Two job lanes: `model` (formats, selftest) and `rules` (apply, applyVerified); they run independently | Applying or undoing rules never waits minutes for the model |
+| The apply job reconciles stored readings with current rules **and** current parser code, and runs on every app start | Parser fixes and interrupted confirms/undos repair themselves |
 | Never log message content | Privacy; logs are readable over adb |

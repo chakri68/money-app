@@ -68,7 +68,7 @@ class _ModelCardState extends State<ModelCard> {
   Widget _card(TextTheme t, List<LlmModel>? models, LlmModel? active) {
     final jobs = widget.jobs;
     // Model files must not change under a running job.
-    final locked = _busy || jobs.running;
+    final locked = _busy || jobs.modelBusy;
     final testing = jobs.runningKind('selftest');
 
     return Card.outlined(
@@ -141,10 +141,10 @@ class _ModelCardState extends State<ModelCard> {
                 testing
                     ? OutlinedButton.icon(
                         icon: const Icon(Icons.stop),
-                        label: Text(jobs.status.total == 0
+                        label: Text((jobs.progress('selftest')?.total ?? 0) == 0
                             ? 'Loading model… (stop)'
-                            : 'Testing ${jobs.status.done}/${jobs.status.total} (stop)'),
-                        onPressed: jobs.cancel,
+                            : 'Testing ${jobs.progress('selftest')!.done}/${jobs.progress('selftest')!.total} (stop)'),
+                        onPressed: () => jobs.cancel('selftest'),
                       )
                     : OutlinedButton.icon(
                         icon: const Icon(Icons.fact_check_outlined),

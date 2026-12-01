@@ -63,4 +63,12 @@ void main() {
     final back = SmsObservation.fromJson(o.toJson());
     expect(back.toJson(), o.toJson());
   });
+
+  test('upcoming mandate debits are not posted', () {
+    const b = 'E-Mandate!\nRs.6000.00 will be deducted on 01/12/26, 00:00:00\n'
+        'For Groww Invest Tech Private Limited Stocks SIP mandate\nMaintain Balance\n-HDFC Bank';
+    final o = parseGenericSms(b);
+    expect(o.status, ObservationStatus.needsReview);
+    expect(o.reason, 'not a completed transaction');
+  });
 }

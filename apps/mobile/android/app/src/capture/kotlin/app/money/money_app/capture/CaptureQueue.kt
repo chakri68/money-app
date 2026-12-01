@@ -135,6 +135,10 @@ class CaptureQueue private constructor(context: Context) :
         )
     }
 
+    fun deleteRule(id: String) {
+        writableDatabase.delete("rules", "id = ?", arrayOf(id))
+    }
+
     fun rules(): List<String> {
         val out = mutableListOf<String>()
         readableDatabase.rawQuery("SELECT iv, json FROM rules ORDER BY created_at", null).use { c ->

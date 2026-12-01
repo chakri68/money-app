@@ -35,6 +35,10 @@ Future<void> aiJobMain(List<String> args) async {
         await runFormatsJob(api);
       case 'selftest':
         await runSelfTestJob(api);
+      case 'apply':
+        await runApplyJob(api);
+      case 'applyVerified':
+        await runApplyJob(api, verifiedOnly: true);
     }
   } on Object catch (e) {
     debugPrint('MoneyLlm job failed: ${e.runtimeType}');

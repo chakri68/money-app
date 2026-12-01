@@ -7,6 +7,7 @@ library;
 
 import 'package:money_domain/money_domain.dart';
 
+import 'direction_words.dart';
 import 'observation.dart';
 
 const genericParserId = 'generic-v0';
@@ -22,13 +23,8 @@ final _amount = RegExp(
 final _malformedAmount = RegExp(
     r'(?:rs\.?|inr|₹)\s*[0-9][0-9,]*\.[0-9]{3,}', caseSensitive: false);
 
-final _debit = RegExp(
-    r'\b(debited|spent|sent|paid|withdrawn|deducted|purchase)\b',
-    caseSensitive: false);
-
-final _credit = RegExp(
-    r'\b(credited|received|deposited|refunded|refund)\b',
-    caseSensitive: false);
+final _debit = debitEvidence;
+final _credit = creditEvidence;
 
 final _account = RegExp(
     r'(?:a/?c|acct|account|card)(?:\s*(?:no\.?|number|ending(?:\s+with)?))?'
@@ -75,6 +71,10 @@ SmsObservation parseGenericSms(String body) {
         status: ObservationStatus.ignored,
         parser: genericParserId,
         reason: 'no amount');
+  }
+
+  if (notPostedEvidence.hasMatch(body)) {
+    return review('not a completed transaction');
   }
 
   final isDebit = _debit.hasMatch(body);

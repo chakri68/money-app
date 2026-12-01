@@ -12,6 +12,7 @@ import '../../capture/formats.dart';
 import '../../capture/process_queue.dart';
 import 'formats_card.dart';
 import 'model_card.dart';
+import 'rules_card.dart';
 
 /// Spike screen: capture status, local model, formats to confirm and the
 /// parsed queue. Replaced by the ledger-backed Activity list in P1.
@@ -27,11 +28,15 @@ class _ActivityPageState extends State<ActivityPage> {
   CaptureStatus? _status;
   List<(StoredEvent, SmsObservation)> _items = const [];
   List<FormatCluster> _formats = const [];
+  List<RuleSummary> _rules = const [];
   bool _hasModel = false;
   String? _message;
   bool _busy = false;
   late final AppLifecycleListener _lifecycle;
-  late final AiJobs _jobs = AiJobs(widget.api);
+  late final AiJobs _jobs = AiJobs(widget.api, onFinished: (kind) {
+    // Applying rules changes stored messages: show the new state.
+    if (kind == 'apply' || kind == 'applyVerified') _refresh();
+  });
 
   @override
   void initState() {
@@ -72,6 +77,7 @@ class _ActivityPageState extends State<ActivityPage> {
         _status = status;
         _items = items;
         _formats = formats;
+        _rules = ruleSummaries(items, book);
         _hasModel = models.isNotEmpty;
       });
       await _jobs.setFormats(formats);
@@ -150,12 +156,14 @@ class _ActivityPageState extends State<ActivityPage> {
             ModelCard(api: widget.api, jobs: _jobs, onChanged: _refresh),
             const SizedBox(height: 16),
             FormatsCard(
+              key: ValueKey(_formats.length),
               api: widget.api,
               jobs: _jobs,
               formats: _formats,
               hasModel: _hasModel,
-              onConfirmed: _refresh,
             ),
+            const SizedBox(height: 16),
+            RulesCard(api: widget.api, jobs: _jobs, rules: _rules),
           ],
           const SizedBox(height: 16),
           for (final (e, o) in _items.take(300)) _ObservationTile(event: e, obs: o),

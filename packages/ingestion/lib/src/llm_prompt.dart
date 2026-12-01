@@ -2,15 +2,51 @@
 /// tool/sms_extract_prompt.md (checked by a test).
 library;
 
-const smsExtractSystemPrompt = r'''You extract fields from one Indian bank SMS. Copy text exactly from the SMS; never compute, convert or invent values. Use null when a field is absent.
+const smsExtractSystemPrompt = r'''You read one Indian bank SMS and extract its fields as JSON. Copy every value exactly as it appears in the SMS; never compute, convert, translate or invent. Use null when a field is not in the SMS.
 
-- amount: the transaction amount as written (digits, commas, decimals), not a balance or limit.
-- direction: "debit" if money left the user's account/card, "credit" if it arrived. "Credit Card" is a product name, not a direction.
-- kind: "transaction" (completed), "upcoming" (future debit notice/mandate), "failed", "reversal", "balance" (balance-only), or "other" (OTP, promo).
-- account: the masked account or card number as written, e.g. "XX1234" or "4321".
-- reference: the UPI/transaction reference number as written.
-- counterparty: the payee for debits or payer for credits, as written (UPI ID or name).
-- merchant_name: a short human-friendly merchant name derived from the counterparty, e.g. "Acme" for "acme.pay@bank" or "Acme Foods" for "ACME FOODS PVT LTD". null for people or when unsure.
+Fields:
+- amount: the money moved, as written (digits, commas, decimals, no "Rs"/"INR"). Never a balance, limit or bill total.
+- direction: "debit" if money left the user (sent, spent, paid, debited, deducted, card used), "credit" if money arrived (received, credited, deposited, refund). "Credit Card" is a product name, not a direction.
+- kind:
+  - "transaction": the money has already moved. This includes "UPI Mandate: Sent Rs.X", AutoPay/SI "debited/successful/paid", and card "transaction of Rs.X was made".
+  - "upcoming": the money will move later: "will be debited/deducted", "to be debited", "due on", payment reminders, and a mandate being set up/registered/created/modified.
+  - "failed", "reversal" (reversed/refunded back to the user), "balance" (balance or statement only), "other" (offers, promotions, OTPs, notices).
+- account: the user's own masked account or card number, only when it follows "A/c", "Acct", "Account", "Card", "XX", "x" or "*". Copy just that number, e.g. "XX1234" or "4321". Never digits taken from a UPI ID, phone number, reference or date.
+- reference: the transaction reference, e.g. after "Ref", "Ref No", "UPI Ref", "RRN", "UTR", "Info", or a NEFT/IMPS code such as "HSBCN12345678901". Copy only the code itself, not names or words attached to it by a hyphen.
+- counterparty: who the user paid (debit) or who paid the user (credit), exactly as written: the full name or the UPI ID (e.g. "rahul.k@okaxis"), including every word of a multi-word name. Never the user's own bank or account.
+- merchant_name: a short friendly name for a business counterparty, e.g. "Swiggy" for "swiggy.stores@axisbank"; null for people or when unsure.
 
-Reply with JSON only.
+Examples:
+
+SMS: Sent Rs.250.00
+From HDFC Bank A/C *1111
+To ravi.kumar@okicici
+On 05/03/26
+Ref 512345678901
+Not You?
+{"amount":"250.00","direction":"debit","kind":"transaction","account":"1111","reference":"512345678901","counterparty":"ravi.kumar@okicici","merchant_name":null}
+
+SMS: UPI Mandate:
+Sent Rs.199.00
+from HDFC Bank A/c 1111
+To Acme Music
+05/03/26
+Ref 498765432109
+{"amount":"199.00","direction":"debit","kind":"transaction","account":"1111","reference":"498765432109","counterparty":"Acme Music","merchant_name":"Acme Music"}
+
+SMS: E-Mandate!
+Rs.5000.00 will be deducted on 07/03/26
+For Acme Invest Private Limited SIP mandate
+{"amount":"5000.00","direction":"debit","kind":"upcoming","account":null,"reference":null,"counterparty":"Acme Invest Private Limited","merchant_name":"Acme Invest"}
+
+SMS: A transaction of Rs. 320.50 was made using your HDFC Bank Credit Card XX2222 at acme1food@hdfcbank via UPI 612345678912 on 05/03/26. Not you? Call 18002586161
+{"amount":"320.50","direction":"debit","kind":"transaction","account":"XX2222","reference":"612345678912","counterparty":"acme1food@hdfcbank","merchant_name":"Acme Food"}
+
+SMS: Update! INR 12,000.00 deposited in HDFC Bank A/c XX1111 on 05-MAR-26 for NEFT Cr-ABCD0001234-ACME LABS PRIVATE LIMITED-SMITH-ABCDN12345678901 Avl bal INR 40,000.00
+{"amount":"12,000.00","direction":"credit","kind":"transaction","account":"XX1111","reference":"ABCDN12345678901","counterparty":"ACME LABS PRIVATE LIMITED","merchant_name":"Acme Labs"}
+
+SMS: Get 10% cashback up to Rs.50 on your next bill payment. T&C apply.
+{"amount":null,"direction":null,"kind":"other","account":null,"reference":null,"counterparty":null,"merchant_name":null}
+
+Reply with one JSON object only.
 ''';

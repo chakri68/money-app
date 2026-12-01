@@ -103,7 +103,7 @@ void main() {
 
   test('self-test asset is bundled', () async {
     final s = await rootBundle.loadString('assets/llm_selftest.jsonl');
-    expect(s.trim().split('\n'), hasLength(12));
+    expect(s.trim().split('\n'), hasLength(16));
   });
 
   test('self-test asset matches the fixture eval set', () {

@@ -13,7 +13,13 @@ enum _Meaning { moneyOut, moneyIn, notTransaction }
 /// the message, see how the rule reads other messages, then save it as a rule
 /// (or mark the format as not a transaction).
 class FixFormatPage extends StatefulWidget {
-  const FixFormatPage({super.key, required this.api, required this.jobs, required this.format, this.proposal});
+  const FixFormatPage({
+    super.key,
+    required this.api,
+    required this.jobs,
+    required this.format,
+    this.proposal,
+  });
   final CaptureApi api;
   final AiJobs jobs;
   final FormatCluster format;
@@ -52,16 +58,44 @@ class _FixFormatPageState extends State<FixFormatPage> {
       ch = FieldChoice(FieldSpan(start, end), body.substring(start, end));
       anchor = null;
     }
+    if (field == SmsField.amount) {
+      final a = _asAmount(ch);
+      setState(() {
+        selectError = a == null ? '"${ch.text}" is not an amount' : null;
+        if (a != null) amount = a;
+      });
+      return;
+    }
     setState(() {
+      selectError = null;
       if (field == SmsField.counterparty) payee = ch;
       if (field == SmsField.account) account = ch;
+      if (field == SmsField.reference) reference = ch;
     });
   }
 
+  /// "Rs.130.00" -> its number part; "130.00" as is; null if not an amount.
+  FieldChoice? _asAmount(FieldChoice ch) {
+    var start = ch.span.start;
+    final m = RegExp('^$amountPrefix\\s*').firstMatch(ch.text);
+    if (m != null) start += m.end;
+    final text = body.substring(start, ch.span.end);
+    if (!RegExp('^$amountNumber\$').hasMatch(text)) return null;
+    try {
+      if (Money.parse(text, 'INR').minor <= 0) return null;
+    } on FormatException {
+      return null;
+    }
+    return FieldChoice(FieldSpan(start, ch.span.end), text);
+  }
+
+  String? selectError;
+
   void _select(SmsField? f) => setState(() {
-        selecting = f;
-        anchor = null;
-      });
+    selecting = f;
+    anchor = null;
+    selectError = null;
+  });
 
   @override
   void initState() {
@@ -86,13 +120,14 @@ class _FixFormatPageState extends State<FixFormatPage> {
     payee = pick(c.payees, SmsField.counterparty, raw?.counterparty);
     account = pick(c.accounts, SmsField.account, raw?.account);
     reference = pick(c.references, SmsField.reference, raw?.reference);
-    final dir = v?.observation.direction ??
+    final dir =
+        v?.observation.direction ??
         (creditEvidence.hasMatch(body) && !debitEvidence.hasMatch(body) ? Direction.credit : Direction.debit);
     meaning = hasNoTransactionWording(widget.format)
         ? _Meaning.notTransaction
         : dir == Direction.credit
-            ? _Meaning.moneyIn
-            : _Meaning.moneyOut;
+        ? _Meaning.moneyIn
+        : _Meaning.moneyOut;
   }
 
   (TemplateRule?, String?) _rule() {
@@ -112,7 +147,7 @@ class _FixFormatPageState extends State<FixFormatPage> {
           reference: reference,
           payee: payee,
         ),
-        null
+        null,
       );
     } on RuleCompileError catch (e) {
       return (null, 'These choices cannot form a rule: ${e.message}');
@@ -155,18 +190,23 @@ class _FixFormatPageState extends State<FixFormatPage> {
               margin: const EdgeInsets.only(bottom: 8),
               padding: const EdgeInsets.fromLTRB(12, 4, 4, 4),
               decoration: BoxDecoration(
-                  color: scheme.secondaryContainer, borderRadius: BorderRadius.circular(12)),
-              child: Row(children: [
-                Expanded(
-                  child: Text(
-                    anchor == null
-                        ? 'Tap the first word of the ${selecting == SmsField.account ? 'account or card' : 'payee'}'
-                        : 'Now tap the last word (or the same word again)',
-                    style: t.bodyMedium?.copyWith(color: scheme.onSecondaryContainer),
+                color: scheme.secondaryContainer,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      selectError ??
+                          (anchor == null
+                              ? 'Tap the first word of the ${_fieldName(selecting!)}'
+                              : 'Now tap the last word (or the same word again)'),
+                      style: t.bodyMedium?.copyWith(color: scheme.onSecondaryContainer),
+                    ),
                   ),
-                ),
-                TextButton(onPressed: () => _select(null), child: const Text('Done')),
-              ]),
+                  TextButton(onPressed: () => _select(null), child: const Text('Done')),
+                ],
+              ),
             ),
           Card.outlined(
             margin: EdgeInsets.zero,
@@ -174,7 +214,8 @@ class _FixFormatPageState extends State<FixFormatPage> {
                 ? null
                 : RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(12),
-                    side: BorderSide(color: scheme.primary, width: 2)),
+                    side: BorderSide(color: scheme.primary, width: 2),
+                  ),
             child: Padding(
               padding: const EdgeInsets.all(12),
               child: selecting == null
@@ -211,18 +252,40 @@ class _FixFormatPageState extends State<FixFormatPage> {
             )
           else ...[
             const SizedBox(height: 16),
-            _Picker(label: 'Amount', choices: c.amounts, value: amount, optional: false,
-                onChanged: (v) => setState(() => amount = v)),
-            _Picker(label: 'Paid to / received from', choices: c.payees, value: payee,
-                selecting: selecting == SmsField.counterparty,
-                onSelectInMessage: () => _select(selecting == SmsField.counterparty ? null : SmsField.counterparty),
-                onChanged: (v) => setState(() => payee = v)),
-            _Picker(label: 'Your account or card', choices: c.accounts, value: account,
-                selecting: selecting == SmsField.account,
-                onSelectInMessage: () => _select(selecting == SmsField.account ? null : SmsField.account),
-                onChanged: (v) => setState(() => account = v)),
-            _Picker(label: 'Reference number', choices: c.references, value: reference,
-                onChanged: (v) => setState(() => reference = v)),
+            _Picker(
+              label: 'Amount',
+              choices: c.amounts,
+              value: amount,
+              optional: false,
+              selecting: selecting == SmsField.amount,
+              onSelectInMessage: () => _select(selecting == SmsField.amount ? null : SmsField.amount),
+              onChanged: (v) => setState(() => amount = v),
+            ),
+            _Picker(
+              label: 'Paid to / received from',
+              choices: c.payees,
+              value: payee,
+              selecting: selecting == SmsField.counterparty,
+              onSelectInMessage: () =>
+                  _select(selecting == SmsField.counterparty ? null : SmsField.counterparty),
+              onChanged: (v) => setState(() => payee = v),
+            ),
+            _Picker(
+              label: 'Your account or card',
+              choices: c.accounts,
+              value: account,
+              selecting: selecting == SmsField.account,
+              onSelectInMessage: () => _select(selecting == SmsField.account ? null : SmsField.account),
+              onChanged: (v) => setState(() => account = v),
+            ),
+            _Picker(
+              label: 'Reference number',
+              choices: c.references,
+              value: reference,
+              selecting: selecting == SmsField.reference,
+              onSelectInMessage: () => _select(selecting == SmsField.reference ? null : SmsField.reference),
+              onChanged: (v) => setState(() => reference = v),
+            ),
             const SizedBox(height: 8),
             if (problem != null)
               Text(problem, style: t.bodySmall?.copyWith(color: scheme.error))
@@ -231,23 +294,32 @@ class _FixFormatPageState extends State<FixFormatPage> {
               for (final e in others)
                 Padding(
                   padding: const EdgeInsets.only(top: 4),
-                  child: Text(_describe(rule!.apply(e.body)),
-                      style: t.bodyMedium?.copyWith(fontFeatures: tabularFigures)),
+                  child: Text(
+                    _describe(rule!.apply(e.body)),
+                    style: t.bodyMedium?.copyWith(fontFeatures: tabularFigures),
+                  ),
                 ),
             ],
           ],
           const SizedBox(height: 24),
           FilledButton(
             onPressed: rule == null || saving ? null : () => _save(rule),
-            child: Text(meaning == _Meaning.notTransaction
-                ? 'Ignore $n messages'
-                : 'Save — apply to $n messages'),
+            child: Text(
+              meaning == _Meaning.notTransaction ? 'Ignore $n messages' : 'Save — apply to $n messages',
+            ),
           ),
         ],
       ),
     );
   }
 }
+
+String _fieldName(SmsField f) => switch (f) {
+  SmsField.amount => 'amount',
+  SmsField.counterparty => 'payee',
+  SmsField.account => 'account or card',
+  SmsField.reference => 'reference',
+};
 
 String _describe(SmsObservation? o) {
   if (o == null) return '— does not match this rule';
@@ -267,9 +339,12 @@ TextSpan _highlighted(String body, List<(FieldChoice, Color)> marks, TextStyle b
   for (final (c, color) in sorted) {
     if (c.span.start < at) continue;
     spans.add(TextSpan(text: body.substring(at, c.span.start)));
-    spans.add(TextSpan(
+    spans.add(
+      TextSpan(
         text: body.substring(c.span.start, c.span.end),
-        style: TextStyle(backgroundColor: color, fontWeight: FontWeight.w600)));
+        style: TextStyle(backgroundColor: color, fontWeight: FontWeight.w600),
+      ),
+    );
     at = c.span.end;
   }
   spans.add(TextSpan(text: body.substring(at)));
@@ -296,6 +371,13 @@ class _Picker extends StatelessWidget {
   final VoidCallback? onSelectInMessage;
   final bool selecting;
 
+  /// Suggestions plus anything marked by hand, without duplicates.
+  List<FieldChoice> get items => [
+    for (final (i, c) in choices.indexed)
+      if (choices.indexWhere((x) => x.span == c.span) == i) c,
+    if (value != null && !choices.any((x) => x.span == value!.span)) value!,
+  ];
+
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
@@ -306,33 +388,42 @@ class _Picker extends StatelessWidget {
         children: [
           Text(label, style: t.labelMedium),
           const SizedBox(height: 4),
-          if (choices.isEmpty && onSelectInMessage == null)
-            Text('Nothing in this message looks like one', style: t.bodySmall)
-          else
-            Wrap(spacing: 6, runSpacing: 6, children: [
-              if (optional)
-                ChoiceChip(
-                  label: const Text('None'),
-                  selected: value == null,
-                  onSelected: (_) => onChanged(null),
+          Row(
+            key: ValueKey('field-$label'),
+            children: [
+              Expanded(
+                child: DropdownButtonFormField<FieldChoice?>(
+                  key: ValueKey('pick-$label-${value?.span.start}-${value?.span.end}'),
+                  initialValue: value,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                    contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                  ),
+                  hint: Text(items.isEmpty ? 'Nothing found — select in message' : 'Choose'),
+                  items: [
+                    if (optional) const DropdownMenuItem(value: null, child: Text('None')),
+                    for (final c in items)
+                      DropdownMenuItem(
+                        value: c,
+                        child: Text(c.text.replaceAll('\n', ' '), overflow: TextOverflow.ellipsis),
+                      ),
+                  ],
+                  onChanged: onChanged,
                 ),
-              for (final c in [
-                ...choices,
-                if (value != null && !choices.contains(value)) value!,
-              ])
-                ChoiceChip(
-                  label: Text(c.text.replaceAll('\n', ' '), overflow: TextOverflow.ellipsis),
-                  selected: value == c,
-                  onSelected: (_) => onChanged(c),
+              ),
+              if (onSelectInMessage != null) ...[
+                const SizedBox(width: 8),
+                IconButton.filledTonal(
+                  tooltip: selecting ? 'Stop selecting' : 'Select in message',
+                  isSelected: selecting,
+                  icon: const Icon(Icons.touch_app_outlined),
+                  onPressed: onSelectInMessage,
                 ),
-              if (onSelectInMessage != null)
-                FilterChip(
-                  avatar: const Icon(Icons.touch_app_outlined, size: 18),
-                  label: Text(selecting ? 'Selecting…' : 'Select in message'),
-                  selected: selecting,
-                  onSelected: (_) => onSelectInMessage!(),
-                ),
-            ]),
+              ],
+            ],
+          ),
         ],
       ),
     );
@@ -378,26 +469,30 @@ class _TappableMessage extends StatelessWidget {
         for (final line in lines.where((l) => l.isNotEmpty))
           Padding(
             padding: const EdgeInsets.only(bottom: 4),
-            child: Wrap(spacing: 4, runSpacing: 4, children: [
-              for (final t in line)
-                InkWell(
-                  key: ValueKey('word-${t.start}'),
-                  borderRadius: BorderRadius.circular(6),
-                  onTap: () => onTap(t),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
-                    decoration: BoxDecoration(
-                      color: colorOf(t),
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(
-                        color: identical(t, anchor) ? scheme.primary : scheme.outlineVariant,
-                        width: identical(t, anchor) ? 2 : 1,
+            child: Wrap(
+              spacing: 4,
+              runSpacing: 4,
+              children: [
+                for (final t in line)
+                  InkWell(
+                    key: ValueKey('word-${t.start}'),
+                    borderRadius: BorderRadius.circular(6),
+                    onTap: () => onTap(t),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: colorOf(t),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(
+                          color: identical(t, anchor) ? scheme.primary : scheme.outlineVariant,
+                          width: identical(t, anchor) ? 2 : 1,
+                        ),
                       ),
+                      child: Text(t.text, style: style),
                     ),
-                    child: Text(t.text, style: style),
                   ),
-                ),
-            ]),
+              ],
+            ),
           ),
       ],
     );

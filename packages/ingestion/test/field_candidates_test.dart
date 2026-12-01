@@ -5,7 +5,8 @@ List<String> texts(List<FieldChoice> c) => [for (final x in c) x.text];
 
 void main() {
   test('UPI mandate debit', () {
-    const b = 'UPI Mandate:\nSent Rs.130.00\nfrom HDFC Bank A/c 7709\nTo Google Play\n29/11/26\n'
+    const b =
+        'UPI Mandate:\nSent Rs.130.00\nfrom HDFC Bank A/c 7709\nTo Google Play\n29/11/26\n'
         'Ref 612300004403\nNot You? Call 18002586161/SMS BLOCK UPI to 7308080808';
     final c = fieldCandidates(b);
     expect(texts(c.amounts), ['130.00']);
@@ -15,7 +16,8 @@ void main() {
   });
 
   test('card UPI with a split VPA and masked card', () {
-    const b = 'A transaction of Rs. 270.00 was made using your HDFC Bank Acme Plus Credit Card at '
+    const b =
+        'A transaction of Rs. 270.00 was made using your HDFC Bank Acme Plus Credit Card at '
         'me10000001 mairtel via UPI 612300004401 on 06/11/26 at 23:25. Not you?';
     final c = fieldCandidates(b);
     expect(texts(c.amounts), ['270.00']);
@@ -25,7 +27,8 @@ void main() {
   });
 
   test('debit card spend', () {
-    const b = 'Spent Rs.2194.39 From HDFC Bank Card x1469 At OPENAI *CHATGPT SUBSCR On '
+    const b =
+        'Spent Rs.2194.39 From HDFC Bank Card x1469 At OPENAI *CHATGPT SUBSCR On '
         '2026-12-01:16:26:21 Bal Rs.111521.60 Not You?';
     final c = fieldCandidates(b);
     expect(texts(c.amounts), ['2194.39', '111521.60']);
@@ -34,7 +37,8 @@ void main() {
   });
 
   test('a rule can be built from chosen candidates', () {
-    const b = 'UPI Mandate:\nSent Rs.130.00\nfrom HDFC Bank A/c 7709\nTo Google Play\n29/11/26\n'
+    const b =
+        'UPI Mandate:\nSent Rs.130.00\nfrom HDFC Bank A/c 7709\nTo Google Play\n29/11/26\n'
         'Ref 612300004403\nNot You? Call 18002586161/SMS BLOCK UPI to 7308080808';
     final c = fieldCandidates(b);
     final rule = TemplateRule.compile(
@@ -55,7 +59,8 @@ void main() {
   });
 
   test('ignore rules ignore the whole format and round-trip', () {
-    const promo = 'Welcome Bonus\nGet 10% cashback up to Rs.50 on your first load of min Rs.100 on '
+    const promo =
+        'Welcome Bonus\nGet 10% cashback up to Rs.50 on your first load of min Rs.100 on '
         'HDFC Bank Digital Rupee app. Load: https://1.hdfc.bank.in/HDFCBK/s/smpl0001 T&C';
     final r = TemplateRule.fromJson(TemplateRule.ignore(id: 'p', body: promo).toJson());
     expect(r.kind, RuleKind.ignore);
@@ -65,14 +70,19 @@ void main() {
   });
 
   test('links with and without digits share one format', () {
-    String promo(String code) => 'Welcome Bonus\nGet 10% cashback on HDFC Bank Digital Rupee app. '
+    String promo(String code) =>
+        'Welcome Bonus\nGet 10% cashback on HDFC Bank Digital Rupee app. '
         'Load: https://1.hdfc.bank.in/HDFCBK/s/$code T&C';
     expect(templateSignature(promo('smpl0001')), templateSignature(promo('smpl0002')));
   });
 
   test('legacy rules still match and can be re-keyed', () {
     const b = 'Sent Rs.10.00\nFrom HDFC Bank A/C *7709\nTo REKHA\nOn 30/11/26';
-    final v = validateProposal(b, const FieldProposal(amount: '10.00', direction: 'debit'), parserId: 't');
+    final v = validateProposal(
+      b,
+      const FieldProposal(amount: '10.00', direction: 'debit'),
+      parserId: 't',
+    );
     final fresh = TemplateRule.compile(id: 'l', body: b, spans: v.spans, direction: Direction.debit);
     final old = TemplateRule.fromJson({...fresh.toJson(), 'signature': 'old', 'version': 1});
     expect(old.legacy, isTrue);
@@ -81,5 +91,35 @@ void main() {
     final up = old.withSignatureOf(b);
     expect(up.legacy, isFalse);
     expect(RuleBook([up]).covers(templateSignature(b)), isTrue);
+  });
+
+  test('multi-word payees with bank words stay whole', () {
+    const b =
+        'Sent Rs.0.44\nFrom HDFC Bank A/C *7709\nTo HDFC BANK DIGITAL CREDIT \nOn 30/11/26\n'
+        'Ref 612300004405\nNot You?';
+    final p = texts(fieldCandidates(b).payees);
+    expect(p.first, 'HDFC BANK DIGITAL CREDIT');
+    expect(p, isNot(contains('HDFC Bank A/C *7709')));
+  });
+
+  test('payee phrase stops before "on" and "via"', () {
+    const b = 'Rs 199.00 used on HDFC Bank ACME Card at AMAZON INDIA CYBS SI on 13/11/26 22:27.Not You?';
+    expect(texts(fieldCandidates(b).payees).first, 'AMAZON INDIA CYBS SI');
+    const m = 'UPI Mandate:\nSent Rs.6000.00\nfrom HDFC Bank A/c 7709\nTo ICCL GROWW AUTOPAY\n03/11/26';
+    expect(texts(fieldCandidates(m).payees).first, 'ICCL GROWW AUTOPAY');
+  });
+
+  test('a payee with bank words compiles into a working rule', () {
+    const b =
+        'Sent Rs.0.44\nFrom HDFC Bank A/C *7709\nTo HDFC BANK DIGITAL CREDIT \nOn 30/11/26\n'
+        'Ref 612300004405\nNot You?';
+    final c = fieldCandidates(b);
+    final rule = TemplateRule.compile(
+      id: 'x',
+      body: b,
+      spans: {SmsField.amount: c.amounts.single.span, SmsField.counterparty: c.payees.first.span},
+      direction: Direction.debit,
+    );
+    expect(rule.apply(b.replaceAll('0.44', '1.20'))!.counterparty, 'HDFC BANK DIGITAL CREDIT');
   });
 }

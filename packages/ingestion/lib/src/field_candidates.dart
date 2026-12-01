@@ -28,6 +28,13 @@ final class FieldCandidates {
   const FieldCandidates(this.amounts, this.accounts, this.references, this.payees);
 }
 
+final _afterPreposition = RegExp(
+  r'\b(?:to|at|for|from|by)[ \t]+([^\n]+?)'
+  r'(?=[ \t]+(?:on|via|ref|avl|bal|not|upi|dt)\b|[ \t]*\n|\.[ \t]|[ \t]*$)',
+  caseSensitive: false,
+);
+final _ownAccount = RegExp(r'\b(?:a/?c|acct|account|card)\b', caseSensitive: false);
+
 final _amountIn = RegExp('$amountPrefix\\s*($amountNumber)(?![0-9])');
 
 FieldCandidates fieldCandidates(String body) {
@@ -60,14 +67,32 @@ FieldCandidates fieldCandidates(String body) {
     }
   }
 
-  // Payees: runs of non-vocabulary tokens (names, VPAs, merchant codes and
+  // Payees, best first: the phrase after "to/at/for/from/by" up to the end
+  // of the line or the next "on/via/ref/…" (keeps "HDFC BANK DIGITAL CREDIT"
+  // whole), skipping the user's own account ("from HDFC Bank A/c 7709").
+  final payees = <FieldChoice>[];
+  final starts = {for (final t in tokens) t.start};
+  final ends = {for (final t in tokens) t.end};
+  for (final m in _afterPreposition.allMatches(body)) {
+    // The lookahead consumes nothing, so group 1 ends where the match ends.
+    final start = m.end - m.group(1)!.length;
+    var end = m.end;
+    while (end > start && ' .,:;'.contains(body[end - 1])) {
+      end--;
+    }
+    if (end <= start || !starts.contains(start) || !ends.contains(end)) continue;
+    final text = body.substring(start, end);
+    if (_ownAccount.hasMatch(text) || !RegExp('[A-Za-z]').hasMatch(text)) continue;
+    payees.add(choice(start, end));
+  }
+
+  // Then runs of non-vocabulary tokens (names, VPAs, merchant codes and
   // their inner punctuation) joined by spaces on one line.
   bool payeePart(Token t) =>
       t.isFreeWord ||
       t.kind == TokenKind.vpa ||
       t.kind == TokenKind.id ||
       (t.kind == TokenKind.text && RegExp(r'^[*.&\-]+$').hasMatch(t.text));
-  final payees = <FieldChoice>[];
   var i = 0;
   while (i < tokens.length) {
     if (!payeePart(tokens[i]) || tokens[i].kind == TokenKind.text) {
@@ -88,7 +113,8 @@ FieldCandidates fieldCandidates(String body) {
         break;
       }
     }
-    payees.add(choice(tokens[i].start, tokens[j].end));
+    final c = choice(tokens[i].start, tokens[j].end);
+    if (!payees.contains(c)) payees.add(c);
     i = k;
   }
 

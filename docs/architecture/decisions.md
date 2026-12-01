@@ -56,7 +56,7 @@ the bottom of the right section, with the date.
 | "Not a payment" is a rule kind (`ignore`), confirmed and undone like any rule; bulk ignore is offered only for formats with no money-movement wording, as a checklist | Promotions and notices leave the list without a separate mechanism |
 | User corrections pick fields from spans actually in the message (no free typing) | A corrected rule can never invent data |
 | Signatures are versioned; rules from an older version match by pattern until the apply job re-keys them from a message they parsed. Saved AI readings are found by message id as well as format id | Improving grouping must not break confirmed rules or throw away model work |
-| A hyphen joins letters only; a code after a hyphen ("PQR-HSBCN…") is its own token (signature v3, 2026-12-01) | Users mark fields by tapping tokens, so every reference must be a whole token |
+| A hyphen never joins tokens (except "e-mandate"); names joined by hyphens still group as one name (signature v4, 2026-12-01) | Users select fields in the message and selections snap to tokens, so "LIMITED-NAME" and "PQR-HSBCN…" must split |
 
 ## App architecture ([ADR-002](adr-002-background-work.md))
 

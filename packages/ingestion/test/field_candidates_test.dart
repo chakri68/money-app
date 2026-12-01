@@ -131,6 +131,7 @@ void main() {
     expect(words, containsAllInOrder(['PQR', '-', 'HSBCN33412345678']));
     expect(words, containsAllInOrder(['30', '-', 'NOV', '-', '26']));
     expect(tokenize('e-mandate registered').first.text, 'e-mandate');
+    expect(tokenize('E-Mandate!').first.text, 'E-Mandate');
 
     final ref = b.indexOf('HSBCN');
     final amt = b.indexOf('5,000.00');
@@ -142,5 +143,25 @@ void main() {
     );
     final o = rule.apply(b.replaceAll('HSBCN33412345678', 'HSBCN33499999999').replaceAll('PQR-', 'XYZ-'))!;
     expect(o.reference, 'HSBCN33499999999');
+  });
+
+  test('hyphenated names split for selection but group as one name', () {
+    const a =
+        'Sent Rs.10.00\nFrom HDFC Bank A/C *7709\nTo GROWW INVEST TECH PRIVATE LIMITED-JOHN\nOn 30/11/26';
+    const b = 'Sent Rs.20.00\nFrom HDFC Bank A/C *7709\nTo ZOMATO\nOn 29/11/26';
+    final words = tokenize(a).map((t) => t.text).toList();
+    expect(words, containsAllInOrder(['LIMITED', '-', 'JOHN']));
+    expect(templateSignature(a), templateSignature(b));
+
+    final start = a.indexOf('GROWW');
+    final end = a.indexOf('LIMITED') + 'LIMITED'.length;
+    final amt = a.indexOf('10.00');
+    final rule = TemplateRule.compile(
+      id: 'x',
+      body: a,
+      spans: {SmsField.amount: FieldSpan(amt, amt + 5), SmsField.counterparty: FieldSpan(start, end)},
+      direction: Direction.debit,
+    );
+    expect(rule.apply(a)!.counterparty, 'GROWW INVEST TECH PRIVATE LIMITED');
   });
 }

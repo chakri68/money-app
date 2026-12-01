@@ -15,7 +15,7 @@ enum TokenKind { url, vpa, amount, id, word, number, space, text }
 
 /// Bumped whenever [templateSignature] changes; rules record the version they
 /// were built with (see TemplateRule.legacy).
-const signatureVersion = 2;
+const signatureVersion = 3;
 
 final class Token {
   final TokenKind kind;
@@ -69,7 +69,9 @@ final _tokenizer = RegExp(
   '|(?<amount>$amountPrefix\\s*[0-9][0-9,]*(?:\\.[0-9]+)?)'
   // Mixed letter+digit IDs: link slugs, IFSC codes, masked accounts (XX1234).
   r'|(?<id>\b(?=[A-Za-z]*[0-9])(?=[0-9]*[A-Za-z])[A-Za-z0-9]{4,}\b)'
-  r"|(?<word>[A-Za-z][A-Za-z'&\-]*(?:/[A-Za-z]{1,2}\b)?)"
+  // A hyphen joins letters only ("e-mandate"), never a code running into
+  // digits: "PQR-HSBCN3341" is "DEV", "-", "HSBCN3341".
+  r"|(?<word>[A-Za-z][A-Za-z'&]*(?:-[A-Za-z]+\b)*(?:/[A-Za-z]{1,2}\b)?)"
   r'|(?<number>[0-9]+)'
   r'|(?<space>\s+)'
   r'|(?<text>.)',
@@ -155,7 +157,7 @@ String tokenPattern(Token t) => switch (t.kind) {
       TokenKind.vpa => r'[A-Za-z0-9._\-]+@[A-Za-z0-9._\-]*[A-Za-z0-9]',
       TokenKind.amount => '$amountPrefix\\s*[0-9][0-9,]*(?:\\.[0-9]+)?',
       TokenKind.id => r'[A-Za-z0-9]+',
-      TokenKind.word => t.isVocab ? RegExp.escape(t.text) : r"[A-Za-z][A-Za-z'&\-]*",
+      TokenKind.word => t.isVocab ? RegExp.escape(t.text) : r"[A-Za-z][A-Za-z'&]*(?:-[A-Za-z]+\b)*",
       TokenKind.number => r'[0-9]+',
       TokenKind.space => t.text.contains('\n') ? r'\s*\n\s*' : r'[ \t]+',
       TokenKind.text => RegExp.escape(t.text),

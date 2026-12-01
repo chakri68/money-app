@@ -122,4 +122,25 @@ void main() {
     );
     expect(rule.apply(b.replaceAll('0.44', '1.20'))!.counterparty, 'HDFC BANK DIGITAL CREDIT');
   });
+
+  test('a code after a hyphen is its own token and can be a reference', () {
+    const b =
+        'Update! INR 5,000.00 deposited in HDFC Bank A/c XX7709 on 30-NOV-26 for NEFT Cr-HSBC0000123-ABC '
+        'PQR-HSBCN33412345678 Avl bal INR 9,000.00';
+    final words = tokenize(b).where((t) => t.kind != TokenKind.space).map((t) => t.text).toList();
+    expect(words, containsAllInOrder(['PQR', '-', 'HSBCN33412345678']));
+    expect(words, containsAllInOrder(['30', '-', 'NOV', '-', '26']));
+    expect(tokenize('e-mandate registered').first.text, 'e-mandate');
+
+    final ref = b.indexOf('HSBCN');
+    final amt = b.indexOf('5,000.00');
+    final rule = TemplateRule.compile(
+      id: 'x',
+      body: b,
+      spans: {SmsField.amount: FieldSpan(amt, amt + 8), SmsField.reference: FieldSpan(ref, ref + 16)},
+      direction: Direction.credit,
+    );
+    final o = rule.apply(b.replaceAll('HSBCN33412345678', 'HSBCN33499999999').replaceAll('PQR-', 'XYZ-'))!;
+    expect(o.reference, 'HSBCN33499999999');
+  });
 }

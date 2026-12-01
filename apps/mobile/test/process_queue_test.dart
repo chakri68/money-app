@@ -18,6 +18,9 @@ class FakeCaptureApi implements CaptureApi {
   Future<void> saveRule(String id, String json) async => savedRules[id] = json;
 
   @override
+  Future<void> aiDelete(String key) async {}
+
+  @override
   Future<List<PendingEvent>> pending({int limit = 50}) async => [
         for (final r in rows)
           if (!completed.containsKey(r['id'])) PendingEvent.fromMap(r),

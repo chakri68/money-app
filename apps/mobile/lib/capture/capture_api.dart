@@ -76,6 +76,56 @@ class CaptureApi {
         'llmPropose', {'system': system, 'message': message});
     return (raw: m!['raw']! as String, ms: m['ms']! as int);
   }
+
+  // --- Local-model jobs (survive the UI; see AiJobWorker) ---------------
+
+  /// Returns false when a job is already queued or running.
+  Future<bool> aiJobStart(String kind) async =>
+      await _ch.invokeMethod<bool>('aiJobStart', {'kind': kind}) ?? false;
+
+  Future<void> aiJobCancel() => _ch.invokeMethod('aiJobCancel');
+
+  Future<AiJobStatus> aiJobStatus() async =>
+      AiJobStatus.fromMap(await _ch.invokeMapMethod<String, Object?>('aiJobStatus') ?? const {});
+
+  /// Inside a job only.
+  Future<void> jobProgress(int done, int total) =>
+      _ch.invokeMethod('jobProgress', {'done': done, 'total': total});
+
+  /// Inside a job only: true once the user or the system stopped the job.
+  Future<bool> jobCancelled() async => await _ch.invokeMethod<bool>('jobCancelled') ?? false;
+
+  Future<void> aiPut(String key, String json) => _ch.invokeMethod('aiPut', {'key': key, 'json': json});
+
+  Future<void> aiDelete(String key) => _ch.invokeMethod('aiDelete', {'key': key});
+
+  Future<Map<String, String>> aiGet(String prefix) async =>
+      await _ch.invokeMapMethod<String, String>('aiGet', {'prefix': prefix}) ?? const {};
+}
+
+class AiJobStatus {
+  final bool running;
+  final String? kind;
+  final int done;
+  final int total;
+  const AiJobStatus({this.running = false, this.kind, this.done = 0, this.total = 0});
+
+  AiJobStatus.fromMap(Map<String, Object?> m)
+      : running = m['running'] as bool? ?? false,
+        kind = m['kind'] as String?,
+        done = m['done'] as int? ?? 0,
+        total = m['total'] as int? ?? 0;
+
+  @override
+  bool operator ==(Object other) =>
+      other is AiJobStatus &&
+      other.running == running &&
+      other.kind == kind &&
+      other.done == done &&
+      other.total == total;
+
+  @override
+  int get hashCode => Object.hash(running, kind, done, total);
 }
 
 class StoredEvent {

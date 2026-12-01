@@ -1,6 +1,5 @@
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:money_ingestion/money_ingestion.dart';
 
@@ -45,20 +44,46 @@ List<FormatCluster> unconfirmedFormats(List<StoredEvent> events, RuleBook book) 
     ..sort((a, b) => b.events.length.compareTo(a.events.length));
 }
 
+/// The model's reading of one sample message of a format, validated.
 class FormatProposal {
   final ValidatedProposal validated;
   final int ms;
-  const FormatProposal(this.validated, this.ms);
+  final String model;
+
+  /// The message the model read; spans are offsets into it.
+  final String body;
+  const FormatProposal(this.validated, this.ms, {required this.body, this.model = 'llm'});
   bool get confirmable =>
       validated.observation.status == ObservationStatus.parsed &&
       validated.spans.containsKey(SmsField.amount);
 }
 
-Future<FormatProposal> proposeFormat(CaptureApi api, FormatCluster c, {String model = 'llm'}) async {
-  final r = await api.llmPropose(smsExtractSystemPrompt, 'SMS: ${c.sample.body}');
-  final json = parseModelJson(r.raw) ?? const <String, Object?>{};
-  final v = validateProposal(c.sample.body, FieldProposal.fromJson(json), parserId: 'llm:$model');
-  return FormatProposal(v, r.ms);
+FormatProposal readProposal(String body, String raw, int ms, String model) {
+  final json = parseModelJson(raw) ?? const <String, Object?>{};
+  final v = validateProposal(body, FieldProposal.fromJson(json), parserId: 'llm:$model');
+  return FormatProposal(v, ms, body: body, model: model);
+}
+
+String proposalKey(String signature) => 'proposal:${formatId(signature)}';
+
+/// Saved proposals for [formats], keyed by signature. A proposal whose sample
+/// message is no longer in the format is dropped (it will be read again).
+Future<Map<String, FormatProposal>> loadProposals(CaptureApi api, List<FormatCluster> formats) async {
+  final stored = await api.aiGet('proposal:');
+  final out = <String, FormatProposal>{};
+  for (final f in formats) {
+    final s = stored[proposalKey(f.signature)];
+    if (s == null) continue;
+    try {
+      final j = jsonDecode(s) as Map<String, Object?>;
+      final e = f.events.where((e) => e.id == j['eventId']).firstOrNull;
+      if (e == null) continue;
+      out[f.signature] = readProposal(e.body, j['raw']! as String, j['ms']! as int, j['model']! as String);
+    } on Object {
+      continue;
+    }
+  }
+  return out;
 }
 
 /// Stable id for a format signature (FNV-1a 32-bit).
@@ -76,7 +101,7 @@ String formatId(String signature) {
 Future<int> confirmFormat(CaptureApi api, FormatCluster c, FormatProposal p) async {
   final rule = TemplateRule.compile(
     id: formatId(c.signature),
-    body: c.sample.body,
+    body: p.body,
     spans: p.validated.spans,
     direction: p.validated.observation.direction!,
   );
@@ -88,15 +113,61 @@ Future<int> confirmFormat(CaptureApi api, FormatCluster c, FormatProposal p) asy
     await api.complete(e.id, status: 'processed', resultJson: observationJson(o, e.body));
     n++;
   }
+  await api.aiDelete(proposalKey(c.signature));
   return n;
 }
 
-// --- Self-test -----------------------------------------------------------
+// --- Jobs (run in AiJobWorker's headless engine) ---------------------------
 
-/// Last self-test summary per model name, and the progress of a running
-/// test. Kept outside any widget so scrolling the card away loses nothing.
-final selfTestResults = ValueNotifier<Map<String, String>>({});
-final selfTestProgress = ValueNotifier<String?>(null);
+Future<String?> activeModelName(CaptureApi api) async =>
+    (await api.llmModels()).where((m) => m.active).firstOrNull?.name;
+
+/// Reads one sample of every unconfirmed format not read yet. Each result is
+/// saved as soon as it is ready, so a restarted job continues where it was.
+Future<void> runFormatsJob(CaptureApi api) async {
+  final model = await activeModelName(api);
+  if (model == null) return;
+  final formats = unconfirmedFormats(await api.events(), await loadRuleBook(api));
+  final have = await loadProposals(api, formats);
+  final todo = formats.where((f) => !have.containsKey(f.signature)).toList();
+  for (var i = 0; i < todo.length; i++) {
+    if (await api.jobCancelled()) return;
+    // Overall progress, so a resumed job doesn't look like it started over.
+    await api.jobProgress(have.length + i, formats.length);
+    final sample = todo[i].sample;
+    final r = await api.llmPropose(smsExtractSystemPrompt, 'SMS: ${sample.body}');
+    await api.aiPut(
+      proposalKey(todo[i].signature),
+      jsonEncode({'eventId': sample.id, 'raw': r.raw, 'ms': r.ms, 'model': model}),
+    );
+  }
+  await api.jobProgress(formats.length, formats.length);
+}
+
+Future<void> runSelfTestJob(CaptureApi api) async {
+  final model = await activeModelName(api);
+  if (model == null) return;
+  final r = await runSelfTest(api, progress: (d, n) => api.jobProgress(d, n), cancelled: api.jobCancelled);
+  if (r == null) return;
+  await api.aiPut('selftest:$model',
+      jsonEncode({'summary': r.summary, 'at': DateTime.now().millisecondsSinceEpoch}));
+}
+
+/// Saved self-test summaries by model name.
+Future<Map<String, String>> loadSelfTests(CaptureApi api) async {
+  final out = <String, String>{};
+  for (final e in (await api.aiGet('selftest:')).entries) {
+    try {
+      out[e.key.substring('selftest:'.length)] =
+          (jsonDecode(e.value) as Map<String, Object?>)['summary']! as String;
+    } on Object {
+      continue;
+    }
+  }
+  return out;
+}
+
+// --- Self-test -----------------------------------------------------------
 
 class SelfTestReport {
   final Map<EvalOutcome, int> counts;
@@ -112,19 +183,12 @@ class SelfTestReport {
   }
 }
 
-/// Runs the bundled cases on the active model and records the summary.
-Future<SelfTestReport> runSelfTestFor(CaptureApi api, String model) async {
-  try {
-    final r = await runSelfTest(api, progress: (d, n) => selfTestProgress.value = 'Self-test $d/$n…');
-    selfTestResults.value = {...selfTestResults.value, model: r.summary};
-    debugPrint('MoneyLlm self-test $model: ${r.summary}');
-    return r;
-  } finally {
-    selfTestProgress.value = null;
-  }
-}
-
-Future<SelfTestReport> runSelfTest(CaptureApi api, {void Function(int done, int total)? progress}) async {
+/// Null when cancelled part-way.
+Future<SelfTestReport?> runSelfTest(
+  CaptureApi api, {
+  void Function(int done, int total)? progress,
+  Future<bool> Function()? cancelled,
+}) async {
   final lines = (await rootBundle.loadString('assets/llm_selftest.jsonl'))
       .split('\n')
       .where((l) => l.trim().isNotEmpty);
@@ -132,11 +196,12 @@ Future<SelfTestReport> runSelfTest(CaptureApi api, {void Function(int done, int 
   final counts = {for (final o in EvalOutcome.values) o: 0};
   final ms = <int>[];
   for (var i = 0; i < cases.length; i++) {
+    if (cancelled != null && await cancelled()) return null;
+    progress?.call(i, cases.length);
     final r = await api.llmPropose(smsExtractSystemPrompt, 'SMS: ${cases[i].body}');
     ms.add(r.ms);
     final s = scoreOutput(cases[i], r.raw);
     counts[s.outcome] = counts[s.outcome]! + 1;
-    progress?.call(i + 1, cases.length);
   }
   ms.sort();
   return SelfTestReport(counts, ms[ms.length ~/ 2], cases.length);

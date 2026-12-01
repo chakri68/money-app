@@ -1,13 +1,14 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../capture/ai_jobs.dart';
 import '../../capture/capture_api.dart';
-import '../../capture/formats.dart';
 
 /// Choose, import, delete and self-test local LiteRT-LM models.
 class ModelCard extends StatefulWidget {
-  const ModelCard({super.key, required this.api, this.onChanged});
+  const ModelCard({super.key, required this.api, required this.jobs, this.onChanged});
   final CaptureApi api;
+  final AiJobs jobs;
   final VoidCallback? onChanged;
 
   @override
@@ -58,6 +59,17 @@ class _ModelCardState extends State<ModelCard> {
     final t = Theme.of(context).textTheme;
     final models = _models;
     final active = models?.where((m) => m.active).firstOrNull;
+    return ListenableBuilder(
+      listenable: widget.jobs,
+      builder: (context, _) => _card(t, models, active),
+    );
+  }
+
+  Widget _card(TextTheme t, List<LlmModel>? models, LlmModel? active) {
+    final jobs = widget.jobs;
+    // Model files must not change under a running job.
+    final locked = _busy || jobs.running;
+    final testing = jobs.runningKind('selftest');
 
     return Card.outlined(
       margin: EdgeInsets.zero,
@@ -82,7 +94,7 @@ class _ModelCardState extends State<ModelCard> {
               RadioGroup<String>(
                 groupValue: active?.name,
                 onChanged: (v) {
-                  if (_busy || v == null) return;
+                  if (locked || v == null) return;
                   _do('Switching…', () async {
                     await widget.api.llmSelect(v);
                     return null;
@@ -94,19 +106,16 @@ class _ModelCardState extends State<ModelCard> {
                       contentPadding: EdgeInsets.zero,
                       dense: true,
                       value: m.name,
-                      enabled: !_busy,
+                      enabled: !locked,
                       title: Text(m.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                      subtitle: ValueListenableBuilder(
-                        valueListenable: selfTestResults,
-                        builder: (context, results, _) => Text([
-                          '${_gb(m.bytes)}${m.loaded ? ' · loaded' : ''}',
-                          if (results[m.name] != null) 'Self-test: ${results[m.name]}',
-                        ].join('\n')),
-                      ),
+                      subtitle: Text([
+                        '${_gb(m.bytes)}${m.loaded ? ' · loaded' : ''}',
+                        if (jobs.selfTests[m.name] != null) 'Self-test: ${jobs.selfTests[m.name]}',
+                      ].join('\n')),
                       secondary: IconButton(
                         tooltip: 'Delete',
                         icon: const Icon(Icons.delete_outline),
-                        onPressed: _busy
+                        onPressed: locked
                             ? null
                             : () => _do('Deleting…', () async {
                                   await widget.api.llmDelete(m.name);
@@ -121,7 +130,7 @@ class _ModelCardState extends State<ModelCard> {
               OutlinedButton.icon(
                 icon: const Icon(Icons.file_open_outlined),
                 label: const Text('Import .litertlm'),
-                onPressed: _busy
+                onPressed: locked
                     ? null
                     : () => _do('Copying model…', () async {
                           final name = await widget.api.llmImport();
@@ -129,19 +138,19 @@ class _ModelCardState extends State<ModelCard> {
                         }),
               ),
               if (active != null)
-                ValueListenableBuilder(
-                  valueListenable: selfTestProgress,
-                  builder: (context, running, _) => OutlinedButton.icon(
-                    icon: const Icon(Icons.fact_check_outlined),
-                    label: Text(running ?? 'Self-test'),
-                    onPressed: _busy || running != null
-                        ? null
-                        : () => _do('Loading model…', () async {
-                              await runSelfTestFor(widget.api, active.name);
-                              return null;
-                            }),
-                  ),
-                ),
+                testing
+                    ? OutlinedButton.icon(
+                        icon: const Icon(Icons.stop),
+                        label: Text(jobs.status.total == 0
+                            ? 'Loading model… (stop)'
+                            : 'Testing ${jobs.status.done}/${jobs.status.total} (stop)'),
+                        onPressed: jobs.cancel,
+                      )
+                    : OutlinedButton.icon(
+                        icon: const Icon(Icons.fact_check_outlined),
+                        label: const Text('Self-test'),
+                        onPressed: locked ? null : () => jobs.start('selftest'),
+                      ),
             ]),
             if (_status != null) ...[
               const SizedBox(height: 8),

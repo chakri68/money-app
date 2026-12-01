@@ -6,6 +6,7 @@ import 'package:money_domain/money_domain.dart';
 import 'package:money_ingestion/money_ingestion.dart';
 
 import '../../app/theme.dart';
+import '../../capture/ai_jobs.dart';
 import '../../capture/capture_api.dart';
 import '../../capture/formats.dart';
 import '../../capture/process_queue.dart';
@@ -30,6 +31,7 @@ class _ActivityPageState extends State<ActivityPage> {
   String? _message;
   bool _busy = false;
   late final AppLifecycleListener _lifecycle;
+  late final AiJobs _jobs = AiJobs(widget.api);
 
   @override
   void initState() {
@@ -41,6 +43,7 @@ class _ActivityPageState extends State<ActivityPage> {
   @override
   void dispose() {
     _lifecycle.dispose();
+    _jobs.dispose();
     super.dispose();
   }
 
@@ -64,12 +67,14 @@ class _ActivityPageState extends State<ActivityPage> {
           (e, SmsObservation.fromJson(jsonDecode(e.resultJson) as Map<String, Object?>)),
       ];
       if (!mounted) return;
+      final formats = unconfirmedFormats(events, book);
       setState(() {
         _status = status;
         _items = items;
-        _formats = unconfirmedFormats(events, book);
+        _formats = formats;
         _hasModel = models.isNotEmpty;
       });
+      await _jobs.setFormats(formats);
     } on MissingPluginException {
       if (mounted) setState(() => _status = const CaptureStatus(supported: false));
     } on PlatformException catch (e) {
@@ -142,11 +147,11 @@ class _ActivityPageState extends State<ActivityPage> {
               Text(_message!, style: t.bodySmall),
             ],
             const SizedBox(height: 16),
-            ModelCard(api: widget.api, onChanged: _refresh),
+            ModelCard(api: widget.api, jobs: _jobs, onChanged: _refresh),
             const SizedBox(height: 16),
             FormatsCard(
-              key: ValueKey(_formats.length),
               api: widget.api,
+              jobs: _jobs,
               formats: _formats,
               hasModel: _hasModel,
               onConfirmed: _refresh,

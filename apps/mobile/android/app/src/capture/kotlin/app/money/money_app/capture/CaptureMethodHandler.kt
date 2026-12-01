@@ -25,6 +25,8 @@ class CaptureMethodHandler(
     private val context: Context,
     private val activity: Activity?,
     private val onBackgroundDone: (() -> Unit)? = null,
+    /** Set when this handler serves a local-model job's headless engine. */
+    private val job: AiJobWorker? = null,
 ) : MethodChannel.MethodCallHandler {
 
     companion object {
@@ -192,6 +194,40 @@ class CaptureMethodHandler(
                 val raw = LlmEngine.propose(context, system, message, backend)
                 mapOf("raw" to raw, "ms" to (System.currentTimeMillis() - t0))
             }
+
+            "aiJobStart" -> background(result) {
+                AiJobWorker.start(context, call.argument<String>("kind") ?: throw IllegalArgumentException("kind"))
+            }
+
+            "aiJobCancel" -> {
+                AiJobWorker.cancel(context)
+                result.success(null)
+            }
+
+            "aiJobStatus" -> background(result) { AiJobWorker.status(context) }
+
+            // Only meaningful inside a job's engine.
+            "jobProgress" -> {
+                job?.reportProgress(call.argument<Int>("done") ?: 0, call.argument<Int>("total") ?: 0)
+                result.success(null)
+            }
+
+            "jobCancelled" -> result.success(job?.isStopped ?: false)
+
+            "aiPut" -> background(result) {
+                queue.aiPut(
+                    call.argument<String>("key") ?: throw IllegalArgumentException("key"),
+                    call.argument<String>("json") ?: throw IllegalArgumentException("json"),
+                )
+                null
+            }
+
+            "aiDelete" -> background(result) {
+                queue.aiDelete(call.argument<String>("key") ?: throw IllegalArgumentException("key"))
+                null
+            }
+
+            "aiGet" -> background(result) { queue.aiGet(call.argument<String>("prefix") ?: "") }
 
             else -> result.notImplemented()
         }

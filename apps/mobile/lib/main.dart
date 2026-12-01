@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'app/shell.dart';
 import 'app/theme.dart';
 import 'capture/capture_api.dart';
+import 'capture/formats.dart';
 import 'capture/process_queue.dart';
 
 void main() {
@@ -17,6 +18,26 @@ Future<void> backgroundMain() async {
   const api = CaptureApi();
   try {
     await processPendingQueue(api, notify: true);
+  } finally {
+    await api.backgroundDone();
+  }
+}
+
+/// Entry point for the headless engine of the native AiJobWorker: long
+/// local-model jobs that must outlive the UI. [args] is the job kind.
+@pragma('vm:entry-point')
+Future<void> aiJobMain(List<String> args) async {
+  WidgetsFlutterBinding.ensureInitialized();
+  const api = CaptureApi();
+  try {
+    switch (args.firstOrNull) {
+      case 'formats':
+        await runFormatsJob(api);
+      case 'selftest':
+        await runSelfTestJob(api);
+    }
+  } on Object catch (e) {
+    debugPrint('MoneyLlm job failed: ${e.runtimeType}');
   } finally {
     await api.backgroundDone();
   }

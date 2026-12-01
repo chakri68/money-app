@@ -17,7 +17,7 @@ import org.json.JSONObject
  * P0 storage spike adopts it for the native side too.
  */
 class CaptureQueue private constructor(context: Context) :
-    SQLiteOpenHelper(context, "capture_queue.db", null, 2) {
+    SQLiteOpenHelper(context, "capture_queue.db", null, 3) {
 
     companion object {
         @Volatile private var instance: CaptureQueue? = null
@@ -46,10 +46,59 @@ class CaptureQueue private constructor(context: Context) :
         )
         db.execSQL("CREATE INDEX events_status ON events(status, received_at)")
         createRules(db)
+        createAiStore(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         if (oldVersion < 2) createRules(db)
+        if (oldVersion < 3) createAiStore(db)
+    }
+
+    /** Local-model results (encrypted JSON): proposals per format, self-tests. */
+    private fun createAiStore(db: SQLiteDatabase) {
+        db.execSQL(
+            """
+            CREATE TABLE ai_store (
+              key TEXT PRIMARY KEY,
+              iv BLOB NOT NULL,
+              json BLOB NOT NULL,
+              updated_at INTEGER NOT NULL
+            )
+            """.trimIndent(),
+        )
+    }
+
+    fun aiPut(key: String, json: String) {
+        require(key.length in 1..128 && json.length < 20_000) { "bad ai entry" }
+        val sealed = KeystoreCrypto.encrypt(json.toByteArray())
+        writableDatabase.insertWithOnConflict(
+            "ai_store",
+            null,
+            ContentValues().apply {
+                put("key", key)
+                put("iv", sealed.iv)
+                put("json", sealed.ciphertext)
+                put("updated_at", System.currentTimeMillis())
+            },
+            SQLiteDatabase.CONFLICT_REPLACE,
+        )
+    }
+
+    fun aiDelete(key: String) {
+        writableDatabase.delete("ai_store", "key = ?", arrayOf(key))
+    }
+
+    /** Entries whose key starts with [prefix] (letters, digits, ':', '-', '.', '_'). */
+    fun aiGet(prefix: String): Map<String, String> {
+        require(Regex("^[A-Za-z0-9:._-]{0,128}$").matches(prefix)) { "bad prefix" }
+        val out = linkedMapOf<String, String>()
+        readableDatabase.rawQuery(
+            "SELECT key, iv, json FROM ai_store WHERE substr(key, 1, ?) = ? ORDER BY updated_at",
+            arrayOf(prefix.length.toString(), prefix),
+        ).use { c ->
+            while (c.moveToNext()) out[c.getString(0)] = String(KeystoreCrypto.decrypt(c.getBlob(1), c.getBlob(2)))
+        }
+        return out
     }
 
     /** Confirmed template rules (encrypted JSON), one per format signature. */

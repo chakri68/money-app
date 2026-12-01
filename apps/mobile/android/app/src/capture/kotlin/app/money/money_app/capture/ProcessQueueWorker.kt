@@ -48,7 +48,7 @@ class ProcessQueueWorker(context: Context, params: WorkerParameters) :
                 loader.ensureInitializationComplete(applicationContext, null)
                 val e = FlutterEngine(applicationContext)
                 engine = e
-                CaptureMethodHandler(applicationContext, null) { done.countDown() }
+                CaptureMethodHandler(applicationContext, null, onBackgroundDone = { done.countDown() })
                     .attach(e.dartExecutor.binaryMessenger)
                 e.dartExecutor.executeDartEntrypoint(
                     DartExecutor.DartEntrypoint(loader.findAppBundlePath(), "backgroundMain"),

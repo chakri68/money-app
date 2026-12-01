@@ -96,7 +96,13 @@ class _ModelCardState extends State<ModelCard> {
                       value: m.name,
                       enabled: !_busy,
                       title: Text(m.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-                      subtitle: Text('${_gb(m.bytes)}${m.loaded ? ' · loaded' : ''}'),
+                      subtitle: ValueListenableBuilder(
+                        valueListenable: selfTestResults,
+                        builder: (context, results, _) => Text([
+                          '${_gb(m.bytes)}${m.loaded ? ' · loaded' : ''}',
+                          if (results[m.name] != null) 'Self-test: ${results[m.name]}',
+                        ].join('\n')),
+                      ),
                       secondary: IconButton(
                         tooltip: 'Delete',
                         icon: const Icon(Icons.delete_outline),
@@ -123,17 +129,18 @@ class _ModelCardState extends State<ModelCard> {
                         }),
               ),
               if (active != null)
-                OutlinedButton.icon(
-                  icon: const Icon(Icons.fact_check_outlined),
-                  label: const Text('Self-test'),
-                  onPressed: _busy
-                      ? null
-                      : () => _do('Loading model…', () async {
-                            final r = await runSelfTest(widget.api, progress: (d, n) {
-                              if (mounted) setState(() => _status = 'Self-test $d/$n…');
-                            });
-                            return r.summary;
-                          }),
+                ValueListenableBuilder(
+                  valueListenable: selfTestProgress,
+                  builder: (context, running, _) => OutlinedButton.icon(
+                    icon: const Icon(Icons.fact_check_outlined),
+                    label: Text(running ?? 'Self-test'),
+                    onPressed: _busy || running != null
+                        ? null
+                        : () => _do('Loading model…', () async {
+                              await runSelfTestFor(widget.api, active.name);
+                              return null;
+                            }),
+                  ),
                 ),
             ]),
             if (_status != null) ...[

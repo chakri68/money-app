@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:money_ingestion/money_ingestion.dart';
 
@@ -92,6 +93,11 @@ Future<int> confirmFormat(CaptureApi api, FormatCluster c, FormatProposal p) asy
 
 // --- Self-test -----------------------------------------------------------
 
+/// Last self-test summary per model name, and the progress of a running
+/// test. Kept outside any widget so scrolling the card away loses nothing.
+final selfTestResults = ValueNotifier<Map<String, String>>({});
+final selfTestProgress = ValueNotifier<String?>(null);
+
 class SelfTestReport {
   final Map<EvalOutcome, int> counts;
   final int medianMs;
@@ -103,6 +109,18 @@ class SelfTestReport {
     return '${c[EvalOutcome.correct]} correct · ${c[EvalOutcome.correctlyHeld]} held · '
         '${c[EvalOutcome.review]} review · ${c[EvalOutcome.invalidJson]} bad JSON · '
         '${c[EvalOutcome.unsafe]} unsafe · ~${(medianMs / 1000).toStringAsFixed(1)} s each';
+  }
+}
+
+/// Runs the bundled cases on the active model and records the summary.
+Future<SelfTestReport> runSelfTestFor(CaptureApi api, String model) async {
+  try {
+    final r = await runSelfTest(api, progress: (d, n) => selfTestProgress.value = 'Self-test $d/$n…');
+    selfTestResults.value = {...selfTestResults.value, model: r.summary};
+    debugPrint('MoneyLlm self-test $model: ${r.summary}');
+    return r;
+  } finally {
+    selfTestProgress.value = null;
   }
 }
 

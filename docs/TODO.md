@@ -40,4 +40,4 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   in code (`1e82e4a`)
 - Fix a reading (pick fields from the message, live preview, pre-filled from the AI),
   ignore formats (single or bulk "not payments" checklist), links no longer split
-  formats (versioned signatures; legacy rules re-keyed; saved readings kept) (this commit)
+  formats (versioned signatures; legacy rules re-keyed; saved readings kept) (`d4f3b50`)

@@ -150,6 +150,27 @@ void main() {
       expect(o.reason, startsWith('not a completed transaction'));
     });
 
+    test('every rule reading path holds it: RuleBook.parse, match, reparseIfStale', () {
+      final book = RuleBook([mandateRule()]);
+      for (final o in [
+        book.parse(registered),
+        book.match(registered)!.$2,
+        reparseIfStale(registered, parseGenericSms(executed), book)!,
+      ]) {
+        expect(o.status, ObservationStatus.needsReview);
+        expect(o.kind, ObservationKind.upcoming);
+        expect(o.reason, startsWith('not a completed transaction'));
+        expect(o.parser, 'rule:m');
+      }
+      expect(book.parse(executed).movesMoney, isTrue);
+    });
+
+    test('ignore rules are unaffected', () {
+      final book = RuleBook([TemplateRule.ignore(id: 'i', body: executed)]);
+      expect(book.parse(registered).status, ObservationStatus.ignored);
+      expect(book.parse(registered).reason, 'ignored format');
+    });
+
     test('the executed message itself still reads as a payment', () {
       final o = resolveReading(executed, RuleBook([mandateRule()]));
       expect(o.status, ObservationStatus.parsed);

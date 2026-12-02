@@ -3,6 +3,7 @@ library;
 
 import 'dart:convert';
 
+import 'direction_words.dart';
 import 'generic_sms_parser.dart';
 import 'observation.dart';
 import 'proposal.dart';
@@ -41,13 +42,39 @@ final class RuleBook {
   Observation parse(String body) => match(body)?.$2 ?? parseGenericSms(body);
 
   /// The confirmed rule that reads [body], with its reading, or null.
+  ///
+  /// Every rule reading goes through here (resolveReading, [parse],
+  /// [reparseIfStale]), so it is checked against the text once: a rule's
+  /// reading is never posted when the text says the message is not a
+  /// completed transaction (free words are wildcards, so one format can cover
+  /// "executed" and "registered"). `ignore` rules are unaffected.
   (TemplateRule, Observation)? match(String body) {
     for (final r in [..._bySignature[templateSignature(body)] ?? const <TemplateRule>[], ..._legacy]) {
       final o = r.apply(body);
-      if (o != null) return (r, o);
+      if (o != null) return (r, _textChecked(body, o));
     }
     return null;
   }
+}
+
+/// [rule]'s reading, held in review with the text's kind when the text says
+/// the message is not a completed transaction ([textKind]), as the generic
+/// parser does.
+Observation _textChecked(String body, Observation rule) {
+  if (rule.status != ObservationStatus.parsed) return rule;
+  final kind = textKind(body);
+  if (kind == null) return rule;
+  return Observation(
+    status: ObservationStatus.needsReview,
+    parser: rule.parser,
+    kind: kind,
+    amountMinor: rule.amountMinor,
+    direction: rule.direction,
+    accountLast4: rule.accountLast4,
+    reference: rule.reference,
+    counterparty: rule.counterparty,
+    reason: 'not a completed transaction (${kind.name}; your confirmed format reads it as a payment)',
+  );
 }
 
 /// The rule id an observation came from, or null.

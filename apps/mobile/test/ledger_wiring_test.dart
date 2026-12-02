@@ -113,6 +113,24 @@ void main() {
     expect((await ledger.observation('sms:1'))!.reader, startsWith('ai:'));
   });
 
+  test('a confirmed rule never posts a live message whose text says not completed', () async {
+    // SYNTHETIC: one format covers "executed" and "registered" (free words).
+    const executed = 'e-mandate of Rs.199.00 towards ACME MUSIC is successfully executed';
+    const registered = 'e-mandate of Rs.199.00 towards ACME MUSIC is successfully registered';
+    final a = executed.indexOf('199.00');
+    final rule = TemplateRule.compile(
+        id: 'm', body: executed, spans: {Field.amount: FieldSpan(a, a + 6)}, direction: Direction.debit);
+    final api = WiringApi()..arrive(1, registered, now);
+    api.savedRules['m'] = jsonEncode(rule.toJson());
+    await processPendingQueue(api, now: () => now, ledger: ledger);
+    final o = Observation.fromJson(jsonDecode(api.completed[1]!) as Map<String, Object?>);
+    expect(o.status, ObservationStatus.needsReview);
+    expect(o.kind, ObservationKind.upcoming);
+    expect(o.parser, 'rule:m');
+    expect(await ledger.txns(), isEmpty);
+    expect(await ledger.posted(), isEmpty);
+  });
+
   test('an upcoming message is an upcoming item, not a transaction', () async {
     final api = WiringApi()..arrive(1, upcomingBody, now);
     await processPendingQueue(api, now: () => now, ledger: ledger);

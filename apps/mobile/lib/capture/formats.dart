@@ -3,9 +3,11 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:money_ingestion/money_ingestion.dart';
+import 'package:money_storage/money_storage.dart';
 
 import 'ai_read.dart';
 import 'capture_api.dart';
+import 'ledger.dart';
 
 /// Messages sharing one format signature.
 class FormatCluster {
@@ -350,8 +352,14 @@ Future<void> runFormatsJob(CaptureApi api) async {
 
 /// Brings stored messages in line with the saved rules: applies new rules and
 /// undoes removed ones. With [verifiedOnly], first saves a rule for every
-/// verified format. Idempotent; an interrupted run is finished by the next.
-Future<void> runApplyJob(CaptureApi api, {bool verifiedOnly = false}) async {
+/// verified format. Then reconciles the ledger with every stored reading
+/// ([reconcileAll]; [ledger] if given, else one opened for this run), which
+/// also records what a failed or missing ledger write left out. Idempotent;
+/// an interrupted run is finished by the next.
+Future<void> runApplyJob(CaptureApi api, {bool verifiedOnly = false, LedgerStore? ledger}) =>
+    withLedger(api, ledger, (ledger) => _apply(api, verifiedOnly, ledger));
+
+Future<void> _apply(CaptureApi api, bool verifiedOnly, LedgerStore? ledger) async {
   if (verifiedOnly) {
     final formats = unconfirmedFormats(await api.events(), await loadRuleBook(api));
     final proposals = await loadProposals(api, formats);
@@ -399,15 +407,25 @@ Future<void> runApplyJob(CaptureApi api, {bool verifiedOnly = false}) async {
       changes.add((e, next));
     }
   }
+  // Progress covers both passes: rewritten readings, then the ledger.
+  final total = changes.length + (ledger == null ? 0 : events.length);
   for (var i = 0; i < changes.length; i++) {
     if (i % 25 == 0) {
       if (await api.jobCancelled()) return;
-      await api.jobProgress(i, changes.length);
+      await api.jobProgress(i, total);
     }
     final (e, o) = changes[i];
     await api.complete(e.id, status: 'processed', resultJson: observationJson(o, e.body));
   }
-  await api.jobProgress(changes.length, changes.length);
+  if (ledger != null) {
+    await reconcileAll(ledger, await api.events(), onItem: (i, n) async {
+      if (i % 25 != 0) return false;
+      if (await api.jobCancelled()) return true;
+      await api.jobProgress(changes.length + i, total);
+      return false;
+    });
+  }
+  await api.jobProgress(total, total);
 }
 
 Future<void> runSelfTestJob(CaptureApi api) async {

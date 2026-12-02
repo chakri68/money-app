@@ -1,0 +1,137 @@
+// All messages in this file are synthetic test data, not real messages.
+import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:drift/native.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:money_app/capture/ai_read.dart';
+import 'package:money_app/capture/capture_api.dart';
+import 'package:money_app/capture/formats.dart';
+import 'package:money_app/capture/ledger.dart';
+import 'package:money_app/capture/process_queue.dart';
+import 'package:money_storage/money_storage.dart';
+
+import 'formats_test.dart' show JobApi, upiA;
+
+const upcomingBody = 'Your HDFC Bank Card 9876 will be debited Rs.649.00 on 05-12-26 towards NETFLIX.';
+
+/// Fake native side: messages arrive in the pending queue; once completed
+/// they are stored events (with their reading) for the jobs.
+class WiringApi extends JobApi {
+  WiringApi() : super(const []);
+  final inbox = <Map<String, Object>>[];
+  String? ledgerKeyError;
+
+  void arrive(int id, String body, DateTime at) => inbox.add({
+    'id': id,
+    'source': 'sms-live',
+    'receivedAt': at.millisecondsSinceEpoch,
+    'sentAt': at.millisecondsSinceEpoch,
+    'sender': 'VM-HDFCBK',
+    'body': body,
+  });
+
+  @override
+  Future<List<PendingEvent>> pending({int limit = 50}) async => [
+    for (final r in inbox)
+      if (!completed.containsKey(r['id'])) PendingEvent.fromMap(r),
+  ].take(limit).toList();
+
+  @override
+  Future<List<StoredEvent>> events({int limit = 5000}) async => [
+    for (final r in inbox)
+      if (completed[r['id']] case final result?) StoredEvent.fromMap({...r, 'result': result}),
+  ];
+
+  @override
+  Future<String> ledgerKey() async => throw PlatformException(code: ledgerKeyError ?? 'UNSUPPORTED');
+}
+
+/// Everything the ledger holds, as one comparable text.
+Future<String> stateOf(LedgerStore s) async => [
+  for (final t in await s.txns()) '${t.id}|${t.amountMinor}|${t.state.name}|${t.verified}|${t.reference}',
+  for (final e in await s.evidence()) '${e.messageId}|${e.txnId}|${e.reader}|${e.removedAt}',
+  for (final a in await s.accounts()) '${a.id}|${a.institutionId}|${a.mask}',
+  for (final u in await s.upcoming()) '${u.messageId}|${u.amountMinor}',
+  for (final r in (await s.reviews()).entries) '${r.key}|${r.value}',
+  '${await s.summary()}',
+].join('\n');
+
+void main() {
+  // The test opens a second, throwaway ledger on purpose.
+  driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+  final now = DateTime(2026, 12, 1, 12);
+  late LedgerStore ledger;
+  setUp(() => ledger = LedgerStore.open(NativeDatabase.memory(), clock: () => now));
+  tearDown(() => ledger.close());
+
+  test('a pending live SMS is recorded as one posted, unverified transaction', () async {
+    final api = WiringApi()..arrive(1, upiA, now);
+    await processPendingQueue(api, now: () => now, ledger: ledger);
+    expect(api.completed.keys, [1]);
+    final txn = (await ledger.posted()).single;
+    expect(txn.amountMinor, 45000);
+    expect(txn.verified, isFalse);
+    expect(txn.occurredAt.toUtc(), now.toUtc(), reason: 'dated by the message');
+    expect((await ledger.observation('sms:1'))!.txnId, txn.id);
+  });
+
+  test("the model's reading of the same message keeps the transaction id and verifies it", () async {
+    final api = WiringApi()..arrive(1, upiA, now);
+    await processPendingQueue(api, now: () => now, ledger: ledger);
+    final id = (await ledger.posted()).single.id;
+    await runReadJob(api, ledger: ledger);
+    expect(api.proposeCalls, 1);
+    final txn = (await ledger.posted()).single;
+    expect(txn.id, id);
+    expect(txn.verified, isTrue);
+    expect((await ledger.observation('sms:1'))!.reader, startsWith('ai:'));
+  });
+
+  test('an upcoming message is an upcoming item, not a transaction', () async {
+    final api = WiringApi()..arrive(1, upcomingBody, now);
+    await processPendingQueue(api, now: () => now, ledger: ledger);
+    expect(await ledger.txns(), isEmpty);
+    // The model reads the amount; the text says it is not paid yet.
+    await runReadJob(api, ledger: ledger);
+    expect(await ledger.txns(), isEmpty);
+    expect((await ledger.upcoming()).single.amountMinor, 64900);
+  });
+
+  test('the apply job reconciles every stored message; a second run changes nothing', () async {
+    final api = WiringApi()
+      ..arrive(1, upiA, now)
+      ..arrive(2, upcomingBody, now.add(const Duration(minutes: 1)))
+      ..arrive(3, 'Rs.10.00 debited from a/c 1234', now.add(const Duration(minutes: 2)));
+    // Captured while the ledger was unavailable (e.g. before this version).
+    final missed = LedgerStore.open(NativeDatabase.memory());
+    await missed.close();
+    await processPendingQueue(api, now: () => now, ledger: missed);
+    await runReadJob(api, ledger: missed);
+    expect(api.completed.keys, unorderedEquals([1, 2, 3]), reason: 'capture is never lost to the ledger');
+
+    await runApplyJob(api, ledger: ledger);
+    final first = await stateOf(ledger);
+    expect((await ledger.summary()).posted, 2);
+    expect((await ledger.summary()).upcoming, 1);
+    await runApplyJob(api, ledger: ledger);
+    expect(await stateOf(ledger), first);
+  });
+
+  test('without a ledger (core build, or no key yet) the jobs still finish', () async {
+    for (final code in ['UNSUPPORTED', 'KEYSTORE']) {
+      final api = WiringApi()
+        ..ledgerKeyError = code
+        ..arrive(1, upiA, now);
+      expect(await tryOpenLedger(api), isNull);
+      expect(await processPendingQueue(api, now: () => now), 1);
+      await runReadJob(api);
+      await runApplyJob(api);
+      expect(api.completed.keys, [1]);
+    }
+  });
+
+  test('summary line', () {
+    const s = LedgerSummary(posted: 12, verified: 9, linkedMessages: 15, review: 2, upcoming: 1);
+    expect(ledgerSummaryLine(s), '12 transactions · 15 messages linked · 2 to review · 1 upcoming · 3 unverified');
+  });
+}

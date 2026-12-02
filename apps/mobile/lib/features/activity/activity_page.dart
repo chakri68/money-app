@@ -10,6 +10,7 @@ import '../../capture/ai_jobs.dart';
 import '../../capture/ai_read.dart';
 import '../../capture/capture_api.dart';
 import '../../capture/formats.dart';
+import '../../capture/ledger.dart';
 import '../../capture/process_queue.dart';
 import 'ai_read_card.dart';
 import 'formats_card.dart';
@@ -33,10 +34,11 @@ class _ActivityPageState extends State<ActivityPage> {
   List<RuleSummary> _rules = const [];
   bool _hasModel = false;
   ReadStats _reads = const ReadStats(0, 0);
+  String? _ledgerLine;
   int _readRefreshedAt = 0;
   String? _message;
   bool _busy = false;
-  bool _recomputeRequested = false;
+  bool _applyRequested = false;
   late final AppLifecycleListener _lifecycle;
   late final AiJobs _jobs = AiJobs(widget.api, onFinished: (kind) {
     // These jobs change stored messages: show the new state.
@@ -84,6 +86,7 @@ class _ActivityPageState extends State<ActivityPage> {
       final models = await widget.api.llmModels();
       final model = models.where((m) => m.active).firstOrNull?.name;
       final reads = readStats(events, await loadReads(widget.api), book, model);
+      final summary = await loadLedgerSummary(widget.api);
       final items = [
         for (final e in events)
           (e, Observation.fromJson(jsonDecode(e.resultJson) as Map<String, Object?>)),
@@ -97,12 +100,15 @@ class _ActivityPageState extends State<ActivityPage> {
         _rules = ruleSummaries(items, book);
         _hasModel = models.isNotEmpty;
         _reads = reads;
+        _ledgerLine = summary == null ? null : ledgerSummaryLine(summary);
       });
       await _jobs.setFormats(formats);
-      // Readings stored before kinds are recomputed once, in the background
-      // apply job (ADR-002); this screen only starts it.
-      if (!_recomputeRequested && needsKindRecompute(events)) {
-        _recomputeRequested = true;
+      // Once per app start, the background apply job (ADR-002) recomputes
+      // readings stored before kinds and reconciles the ledger with every
+      // stored reading (catching up anything a ledger write missed); this
+      // screen only starts it.
+      if (!_applyRequested) {
+        _applyRequested = true;
         await _jobs.requestApply();
       }
     } on MissingPluginException {
@@ -149,6 +155,7 @@ class _ActivityPageState extends State<ActivityPage> {
               '${s.processed} captured · $parsed parsed · ${s.pending} pending',
               style: t.bodySmall,
             ),
+            if (_ledgerLine != null) Text(_ledgerLine!, style: t.bodySmall),
             const SizedBox(height: 12),
             Wrap(spacing: 8, runSpacing: 8, children: [
               if (!s.smsGranted || !s.notificationsGranted)

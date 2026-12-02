@@ -114,14 +114,22 @@ its native library with a build hook; the workspace root `pubspec.yaml` sets
 `hooks: user_defines: sqlite3: source: sqlite3mc`, so the app (and host tests)
 bundle prebuilt SQLite3MultipleCiphers (`libsqlite3mc.so` per ABI in the APK)
 instead of plain SQLite. Each connection runs `PRAGMA cipher = 'sqlcipher'`,
-`PRAGMA legacy = 4`, then `PRAGMA key = '<64 hex>'`, so the file is in the
-SQLCipher 4 format; it refuses to open when `PRAGMA cipher` is unsupported
+`PRAGMA legacy = 4`, then `PRAGMA key = "x'<64 hex>'"` (a raw key: it is
+already 32 random bytes, so no PBKDF2 runs on every open), so the file is in
+the SQLCipher 4 format; it refuses to open when `PRAGMA cipher` is unsupported
 rather than fall back to an unencrypted file, and fails at open on a wrong key
 (`prepareLedgerConnection` in `packages/storage`, used by `openLedger` in the
-app). The key is 32 random bytes, stored wrapped by the Keystore key like the
+app). The key is required: production code has no plaintext path (tests set
+up their own plaintext connections). The key is 32 random bytes, stored wrapped by the Keystore key like the
 queue's data key (`KeystoreCrypto.ledgerKeyHex`), sent to Dart as 64 lowercase
 hex over `ledgerKey` (capture flavor; `core` answers UNSUPPORTED until it has a
-ledger). The ledger is the file `ledger.db` in the app documents directory.
+ledger). The ledger is the file `ledger.db` in the app documents directory;
+Kotlin sends its path (`ledgerDirectory`, the directory path_provider would
+name) so the headless engines need no plugin. Two engines opening a fresh file
+at once can race (SQLITE_BUSY while setting up WAL, or "not a database" when
+both picked a salt for the empty file): `LedgerStore.openReady` opens, checks
+and retries a lost first open, and creating the schema is idempotent (`IF NOT
+EXISTS`).
 - Why: drift's encryption page recommends `NativeDatabase` with
   SQLite3MultipleCiphers for new apps, and `sqlcipher_flutter_libs` is
   end-of-life (0.7.0+eol does nothing; replaced by sqlite3 3.x hooks). The

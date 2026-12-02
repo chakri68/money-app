@@ -99,12 +99,40 @@ final class LedgerStore {
   static LedgerStore open(QueryExecutor e, {DateTime Function()? clock}) =>
       LedgerStore._(LedgerDatabase(e), clock ?? DateTime.now);
 
+  /// [open] on a fresh executor from [connect], then opens it (key check,
+  /// tables created on first use) before returning. Two engines may open a
+  /// fresh file at the same moment; a first open that loses that race is
+  /// closed and tried again, up to [attempts] times.
+  static Future<LedgerStore> openReady(
+    QueryExecutor Function() connect, {
+    DateTime Function()? clock,
+    int attempts = 5,
+  }) async {
+    for (var i = 1; ; i++) {
+      final store = open(connect(), clock: clock);
+      try {
+        await store._db.customSelect('SELECT count(*) FROM txns').get();
+        return store;
+      } on Object {
+        try {
+          await store.close();
+        } on Object {
+          // Closing a connection that never opened.
+        }
+        if (i >= attempts) rethrow;
+        await Future<void>.delayed(Duration(milliseconds: 50 * i));
+      }
+    }
+  }
+
   Future<void> close() => _db.close();
 
-  /// Stores [o], the current reading of [m] (never [m]'s body), decides it and
-  /// applies the decision, all in one database transaction. The reader is
-  /// `o.parser`; [o] carries the message context (`Observation.withMessage`).
-  Future<Decision> record(SourceMessage m, Observation o) => _db.transaction(() async {
+  /// Stores [reading], the current reading of [m] (never [m]'s body), decides
+  /// it and applies the decision, all in one database transaction. The reader
+  /// is `reading.parser`. The reading is dated and attributed from [m] here
+  /// (`Observation.withMessage`, idempotent), so callers cannot lose that.
+  Future<Decision> record(SourceMessage m, Observation reading) => _db.transaction(() async {
+    final o = reading.withMessage(m);
     final now = _clock();
     // A write first, so the transaction holds the write lock (waiting out
     // another engine's write with busy_timeout) before anything is read.

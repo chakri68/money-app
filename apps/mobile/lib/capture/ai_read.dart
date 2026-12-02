@@ -1,9 +1,11 @@
 import 'dart:convert';
 
 import 'package:money_ingestion/money_ingestion.dart';
+import 'package:money_storage/money_storage.dart';
 
 import 'capture_api.dart';
 import 'formats.dart';
+import 'ledger.dart';
 
 /// ADR-003: the local model reads every money message. Each reading is saved
 /// under `read:<eventId>` as soon as it is made, and the message's stored
@@ -86,10 +88,16 @@ ReadStats readStats(List<StoredEvent> events, Map<int, AiRead> reads, RuleBook b
 
 /// Background job: the model reads every money message not yet read with the
 /// active model and prompt (in [toRead] order), saving each reading and the
-/// resulting observation as it goes. Picks up messages that arrive meanwhile.
-Future<void> runReadJob(CaptureApi api) async {
+/// resulting observation as it goes, then recording it in the ledger
+/// ([ledger] if given, else one opened for this run). Picks up messages that
+/// arrive meanwhile.
+Future<void> runReadJob(CaptureApi api, {LedgerStore? ledger}) async {
   final model = await activeModelName(api);
   if (model == null) return;
+  await withLedger(api, ledger, (ledger) => _read(api, model, ledger));
+}
+
+Future<void> _read(CaptureApi api, String model, LedgerStore? ledger) async {
   while (true) {
     final events = await api.events();
     final reads = await loadReads(api);
@@ -104,8 +112,9 @@ Future<void> runReadJob(CaptureApi api) async {
       final r = await api.llmPropose(smsExtractSystemPrompt, modelInput(e.message));
       final read = AiRead(raw: r.raw, model: model, prompt: promptVersion, ms: r.ms);
       await api.aiPut(readKey(e.id), jsonEncode(read.toJson()));
-      await api.complete(e.id,
-          status: 'processed', resultJson: observationJson(readingFor(e.body, book, read).withMessage(e.message), e.body));
+      final o = readingFor(e.body, book, read).withMessage(e.message);
+      await api.complete(e.id, status: 'processed', resultJson: observationJson(o, e.body));
+      await recordInLedger(ledger, e.message, o);
       done++;
     }
   }

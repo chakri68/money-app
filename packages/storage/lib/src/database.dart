@@ -118,4 +118,20 @@ class LedgerDatabase extends _$LedgerDatabase {
 
   @override
   int get schemaVersion => 1;
+
+  /// Creating the schema is idempotent (`IF NOT EXISTS` for tables and
+  /// indexes): another engine may be creating it in the same file right now.
+  @override
+  MigrationStrategy get migration => MigrationStrategy(
+    onCreate: (m) async {
+      for (final e in allSchemaEntities) {
+        if (e is Index) {
+          final sql = e.createStatementsByDialect[SqlDialect.sqlite]!;
+          await m.createIndex(Index(e.entityName, sql.replaceFirst('CREATE INDEX ', 'CREATE INDEX IF NOT EXISTS ')));
+        } else {
+          await m.create(e);
+        }
+      }
+    },
+  );
 }

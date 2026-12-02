@@ -71,6 +71,15 @@ class CaptureApi {
     return k;
   }
 
+  /// Directory of the ledger file: the app documents directory (the one
+  /// path_provider names), from Kotlin so the headless engines need no plugin.
+  /// Capture flavor only.
+  Future<String> ledgerDirectory() async {
+    final d = await _ch.invokeMethod<String>('ledgerDirectory');
+    if (d == null) throw StateError('no ledger directory');
+    return d;
+  }
+
   // --- Local model (LiteRT-LM) -------------------------------------------
 
   Future<List<LlmModel>> llmModels() async {

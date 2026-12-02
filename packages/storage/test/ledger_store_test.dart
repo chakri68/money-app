@@ -2,6 +2,7 @@
 import 'dart:io';
 import 'dart:math';
 
+import 'package:drift/drift.dart' show QueryExecutor;
 import 'package:drift/native.dart';
 import 'package:money_ingestion/money_ingestion.dart';
 import 'package:money_reconciliation/money_reconciliation.dart';
@@ -23,7 +24,6 @@ Observation reading({
   String? reference,
   String? counterparty = 'shop@upi',
   DateTime? at,
-  bool noTime = false,
   String? institution = 'hdfc',
   MessageSource source = MessageSource.sms,
 }) => Observation(
@@ -35,7 +35,7 @@ Observation reading({
   accountLast4: account,
   reference: reference,
   counterparty: counterparty,
-  occurredAt: noTime ? null : (at ?? t0),
+  occurredAt: at ?? t0,
   institutionId: institution,
   source: source,
 );
@@ -132,10 +132,6 @@ final scenarios = <String, List<Step>>{
     ('sms:1', reading()),
     ('sms:2', reading(at: t0.add(const Duration(minutes: 10)))),
     ('email:1', reading(source: MessageSource.email, at: t0.add(const Duration(minutes: 5)))),
-  ],
-  'a message without a time cannot window-match': [
-    ('sms:1', reading()),
-    ('email:1', reading(source: MessageSource.email, parser: 'ai:g', counterparty: null, noTime: true)),
   ],
   'reread keeps the transaction id': [
     ('sms:1', reading(parser: genericParserId, counterparty: 'SHOP')),
@@ -239,16 +235,18 @@ Future<LedgerStore> sameAsMemory(List<Step> steps, {String? why}) async {
   final store = LedgerStore.open(NativeDatabase.memory(), clock: () => fixedClock);
   for (final (i, (id, o)) in steps.indexed) {
     final reason = '${why ?? ''} step $i ($id)';
-    final expected = mem.record(id, o, reader: o.parser);
-    final got = await store.record(message(id, o), o);
+    // The store dates and attributes the reading from its message.
+    final m = message(id, o);
+    final expected = mem.record(id, o.withMessage(m), reader: o.parser);
+    final got = await store.record(m, o);
     expect(got, expected, reason: reason);
     final s = await storeState(store);
-    final m = memoryState(mem);
-    expect(s.txns, m.txns, reason: reason);
-    expect(s.evidence, m.evidence, reason: reason);
-    expect(s.accounts, m.accounts, reason: reason);
-    expect(s.upcoming, m.upcoming, reason: reason);
-    expect(s.reviews, m.reviews, reason: reason);
+    final ms = memoryState(mem);
+    expect(s.txns, ms.txns, reason: reason);
+    expect(s.evidence, ms.evidence, reason: reason);
+    expect(s.accounts, ms.accounts, reason: reason);
+    expect(s.upcoming, ms.upcoming, reason: reason);
+    expect(s.reviews, ms.reviews, reason: reason);
   }
   return store;
 }
@@ -418,7 +416,7 @@ void main() {
       await store.close();
     });
 
-    test('encrypted: keyed connection with WAL; unreadable without the key', () async {
+    test('encrypted: raw key, WAL; unreadable without the key', () async {
       final key = 'a1' * 32;
       final store = LedgerStore.open(NativeDatabase(File(path), setup: (db) => prepareLedgerConnection(db, hexKey: key)));
       final o = reading(reference: 'R1');
@@ -437,16 +435,97 @@ void main() {
       expect(again.select('SELECT count(*) AS n FROM txns').single['n'], 1);
       again.close();
 
+      // A raw key: no key derivation, so the iteration count does not matter;
+      // the same hex used as a passphrase does not open the file.
+      final noKdf = sqlite3.open(path);
+      noKdf.execute("PRAGMA cipher = 'sqlcipher'");
+      noKdf.execute('PRAGMA legacy = 4');
+      noKdf.execute('PRAGMA kdf_iter = 1');
+      noKdf.execute('PRAGMA key = "x\'$key\'"');
+      expect(noKdf.select('SELECT count(*) AS n FROM txns').single['n'], 1);
+      noKdf.close();
+      final passphrase = sqlite3.open(path);
+      passphrase.execute("PRAGMA cipher = 'sqlcipher'");
+      passphrase.execute('PRAGMA legacy = 4');
+      passphrase.execute("PRAGMA key = '$key'");
+      expect(() => passphrase.select('SELECT count(*) FROM sqlite_master'), throwsA(isA<SqliteException>()));
+      passphrase.close();
+
       final wrong = sqlite3.open(path);
       expect(() => prepareLedgerConnection(wrong, hexKey: 'b2' * 32), throwsA(anything));
       wrong.close();
     });
 
-    test('a key that is not 64 lowercase hex is refused', () {
+    test('a key that is not 64 lowercase hex is refused, an empty one too', () {
       final db = sqlite3.openInMemory();
       expect(() => prepareLedgerConnection(db, hexKey: "x'; DROP TABLE t; --"), throwsArgumentError);
       expect(() => prepareLedgerConnection(db, hexKey: 'AB' * 32), throwsArgumentError);
+      expect(() => prepareLedgerConnection(db, hexKey: ''), throwsArgumentError);
       db.close();
     });
+
+    // Two engines (UI and headless worker) may open a fresh ledger file at
+    // the same moment; both must end up with a working ledger.
+    for (final encrypted in [false, true]) {
+      test('two connections opening a fresh file at once (${encrypted ? 'encrypted' : 'plain'})', () async {
+        for (var round = 0; round < 5; round++) {
+          final file = File('${dir.path}/race$round.db');
+          QueryExecutor connect() => NativeDatabase.createInBackground(
+            file,
+            setup: encrypted ? (db) => prepareLedgerConnection(db, hexKey: 'c3' * 32) : _plainForTests,
+          );
+          final stores = await Future.wait([LedgerStore.openReady(connect), LedgerStore.openReady(connect)]);
+          final a = reading(reference: 'R1');
+          final b = reading(reference: 'R2', at: t0.add(const Duration(days: 1)));
+          await Future.wait([stores[0].record(message('sms:1', a), a), stores[1].record(message('sms:2', b), b)]);
+          expect(await stores[0].posted(), hasLength(2), reason: 'round $round');
+          expect(await stores[1].posted(), hasLength(2), reason: 'round $round');
+          for (final s in stores) {
+            await s.close();
+          }
+        }
+      });
+    }
   });
+
+  test('record dates and attributes the reading from its message, idempotently', () async {
+    final store = LedgerStore.open(NativeDatabase.memory());
+    // A reading without context (as a parser returns it).
+    const bare = Observation(
+      status: ObservationStatus.parsed,
+      parser: 'rule:r1',
+      amountMinor: 50000,
+      direction: Direction.debit,
+      accountLast4: '1234',
+    );
+    final m = SourceMessage(
+      id: 'sms:9',
+      source: MessageSource.sms,
+      sender: 'XX-TESTBK',
+      senderKey: 'TESTBK',
+      institutionId: 'hdfc',
+      sentAt: t0,
+      receivedAt: t0.add(const Duration(minutes: 1)),
+      body: 'Synthetic $bodyMarker',
+    );
+    expect(await store.record(m, bare), isA<NewTxn>());
+    final stored = (await store.observation('sms:9'))!.observation;
+    expect(stored.occurredAt!.toUtc(), t0);
+    expect(stored.institutionId, 'hdfc');
+    expect(stored.source, MessageSource.sms);
+    final txn = (await store.posted()).single;
+    expect(txn.occurredAt.toUtc(), t0);
+    expect((await store.accounts()).single.institutionId, 'hdfc');
+    // Already applied, or applied again: the same reading, nothing changes.
+    expect(await store.record(m, bare.withMessage(m)), const Skip());
+    expect(await store.record(m, bare), const Skip());
+    expect((await store.posted()).single.id, txn.id);
+    await store.close();
+  });
+}
+
+/// Test-only plaintext connection (production code always passes a key).
+void _plainForTests(Database db) {
+  db.execute('PRAGMA busy_timeout = 5000');
+  db.execute('PRAGMA journal_mode = WAL');
 }

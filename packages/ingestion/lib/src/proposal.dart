@@ -10,6 +10,7 @@ import 'package:money_domain/money_domain.dart';
 import 'direction_words.dart';
 import 'generic_sms_parser.dart';
 import 'observation.dart';
+import 'region.dart';
 import 'template.dart';
 
 enum SmsField { amount, account, reference, counterparty }
@@ -104,9 +105,8 @@ final _futureWords = RegExp(
   caseSensitive: false,
 );
 
-/// A reference code: digits, or letters and digits (NEFT/IMPS "HSBCN1234…").
-/// Never a bank branch IFSC ("ABCD0123456").
-final _referenceShape = RegExp(r'^(?![A-Za-z]{4}0[A-Za-z0-9]{6}$)(?=[A-Za-z]*[0-9])[A-Za-z0-9]{6,24}$');
+/// A reference code (see [Region.referenceShape]).
+final _referenceShape = india.referenceShape;
 
 String _alnum(String s) => s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
 
@@ -154,12 +154,12 @@ ValidatedProposal validateProposal(
     // Prefer the occurrence inside an "Rs.<n>" token, so a matching digit
     // run elsewhere (a reference, a date) is never mistaken for the amount.
     FieldSpan? span;
-    final wanted = Money.parse(rawAmount, 'INR').minor;
+    final wanted = Money.parse(rawAmount, india.currency).minor;
     for (final t in tokenize(body)) {
       if (t.kind != TokenKind.amount) continue;
       final num = t.text.replaceFirst(_leadingPrefix, '');
       if (!_amountShape.hasMatch(num)) continue;
-      if (Money.parse(num, 'INR').minor == wanted) {
+      if (Money.parse(num, india.currency).minor == wanted) {
         span = FieldSpan(t.end - num.length, t.end);
         break;
       }
@@ -167,7 +167,7 @@ ValidatedProposal validateProposal(
     span ??= locate(rawAmount);
     if (span != null) {
       try {
-        final v = Money.parse(rawAmount, 'INR').minor;
+        final v = Money.parse(rawAmount, india.currency).minor;
         if (v > 0) {
           amount = v;
           spans[SmsField.amount] = span;
@@ -210,7 +210,7 @@ ValidatedProposal validateProposal(
   // Cross-check with the amounts actually written in the message.
   final allAmounts = RegExp('$amountPrefix\\s*($amountNumber)(?![0-9])')
       .allMatches(body)
-      .map((m) => Money.parse(m.group(1)!, 'INR').minor)
+      .map((m) => Money.parse(m.group(1)!, india.currency).minor)
       .toSet();
   if (allAmounts.isNotEmpty && !allAmounts.contains(amount)) {
     return ValidatedProposal(

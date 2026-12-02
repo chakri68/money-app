@@ -6,6 +6,7 @@ library;
 import 'package:money_domain/money_domain.dart';
 
 import 'proposal.dart';
+import 'region.dart';
 import 'template.dart';
 
 final class FieldChoice {
@@ -123,7 +124,7 @@ FieldCandidates fieldCandidates(String body) {
 
 bool _parses(String s) {
   try {
-    return Money.parse(s, 'INR').minor > 0;
+    return Money.parse(s, india.currency).minor > 0;
   } on FormatException {
     return false;
   }

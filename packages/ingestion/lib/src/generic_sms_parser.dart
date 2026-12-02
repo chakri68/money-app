@@ -9,6 +9,8 @@ import 'package:money_domain/money_domain.dart';
 
 import 'direction_words.dart';
 import 'observation.dart';
+import 'region.dart';
+import 'template.dart' show amountNumber, amountPrefix;
 
 const genericParserId = 'generic-v0';
 
@@ -16,12 +18,11 @@ final _otp = RegExp(
     r'\b(otp|one[\s-]?time[\s-]?password|verification code|do not share)\b',
     caseSensitive: false);
 
-final _amount = RegExp(
-    r'(?:rs\.?|inr|₹)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?![0-9])',
+final _amount = RegExp('$amountPrefix\\s*($amountNumber)(?![0-9])',
     caseSensitive: false);
 
 final _malformedAmount = RegExp(
-    r'(?:rs\.?|inr|₹)\s*[0-9][0-9,]*\.[0-9]{3,}', caseSensitive: false);
+    '$amountPrefix\\s*[0-9][0-9,]*\\.[0-9]{3,}', caseSensitive: false);
 
 final _debit = debitEvidence;
 final _credit = creditEvidence;
@@ -85,7 +86,7 @@ SmsObservation parseGenericSms(String body) {
 
   int amount;
   try {
-    amount = Money.parse(amounts.first.group(1)!, 'INR').minor;
+    amount = Money.parse(amounts.first.group(1)!, india.currency).minor;
   } on FormatException {
     return review('amount not parseable', dir: dir);
   }

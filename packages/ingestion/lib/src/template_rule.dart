@@ -4,6 +4,7 @@ library;
 import 'package:money_domain/money_domain.dart';
 
 import 'observation.dart';
+import 'region.dart';
 import 'proposal.dart';
 import 'template.dart';
 
@@ -190,7 +191,7 @@ final class TemplateRule {
 
     final int amount;
     try {
-      amount = Money.parse(g(SmsField.amount)!, 'INR').minor;
+      amount = Money.parse(g(SmsField.amount)!, india.currency).minor;
     } on FormatException {
       return null;
     }

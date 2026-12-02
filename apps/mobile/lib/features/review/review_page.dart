@@ -19,10 +19,15 @@ class ReviewPage extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 120),
       children: [
-        Text('Review', style: t.headlineMedium?.copyWith(fontWeight: FontWeight.w600)),
+        Text(
+          'Review',
+          style: t.headlineMedium?.copyWith(fontWeight: FontWeight.w600),
+        ),
         const SizedBox(height: 4),
         Text(
-          todo.isEmpty ? 'All clear.' : '${todo.length} to check · about ${todo.length * 10} s each',
+          todo.isEmpty
+              ? 'All clear.'
+              : '${todo.length} to check · about ${todo.length * 10} s in all',
           style: t.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
         ),
         const SizedBox(height: 12),
@@ -53,21 +58,33 @@ class _ReviewCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(children: [
-            Icon(icon, color: color, size: 20),
-            const SizedBox(width: 10),
-            Expanded(child: Text(item.title, style: t.titleSmall)),
-            if (item.amountMinor != null) Amount(item.amountMinor!, style: t.titleSmall),
-          ]),
+          Row(
+            children: [
+              Icon(icon, color: color, size: 20),
+              const SizedBox(width: 10),
+              Expanded(child: Text(item.title, style: t.titleSmall)),
+              if (item.amountMinor != null)
+                Amount(item.amountMinor!, style: t.titleSmall),
+            ],
+          ),
           const SizedBox(height: 6),
-          Text(item.detail, style: t.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
+          Text(
+            item.detail,
+            style: t.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+          ),
           if (item.kind != ReviewKind.held) ...[
             const SizedBox(height: 8),
-            Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-              TextButton(onPressed: () {}, child: const Text('Later')),
-              const SizedBox(width: 4),
-              FilledButton.tonal(onPressed: () {}, child: const Text('Check')),
-            ]),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                TextButton(onPressed: () {}, child: const Text('Later')),
+                const SizedBox(width: 4),
+                FilledButton.tonal(
+                  onPressed: () {},
+                  child: const Text('Check'),
+                ),
+              ],
+            ),
           ],
         ],
       ),

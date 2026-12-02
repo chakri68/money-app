@@ -21,10 +21,19 @@ enum _Filter { all, spent, received, split, ai }
 class _TransactionsPageState extends State<TransactionsPage> {
   var _filter = _Filter.all;
   var _query = '';
+  final _search = TextEditingController();
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
 
   bool _keep(Txn t) {
     final q = _query.trim().toLowerCase();
-    if (q.isNotEmpty && !t.title.toLowerCase().contains(q) && !t.category.label.toLowerCase().contains(q)) {
+    if (q.isNotEmpty &&
+        !t.title.toLowerCase().contains(q) &&
+        !t.category.label.toLowerCase().contains(q)) {
       return false;
     }
     return switch (_filter) {
@@ -41,7 +50,11 @@ class _TransactionsPageState extends State<TransactionsPage> {
     final today = DateTime(now.year, now.month, now.day);
     final day = DateTime(d.year, d.month, d.day);
     final diff = today.difference(day).inDays;
-    return switch (diff) { 0 => 'Today', 1 => 'Yesterday', _ => shortDate(d) };
+    return switch (diff) {
+      0 => 'Today',
+      1 => 'Yesterday',
+      _ => shortDate(d),
+    };
   }
 
   @override
@@ -50,64 +63,98 @@ class _TransactionsPageState extends State<TransactionsPage> {
     final scheme = Theme.of(context).colorScheme;
     final days = <DateTime, List<Txn>>{};
     for (final tx in widget.txns.where(_keep)) {
-      days.putIfAbsent(DateTime(tx.at.year, tx.at.month, tx.at.day), () => []).add(tx);
+      days
+          .putIfAbsent(DateTime(tx.at.year, tx.at.month, tx.at.day), () => [])
+          .add(tx);
     }
 
     return CustomScrollView(
       slivers: [
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-          sliver: SliverList.list(children: [
-            Text('Activity', style: t.headlineMedium?.copyWith(fontWeight: FontWeight.w600)),
-            const SizedBox(height: 12),
-            Glass(
-              radius: 28,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: TextField(
-                onChanged: (v) => setState(() => _query = v),
-                decoration: const InputDecoration(
-                  icon: Icon(Icons.search),
-                  hintText: 'Search payees, categories',
-                  border: InputBorder.none,
+          sliver: SliverList.list(
+            children: [
+              Text(
+                'Activity',
+                style: t.headlineMedium?.copyWith(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 12),
+              Glass(
+                radius: 28,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: TextField(
+                  controller: _search,
+                  onChanged: (v) => setState(() => _query = v),
+                  decoration: InputDecoration(
+                    icon: const Icon(Icons.search),
+                    hintText: 'Search payees, categories',
+                    border: InputBorder.none,
+                    suffixIcon: _query.isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: 'Clear search',
+                            icon: const Icon(Icons.close),
+                            onPressed: () => setState(() {
+                              _search.clear();
+                              _query = '';
+                            }),
+                          ),
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(height: 10),
-            SizedBox(
-              height: 40,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                children: [
-                  for (final (f, label) in const [
-                    (_Filter.all, 'All'),
-                    (_Filter.spent, 'Spent'),
-                    (_Filter.received, 'Received'),
-                    (_Filter.split, 'Split'),
-                    (_Filter.ai, 'Read by AI'),
-                  ])
-                    Padding(
-                      padding: const EdgeInsets.only(right: 8),
-                      child: ChoiceChip(
-                        label: Text(label),
-                        selected: _filter == f,
-                        onSelected: (_) => setState(() => _filter = f),
-                        showCheckmark: false,
-                        shape: const StadiumBorder(),
-                        side: BorderSide(color: Colors.white.withValues(alpha: 0.25)),
-                        backgroundColor: scheme.surface.withValues(alpha: 0.35),
-                        selectedColor: scheme.primary.withValues(alpha: 0.28),
+              const SizedBox(height: 10),
+              SizedBox(
+                height: 40,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  children: [
+                    for (final (f, label) in const [
+                      (_Filter.all, 'All'),
+                      (_Filter.spent, 'Spent'),
+                      (_Filter.received, 'Received'),
+                      (_Filter.split, 'Split'),
+                      (_Filter.ai, 'Read by AI'),
+                    ])
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ChoiceChip(
+                          label: Text(label),
+                          selected: _filter == f,
+                          onSelected: (_) => setState(() => _filter = f),
+                          showCheckmark: false,
+                          shape: const StadiumBorder(),
+                          side: BorderSide(
+                            color: _filter == f
+                                ? scheme.primary
+                                : Colors.white.withValues(alpha: 0.25),
+                          ),
+                          labelStyle: TextStyle(
+                            color: _filter == f
+                                ? scheme.onPrimary
+                                : scheme.onSurface,
+                            fontWeight: _filter == f ? FontWeight.w600 : null,
+                          ),
+                          backgroundColor: scheme.surface.withValues(
+                            alpha: 0.35,
+                          ),
+                          selectedColor: scheme.primary,
+                        ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
-            ),
-          ]),
+            ],
+          ),
         ),
         if (days.isEmpty)
           SliverPadding(
             padding: const EdgeInsets.all(32),
             sliver: SliverToBoxAdapter(
-              child: Text('Nothing matches.', textAlign: TextAlign.center, style: t.bodyMedium),
+              child: Text(
+                'Nothing matches.',
+                textAlign: TextAlign.center,
+                style: t.bodyMedium,
+              ),
             ),
           ),
         for (final MapEntry(key: day, value: txns) in days.entries)
@@ -119,19 +166,32 @@ class _TransactionsPageState extends State<TransactionsPage> {
                 children: [
                   Padding(
                     padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
-                    child: Row(children: [
-                      Expanded(child: Text(_dayLabel(day), style: t.titleSmall)),
-                      Amount(
-                        txns.where((x) => !x.credit).fold(0, (a, x) => a + x.amountMinor),
-                        compact: true,
-                        style: t.labelMedium?.copyWith(color: scheme.onSurfaceVariant),
-                      ),
-                    ]),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(_dayLabel(day), style: t.titleSmall),
+                        ),
+                        Amount(
+                          txns
+                              .where((x) => !x.credit)
+                              .fold(0, (a, x) => a + x.amountMinor),
+                          compact: true,
+                          style: t.labelMedium?.copyWith(
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                   // One blurred card per day keeps blur cost bounded.
                   Glass(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-                    child: Column(children: [for (final tx in txns) TxnRow(tx)]),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 2,
+                    ),
+                    child: Column(
+                      children: [for (final tx in txns) TxnRow(tx)],
+                    ),
                   ),
                 ],
               ),

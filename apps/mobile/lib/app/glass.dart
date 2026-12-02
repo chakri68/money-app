@@ -25,13 +25,28 @@ class GradientBackdrop extends StatelessWidget {
       child: Stack(
         children: [
           Positioned.fill(
-            child: IgnorePointer(
-              child: CustomPaint(
-                painter: _FieldsPainter([
-                  (const Alignment(-1.1, -0.95), 0.95, Palette.sage.withValues(alpha: a)),
-                  (const Alignment(1.15, -0.35), 0.85, Palette.lavender.withValues(alpha: a)),
-                  (const Alignment(-0.6, 1.1), 0.9, Palette.amber.withValues(alpha: a * 0.8)),
-                ]),
+            // The colour fields reach past the edges; keep them inside.
+            child: ClipRect(
+              child: IgnorePointer(
+                child: CustomPaint(
+                  painter: _FieldsPainter([
+                    (
+                      const Alignment(-1.1, -0.95),
+                      0.95,
+                      Palette.sage.withValues(alpha: a),
+                    ),
+                    (
+                      const Alignment(1.15, -0.35),
+                      0.85,
+                      Palette.lavender.withValues(alpha: a),
+                    ),
+                    (
+                      const Alignment(-0.6, 1.1),
+                      0.9,
+                      Palette.amber.withValues(alpha: a * 0.8),
+                    ),
+                  ]),
+                ),
               ),
             ),
           ),
@@ -101,7 +116,9 @@ class Glass extends StatelessWidget {
             fill.withValues(alpha: dark ? 0.05 : 0.38),
           ],
         ),
-        border: Border.all(color: Colors.white.withValues(alpha: dark ? 0.12 : 0.7)),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: dark ? 0.12 : 0.7),
+        ),
       ),
       child: Material(
         type: MaterialType.transparency,
@@ -113,7 +130,10 @@ class Glass extends StatelessWidget {
       ),
     );
     if (blur) {
-      surface = BackdropFilter(filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24), child: surface);
+      surface = BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 24, sigmaY: 24),
+        child: surface,
+      );
     }
     return ClipRRect(borderRadius: shape, child: surface);
   }
@@ -121,7 +141,12 @@ class Glass extends StatelessWidget {
 
 /// Floating frosted bottom navigation.
 class GlassNavBar extends StatelessWidget {
-  const GlassNavBar({super.key, required this.index, required this.onSelect, required this.items});
+  const GlassNavBar({
+    super.key,
+    required this.index,
+    required this.onSelect,
+    required this.items,
+  });
   final int index;
   final ValueChanged<int> onSelect;
   final List<(IconData, IconData, String)> items;
@@ -153,20 +178,30 @@ class GlassNavBar extends StatelessWidget {
                       padding: const EdgeInsets.symmetric(vertical: 8),
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(26),
-                        color: i == index ? scheme.primary.withValues(alpha: 0.18) : null,
+                        color: i == index
+                            ? scheme.primary.withValues(alpha: 0.18)
+                            : null,
                       ),
                       child: ExcludeSemantics(
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(i == index ? selected : icon,
-                                color: i == index ? scheme.primary : scheme.onSurfaceVariant),
+                            Icon(
+                              i == index ? selected : icon,
+                              color: i == index
+                                  ? scheme.primary
+                                  : scheme.onSurfaceVariant,
+                            ),
                             const SizedBox(height: 2),
-                            Text(label,
-                                style: t.labelSmall?.copyWith(
-                                  color: i == index ? scheme.primary : scheme.onSurfaceVariant,
-                                  fontWeight: i == index ? FontWeight.w600 : null,
-                                )),
+                            Text(
+                              label,
+                              style: t.labelSmall?.copyWith(
+                                color: i == index
+                                    ? scheme.primary
+                                    : scheme.onSurfaceVariant,
+                                fontWeight: i == index ? FontWeight.w600 : null,
+                              ),
+                            ),
                           ],
                         ),
                       ),
@@ -189,12 +224,14 @@ class SectionTitle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(4, 20, 4, 8),
-        child: Row(
-          children: [
-            Expanded(child: Text(text, style: Theme.of(context).textTheme.titleMedium)),
-            ?action,
-          ],
+    padding: const EdgeInsets.fromLTRB(4, 20, 4, 8),
+    child: Row(
+      children: [
+        Expanded(
+          child: Text(text, style: Theme.of(context).textTheme.titleMedium),
         ),
-      );
+        ?action,
+      ],
+    ),
+  );
 }

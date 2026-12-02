@@ -45,10 +45,10 @@ void main() {
       id: 'u',
       body: b,
       spans: {
-        SmsField.amount: c.amounts.single.span,
-        SmsField.account: c.accounts.single.span,
-        SmsField.reference: c.references.firstWhere((x) => x.text == '612300004403').span,
-        SmsField.counterparty: c.payees.firstWhere((x) => x.text == 'Google Play').span,
+        Field.amount: c.amounts.single.span,
+        Field.account: c.accounts.single.span,
+        Field.reference: c.references.firstWhere((x) => x.text == '612300004403').span,
+        Field.counterparty: c.payees.firstWhere((x) => x.text == 'Google Play').span,
       },
       direction: Direction.debit,
     );
@@ -117,7 +117,7 @@ void main() {
     final rule = TemplateRule.compile(
       id: 'x',
       body: b,
-      spans: {SmsField.amount: c.amounts.single.span, SmsField.counterparty: c.payees.first.span},
+      spans: {Field.amount: c.amounts.single.span, Field.counterparty: c.payees.first.span},
       direction: Direction.debit,
     );
     expect(rule.apply(b.replaceAll('0.44', '1.20'))!.counterparty, 'HDFC BANK DIGITAL CREDIT');
@@ -138,7 +138,7 @@ void main() {
     final rule = TemplateRule.compile(
       id: 'x',
       body: b,
-      spans: {SmsField.amount: FieldSpan(amt, amt + 8), SmsField.reference: FieldSpan(ref, ref + 16)},
+      spans: {Field.amount: FieldSpan(amt, amt + 8), Field.reference: FieldSpan(ref, ref + 16)},
       direction: Direction.credit,
     );
     final o = rule.apply(b.replaceAll('HSBCN33412345678', 'HSBCN33499999999').replaceAll('PQR-', 'XYZ-'))!;
@@ -159,7 +159,7 @@ void main() {
     final rule = TemplateRule.compile(
       id: 'x',
       body: a,
-      spans: {SmsField.amount: FieldSpan(amt, amt + 5), SmsField.counterparty: FieldSpan(start, end)},
+      spans: {Field.amount: FieldSpan(amt, amt + 5), Field.counterparty: FieldSpan(start, end)},
       direction: Direction.debit,
     );
     expect(rule.apply(a)!.counterparty, 'GROWW INVEST TECH PRIVATE LIMITED');

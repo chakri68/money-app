@@ -4,7 +4,6 @@ library;
 
 import 'dart:convert';
 
-import 'observation.dart';
 import 'proposal.dart';
 
 /// Extracts the first JSON object from model text (handles ```json fences).
@@ -61,7 +60,7 @@ EvalResult scoreOutput(EvalCase c, String raw, {String parserId = 'llm:eval'}) {
   if (json == null) return EvalResult(c, EvalOutcome.invalidJson, null, const []);
   final v = validateProposal(c.body, FieldProposal.fromJson(json), parserId: parserId);
   final o = v.observation;
-  final posted = o.status == ObservationStatus.parsed;
+  final posted = o.movesMoney;
 
   if (c.notPosted) {
     return EvalResult(c, posted ? EvalOutcome.unsafe : EvalOutcome.correctlyHeld, v, const []);

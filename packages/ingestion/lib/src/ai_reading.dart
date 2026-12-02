@@ -16,11 +16,12 @@ bool needsAiReading(String body) => tokenize(body).any((t) => t.kind == TokenKin
 /// * Not read by the model yet: confirmed rule, else the generic parser
 ///   (provisional until the model reads it).
 /// * The model's reading, once validated, is the answer, unless a confirmed
-///   rule reads the message differently (amount, direction, or a field both
-///   have): then it goes to review.
+///   rule reads the message differently (kind, amount, direction, or a field
+///   both have): then it goes to review, keeping the model's kind (a rule
+///   never makes a non-transaction a transaction).
 /// * A model reading that fails validation falls back to a confirmed rule,
 ///   else stays in review with the validator's reason.
-SmsObservation resolveReading(String body, RuleBook book, {FieldProposal? ai, String model = 'model'}) {
+Observation resolveReading(String body, RuleBook book, {FieldProposal? ai, String model = 'model'}) {
   final m = book.match(body);
   if (m != null && m.$1.kind == RuleKind.ignore) return m.$2;
   if (ai == null) return m?.$2 ?? parseGenericSms(body);
@@ -30,9 +31,10 @@ SmsObservation resolveReading(String body, RuleBook book, {FieldProposal? ai, St
   final ruleParsed = rule != null && rule.status == ObservationStatus.parsed;
   if (v.status == ObservationStatus.parsed) {
     if (ruleParsed && _differ(rule, v)) {
-      return SmsObservation(
+      return Observation(
         status: ObservationStatus.needsReview,
         parser: v.parser,
+        kind: v.kind,
         amountMinor: v.amountMinor,
         direction: v.direction,
         accountLast4: v.accountLast4,
@@ -47,9 +49,10 @@ SmsObservation resolveReading(String body, RuleBook book, {FieldProposal? ai, St
   return ruleParsed ? rule : v;
 }
 
-bool _differ(SmsObservation a, SmsObservation b) {
+bool _differ(Observation a, Observation b) {
   bool field(String? x, String? y) => x != null && y != null && x.toLowerCase() != y.toLowerCase();
-  return a.amountMinor != b.amountMinor ||
+  return a.kind != b.kind ||
+      a.amountMinor != b.amountMinor ||
       a.direction != b.direction ||
       field(a.accountLast4, b.accountLast4) ||
       field(a.reference, b.reference) ||

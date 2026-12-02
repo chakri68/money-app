@@ -60,7 +60,7 @@ void main() {
 
   test('json round trip', () {
     final o = parseGenericSms('Rs 42 spent on card 4321 at CAFE');
-    final back = SmsObservation.fromJson(o.toJson());
+    final back = Observation.fromJson(o.toJson());
     expect(back.toJson(), o.toJson());
   });
 
@@ -70,5 +70,6 @@ void main() {
     final o = parseGenericSms(b);
     expect(o.status, ObservationStatus.needsReview);
     expect(o.reason, 'not a completed transaction');
+    expect(o.kind, ObservationKind.upcoming);
   });
 }

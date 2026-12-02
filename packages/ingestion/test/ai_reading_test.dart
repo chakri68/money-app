@@ -20,7 +20,7 @@ TemplateRule ruleFor(String body, {String payee = 'Streamly Media'}) {
   return TemplateRule.compile(
     id: 'r',
     body: body,
-    spans: {SmsField.amount: FieldSpan(a, a + 6), SmsField.counterparty: FieldSpan(p, p + payee.length)},
+    spans: {Field.amount: FieldSpan(a, a + 6), Field.counterparty: FieldSpan(p, p + payee.length)},
     direction: Direction.debit,
   );
 }
@@ -59,6 +59,14 @@ void main() {
     expect(o.status, ObservationStatus.parsed);
   });
 
+  test('a confirmed rule never makes the model\'s upcoming a transaction', () {
+    const later = 'Rs.299.00 will be deducted from HDFC Bank A/c 4455 for Streamly Media';
+    final o = resolveReading(later, RuleBook([ruleFor(later)]), ai: ai());
+    expect(o.status, ObservationStatus.needsReview);
+    expect(o.kind, ObservationKind.upcoming);
+    expect(o.reason, contains('disagree'));
+  });
+
   test('formats marked "not a payment" stay ignored', () {
     final book = RuleBook([TemplateRule.ignore(id: 'i', body: sent)]);
     expect(resolveReading(sent, book, ai: ai()).status, ObservationStatus.ignored);
@@ -69,12 +77,16 @@ void main() {
     expect(resolveReading(sent, RuleBook(), ai: ai(kind: 'upcoming')).status, ObservationStatus.parsed);
     // Any future or reminder wording keeps it held.
     const due = 'Sent Rs.299.00 from HDFC Bank A/c 4455 To Streamly Media. Next payment due on 02/01/27';
-    expect(resolveReading(due, RuleBook(), ai: ai(kind: 'upcoming')).status, ObservationStatus.needsReview);
+    // With payment wording too ("Sent"), a person settles it.
+    final d = resolveReading(due, RuleBook(), ai: ai(kind: 'upcoming'));
+    expect(d.status, ObservationStatus.needsReview);
+    expect(d.kind, ObservationKind.upcoming);
+    // "Will be deducted" is upcoming whatever the model says; never posted.
     const later = 'Rs.299.00 will be deducted from HDFC Bank A/c 4455 for Streamly Media';
-    expect(
-      resolveReading(later, RuleBook(), ai: ai(kind: 'transaction')).status,
-      ObservationStatus.needsReview,
-    );
+    final l = resolveReading(later, RuleBook(), ai: ai(kind: 'transaction'));
+    expect(l.kind, ObservationKind.upcoming);
+    expect(l.status, ObservationStatus.parsed);
+    expect(l.movesMoney, isFalse);
   });
 
   test('references: letter-digit codes kept, copied chains cut to the code', () {

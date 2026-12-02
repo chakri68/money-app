@@ -51,7 +51,7 @@ Future<Map<int, AiRead>> loadReads(CaptureApi api) async {
 }
 
 /// The reading to store for [body]: the model's, cross-checked by rules.
-SmsObservation readingFor(String body, RuleBook book, AiRead? read) =>
+Observation readingFor(String body, RuleBook book, AiRead? read) =>
     resolveReading(body, book, ai: read?.proposal, model: read?.model ?? 'model');
 
 /// Messages the model should (re-)read with [model], newest first. Formats
@@ -99,7 +99,7 @@ Future<void> runReadJob(CaptureApi api) async {
       final read = AiRead(raw: r.raw, model: model, prompt: promptVersion, ms: r.ms);
       await api.aiPut(readKey(e.id), jsonEncode(read.toJson()));
       await api.complete(e.id,
-          status: 'processed', resultJson: observationJson(readingFor(e.body, book, read), e.body));
+          status: 'processed', resultJson: observationJson(readingFor(e.body, book, read).withMessage(e.message), e.body));
       done++;
     }
   }

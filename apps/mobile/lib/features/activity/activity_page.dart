@@ -28,7 +28,7 @@ class ActivityPage extends StatefulWidget {
 
 class _ActivityPageState extends State<ActivityPage> {
   CaptureStatus? _status;
-  List<(StoredEvent, SmsObservation)> _items = const [];
+  List<(StoredEvent, Observation)> _items = const [];
   List<FormatCluster> _formats = const [];
   List<RuleSummary> _rules = const [];
   bool _hasModel = false;
@@ -85,7 +85,7 @@ class _ActivityPageState extends State<ActivityPage> {
       final reads = readStats(events, await loadReads(widget.api), book, model);
       final items = [
         for (final e in events)
-          (e, SmsObservation.fromJson(jsonDecode(e.resultJson) as Map<String, Object?>)),
+          (e, Observation.fromJson(jsonDecode(e.resultJson) as Map<String, Object?>)),
       ];
       if (!mounted) return;
       final formats = unconfirmedFormats(events, book);
@@ -122,7 +122,8 @@ class _ActivityPageState extends State<ActivityPage> {
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final s = _status;
-    final parsed = _items.where((i) => i.$2.status == ObservationStatus.parsed).length;
+    // Money moved: upcoming, failed and reversed payments are not counted.
+    final parsed = _items.where((i) => i.$2.movesMoney).length;
     return RefreshIndicator(
       onRefresh: _refresh,
       child: ListView(
@@ -200,15 +201,17 @@ class _ActivityPageState extends State<ActivityPage> {
 class _ObservationTile extends StatelessWidget {
   const _ObservationTile({required this.event, required this.obs});
   final StoredEvent event;
-  final SmsObservation obs;
+  final Observation obs;
 
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
+    // Only money that moved gets a sign; other kinds show the bare amount.
+    final moved = obs.kind == ObservationKind.transaction;
     final amount = obs.amountMinor == null
         ? '—'
-        : '${obs.direction == Direction.credit ? '+' : obs.direction == Direction.debit ? '−' : ''}'
+        : '${!moved ? '' : obs.direction == Direction.credit ? '+' : obs.direction == Direction.debit ? '−' : ''}'
             '${formatInr(obs.amountMinor!)}';
     final d = event.receivedAt;
     final when = '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')} '
@@ -221,6 +224,7 @@ class _ObservationTile extends StatelessWidget {
     final subtitle = switch (obs.status) {
       ObservationStatus.parsed => [
           when,
+          ?kindLabel(obs.kind),
           if (obs.accountLast4 != null) '••${obs.accountLast4}',
           source,
         ].join(' · '),
@@ -236,7 +240,7 @@ class _ObservationTile extends StatelessWidget {
         amount,
         style: t.titleMedium?.copyWith(
           fontFeatures: tabularFigures,
-          color: obs.status == ObservationStatus.parsed ? null : scheme.outline,
+          color: obs.movesMoney ? null : scheme.outline,
         ),
       ),
     );

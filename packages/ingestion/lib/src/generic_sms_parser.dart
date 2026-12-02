@@ -47,20 +47,23 @@ RegExp _party(String keywords) => RegExp(
 final _payee = _party(r'\bto\b|\bat\b|\bvpa\b');
 final _payer = _party(r'\bfrom\b|\bby\b|\bvpa\b');
 
-SmsObservation parseGenericSms(String body) {
-  SmsObservation review(String reason, {int? amount, Direction? dir}) =>
-      SmsObservation(
+Observation parseGenericSms(String body) {
+  Observation review(String reason,
+          {int? amount, Direction? dir, ObservationKind kind = ObservationKind.transaction}) =>
+      Observation(
         status: ObservationStatus.needsReview,
         parser: genericParserId,
+        kind: kind,
         amountMinor: amount,
         direction: dir,
         reason: reason,
       );
 
   if (_otp.hasMatch(body)) {
-    return const SmsObservation(
+    return const Observation(
         status: ObservationStatus.ignored,
         parser: genericParserId,
+        kind: ObservationKind.other,
         reason: 'otp');
   }
 
@@ -68,14 +71,18 @@ SmsObservation parseGenericSms(String body) {
 
   final amounts = _amount.allMatches(body).toList();
   if (amounts.isEmpty) {
-    return const SmsObservation(
+    return const Observation(
         status: ObservationStatus.ignored,
         parser: genericParserId,
+        kind: ObservationKind.other,
         reason: 'no amount');
   }
 
-  if (notPostedEvidence.hasMatch(body)) {
-    return review('not a completed transaction');
+  // Provisional reading: the kind comes from the text, but only a validated
+  // model reading takes a not-completed message out of review.
+  final notPosted = notPostedKind(body);
+  if (notPosted != null) {
+    return review('not a completed transaction', kind: notPosted);
   }
 
   final isDebit = _debit.hasMatch(body);
@@ -100,7 +107,7 @@ SmsObservation parseGenericSms(String body) {
   }
   if (dir == null) return review('direction unclear', amount: amount);
 
-  return SmsObservation(
+  return Observation(
     status: ObservationStatus.parsed,
     parser: genericParserId,
     amountMinor: amount,

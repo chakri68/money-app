@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:money_app/capture/capture_api.dart';
 import 'package:money_app/capture/process_queue.dart';
+import 'package:money_ingestion/money_ingestion.dart';
 
 class FakeCaptureApi implements CaptureApi {
   FakeCaptureApi(this.rows);
@@ -38,12 +39,13 @@ class FakeCaptureApi implements CaptureApi {
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
 
-Map<String, Object> row(int id, String source, DateTime at, String body) => {
+Map<String, Object> row(int id, String source, DateTime at, String body, {DateTime? sentAt}) => {
       'id': id,
       'source': source,
       'receivedAt': at.millisecondsSinceEpoch,
       'sender': 'VM-HDFCBK',
       'body': body,
+      'sentAt': ?sentAt?.millisecondsSinceEpoch,
     };
 
 void main() {
@@ -69,5 +71,41 @@ void main() {
     ]);
     await processPendingQueue(api, notify: true, now: () => now);
     expect(api.notifications, ['5 new transactions | Open Money to review']);
+  });
+
+  test('pending rows carry sentAt (receivedAt for legacy rows) and a source message', () {
+    final sent = now.subtract(const Duration(minutes: 3));
+    final e = PendingEvent.fromMap(row(4, 'sms-live', now, 'Rs 10 debited from a/c 1234', sentAt: sent));
+    expect(e.sentAt, sent);
+    expect(e.message.id, 'sms:4');
+    expect(e.message.institutionId, 'hdfc');
+    expect(e.message.sentAt, sent);
+    expect(PendingEvent.fromMap(row(5, 'sms-live', now, 'x')).sentAt, now);
+    final s = StoredEvent.fromMap({...row(6, 'sms-live', now, 'x', sentAt: sent), 'result': '{}'});
+    expect(s.sentAt, sent);
+    expect(s.message.id, 'sms:6');
+    expect(StoredEvent.fromMap({...row(7, 'sms-live', now, 'x'), 'result': '{}'}).sentAt, now);
+  });
+
+  test('readings are dated by sentAt and attributed to the institution', () async {
+    final sent = now.subtract(const Duration(minutes: 3));
+    final api = FakeCaptureApi([row(1, 'sms-live', now, 'Rs 10 debited from a/c 1234', sentAt: sent)]);
+    await processPendingQueue(api, now: () => now);
+    final o = Observation.fromJson(jsonDecode(api.completed[1]!) as Map<String, Object?>);
+    expect(o.occurredAt, sent);
+    expect(o.institutionId, 'hdfc');
+    expect(o.source, MessageSource.sms);
+  });
+
+  test('non-transaction kinds are not announced as money spent', () {
+    Observation o(ObservationKind k, ObservationStatus s) =>
+        Observation(status: s, parser: 'ai:g', kind: k, amountMinor: 500000, direction: Direction.debit);
+    expect(notificationTitle(o(ObservationKind.upcoming, ObservationStatus.parsed)), 'Upcoming payment');
+    expect(notificationTitle(o(ObservationKind.upcoming, ObservationStatus.needsReview)), 'Upcoming payment');
+    expect(notificationTitle(o(ObservationKind.failed, ObservationStatus.parsed)), 'Failed payment');
+    expect(notificationTitle(o(ObservationKind.reversal, ObservationStatus.parsed)), 'Reversed payment');
+    expect(notificationTitle(o(ObservationKind.transaction, ObservationStatus.needsReview)),
+        'Bank message needs review');
+    expect(notificationTitle(o(ObservationKind.transaction, ObservationStatus.parsed)), startsWith('₹5,000.00 spent'));
   });
 }

@@ -16,7 +16,7 @@ Future<int> processPendingQueue(
 }) async {
   const notifyWindow = Duration(minutes: 10);
   const maxIndividualNotifications = 3;
-  final fresh = <(PendingEvent, SmsObservation)>[];
+  final fresh = <(PendingEvent, Observation)>[];
   var count = 0;
   final book = await loadRuleBook(api);
 
@@ -24,7 +24,7 @@ Future<int> processPendingQueue(
     final batch = await api.pending(limit: 50);
     if (batch.isEmpty) break;
     for (final e in batch) {
-      final obs = book.parse(e.body);
+      final obs = book.parse(e.body).withMessage(e.message);
       await api.complete(e.id, status: 'processed', resultJson: observationJson(obs, e.body));
       count++;
       // History imports must not produce a notification storm.
@@ -51,16 +51,38 @@ Future<int> processPendingQueue(
   return count;
 }
 
-String notificationTitle(SmsObservation o) {
-  if (o.status != ObservationStatus.parsed || o.amountMinor == null) {
+String notificationTitle(Observation o) {
+  // Not money moved, whatever the status: never "spent" or "received".
+  switch (o.kind) {
+    case ObservationKind.upcoming:
+      return 'Upcoming payment';
+    case ObservationKind.failed:
+      return 'Failed payment';
+    case ObservationKind.reversal:
+      return 'Reversed payment';
+    case ObservationKind.transaction || ObservationKind.balance || ObservationKind.other:
+      break;
+  }
+  if (!o.movesMoney || o.amountMinor == null) {
     return 'Bank message needs review';
   }
   final verb = o.direction == Direction.debit ? 'spent' : 'received';
   return '${formatInr(o.amountMinor!)} $verb';
 }
 
-String notificationText(SmsObservation o) {
+/// Short label for a kind that is not money moved, or null for a transaction.
+String? kindLabel(ObservationKind k) => switch (k) {
+      ObservationKind.transaction => null,
+      ObservationKind.upcoming => 'upcoming',
+      ObservationKind.failed => 'failed',
+      ObservationKind.reversal => 'reversed',
+      ObservationKind.balance => 'balance',
+      ObservationKind.other => 'not a payment',
+    };
+
+String notificationText(Observation o) {
   final parts = [
+    if (o.kind != ObservationKind.transaction && o.amountMinor != null) formatInr(o.amountMinor!),
     if (o.counterparty != null) o.counterparty!,
     if (o.accountLast4 != null) 'a/c ••${o.accountLast4}',
     'unverified',

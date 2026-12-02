@@ -7,9 +7,9 @@ import 'package:money_ingestion/money_ingestion.dart';
 
 import 'formats_test.dart' show JobApi, stored, upiA, upiB, otherFormat;
 
-Future<List<SmsObservation>> observations(JobApi api) async => [
+Future<List<Observation>> observations(JobApi api) async => [
       for (final e in await api.events())
-        SmsObservation.fromJson(jsonDecode(e.resultJson) as Map<String, Object?>),
+        Observation.fromJson(jsonDecode(e.resultJson) as Map<String, Object?>),
     ];
 
 void main() {

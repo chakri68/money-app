@@ -27,7 +27,7 @@ Future<RuleBook> loadRuleBook(CaptureApi api) async {
   return book;
 }
 
-String observationJson(SmsObservation o, String body) =>
+String observationJson(Observation o, String body) =>
     jsonEncode({...o.toJson(), 'signature': templateSignature(body)});
 
 /// Formats with no confirmed rule, largest first. Messages the generic parser
@@ -35,7 +35,7 @@ String observationJson(SmsObservation o, String body) =>
 List<FormatCluster> unconfirmedFormats(List<StoredEvent> events, RuleBook book) {
   final groups = <String, List<StoredEvent>>{};
   for (final e in events) {
-    final o = SmsObservation.fromJson(jsonDecode(e.resultJson) as Map<String, Object?>);
+    final o = Observation.fromJson(jsonDecode(e.resultJson) as Map<String, Object?>);
     if (o.status == ObservationStatus.ignored) continue;
     if (o.parser.startsWith('rule:')) continue;
     // Read by the model and validated: nothing to confirm.
@@ -80,7 +80,7 @@ class FormatProposal {
   final FormatCheck check;
 
   /// Up to three other messages of the format, as the rule reads them.
-  final List<(StoredEvent, SmsObservation?)> preview;
+  final List<(StoredEvent, Observation?)> preview;
 
   /// What is stored in ai_store (updated by the job as checks are added).
   final Map<String, Object?> stored;
@@ -117,7 +117,7 @@ FormatProposal? proposalFrom(FormatCluster f, Map<String, Object?> j) {
       parserId: 'llm:$model');
 
   TemplateRule? rule;
-  if (v.observation.status == ObservationStatus.parsed && v.spans.containsKey(SmsField.amount)) {
+  if (v.observation.movesMoney && v.spans.containsKey(Field.amount)) {
     try {
       rule = TemplateRule.compile(
           id: formatId(f.signature), body: e.body, spans: v.spans, direction: v.observation.direction!);
@@ -141,7 +141,7 @@ FormatProposal? proposalFrom(FormatCluster f, Map<String, Object?> j) {
     }
   }
 
-  final preview = <(StoredEvent, SmsObservation?)>[
+  final preview = <(StoredEvent, Observation?)>[
     if (rule != null)
       for (final o in f.events.where((x) => x.id != e.id).take(3)) (o, rule.apply(o.body)),
   ];
@@ -238,12 +238,12 @@ Future<void> confirmFormat(CaptureApi api, FormatCluster c, FormatProposal p) as
 class RuleSummary {
   final String id;
   final RuleKind kind;
-  final List<(StoredEvent, SmsObservation)> messages;
+  final List<(StoredEvent, Observation)> messages;
   const RuleSummary(this.id, this.kind, this.messages);
 }
 
-List<RuleSummary> ruleSummaries(List<(StoredEvent, SmsObservation)> items, RuleBook book) {
-  final by = <String, List<(StoredEvent, SmsObservation)>>{
+List<RuleSummary> ruleSummaries(List<(StoredEvent, Observation)> items, RuleBook book) {
+  final by = <String, List<(StoredEvent, Observation)>>{
     for (final r in book.rules) r.id: [],
   };
   final kinds = {for (final r in book.rules) r.id: r.kind};
@@ -269,10 +269,10 @@ TemplateRule ruleFromChoices({
       id: formatId(format.signature),
       body: body,
       spans: {
-        SmsField.amount: amount.span,
-        if (account != null) SmsField.account: account.span,
-        if (reference != null) SmsField.reference: reference.span,
-        if (payee != null) SmsField.counterparty: payee.span,
+        Field.amount: amount.span,
+        if (account != null) Field.account: account.span,
+        if (reference != null) Field.reference: reference.span,
+        if (payee != null) Field.counterparty: payee.span,
       },
       direction: direction,
     );
@@ -377,9 +377,9 @@ Future<void> runApplyJob(CaptureApi api, {bool verifiedOnly = false}) async {
   // Every stored reading is recomputed from the model's reading (if any),
   // the current rules and the current parser code; only changes are written.
   final reads = await loadReads(api);
-  final changes = <(StoredEvent, SmsObservation)>[];
+  final changes = <(StoredEvent, Observation)>[];
   for (final e in events) {
-    final next = readingFor(e.body, book, reads[e.id]);
+    final next = readingFor(e.body, book, reads[e.id]).withMessage(e.message);
     if (observationJson(next, e.body) != e.resultJson) changes.add((e, next));
   }
   for (var i = 0; i < changes.length; i++) {

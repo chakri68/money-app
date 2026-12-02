@@ -23,6 +23,12 @@ final class Region {
   /// Not a completed transaction: future debits, reminders, failures.
   final List<String> notPostedPhrases;
 
+  /// Among not-posted wording: the payment failed or was declined.
+  final List<String> failedPhrases;
+
+  /// Among not-posted wording: the payment was undone.
+  final List<String> reversalPhrases;
+
   /// A reference code: digits, or letters and digits; never a bank IFSC.
   final RegExp referenceShape;
 
@@ -37,6 +43,8 @@ final class Region {
     required this.debitPhrases,
     required this.creditPhrases,
     required this.notPostedPhrases,
+    required this.failedPhrases,
+    required this.reversalPhrases,
     required this.referenceShape,
     required this.ifscShape,
   });
@@ -81,6 +89,8 @@ final india = Region(
         r'failed|declined|reversed|reversal|'
         r'if debited|mandate (?:registered|created))\b',
   ],
+  failedPhrases: const [r'\b(?:failed|declined)\b'],
+  reversalPhrases: const [r'\b(?:reversed|reversal)\b'],
   referenceShape: RegExp(r'^(?![A-Za-z]{4}0[A-Za-z0-9]{6}$)(?=[A-Za-z]*[0-9])[A-Za-z0-9]{6,24}$'),
   ifscShape: RegExp(r'^[A-Za-z]{4}0[A-Za-z0-9]{6}$'),
 );

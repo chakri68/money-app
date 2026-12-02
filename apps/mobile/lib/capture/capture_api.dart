@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import 'package:money_ingestion/money_ingestion.dart';
 
 /// Typed wrapper over the "money/capture" platform channel.
 class CaptureApi {
@@ -145,10 +146,18 @@ class AiJobStatus {
   int get hashCode => Object.hashAllUnordered(jobs.values);
 }
 
+/// When the sender sent the message; rows queued before it was exposed fall
+/// back to [receivedAt].
+DateTime _sentAt(Map m) => DateTime.fromMillisecondsSinceEpoch((m['sentAt'] ?? m['receivedAt']) as int);
+
+SourceMessage _sms(int id, String sender, DateTime sentAt, DateTime receivedAt, String body) =>
+    SourceMessage.sms(eventId: id, sender: sender, sentAt: sentAt, receivedAt: receivedAt, body: body);
+
 class StoredEvent {
   final int id;
   final String source;
   final DateTime receivedAt;
+  final DateTime sentAt;
   final String sender;
   final String body;
   final String resultJson;
@@ -157,9 +166,12 @@ class StoredEvent {
       : id = m['id'] as int,
         source = m['source'] as String,
         receivedAt = DateTime.fromMillisecondsSinceEpoch(m['receivedAt'] as int),
+        sentAt = _sentAt(m),
         sender = m['sender'] as String,
         body = m['body'] as String,
         resultJson = m['result'] as String;
+
+  SourceMessage get message => _sms(id, sender, sentAt, receivedAt, body);
 }
 
 class LlmModel {
@@ -208,6 +220,7 @@ class PendingEvent {
   final int id;
   final String source;
   final DateTime receivedAt;
+  final DateTime sentAt;
   final String sender;
   final String body;
 
@@ -215,8 +228,11 @@ class PendingEvent {
       : id = m['id'] as int,
         source = m['source'] as String,
         receivedAt = DateTime.fromMillisecondsSinceEpoch(m['receivedAt'] as int),
+        sentAt = _sentAt(m),
         sender = m['sender'] as String,
         body = m['body'] as String;
+
+  SourceMessage get message => _sms(id, sender, sentAt, receivedAt, body);
 }
 
 class ProcessedEvent {

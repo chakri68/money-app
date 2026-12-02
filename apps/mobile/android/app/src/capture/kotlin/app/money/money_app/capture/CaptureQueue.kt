@@ -162,6 +162,7 @@ class CaptureQueue private constructor(context: Context) :
                     "id" to c.getLong(0),
                     "source" to c.getString(1),
                     "receivedAt" to c.getLong(2),
+                    "sentAt" to json.optLong("sentAt", c.getLong(2)),
                     "sender" to json.getString("sender"),
                     "body" to json.getString("body"),
                     "result" to String(KeystoreCrypto.decrypt(c.getBlob(5), c.getBlob(6))),
@@ -214,7 +215,8 @@ class CaptureQueue private constructor(context: Context) :
                     "receivedAt" to c.getLong(2),
                     "sender" to json.getString("sender"),
                     "body" to json.getString("body"),
-                    "sentAt" to json.getLong("sentAt"),
+                    // Rows queued before sentAt was stored fall back to receivedAt.
+                    "sentAt" to json.optLong("sentAt", c.getLong(2)),
                 )
             }
         }

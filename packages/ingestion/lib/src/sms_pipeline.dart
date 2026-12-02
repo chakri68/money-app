@@ -38,10 +38,10 @@ final class RuleBook {
 
   bool hasRule(String id) => rules.any((r) => r.id == id);
 
-  SmsObservation parse(String body) => match(body)?.$2 ?? parseGenericSms(body);
+  Observation parse(String body) => match(body)?.$2 ?? parseGenericSms(body);
 
   /// The confirmed rule that reads [body], with its reading, or null.
-  (TemplateRule, SmsObservation)? match(String body) {
+  (TemplateRule, Observation)? match(String body) {
     for (final r in [..._bySignature[templateSignature(body)] ?? const <TemplateRule>[], ..._legacy]) {
       final o = r.apply(body);
       if (o != null) return (r, o);
@@ -51,7 +51,7 @@ final class RuleBook {
 }
 
 /// The rule id an observation came from, or null.
-String? ruleIdOf(SmsObservation o) => o.parser.startsWith('rule:') ? o.parser.substring(5) : null;
+String? ruleIdOf(Observation o) => o.parser.startsWith('rule:') ? o.parser.substring(5) : null;
 
 /// Re-parse decision for a stored message after rules were added or removed,
 /// or after the generic parser improved: returns the new observation, or null
@@ -61,10 +61,13 @@ String? ruleIdOf(SmsObservation o) => o.parser.startsWith('rule:') ? o.parser.su
 /// * parsed by a rule that no longer exists: parsed again;
 /// * otherwise: parsed again (a new rule, or an improved generic parser) and
 ///   returned if the result differs.
-SmsObservation? reparseIfStale(String body, SmsObservation current, RuleBook book) {
+///
+/// The message context of [current] (time, institution, source) is kept.
+Observation? reparseIfStale(String body, Observation current, RuleBook book) {
   final id = ruleIdOf(current);
   if (id != null && book.hasRule(id)) return null;
-  final next = book.parse(body);
+  final next = book.parse(body).withContext(
+      occurredAt: current.occurredAt, institutionId: current.institutionId, source: current.source);
   if (id == null && jsonEncode(next.toJson()) == jsonEncode(current.toJson())) return null;
   return next;
 }
@@ -86,7 +89,7 @@ enum RuleCheck {
 RuleCheck checkRule(TemplateRule rule, String body, ValidatedProposal model) {
   final r = rule.apply(body);
   final m = model.observation;
-  if (r == null || m.status != ObservationStatus.parsed) return RuleCheck.disagrees;
+  if (r == null || m.status != ObservationStatus.parsed || m.kind != r.kind) return RuleCheck.disagrees;
   if (model.dropped.isNotEmpty) return RuleCheck.disagrees;
   if (r.amountMinor != m.amountMinor || r.direction != m.direction) return RuleCheck.disagrees;
   bool same(String? a, String? b) =>

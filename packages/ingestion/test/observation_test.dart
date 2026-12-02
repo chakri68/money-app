@@ -1,0 +1,213 @@
+// All message bodies in this file are synthetic test data, not real SMS.
+import 'package:money_ingestion/money_ingestion.dart';
+import 'package:test/test.dart';
+
+Observation validate(String body, FieldProposal p) =>
+    validateProposal(body, p, parserId: 'llm:test').observation;
+
+void main() {
+  group('legacy json', () {
+    test('a held reading from before kinds loads as upcoming and is not parsed', () {
+      final o = Observation.fromJson({
+        'status': 'needsReview',
+        'parser': 'ai:g',
+        'amountMinor': 600000,
+        'currency': 'INR',
+        'direction': 'debit',
+        'reason': 'not a completed transaction (upcoming)',
+      });
+      expect(o.kind, ObservationKind.upcoming);
+      expect(o.status, ObservationStatus.needsReview);
+      expect(o.occurredAt, isNull);
+      expect(o.institutionId, isNull);
+      expect(o.source, isNull);
+    });
+
+    test('a legacy parsed debit is a transaction; a legacy ignored one is other', () {
+      final debit = Observation.fromJson({
+        'status': 'parsed',
+        'parser': 'generic-v0',
+        'amountMinor': 4200,
+        'direction': 'debit',
+      });
+      expect(debit.kind, ObservationKind.transaction);
+      expect(debit.status, ObservationStatus.parsed);
+      final otp = Observation.fromJson({'status': 'ignored', 'parser': 'generic-v0', 'reason': 'otp'});
+      expect(otp.kind, ObservationKind.other);
+    });
+
+    test('a legacy direction hold stays a transaction', () {
+      final o = Observation.fromJson({
+        'status': 'needsReview',
+        'parser': 'ai:g',
+        'amountMinor': 4200,
+        'reason': 'model direction not supported by text',
+      });
+      expect(o.kind, ObservationKind.transaction);
+    });
+  });
+
+  test('json round trip with all new fields', () {
+    final o = Observation(
+      status: ObservationStatus.parsed,
+      parser: 'ai:g',
+      kind: ObservationKind.failed,
+      amountMinor: 30000,
+      direction: Direction.debit,
+      accountLast4: '5678',
+      reference: '612345678901',
+      counterparty: 'swiggy@icici',
+      merchantSuggestion: 'Swiggy',
+      occurredAt: DateTime(2026, 12, 1, 9, 30, 15),
+      institutionId: 'hdfc',
+      source: MessageSource.sms,
+    );
+    final back = Observation.fromJson(o.toJson());
+    expect(back.toJson(), o.toJson());
+    expect(back.kind, ObservationKind.failed);
+    expect(back.occurredAt, DateTime(2026, 12, 1, 9, 30, 15));
+    expect(back.institutionId, 'hdfc');
+    expect(back.source, MessageSource.sms);
+  });
+
+  test('SourceMessage.sms keys the sender and finds the institution', () {
+    final m = SourceMessage.sms(
+      eventId: 7,
+      sender: 'VM-HDFCBK-S',
+      sentAt: DateTime(2026, 12, 1, 9, 30),
+      receivedAt: DateTime(2026, 12, 1, 9, 31),
+      body: 'Rs 42 spent on card 4321 at CAFE',
+    );
+    expect(m.id, 'sms:7');
+    expect(m.source, MessageSource.sms);
+    expect(m.senderKey, 'HDFCBK');
+    expect(m.institutionId, 'hdfc');
+    expect(m.subject, isNull);
+    final unknown = SourceMessage.sms(
+      eventId: 8,
+      sender: 'XX-NOBANK-S',
+      sentAt: DateTime(2026),
+      receivedAt: DateTime(2026),
+      body: 'x',
+    );
+    expect(unknown.institutionId, isNull);
+  });
+
+  test('withMessage copies sentAt, institution and source', () {
+    final m = SourceMessage.sms(
+      eventId: 7,
+      sender: 'VM-HDFCBK-S',
+      sentAt: DateTime(2026, 12, 1, 9, 30),
+      receivedAt: DateTime(2026, 12, 1, 9, 45),
+      body: 'Rs 42 spent on card 4321 at CAFE',
+    );
+    final o = parseGenericSms(m.body).withMessage(m);
+    expect(o.occurredAt, DateTime(2026, 12, 1, 9, 30));
+    expect(o.institutionId, 'hdfc');
+    expect(o.source, MessageSource.sms);
+    expect(o.amountMinor, 4200);
+    expect(o.kind, ObservationKind.transaction);
+  });
+
+  group('validator kind', () {
+    test('will-be-deducted mandate is an upcoming item', () {
+      final o = validate(
+        'E-Mandate! Rs.5000.00 will be deducted on 07/03/26 For Acme Invest SIP',
+        const FieldProposal(amount: '5000.00', direction: 'debit', kind: 'transaction'),
+      );
+      expect(o.kind, ObservationKind.upcoming);
+      expect(o.status, ObservationStatus.parsed);
+      expect(o.amountMinor, 500000);
+    });
+
+    test('model failed plus failed text is a failed payment', () {
+      final o = validate(
+        'Your UPI txn of Rs.300.00 to swiggy@icici from A/c XX5678 failed on 01-12-26.',
+        const FieldProposal(amount: '300.00', direction: 'debit', kind: 'failed'),
+      );
+      expect(o.kind, ObservationKind.failed);
+      expect(o.status, ObservationStatus.parsed);
+      expect(o.amountMinor, 30000);
+    });
+
+    test('reversal wording is a reversal', () {
+      final o = validate(
+        'Rs.300.00 debited from A/c XX5678 on 01-12-26 has been reversed.',
+        const FieldProposal(amount: '300.00', direction: 'credit', kind: 'transaction'),
+      );
+      expect(o.kind, ObservationKind.reversal);
+      expect(o.status, ObservationStatus.parsed);
+    });
+
+    test('promo the model calls other is ignored', () {
+      final o = validate(
+        'Get flat Rs.100 off on your next movie booking with code FLAT100. T&C apply.',
+        const FieldProposal(amount: '100', kind: 'other'),
+      );
+      expect(o.kind, ObservationKind.other);
+      expect(o.status, ObservationStatus.ignored);
+    });
+
+    test('balance the model calls balance is ignored', () {
+      final o = validate(
+        'Avl bal in A/c XX5678 is Rs.12,000.00 as of 01-12-26.',
+        const FieldProposal(amount: '12,000.00', kind: 'balance'),
+      );
+      expect(o.kind, ObservationKind.balance);
+      expect(o.status, ObservationStatus.ignored);
+    });
+
+    test('model failed on plainly completed text stays in review', () {
+      final o = validate(
+        'Rs.450.00 debited from your Bank A/c XX1234 to zomato.payu@hdfcbank on 01-12-26.',
+        const FieldProposal(amount: '450.00', direction: 'debit', kind: 'failed'),
+      );
+      expect(o.kind, ObservationKind.failed);
+      expect(o.status, ObservationStatus.needsReview);
+    });
+
+    test('due reminder read as a debit: direction hold, still a transaction', () {
+      final o = validate(
+        'Rs.5000.00 is due on 07/03/26 for Acme Invest SIP. Please keep funds ready.',
+        const FieldProposal(amount: '5000.00', direction: 'debit', kind: 'transaction'),
+      );
+      expect(o.kind, ObservationKind.transaction);
+      expect(o.status, ObservationStatus.needsReview);
+      expect(o.reason, 'model direction not supported by text');
+    });
+
+    test('completed debit with a collect-request phrase and a wrong model direction', () {
+      final o = validate(
+        'Rs.250.00 debited from A/c XX5678 for collect request from shop@ybl on 01-12-26.',
+        const FieldProposal(amount: '250.00', direction: 'credit', kind: 'transaction'),
+      );
+      expect(o.kind, ObservationKind.transaction);
+      expect(o.status, ObservationStatus.needsReview);
+      expect(o.reason, 'model direction not supported by text');
+    });
+
+    test('a parsed non-transaction never looks like money moved', () {
+      final o = validate(
+        'Your HDFC Bank Card 9876 will be debited Rs.649.00 on 05-12-26 towards NETFLIX.',
+        const FieldProposal(amount: '649.00', direction: 'debit', kind: 'upcoming'),
+      );
+      expect(o.kind, ObservationKind.upcoming);
+      expect(o.status, ObservationStatus.parsed);
+      expect(o.movesMoney, isFalse);
+    });
+  });
+
+  test('generic parser sets kind from text and still holds', () {
+    final o = parseGenericSms('Your UPI txn of Rs.300.00 to swiggy@icici failed on 01-12-26.');
+    expect(o.kind, ObservationKind.failed);
+    expect(o.status, ObservationStatus.needsReview);
+    expect(parseGenericSms('Rs 42 spent on card 4321 at CAFE').kind, ObservationKind.transaction);
+  });
+
+  test('an ignore rule reads as other', () {
+    const b = 'Get flat Rs.100 off on your next movie booking with code FLAT100. T&C apply.';
+    final o = TemplateRule.ignore(id: 'i', body: b).apply(b)!;
+    expect(o.status, ObservationStatus.ignored);
+    expect(o.kind, ObservationKind.other);
+  });
+}

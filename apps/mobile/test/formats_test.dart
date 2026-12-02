@@ -84,8 +84,8 @@ class JobApi extends FakeCaptureApi {
       if (e.key.startsWith(prefix)) e.key: e.value,
   };
 
-  Future<List<SmsObservation>> observations() async => [
-    for (final e in await events()) SmsObservation.fromJson(jsonDecode(e.resultJson) as Map<String, Object?>),
+  Future<List<Observation>> observations() async => [
+    for (final e in await events()) Observation.fromJson(jsonDecode(e.resultJson) as Map<String, Object?>),
   ];
 }
 
@@ -111,6 +111,15 @@ void main() {
       File('assets/llm_selftest.jsonl').readAsStringSync(),
       File('../../fixtures/sms/synthetic_llm_eval.jsonl').readAsStringSync(),
     );
+  });
+
+  test('an upcoming reading never becomes a rule (and needs no direction)', () {
+    const body = 'Your HDFC Bank Card 9876 will be debited Rs.649.00 on 05-12-26 towards NETFLIX.';
+    final f = FormatCluster(templateSignature(body), [stored(1, body)]);
+    final p = proposalFrom(f, {'eventId': 1, 'model': 'g', 'raw': '{"amount": "649.00", "kind": "upcoming"}', 'ms': 1})!;
+    expect(p.validated.observation.kind, ObservationKind.upcoming);
+    expect(p.validated.observation.status, ObservationStatus.parsed);
+    expect(p.rule, isNull);
   });
 
   test('formatId is stable', () {
@@ -191,7 +200,7 @@ void main() {
     // Confirmed formats are listed with their messages.
     final items = [
       for (final e in await api.events())
-        (e, SmsObservation.fromJson(jsonDecode(e.resultJson) as Map<String, Object?>)),
+        (e, Observation.fromJson(jsonDecode(e.resultJson) as Map<String, Object?>)),
     ];
     final summaries = ruleSummaries(items, await loadRuleBook(api));
     expect(summaries.single.messages, hasLength(2));
@@ -224,7 +233,7 @@ void main() {
 
     final items = [
       for (final e in await api.events())
-        (e, SmsObservation.fromJson(jsonDecode(e.resultJson) as Map<String, Object?>)),
+        (e, Observation.fromJson(jsonDecode(e.resultJson) as Map<String, Object?>)),
     ];
     final r = ruleSummaries(items, await loadRuleBook(api)).single;
     expect(r.kind, RuleKind.ignore);

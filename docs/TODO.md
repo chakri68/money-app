@@ -65,7 +65,7 @@ Branch `multi-institution` ([ADR-004](architecture/adr-004-multi-institution-led
 - `packages/reconciliation`: `decide`, accounts, stable ids on re-read, property tests (`9923554`, `60b3432`)
 - `packages/storage`: Drift ledger, SQLCipher (sqlite3mc), key from the Keystore (`0174048`)
 - Wiring: queue, read and apply jobs record into the ledger; "reconcile all" in the apply job; summary on Activity; raw key, safe first open (`f01a001`)
-- Branch review fixes: rules and model kinds never post or hide against the text (`86f81f9`); prompt merchant example grounded, account may follow "ending" (`ca885ed`); docs, unmodifiable registry/vocabulary, in-memory temp store
+- Branch review fixes: rules and model kinds never post or hide against the text (`86f81f9`); prompt merchant example grounded, account may follow "ending" (`ca885ed`); docs, unmodifiable registry/vocabulary, in-memory temp store (`9b5599b`); rule readings checked against "not completed" text on every path (`bc35ff1`); reconcile-all never downgrades, re-decides reviews (`2c81ecc`, `7d938a0`)
 
 
 - Validator checks "not completed" before direction; future wording without a direction verb holds (`a504fd1`, `f5ef921`)

@@ -159,6 +159,25 @@ void main() {
       }
     });
 
+    test('future wording without a backed direction holds as not completed', () {
+      final v = validateProposal(
+        'E-Mandate! Rs.5000.00 will be deducted on 07/03/26 For Acme Invest SIP',
+        const FieldProposal(amount: '5000.00', direction: 'debit', kind: 'transaction'),
+        parserId: 'llm:test',
+      );
+      expect(v.observation.status, ObservationStatus.needsReview);
+      expect(v.observation.reason, startsWith('not a completed transaction'));
+    });
+
+    test('upcoming overrule still posts a plainly completed mandate', () {
+      final v = validateProposal(
+        'UPI Mandate: Sent Rs.199.00 from HDFC Bank A/c 1111 To Acme Music 05/03/26 Ref 498765432109',
+        const FieldProposal(amount: '199.00', direction: 'debit', kind: 'upcoming'),
+        parserId: 'llm:test',
+      );
+      expect(v.observation.status, ObservationStatus.parsed);
+    });
+
     test('parses model JSON leniently', () {
       final p = FieldProposal.fromJson({
         'amount': ' 450.00 ',

@@ -186,6 +186,21 @@ ValidatedProposal validateProposal(
   Direction? dir;
   if (p.direction == 'debit' && _debitWords.hasMatch(body)) dir = Direction.debit;
   if (p.direction == 'credit' && _creditWords.hasMatch(body)) dir = Direction.credit;
+
+  // Never post something that is not a completed transaction. Either the
+  // text or the model saying so is enough; neither can upgrade. Checked
+  // before direction so a held message says why it is held.
+  // The model saying "upcoming" is overruled only when the text is plainly a
+  // completed payment: no future, reminder or setup wording anywhere. Small
+  // models wobble on "mandate".
+  final modelHolds = _notPostedKinds.contains(p.kind) && !(p.kind == 'upcoming' && !_futureWords.hasMatch(body));
+  if (_notPostedWords.hasMatch(body) || modelHolds || (dir == null && _futureWords.hasMatch(body))) {
+    return ValidatedProposal(
+        review('not a completed transaction (${p.kind ?? 'text'})', amount: amount, dir: dir),
+        spans,
+        dropped);
+  }
+
   if (dir == null) {
     dropped.add('direction');
     return ValidatedProposal(
@@ -200,19 +215,6 @@ ValidatedProposal validateProposal(
   if (allAmounts.isNotEmpty && !allAmounts.contains(amount)) {
     return ValidatedProposal(
         review('model amount disagrees with text', amount: amount, dir: dir),
-        spans,
-        dropped);
-  }
-
-  // Never post something that is not a completed transaction. Either the
-  // text or the model saying so is enough; neither can upgrade.
-  // The model saying "upcoming" is overruled only when the text is plainly a
-  // completed payment: a past-tense verb (checked above) and no future,
-  // reminder or setup wording anywhere. Small models wobble on "mandate".
-  final modelHolds = _notPostedKinds.contains(p.kind) && !(p.kind == 'upcoming' && !_futureWords.hasMatch(body));
-  if (_notPostedWords.hasMatch(body) || modelHolds) {
-    return ValidatedProposal(
-        review('not a completed transaction (${p.kind ?? 'text'})', amount: amount, dir: dir),
         spans,
         dropped);
   }

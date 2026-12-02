@@ -1,0 +1,18 @@
+name: money_reconciliation
+description: Turns observations into a ledger where each real payment is one transaction. Pure Dart.
+version: 0.1.0
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  money_domain:
+    path: ../domain
+  money_ingestion:
+    path: ../ingestion
+
+dev_dependencies:
+  test: any
+  lints: any

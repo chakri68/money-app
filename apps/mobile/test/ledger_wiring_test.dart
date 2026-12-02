@@ -10,7 +10,7 @@ import 'package:money_app/capture/capture_api.dart';
 import 'package:money_app/capture/formats.dart';
 import 'package:money_app/capture/ledger.dart';
 import 'package:money_app/capture/process_queue.dart';
-import 'package:money_ingestion/money_ingestion.dart' show modelInput, smsExtractSystemPrompt;
+import 'package:money_ingestion/money_ingestion.dart';
 import 'package:money_storage/money_storage.dart';
 
 import 'formats_test.dart' show JobApi, upiA;
@@ -152,7 +152,7 @@ void main() {
     expect(read.verified, isTrue);
     expect(read.reference, '612345678901');
 
-    expect(await reconcileAll(ledger, older), 0);
+    expect(await reconcileAll(ledger, older, fresh: api.events), 0);
     final txn = (await ledger.posted()).single;
     expect(txn.id, read.id);
     expect(txn.verified, isTrue);
@@ -168,9 +168,69 @@ void main() {
     await runReadJob(api, ledger: ledger);
     final before = await stateOf(ledger);
     final updated = [for (final id in ['sms:1', 'sms:2']) (await ledger.observation(id))!.updatedAt];
-    expect(await reconcileAll(ledger, await api.events()), 0);
+    expect(await reconcileAll(ledger, await api.events(), fresh: api.events), 0);
     expect(await stateOf(ledger), before);
     expect([for (final id in ['sms:1', 'sms:2']) (await ledger.observation(id))!.updatedAt], updated);
+  });
+
+  test('reconcile-all keeps a newer model reading when its snapshot holds an older one', () async {
+    final api = WiringApi()..arrive(1, upiA, now);
+    await processPendingQueue(api, now: () => now, ledger: ledger);
+    await runReadJob(api, ledger: ledger);
+    expect((await ledger.posted()).single.reference, '612345678901');
+    // A snapshot taken before the re-read: an older model reading, no reference.
+    final current = (await api.events()).single;
+    final j = jsonDecode(current.resultJson) as Map<String, Object?>..remove('reference');
+    final older = [StoredEvent.fromMap({...api.inbox.single, 'result': jsonEncode(j)})];
+
+    expect(await reconcileAll(ledger, older, fresh: api.events), 0);
+    expect((await ledger.posted()).single.reference, '612345678901');
+  });
+
+  test("reconcile-all repairs a rewrite whose ledger write failed, whatever the reader", () async {
+    final api = WiringApi()..arrive(1, upiA, now);
+    await processPendingQueue(api, now: () => now, ledger: ledger);
+    await runReadJob(api, ledger: ledger);
+    expect((await ledger.observation('sms:1'))!.reader, startsWith('ai:'));
+    // A rule undo rewrote the row to the generic reading; its ledger write failed.
+    final e = (await api.events()).single;
+    final generic = parseGenericSms(e.body).withMessage(e.message);
+    await api.complete(1, status: 'processed', resultJson: observationJson(generic, e.body));
+
+    expect(await reconcileAll(ledger, await api.events(), fresh: api.events), 1);
+    expect((await ledger.observation('sms:1'))!.reader, genericParserId);
+  });
+
+  test('reconcile-all re-decides a review when its candidates changed', () async {
+    final api = WiringApi()
+      ..arrive(1, 'Synthetic one', now)
+      ..arrive(2, 'Synthetic two', now.add(const Duration(minutes: 1)));
+    Observation read(int amount) => Observation(
+      status: ObservationStatus.parsed,
+      parser: 'ai:m.litertlm',
+      amountMinor: amount,
+      direction: Direction.debit,
+      reference: 'R1',
+    );
+    Future<void> store(int id, Observation o) async {
+      final m = PendingEvent.fromMap(api.inbox[id - 1]).message;
+      final applied = o.withMessage(m);
+      await api.complete(id, status: 'processed', resultJson: observationJson(applied, m.body));
+      await ledger.record(m, applied);
+    }
+
+    await store(1, read(50000));
+    await store(2, read(100)); // same reference, other amount → review
+    expect((await ledger.observation('sms:2'))!.decision, 'review');
+    // Message 1 is re-read with the amount of message 2: its transaction is
+    // replaced, and message 2 now matches the new one.
+    await store(1, read(100));
+    expect((await ledger.observation('sms:2'))!.decision, 'review', reason: 'nothing re-decided it yet');
+
+    expect(await reconcileAll(ledger, await api.events(), fresh: api.events), 1);
+    final two = (await ledger.observation('sms:2'))!;
+    expect(two.decision, 'attach');
+    expect(two.txnId, (await ledger.observation('sms:1'))!.txnId);
   });
 
   test("the apply job's rewrite pass records the reading it changes", () async {

@@ -421,7 +421,7 @@ Future<void> _apply(CaptureApi api, bool verifiedOnly, LedgerStore? ledger) asyn
     await recordInLedger(ledger, e.message, o);
   }
   if (ledger != null) {
-    await reconcileAll(ledger, await api.events(), onItem: (i, n) async {
+    await reconcileAll(ledger, await api.events(), fresh: api.events, onItem: (i, n) async {
       if (i % 25 != 0) return false;
       if (await api.jobCancelled()) return true;
       await api.jobProgress(changes.length + i, total);

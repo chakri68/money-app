@@ -5,7 +5,6 @@ import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:money_ingestion/money_ingestion.dart';
-import 'package:money_reconciliation/money_reconciliation.dart' show isTrustedReader;
 import 'package:money_storage/money_storage.dart';
 
 import 'capture_api.dart';
@@ -74,56 +73,79 @@ Future<void> recordInLedger(LedgerStore? ledger, SourceMessage m, Observation o)
   }
 }
 
-/// Reconcile all, a backfill and repair pass that never downgrades: for each
-/// stored message (oldest first) its stored reading is recorded only when the
-/// ledger does not have the message yet, or has a different reading from a
-/// reader that is not more trusted ([shouldReconcile]). Messages the ledger
-/// already has as stored are skipped with a read only, so the pass is cheap to
-/// repeat; and a snapshot older than a job's newer reading (the read job runs
-/// at the same time, in another lane) cannot roll that reading back.
+/// Reconcile all, a backfill and repair pass that never rolls a reading
+/// back. For each stored message in [events] (a snapshot; oldest first):
+/// - if its reading differs from the ledger's (or the ledger lacks the
+///   message), the stored readings are fetched again ([fresh], at most once
+///   per chunk of [_chunk] messages) and the fresh reading is recorded only if
+///   it still differs. A job that ran meanwhile (the read job runs at the same
+///   time, in another lane) has already recorded its newer reading, so an
+///   older snapshot changes nothing; a rewrite whose ledger write failed is
+///   repaired, whatever its reader;
+/// - else, if the ledger holds the message in review, its stored reading is
+///   recorded again, so the review is re-decided against the current
+///   transactions (a review links no evidence, so nothing else re-decides it);
+/// - else nothing is written (a read only), so the pass is cheap to repeat.
 /// [onItem] is called before each message with (done, total); returning true
 /// stops the pass. Returns how many messages were recorded.
 Future<int> reconcileAll(
   LedgerStore ledger,
   List<StoredEvent> events, {
+  required Future<List<StoredEvent>> Function() fresh,
   Future<bool> Function(int done, int total)? onItem,
 }) async {
   final ordered = [...events]..sort((a, b) {
       final t = a.sentAt.compareTo(b.sentAt);
       return t != 0 ? t : a.id.compareTo(b.id);
     });
+  Map<int, StoredEvent>? freshById;
+  int? freshChunk;
+  Future<StoredEvent?> freshOf(int i, int id) async {
+    if (freshById == null || freshChunk != i ~/ _chunk) {
+      freshById = {for (final e in await fresh()) e.id: e};
+      freshChunk = i ~/ _chunk;
+    }
+    return freshById![id];
+  }
+
   var recorded = 0;
   for (var i = 0; i < ordered.length; i++) {
     if (onItem != null && await onItem(i, ordered.length)) return recorded;
     final e = ordered[i];
     final m = e.message;
-    final Observation o;
     try {
-      o = Observation.fromJson(jsonDecode(e.resultJson) as Map<String, Object?>).withMessage(m);
-    } on Object {
-      continue; // An unreadable stored reading is left for the apply job to rewrite.
-    }
-    try {
-      if (!shouldReconcile((await ledger.observation(m.id))?.observation, o)) continue;
+      final stored = await ledger.observation(m.id);
+      final Observation? toRecord;
+      if (stored == null || !_same(_reading(e), stored.observation)) {
+        final now = await freshOf(i, e.id);
+        final reading = now == null ? null : _reading(now);
+        toRecord = reading != null && (stored == null || !_same(reading, stored.observation)) ? reading : null;
+      } else {
+        toRecord = stored.decision == 'review' ? stored.observation : null;
+      }
+      if (toRecord == null) continue;
+      await recordInLedger(ledger, m, toRecord);
+      recorded++;
     } on Object catch (err) {
-      debugPrint('MoneyLedger read failed: ${err.runtimeType}');
-      continue;
+      debugPrint('MoneyLedger reconcile failed: ${err.runtimeType}');
     }
-    await recordInLedger(ledger, m, o);
-    recorded++;
   }
   return recorded;
 }
 
-/// Whether reconcile-all should record [snapshot] over [stored], the reading
-/// the ledger has for the message: when there is none, or when they differ
-/// and the snapshot's reader is at least as trusted (`rule:`/`ai:` above the
-/// generic parser; `isTrustedReader`).
-bool shouldReconcile(Observation? stored, Observation snapshot) {
-  if (stored == null) return true;
-  if (jsonEncode(stored.toJson()) == jsonEncode(snapshot.toJson())) return false;
-  return isTrustedReader(snapshot.parser) || !isTrustedReader(stored.parser);
+const _chunk = 25;
+
+/// The stored reading of [e] with its message context, or null if unreadable
+/// (left for the apply job to rewrite).
+Observation? _reading(StoredEvent e) {
+  try {
+    return Observation.fromJson(jsonDecode(e.resultJson) as Map<String, Object?>).withMessage(e.message);
+  } on Object {
+    return null;
+  }
 }
+
+bool _same(Observation? a, Observation b) => a != null && jsonEncode(a.toJson()) == jsonEncode(b.toJson());
 
 /// The ledger's counts for the Activity screen (saved state only), or null
 /// when there is no ledger.

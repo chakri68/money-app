@@ -316,7 +316,7 @@ Future<void> runFormatsJob(CaptureApi api) async {
   var done = formats.length - todo.length;
 
   Future<Map<String, Object?>> read(StoredEvent e) async {
-    final r = await api.llmPropose(smsExtractSystemPrompt, 'SMS: ${e.body}');
+    final r = await api.llmPropose(smsExtractSystemPrompt, modelInput(e.message));
     return {'eventId': e.id, 'raw': r.raw, 'ms': r.ms};
   }
 
@@ -474,7 +474,7 @@ Future<SelfTestReport?> runSelfTest(
   for (var i = 0; i < cases.length; i++) {
     if (cancelled != null && await cancelled()) return null;
     progress?.call(i, cases.length);
-    final r = await api.llmPropose(smsExtractSystemPrompt, 'SMS: ${cases[i].body}');
+    final r = await api.llmPropose(smsExtractSystemPrompt, modelInput(cases[i].message));
     ms.add(r.ms);
     final s = scoreOutput(cases[i], r.raw);
     counts[s.outcome] = counts[s.outcome]! + 1;

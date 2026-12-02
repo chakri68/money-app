@@ -30,6 +30,7 @@ class JobApi extends FakeCaptureApi {
   final Set<String> wrongOn;
   final store = <String, String>{};
   var proposeCalls = 0;
+  final senders = <String>[];
   final progress = <(int, int)>[];
 
   @override
@@ -58,7 +59,10 @@ class JobApi extends FakeCaptureApi {
   @override
   Future<({String raw, int ms})> llmPropose(String system, String message) async {
     proposeCalls++;
-    final body = message.substring('SMS: '.length);
+    // The model input is "Sender: <sender>\nSMS: <body>" (modelInput).
+    final input = RegExp(r'^Sender: (\S+)\nSMS: ([\s\S]*)$').firstMatch(message)!;
+    senders.add(input.group(1)!);
+    final body = input.group(2)!;
     var amount = RegExp(r'Rs\.([0-9,]+\.[0-9]{2})').firstMatch(body)!.group(1)!;
     if (wrongOn.contains(body)) amount = '1.00';
     final dir = body.contains('Received') ? 'credit' : 'debit';
@@ -104,7 +108,32 @@ void main() {
 
   test('self-test asset is bundled', () async {
     final s = await rootBundle.loadString('assets/llm_selftest.jsonl');
-    expect(s.trim().split('\n'), hasLength(16));
+    expect(s.trim().split('\n'), hasLength(21));
+  });
+
+  test('the model reads known institutions first, then unlabelled senders, each newest first', () {
+    StoredEvent at(int id, String sender, int minute) => StoredEvent.fromMap({
+      'id': id,
+      'source': 'sms-history',
+      'receivedAt': DateTime(2026, 12, 1, 12, minute).millisecondsSinceEpoch,
+      'sender': sender,
+      'body': upiA,
+      'result': observationJson(parseGenericSms(upiA), upiA),
+    });
+    final events = [
+      at(1, 'VK-ACMESH-P', 50),
+      at(2, 'AX-HDFCBK-S', 10),
+      at(3, 'JD-SBICRD-T', 30),
+      at(4, 'VM-UNKNWN', 20),
+      at(5, 'AX-ICICIB-S', 5),
+    ];
+    expect(toRead(events, const {}, RuleBook(), 'm').map((e) => e.id), [3, 2, 5, 1, 4]);
+  });
+
+  test('the read job gives the model each message\'s sender', () async {
+    final api = JobApi([stored(1, upiA)]);
+    await runReadJob(api);
+    expect(api.senders, ['VM-HDFCBK']);
   });
 
   test('self-test asset matches the fixture eval set', () {

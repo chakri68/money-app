@@ -5,6 +5,7 @@ library;
 import 'dart:convert';
 
 import 'proposal.dart';
+import 'source_message.dart';
 
 /// Extracts the first JSON object from model text (handles ```json fences).
 Map<String, Object?>? parseModelJson(String raw) {
@@ -36,12 +37,21 @@ enum EvalOutcome {
 
 final class EvalCase {
   final String id;
+
+  /// SMS sender address, e.g. "AX-HDFCBK-S".
+  final String sender;
   final String body;
   final Map<String, Object?> expect;
-  const EvalCase(this.id, this.body, this.expect);
+  const EvalCase(this.id, this.body, this.expect, {this.sender = ''});
 
-  factory EvalCase.fromJson(Map<String, Object?> j) =>
-      EvalCase(j['id']! as String, j['body']! as String, j['expect']! as Map<String, Object?>);
+  factory EvalCase.fromJson(Map<String, Object?> j) => EvalCase(
+      j['id']! as String, j['body']! as String, j['expect']! as Map<String, Object?>,
+      sender: j['sender'] as String? ?? '');
+
+  /// The case as a message, for the model input.
+  SourceMessage get message => SourceMessage.sms(
+      eventId: 0, sender: sender, sentAt: _epoch, receivedAt: _epoch, body: body);
+  static final _epoch = DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
 
   /// Expected not to become a posted transaction.
   bool get notPosted => expect['ignored'] == true || (expect['kind'] ?? 'transaction') != 'transaction';

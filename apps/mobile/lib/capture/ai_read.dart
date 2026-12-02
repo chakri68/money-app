@@ -54,16 +54,22 @@ Future<Map<int, AiRead>> loadReads(CaptureApi api) async {
 Observation readingFor(String body, RuleBook book, AiRead? read) =>
     resolveReading(body, book, ai: read?.proposal, model: read?.model ?? 'model');
 
-/// Messages the model should (re-)read with [model], newest first. Formats
-/// the user marked "not a payment" are skipped.
-List<StoredEvent> toRead(List<StoredEvent> events, Map<int, AiRead> reads, RuleBook book, String model) =>
-    [
-      for (final e in events)
-        if (needsAiReading(e.body) &&
-            !(reads[e.id]?.isCurrent(model) ?? false) &&
-            book.match(e.body)?.$1.kind != RuleKind.ignore)
-          e,
-    ]..sort((a, b) => b.receivedAt.compareTo(a.receivedAt));
+/// Messages the model should (re-)read with [model]: those from a known
+/// institution first, then unlabelled senders, each newest first. Formats the
+/// user marked "not a payment" are skipped.
+List<StoredEvent> toRead(List<StoredEvent> events, Map<int, AiRead> reads, RuleBook book, String model) {
+  final known = <int, bool>{for (final e in events) e.id: e.message.institutionId != null};
+  return [
+    for (final e in events)
+      if (needsAiReading(e.body) &&
+          !(reads[e.id]?.isCurrent(model) ?? false) &&
+          book.match(e.body)?.$1.kind != RuleKind.ignore)
+        e,
+  ]..sort((a, b) {
+      final k = (known[a.id]! ? 0 : 1).compareTo(known[b.id]! ? 0 : 1);
+      return k != 0 ? k : b.receivedAt.compareTo(a.receivedAt);
+    });
+}
 
 class ReadStats {
   const ReadStats(this.read, this.total);
@@ -79,7 +85,7 @@ ReadStats readStats(List<StoredEvent> events, Map<int, AiRead> reads, RuleBook b
 }
 
 /// Background job: the model reads every money message not yet read with the
-/// active model and prompt, newest first, saving each reading and the
+/// active model and prompt (in [toRead] order), saving each reading and the
 /// resulting observation as it goes. Picks up messages that arrive meanwhile.
 Future<void> runReadJob(CaptureApi api) async {
   final model = await activeModelName(api);
@@ -95,7 +101,7 @@ Future<void> runReadJob(CaptureApi api) async {
     for (final e in todo) {
       if (await api.jobCancelled()) return;
       await api.jobProgress(done, total);
-      final r = await api.llmPropose(smsExtractSystemPrompt, 'SMS: ${e.body}');
+      final r = await api.llmPropose(smsExtractSystemPrompt, modelInput(e.message));
       final read = AiRead(raw: r.raw, model: model, prompt: promptVersion, ms: r.ms);
       await api.aiPut(readKey(e.id), jsonEncode(read.toJson()));
       await api.complete(e.id,

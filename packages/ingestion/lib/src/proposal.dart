@@ -162,12 +162,19 @@ ValidatedProposal validateProposal(
     'other' => ObservationKind.other,
     _ => null,
   };
-  final kind = modelKind == ObservationKind.failed || modelKind == ObservationKind.reversal
-      ? modelKind!
+  // The model's failed/reversal stands only when the text has failed/declined
+  // or reversed/reversal wording; on its own it would hide a real payment, so
+  // the text's kind stays and a person settles it.
+  final modelNotPosted = modelKind == ObservationKind.failed || modelKind == ObservationKind.reversal;
+  final textNotPosted = strongKind == ObservationKind.failed || strongKind == ObservationKind.reversal;
+  final modelDisputed = modelNotPosted && !textNotPosted;
+  final kind = modelNotPosted
+      ? (textNotPosted ? modelKind! : weakKind ?? ObservationKind.transaction)
       : strongKind ?? modelKind ?? weakKind ?? ObservationKind.transaction;
   // Only the model says "not a payment" while the text has payment wording:
   // a person settles it (never ignored, never taken out of review).
-  final modelOnly = weakKind == null &&
+  final modelOnly = !modelDisputed &&
+      weakKind == null &&
       modelKind != null &&
       (_debitWords.hasMatch(body) || _creditWords.hasMatch(body));
   if ((kind == ObservationKind.balance || kind == ObservationKind.other) && !modelOnly) {
@@ -228,6 +235,11 @@ ValidatedProposal validateProposal(
         review('model amount disagrees with text', amount: amount, dir: dir, kind: kind),
         spans,
         dropped);
+  }
+
+  if (modelDisputed) {
+    return ValidatedProposal(
+        review('model says ${p.kind}, text does not', amount: amount, dir: dir, kind: kind), spans, dropped);
   }
 
   // Upcoming only from the weak signal (future words, no payment verb) while

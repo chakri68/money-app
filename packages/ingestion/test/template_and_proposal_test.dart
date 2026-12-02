@@ -142,7 +142,8 @@ void main() {
         parserId: 'llm:test',
       );
       expect(v.observation.status, ObservationStatus.needsReview);
-      expect(v.observation.kind, ObservationKind.failed);
+      expect(v.observation.kind, ObservationKind.transaction);
+      expect(v.observation.reason, 'model says failed, text does not');
     });
 
     test('text saying failed/will be debited is never posted, whatever the model says', () {

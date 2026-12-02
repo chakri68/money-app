@@ -1,3 +1,4 @@
+import 'direction_words.dart';
 import 'generic_sms_parser.dart';
 import 'observation.dart';
 import 'proposal.dart';
@@ -21,10 +22,14 @@ bool needsAiReading(String body) => tokenize(body).any((t) => t.kind == TokenKin
 ///   never makes a non-transaction a transaction).
 /// * A model reading that fails validation falls back to a confirmed rule,
 ///   else stays in review with the validator's reason.
+/// * A confirmed rule's reading is never posted when the text says the
+///   message is not a completed transaction ([textKind]): free words are
+///   wildcards, so one format can cover "executed" and "registered". It goes
+///   to review with the text's kind, as the generic parser does.
 Observation resolveReading(String body, RuleBook book, {FieldProposal? ai, String model = 'model'}) {
   final m = book.match(body);
   if (m != null && m.$1.kind == RuleKind.ignore) return m.$2;
-  if (ai == null) return m?.$2 ?? parseGenericSms(body);
+  if (ai == null) return m == null ? parseGenericSms(body) : _textChecked(body, m.$2);
 
   final v = validateProposal(body, ai, parserId: 'ai:$model').observation;
   final rule = m?.$2;
@@ -46,7 +51,26 @@ Observation resolveReading(String body, RuleBook book, {FieldProposal? ai, Strin
     }
     return v;
   }
-  return ruleParsed ? rule : v;
+  return ruleParsed ? _textChecked(body, rule) : v;
+}
+
+/// [rule]'s reading, held in review when the text says the message is not a
+/// completed transaction.
+Observation _textChecked(String body, Observation rule) {
+  if (rule.status != ObservationStatus.parsed) return rule;
+  final kind = textKind(body);
+  if (kind == null) return rule;
+  return Observation(
+    status: ObservationStatus.needsReview,
+    parser: rule.parser,
+    kind: kind,
+    amountMinor: rule.amountMinor,
+    direction: rule.direction,
+    accountLast4: rule.accountLast4,
+    reference: rule.reference,
+    counterparty: rule.counterparty,
+    reason: 'not a completed transaction (${kind.name}; your confirmed format reads it as a payment)',
+  );
 }
 
 bool _differ(Observation a, Observation b) {

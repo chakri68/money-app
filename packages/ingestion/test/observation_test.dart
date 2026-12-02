@@ -171,13 +171,37 @@ void main() {
       expect(o.status, ObservationStatus.ignored);
     });
 
-    test('model failed on plainly completed text stays in review', () {
+    test('model failed on plainly completed text stays in review as a transaction', () {
       final o = validate(
         'Rs.450.00 debited from your Bank A/c XX1234 to zomato.payu@hdfcbank on 01-12-26.',
         const FieldProposal(amount: '450.00', direction: 'debit', kind: 'failed'),
       );
-      expect(o.kind, ObservationKind.failed);
+      expect(o.kind, ObservationKind.transaction);
       expect(o.status, ObservationStatus.needsReview);
+      expect(o.reason, 'model says failed, text does not');
+    });
+
+    // SYNTHETIC: "charged" is not direction evidence, so nothing else in the
+    // text holds the model's kind back.
+    const charged = 'INR 500.00 charged on Axis Bank Credit Card XX1234 at AMAZON on 01-12-26';
+
+    for (final k in ['failed', 'reversal']) {
+      test('model alone saying $k on a real payment goes to review', () {
+        final o = validate(charged, FieldProposal(amount: '500.00', direction: 'debit', kind: k));
+        expect(o.status, ObservationStatus.needsReview);
+        expect(o.kind, ObservationKind.transaction);
+        expect(o.reason, 'model says $k, text does not');
+        expect(o.movesMoney, isFalse);
+      });
+    }
+
+    test('model reversal plus reversal text is a reversal', () {
+      final o = validate(
+        'Rs.300.00 debited from A/c XX5678 on 01-12-26 has been reversed.',
+        const FieldProposal(amount: '300.00', direction: 'credit', kind: 'reversal'),
+      );
+      expect(o.kind, ObservationKind.reversal);
+      expect(o.status, ObservationStatus.parsed);
     });
 
     const due = 'Rs.5000.00 is due on 07/03/26 for Acme Invest SIP. Please keep funds ready.';

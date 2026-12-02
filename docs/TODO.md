@@ -55,4 +55,4 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
 - Prompt: completed mandates vs reminders, account/reference rules, worked examples;
   self-test 16 cases (`b52601f`)
 - AI-first: the model reads every money message in a background job (ADR-003) (`7e38036`)
-- Glass UI: theme, Overview, Activity list, Review, web preview with sample data (see commit)
+- Glass UI: theme, Overview, Activity list, Review, web preview with sample data (`597f569`)

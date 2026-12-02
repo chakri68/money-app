@@ -6,15 +6,14 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
 
 ## Next
 
-Branch `multi-institution` (plan: `docs/superpowers/plans/`, design: `docs/superpowers/specs/2026-12-02-multi-institution-design.md`, [ADR-004](architecture/adr-004-multi-institution-ledger.md)):
-
-- **Region pack and institution registry**; HDFC literals move into data, signatures unchanged (golden test).
-- **Source-neutral message and observation with `kind`**; old stored JSON still loads.
-- **Prompt with the sender**, generalised prompt and self-test cases, in one commit.
-- **Capture rule B** in the Kotlin filter, including history import.
-- **`packages/reconciliation`**: `decide`, accounts, stable ids on re-read, property tests.
-- **`packages/storage`**: Drift ledger, SQLCipher on Android.
-- **Wiring**: read job and queue write to the ledger, "reconcile all" job, ledger summary on the spike Activity page.
+- **Own-account transfers and card bill payments on the ledger** (card → PayZapp
+  wallet → merchant must not count twice; a card bill payment is not spend).
+- **Review screen for ledger decisions** (`review` observations: reason and
+  candidate transactions; today they only clear themselves when evidence changes).
+- **Words and phrases for non-HDFC institutions from real messages** (the
+  registry carries vocabulary for HDFC only).
+- **Check the ledger on the phone**: first open in the headless worker,
+  "reconcile all" over the backlog, the Activity summary line.
 
 Then:
 
@@ -25,11 +24,8 @@ Then:
 3. **Payee quality**: HDFC writes some UPI IDs with a space instead of '@'
    ("me10000001 mairtel"); show them as one VPA. PayZapp wallet debits name
    the wallet as the payee.
-4. **Upcoming charges**: E-Mandate "will be deducted" reminders are held back
-   as not completed; keep them as upcoming items for the Overview instead of
-   only ignoring them.
-5. **Transfers between own accounts** (card → PayZapp wallet → merchant) must
-   not count twice once the ledger exists.
+4. **Upcoming charges on the Overview**: reminders are upcoming items in the
+   ledger now; show them on the Overview.
 
 ## Later
 
@@ -45,11 +41,21 @@ Then:
 - Email capture over IMAP (P1): HDFC alerts, then merchant receipts (Zomato,
   Swiggy, Rapido, Uber, Amazon) for itemised splits.
 - Notification listener as a capture trigger (P2).
-- Ledger database and the real Activity list (P1); the current Activity page is
-  a spike screen.
+- The real Activity list on the ledger (P1); the current Activity page is a
+  spike screen with a ledger summary line.
 - Open questions: see `spec.md` §10.
 
 ## Done
+
+Branch `multi-institution` ([ADR-004](architecture/adr-004-multi-institution-ledger.md)):
+- Region pack and institution registry; HDFC literals in data, signatures unchanged (golden test) (`38bf304`, `22cad9d`, `e6aa7ff`)
+- Source-neutral message and observation with `kind`; old stored JSON still loads; legacy readings recomputed (`673730b`, `938e062`, `f076b60`)
+- Prompt with the sender, any institution, self-test beyond HDFC (`ebb9f65`)
+- Capture rule B: any business sender with an amount (`a7228d9`)
+- `packages/reconciliation`: `decide`, accounts, stable ids on re-read, property tests (`9923554`, `60b3432`)
+- `packages/storage`: Drift ledger, SQLCipher (sqlite3mc), key from the Keystore (`0174048`)
+- Wiring: queue, read and apply jobs record into the ledger; "reconcile all" in the apply job; summary on Activity; raw key, safe first open (`f01a001`)
+
 
 - Validator checks "not completed" before direction; future wording without a direction verb holds (`a504fd1`, `f5ef921`)
 - SMS capture spike: receiver → encrypted queue → headless Dart → notification (`35077af` and earlier)

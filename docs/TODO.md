@@ -21,9 +21,10 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
 
 ## Later
 
-- **UI look**: glassy / frosted surfaces with themed gradients across the app
-  (user's request, 2026-12-01; not now). Applies to the real screens once the
-  ledger-backed Activity replaces the spike screen.
+- **UI look**: glass theme and Overview / Activity / Review / Splits designs
+  exist in the web preview with sample data. Remaining: wire them to the
+  ledger on device (the device app still shows the spike Activity screen),
+  Mobbin pass on the designs, transaction detail sheet, settings.
 
 - Measure SMS-to-notification latency in a release build (debug: ~26 s).
 - Find out why the "worker ran" log line from `ProcessQueueWorker` never appears.
@@ -54,3 +55,4 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
 - Prompt: completed mandates vs reminders, account/reference rules, worked examples;
   self-test 16 cases (`b52601f`)
 - AI-first: the model reads every money message in a background job (ADR-003) (`7e38036`)
+- Glass UI: theme, Overview, Activity list, Review, web preview with sample data (see commit)

@@ -11,4 +11,5 @@ Read before changing anything:
 - The local model reads every money message (ADR-003); code validates every reading, and confirmed formats cross-check it. Never post an LLM reading without validation.
 - Never log or commit SMS/email content. `fixtures/raw/` is git-ignored and must stay so.
 - Flutter: `$HOME/development/flutter/bin`. Material comes from `package:material_ui/material_ui.dart`.
+- UI without a phone: `flutter run -d chrome -t lib/main_preview.dart` in `apps/mobile` (sample data only). Screens take a `MoneySnapshot`; use `Glass` surfaces (`lib/app/glass.dart`).
 - Run `dart test` in each package and `flutter analyze && flutter test` in `apps/mobile` before committing.

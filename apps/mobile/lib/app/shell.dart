@@ -2,50 +2,63 @@ import 'package:material_ui/material_ui.dart';
 
 import '../features/activity/activity_page.dart';
 import '../features/splits/splits_page.dart';
+import 'amount.dart';
+import 'glass.dart';
+
+/// Builds the four tab pages; [go] switches tab (e.g. Overview → Review).
+typedef ShellPages = List<Widget> Function(void Function(int tab) go);
+
+/// The device app's tabs until the ledger exists: Activity is still the
+/// capture spike screen.
+List<Widget> devicePages(void Function(int) go) => const [
+      _Placeholder('Overview', 'Spend, upcoming charges, coverage meter'),
+      ActivityPage(),
+      SplitsPage(),
+      _Placeholder('Review', 'Ambiguous matches and unknown formats'),
+    ];
 
 class AppShell extends StatefulWidget {
-  const AppShell({super.key});
+  const AppShell({super.key, this.pages = devicePages, this.initialTab = 0});
+  final ShellPages pages;
+  final int initialTab;
 
   @override
   State<AppShell> createState() => _AppShellState();
 }
 
 class _AppShellState extends State<AppShell> {
-  int _index = 0;
+  late int _index = widget.initialTab;
+  final _privacy = ValueNotifier(false);
+  late final List<Widget> _pages = widget.pages((i) => setState(() => _index = i));
 
-  static const _pages = <Widget>[
-    _Placeholder('Overview', 'Spend, upcoming charges, coverage meter'),
-    ActivityPage(),
-    SplitsPage(),
-    _Placeholder('Review', 'Ambiguous matches and unknown formats'),
-  ];
+  @override
+  void dispose() {
+    _privacy.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      // IndexedStack keeps each tab's state and scroll position.
-      body: SafeArea(child: IndexedStack(index: _index, children: _pages)),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _index,
-        onDestinationSelected: (i) => setState(() => _index = i),
-        destinations: const [
-          NavigationDestination(
-              icon: Icon(Icons.space_dashboard_outlined),
-              selectedIcon: Icon(Icons.space_dashboard),
-              label: 'Overview'),
-          NavigationDestination(
-              icon: Icon(Icons.receipt_long_outlined),
-              selectedIcon: Icon(Icons.receipt_long),
-              label: 'Activity'),
-          NavigationDestination(
-              icon: Icon(Icons.call_split_outlined),
-              selectedIcon: Icon(Icons.call_split),
-              label: 'Splits'),
-          NavigationDestination(
-              icon: Icon(Icons.inbox_outlined),
-              selectedIcon: Icon(Icons.inbox),
-              label: 'Review'),
-        ],
+    return PrivacyMode(
+      notifier: _privacy,
+      child: GradientBackdrop(
+        child: Scaffold(
+          backgroundColor: Colors.transparent,
+          // Content scrolls under the floating nav bar.
+          extendBody: true,
+          // IndexedStack keeps each tab's state and scroll position.
+          body: SafeArea(bottom: false, child: IndexedStack(index: _index, children: _pages)),
+          bottomNavigationBar: GlassNavBar(
+            index: _index,
+            onSelect: (i) => setState(() => _index = i),
+            items: const [
+              (Icons.space_dashboard_outlined, Icons.space_dashboard, 'Overview'),
+              (Icons.receipt_long_outlined, Icons.receipt_long, 'Activity'),
+              (Icons.call_split_outlined, Icons.call_split, 'Splits'),
+              (Icons.inbox_outlined, Icons.inbox, 'Review'),
+            ],
+          ),
+        ),
       ),
     );
   }

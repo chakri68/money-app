@@ -1,7 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:money_domain/money_domain.dart';
 
-import '../../app/theme.dart';
+import '../../app/amount.dart';
+import '../../app/glass.dart';
 
 /// Temporary: renders a sample food-delivery split from the domain engine so
 /// the wiring can be checked on device. Replaced by the real split editor in P2.
@@ -59,23 +60,26 @@ class SplitsPage extends StatelessWidget {
     final t = Theme.of(context).textTheme;
     final result = splitBill(sampleOrder);
     return ListView(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 120),
       children: [
-        Text('Splits', style: t.headlineMedium),
+        Text('Splits', style: t.headlineMedium?.copyWith(fontWeight: FontWeight.w600)),
         const SizedBox(height: 4),
-        Text('Sample order · ${formatInr(result.billTotalMinor)}',
-            style: t.bodyMedium),
-        const SizedBox(height: 16),
-        for (final p in sampleOrder.participants)
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text(p),
-            trailing: Text(
-              formatInr(result.shareOf(p)),
-              style: t.titleMedium
-                  ?.copyWith(fontFeatures: tabularFigures),
-            ),
-          ),
+        Row(children: [
+          Text('Sample order · ', style: t.bodyMedium),
+          Amount(result.billTotalMinor, style: t.bodyMedium),
+        ]),
+        const SizedBox(height: 12),
+        Glass(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+          child: Column(children: [
+            for (final p in sampleOrder.participants)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(p),
+                trailing: Amount(result.shareOf(p), style: t.titleMedium),
+              ),
+          ]),
+        ),
       ],
     );
   }

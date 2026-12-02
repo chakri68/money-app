@@ -19,7 +19,8 @@ void main() {
     await tester.pumpAndSettle();
 
     // Sample order total: ₹789.00, split exactly across three people.
-    expect(find.text('Sample order · ₹789.00'), findsOneWidget);
+    expect(find.text('Sample order · '), findsOneWidget);
+    expect(find.text('₹789.00'), findsOneWidget);
     expect(find.text('You'), findsOneWidget);
   });
 }

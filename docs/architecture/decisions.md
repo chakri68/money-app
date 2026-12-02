@@ -73,3 +73,13 @@ the bottom of the right section, with the date.
 | Two job lanes: `model` (read, formats, selftest) and `rules` (apply, applyVerified); they run independently | Applying or undoing rules never waits minutes for the model |
 | The apply job reconciles stored readings with current rules **and** current parser code, and runs on every app start | Parser fixes and interrupted confirms/undos repair themselves |
 | Never log message content | Privacy; logs are readable over adb |
+
+## UI
+
+| Decision | Why |
+|---|---|
+| Glass look: frosted translucent surfaces (`Glass`) over a gradient backdrop in the palette's sage, lavender and amber (`lib/app/glass.dart`) | User's chosen style (2026-12-01) |
+| Blur only large surfaces (cards, nav bar); list rows sit plain inside one blurred card | Backdrop blur is costly on phones |
+| Screens take a `MoneySnapshot` (`lib/app/snapshot.dart`), not storage | The ledger can plug in later; the preview uses sample data |
+| Web preview is back, **for UI work only**: `flutter run -d chrome -t lib/main_preview.dart`, made-up data, no capture or model (supersedes spec §1 "Flutter Web preview: dropped") | Work on screens without the phone; no fixture-adapter layer needed since screens take plain data |
+| Privacy mode blurs every `Amount` | Spec §7 |

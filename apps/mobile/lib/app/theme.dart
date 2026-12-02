@@ -20,6 +20,17 @@ ThemeData buildTheme(Brightness brightness) {
   return ThemeData(
     colorScheme: scheme,
     scaffoldBackgroundColor: scheme.surface,
+    // Glass look (see glass.dart): cards that are not yet [Glass] still let
+    // the gradient through.
+    cardTheme: CardThemeData(
+      color: (dark ? Colors.white : Colors.white).withValues(alpha: dark ? 0.07 : 0.5),
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(color: Colors.white.withValues(alpha: dark ? 0.12 : 0.7)),
+      ),
+    ),
+    dividerTheme: DividerThemeData(color: scheme.onSurface.withValues(alpha: 0.1)),
     // Tabular figures so amounts line up in lists.
     textTheme: Typography.material2021(platform: TargetPlatform.android)
         .englishLike

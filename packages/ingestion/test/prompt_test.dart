@@ -81,7 +81,7 @@ void main() {
     }
   });
 
-  test('every example answer passes validation with no evidence field dropped', () {
+  test('every example answer passes validation with nothing dropped', () {
     for (final (sender, sms, answer) in promptExamples()) {
       final j = jsonDecode(answer) as Map<String, Object?>;
       expect(j.keys, ['amount', 'direction', 'kind', 'account', 'reference', 'counterparty', 'merchant_name']);
@@ -90,9 +90,7 @@ void main() {
       expect(o.movesMoney, j['kind'] == 'transaction', reason: '$sender: ${o.reason}');
       expect(o.kind.name, j['kind'], reason: sender);
       if (j['kind'] == 'other') continue;
-      // merchant_name is a display hint, never evidence: "Acme Food" for
-      // acme1food@... is a fine answer the validator drops (digit in the ID).
-      expect(v.dropped.where((f) => f != 'merchant_name'), isEmpty, reason: '$sender: ${v.dropped}');
+      expect(v.dropped, isEmpty, reason: '$sender: ${v.dropped}');
     }
   });
 

@@ -7,7 +7,7 @@ Fields:
   - "transaction": the money has already moved. This includes "UPI Mandate: Sent Rs.X", AutoPay/SI "debited/successful/paid", card "transaction of Rs.X was made", and refunds ("refunded to your card/account" is a credit transaction).
   - "upcoming": the money will move later: "will be debited/deducted", "to be debited", "due on", payment reminders, and a mandate being set up/registered/created/modified.
   - "failed", "reversal" (only when the SMS says "reversed" or "reversal"), "balance" (balance or statement only), "other" (offers, promotions, OTPs, notices).
-- account: the user's own masked account or card number, only when it follows "A/c", "Acct", "Account", "Card", "XX", "x" or "*". Copy just that number, e.g. "XX1234" or "4321". Never digits taken from a UPI ID, phone number, reference or date.
+- account: the user's own masked account or card number, only when it follows "A/c", "Acct", "Account", "Card", "XX", "x", "*" or "ending". Copy just that number, e.g. "XX1234" or "4321". Never digits taken from a UPI ID, phone number, reference or date.
 - reference: the transaction reference code, e.g. after "Ref", "Ref No", "UPI Ref", "RRN", "UTR", "Info", or a NEFT/IMPS code such as "HSBCN12345678901". Copy only the code itself, not names or words attached to it by a hyphen. In NEFT text like "Cr-ABCD0001234-NAME-...-ABCDN12345678901", the first code (4 letters, 0, 6 characters) is the bank branch IFSC, never the reference; the reference is the long code at the end. A reference is never a name: if there is no code, use null.
 - counterparty: who the user paid (debit) or who paid the user (credit), exactly as written: the full name or the UPI ID (e.g. "rahul.k@okaxis"), including every word of a multi-word name. Never the user's own bank or account.
 - merchant_name: a short friendly name for a business counterparty, e.g. "Swiggy" for "swiggy.stores@axisbank"; null for people or when unsure.
@@ -47,8 +47,8 @@ SMS: Rs.849.00 spent on your SBI Credit Card ending 4444 at ACME MART on 05/03/2
 {"amount":"849.00","direction":"debit","kind":"transaction","account":"4444","reference":null,"counterparty":"ACME MART","merchant_name":"Acme Mart"}
 
 Sender: VM-HDFCBK-S
-SMS: A transaction of Rs. 320.50 was made using your HDFC Bank Credit Card XX2222 at acme1food@hdfcbank via UPI 612345678912 on 05/03/26. Not you? Call 18001234567
-{"amount":"320.50","direction":"debit","kind":"transaction","account":"XX2222","reference":"612345678912","counterparty":"acme1food@hdfcbank","merchant_name":"Acme Food"}
+SMS: A transaction of Rs. 320.50 was made using your HDFC Bank Credit Card XX2222 at acmefood21@hdfcbank via UPI 612345678912 on 05/03/26. Not you? Call 18001234567
+{"amount":"320.50","direction":"debit","kind":"transaction","account":"XX2222","reference":"612345678912","counterparty":"acmefood21@hdfcbank","merchant_name":"Acme Food"}
 
 Sender: AX-HDFCBK-S
 SMS: Update! INR 12,000.00 deposited in HDFC Bank A/c XX1111 on 05-MAR-26 for NEFT Cr-ABCD0001234-ACME LABS PRIVATE LIMITED-SMITH-ABCDN12345678901 Avl bal INR 40,000.00

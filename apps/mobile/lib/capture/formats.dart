@@ -30,6 +30,20 @@ Future<RuleBook> loadRuleBook(CaptureApi api) async {
 String observationJson(Observation o, String body) =>
     jsonEncode({...o.toJson(), 'signature': templateSignature(body)});
 
+/// A reading stored before observations had a kind. Its kind is only a guess
+/// from the old reason (an old "not completed" hold may have been a completed
+/// payment), so the apply job recomputes it from the message.
+bool isLegacyReading(String resultJson) {
+  try {
+    return !(jsonDecode(resultJson) as Map<String, Object?>).containsKey('kind');
+  } on Object {
+    return true;
+  }
+}
+
+/// Some stored reading predates kinds: start the apply job to recompute it.
+bool needsKindRecompute(List<StoredEvent> events) => events.any((e) => isLegacyReading(e.resultJson));
+
 /// Formats with no confirmed rule, largest first. Messages the generic parser
 /// already ignores (OTPs, no amount) are left out.
 List<FormatCluster> unconfirmedFormats(List<StoredEvent> events, RuleBook book) {
@@ -380,7 +394,10 @@ Future<void> runApplyJob(CaptureApi api, {bool verifiedOnly = false}) async {
   final changes = <(StoredEvent, Observation)>[];
   for (final e in events) {
     final next = readingFor(e.body, book, reads[e.id]).withMessage(e.message);
-    if (observationJson(next, e.body) != e.resultJson) changes.add((e, next));
+    // Legacy readings (no kind) are always rewritten.
+    if (isLegacyReading(e.resultJson) || observationJson(next, e.body) != e.resultJson) {
+      changes.add((e, next));
+    }
   }
   for (var i = 0; i < changes.length; i++) {
     if (i % 25 == 0) {

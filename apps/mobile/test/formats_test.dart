@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:money_app/capture/ai_read.dart';
 import 'package:money_app/capture/capture_api.dart';
 import 'package:money_app/capture/formats.dart';
 import 'package:money_ingestion/money_ingestion.dart';
@@ -120,6 +121,45 @@ void main() {
     expect(p.validated.observation.kind, ObservationKind.upcoming);
     expect(p.validated.observation.status, ObservationStatus.parsed);
     expect(p.rule, isNull);
+  });
+
+  test('a legacy reading from the old future-word hold is recomputed by the apply job', () async {
+    // Completed debit; the model read it as a credit. Stored before kinds as
+    // a "not completed" hold, so it would load as upcoming.
+    const body = 'Rs.250.00 debited from A/c XX5678 for collect request from shop@ybl on 01-12-26.';
+    final legacy = StoredEvent.fromMap({
+      'id': 1,
+      'source': 'sms-history',
+      'receivedAt': 0,
+      'sender': 'VM-HDFCBK',
+      'body': body,
+      'result': jsonEncode({
+        'status': 'needsReview',
+        'parser': 'ai:m.litertlm',
+        'amountMinor': 25000,
+        'currency': 'INR',
+        'reason': 'not a completed transaction (transaction)',
+        'signature': templateSignature(body),
+      }),
+    });
+    final api = JobApi([legacy, stored(2, upiA)]);
+    expect(needsKindRecompute(await api.events()), isTrue);
+    expect(Observation.fromJson(jsonDecode(legacy.resultJson) as Map<String, Object?>).kind,
+        ObservationKind.upcoming);
+    api.store[readKey(1)] = jsonEncode(const AiRead(
+      raw: '{"amount": "250.00", "direction": "credit", "kind": "transaction"}',
+      model: 'm.litertlm',
+      prompt: '',
+      ms: 1,
+    ).toJson());
+
+    await runApplyJob(api);
+
+    final o = (await api.observations()).first;
+    expect(o.kind, ObservationKind.transaction);
+    expect(o.status, ObservationStatus.needsReview);
+    expect(o.reason, 'model direction not supported by text');
+    expect(needsKindRecompute(await api.events()), isFalse);
   });
 
   test('formatId is stable', () {

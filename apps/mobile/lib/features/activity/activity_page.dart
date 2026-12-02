@@ -36,6 +36,7 @@ class _ActivityPageState extends State<ActivityPage> {
   int _readRefreshedAt = 0;
   String? _message;
   bool _busy = false;
+  bool _recomputeRequested = false;
   late final AppLifecycleListener _lifecycle;
   late final AiJobs _jobs = AiJobs(widget.api, onFinished: (kind) {
     // These jobs change stored messages: show the new state.
@@ -98,6 +99,12 @@ class _ActivityPageState extends State<ActivityPage> {
         _reads = reads;
       });
       await _jobs.setFormats(formats);
+      // Readings stored before kinds are recomputed once, in the background
+      // apply job (ADR-002); this screen only starts it.
+      if (!_recomputeRequested && needsKindRecompute(events)) {
+        _recomputeRequested = true;
+        await _jobs.requestApply();
+      }
     } on MissingPluginException {
       if (mounted) setState(() => _status = const CaptureStatus(supported: false));
     } on PlatformException catch (e) {

@@ -23,6 +23,11 @@ final class Region {
   /// Not a completed transaction: future debits, reminders, failures.
   final List<String> notPostedPhrases;
 
+  /// Broad hints that money has not moved yet (due, reminder, request...).
+  /// Weaker than [notPostedPhrases]: they make a message upcoming only when
+  /// it has no payment verb.
+  final List<String> futurePhrases;
+
   /// Among not-posted wording: the payment failed or was declined.
   final List<String> failedPhrases;
 
@@ -43,6 +48,7 @@ final class Region {
     required this.debitPhrases,
     required this.creditPhrases,
     required this.notPostedPhrases,
+    required this.futurePhrases,
     required this.failedPhrases,
     required this.reversalPhrases,
     required this.referenceShape,
@@ -88,6 +94,10 @@ final india = Region(
     r'\b(?:will be (?:debited|deducted|charged)|to be (?:debited|deducted)|reminder|'
         r'failed|declined|reversed|reversal|'
         r'if debited|mandate (?:registered|created))\b',
+  ],
+  futurePhrases: const [
+    r'\b(?:will|shall|due|dues|scheduled|upcoming|reminder|set ?up|registered|created|modified|'
+        r'mandate set|pending|request(?:ed)?|collect)\b',
   ],
   failedPhrases: const [r'\b(?:failed|declined)\b'],
   reversalPhrases: const [r'\b(?:reversed|reversal)\b'],

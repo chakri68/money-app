@@ -80,7 +80,7 @@ Observation parseGenericSms(String body) {
 
   // Provisional reading: the kind comes from the text, but only a validated
   // model reading takes a not-completed message out of review.
-  final notPosted = notPostedKind(body);
+  final notPosted = textKind(body);
   if (notPosted != null) {
     return review('not a completed transaction', kind: notPosted);
   }

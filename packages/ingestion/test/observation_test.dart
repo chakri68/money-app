@@ -166,14 +166,24 @@ void main() {
       expect(o.status, ObservationStatus.needsReview);
     });
 
-    test('due reminder read as a debit: direction hold, still a transaction', () {
+    test('due reminder read as a debit is upcoming (future words, no payment verb)', () {
       final o = validate(
         'Rs.5000.00 is due on 07/03/26 for Acme Invest SIP. Please keep funds ready.',
         const FieldProposal(amount: '5000.00', direction: 'debit', kind: 'transaction'),
       );
-      expect(o.kind, ObservationKind.transaction);
-      expect(o.status, ObservationStatus.needsReview);
-      expect(o.reason, 'model direction not supported by text');
+      expect(o.kind, ObservationKind.upcoming);
+      expect(o.status, ObservationStatus.parsed);
+      expect(o.amountMinor, 500000);
+      expect(o.reason, startsWith('not a completed transaction'));
+    });
+
+    test('a promo the model calls other stays ignored even with future words', () {
+      final o = validate(
+        'You will get Rs.100 cashback on your next movie booking. T&C apply.',
+        const FieldProposal(amount: '100', kind: 'other'),
+      );
+      expect(o.status, ObservationStatus.ignored);
+      expect(o.kind, ObservationKind.other);
     });
 
     test('completed debit with a collect-request phrase and a wrong model direction', () {
@@ -195,6 +205,14 @@ void main() {
       expect(o.status, ObservationStatus.parsed);
       expect(o.movesMoney, isFalse);
     });
+  });
+
+  test('generic parser: a due reminder with no payment verb is upcoming, held', () {
+    final o = parseGenericSms('Rs.5000.00 is due on 07/03/26 for Acme Invest SIP. Please keep funds ready.');
+    expect(o.kind, ObservationKind.upcoming);
+    expect(o.status, ObservationStatus.needsReview);
+    expect(o.reason, 'not a completed transaction');
+    expect(textKind('Rs.250.00 debited from A/c XX5678 for collect request from shop@ybl'), isNull);
   });
 
   test('generic parser sets kind from text and still holds', () {

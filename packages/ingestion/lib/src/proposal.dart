@@ -96,11 +96,7 @@ bool accountInContext(String body, FieldSpan span) {
 final _debitWords = debitEvidence;
 final _creditWords = creditEvidence;
 /// Any hint that money has not moved yet; keeps the model's "upcoming".
-final _futureWords = RegExp(
-  r'\b(?:will|shall|due|dues|scheduled|upcoming|reminder|set ?up|registered|created|modified|'
-  r'mandate set|pending|request(?:ed)?|collect)\b',
-  caseSensitive: false,
-);
+final _futureWords = futureEvidence;
 
 /// A reference code (see [Region.referenceShape]).
 final _referenceShape = india.referenceShape;
@@ -154,7 +150,10 @@ ValidatedProposal validateProposal(
   // non-transaction a transaction. The model saying "upcoming" is overruled
   // only when the text is plainly a completed payment: no future, reminder
   // or setup wording anywhere (small models wobble on "mandate").
-  final textKind = notPostedKind(body);
+  // Future wording with no payment verb at all ("is due") is upcoming too,
+  // unless the model calls it balance/other (both are non-transactions).
+  final strongKind = notPostedKind(body);
+  final weakKind = strongKind ?? textKind(body);
   final modelKind = switch (p.kind) {
     'failed' => ObservationKind.failed,
     'reversal' => ObservationKind.reversal,
@@ -165,10 +164,10 @@ ValidatedProposal validateProposal(
   };
   final kind = modelKind == ObservationKind.failed || modelKind == ObservationKind.reversal
       ? modelKind!
-      : textKind ?? modelKind ?? ObservationKind.transaction;
+      : strongKind ?? modelKind ?? weakKind ?? ObservationKind.transaction;
   // Only the model says "not a payment" while the text has payment wording:
   // a person settles it (never ignored, never taken out of review).
-  final modelOnly = textKind == null &&
+  final modelOnly = weakKind == null &&
       modelKind != null &&
       (_debitWords.hasMatch(body) || _creditWords.hasMatch(body));
   if ((kind == ObservationKind.balance || kind == ObservationKind.other) && !modelOnly) {
@@ -240,8 +239,9 @@ ValidatedProposal validateProposal(
 
   // A transaction needs a backed direction. A non-transaction keeps one only
   // if backed; its verified amount is enough to leave review (it is never
-  // posted). Broad future words alone do not make a message upcoming: a
-  // completed payment with an unbacked direction is a direction problem.
+  // posted). A message with a payment verb is a transaction unless "not
+  // completed" wording or the model says otherwise, so an unbacked model
+  // direction there is a direction problem, not an upcoming item.
   if (kind == ObservationKind.transaction && dir == null) {
     dropped.add('direction');
     return ValidatedProposal(
@@ -301,6 +301,7 @@ ValidatedProposal validateProposal(
       kind: kind,
       amountMinor: amount,
       direction: dir,
+      reason: kind == ObservationKind.transaction ? null : 'not a completed transaction (${kind.name})',
       accountLast4: account,
       reference: reference,
       counterparty: counterparty,

@@ -25,6 +25,9 @@ final creditEvidence = _evidence([
 /// Not a completed transaction: future debits, reminders, failures, reversals.
 final notPostedEvidence = _evidence(india.notPostedPhrases);
 
+/// Any hint that money has not moved yet (see [Region.futurePhrases]).
+final futureEvidence = _evidence(india.futurePhrases);
+
 final _failedEvidence = _evidence(india.failedPhrases);
 final _reversalEvidence = _evidence(india.reversalPhrases);
 
@@ -37,3 +40,12 @@ ObservationKind? notPostedKind(String body) {
   if (_reversalEvidence.hasMatch(body)) return ObservationKind.reversal;
   return ObservationKind.upcoming;
 }
+
+/// The kind the text alone gives a message, or null when it reads as a
+/// transaction (or says nothing): [notPostedKind], else `upcoming` when there
+/// is future wording ("due", "request"...) and no payment verb at all.
+ObservationKind? textKind(String body) =>
+    notPostedKind(body) ??
+    (futureEvidence.hasMatch(body) && !debitEvidence.hasMatch(body) && !creditEvidence.hasMatch(body)
+        ? ObservationKind.upcoming
+        : null);

@@ -174,15 +174,17 @@ void main() {
       expect(v.observation.movesMoney, isFalse);
     });
 
-    test('future words alone do not make a message upcoming: unbacked direction is held as such', () {
+    test('a due reminder with no payment verb is an upcoming item', () {
       final v = validateProposal(
         'Rs.5000.00 is due on 07/03/26 for Acme Invest SIP. Please keep funds ready.',
         const FieldProposal(amount: '5000.00', direction: 'debit', kind: 'transaction'),
         parserId: 'llm:test',
       );
-      expect(v.observation.status, ObservationStatus.needsReview);
-      expect(v.observation.kind, ObservationKind.transaction);
-      expect(v.observation.reason, 'model direction not supported by text');
+      expect(v.observation.kind, ObservationKind.upcoming);
+      expect(v.observation.status, ObservationStatus.parsed);
+      expect(v.observation.amountMinor, 500000);
+      expect(v.observation.reason, startsWith('not a completed transaction'));
+      expect(v.observation.movesMoney, isFalse);
     });
 
     test('upcoming overrule still posts a plainly completed mandate', () {

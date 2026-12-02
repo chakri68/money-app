@@ -160,9 +160,9 @@ abstract interface class LedgerView {
   /// [normalizeReference], equals [reference] (already normalised).
   Iterable<LedgerTxn> postedByReference(String reference);
 
-  /// Posted txns with this amount and direction, dated within [from]..[to]
-  /// (inclusive). A superset is fine: [decide] checks each candidate's
-  /// evidence times itself.
+  /// Posted txns with this amount and direction that have live evidence
+  /// dated within [from]..[to] (inclusive). A superset is fine: [decide]
+  /// checks each candidate's evidence times itself.
   Iterable<LedgerTxn> postedNear({
     required int amountMinor,
     required Direction direction,
@@ -176,16 +176,40 @@ abstract interface class LedgerView {
 }
 
 /// In-memory ledger: the reference behaviour of "decide + apply".
+///
+/// A persistent store reuses it as a working set: [load] the part of the
+/// ledger [decide] can read for one message, [record], then write back what
+/// changed (see `LedgerStore` in `packages/storage`).
 final class MemoryLedger implements LedgerView {
-  MemoryLedger({DateTime Function()? clock}) : _clock = clock ?? DateTime.now;
+  /// [newTxnId] names new transactions (default `txn:1`, `txn:2`, ...).
+  MemoryLedger({DateTime Function()? clock, String Function()? newTxnId})
+    : _clock = clock ?? DateTime.now,
+      _newTxnId = newTxnId;
 
   final DateTime Function() _clock;
+  final String Function()? _newTxnId;
   final _txns = <String, LedgerTxn>{};
   final _evidence = <Evidence>[];
   final _accounts = <String, Account>{};
   final _upcoming = <String, UpcomingItem>{};
   final _reviews = <String, Review>{};
   var _nextTxn = 1;
+
+  /// Seeds existing state. [evidence] keeps its order: entries recorded later
+  /// replace them in place (refresh, removal) or are appended (new links).
+  void load({
+    Iterable<LedgerTxn> txns = const [],
+    Iterable<Evidence> evidence = const [],
+    Iterable<Account> accounts = const [],
+  }) {
+    for (final t in txns) {
+      _txns[t.id] = t;
+    }
+    _evidence.addAll(evidence);
+    for (final a in accounts) {
+      _accounts[a.id] = a;
+    }
+  }
 
   /// Decides [o] (the current reading of [messageId]) and applies the decision.
   Decision record(String messageId, Observation o, {required String reader}) {
@@ -206,7 +230,7 @@ final class MemoryLedger implements LedgerView {
       case Review():
         _reviews[messageId] = d;
       case NewTxn():
-        final id = 'txn:${_nextTxn++}';
+        final id = _newTxnId?.call() ?? 'txn:${_nextTxn++}';
         _link(messageId, o, reader, id);
       case Attach(:final txnId):
         _link(messageId, o, reader, txnId);
@@ -291,8 +315,10 @@ final class MemoryLedger implements LedgerView {
     (t) =>
         t.amountMinor == amountMinor &&
         t.direction == direction &&
-        !t.occurredAt.isBefore(from) &&
-        !t.occurredAt.isAfter(to),
+        liveEvidenceOf(t.id).any((e) {
+          final at = e.observation.occurredAt;
+          return at != null && !at.isBefore(from) && !at.isAfter(to);
+        }),
   );
 
   @override

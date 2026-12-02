@@ -40,6 +40,12 @@ dependencies:
     path: ../../packages/domain
   money_ingestion:
     path: ../../packages/ingestion
+  money_reconciliation:
+    path: ../../packages/reconciliation
+  money_storage:
+    path: ../../packages/storage
+  drift: ^2.35.4
+  path_provider: ^2.1.6
 
 dev_dependencies:
   flutter_test:

@@ -70,6 +70,20 @@ void main() {
     expect(back.source, MessageSource.sms);
   });
 
+  test('json from a newer build: unknown kind is other, unknown source is none', () {
+    final o = Observation.fromJson({
+      'status': 'parsed',
+      'parser': 'ai:g',
+      'kind': 'refund',
+      'amountMinor': 100,
+      'direction': 'debit',
+      'source': 'chat',
+    });
+    expect(o.kind, ObservationKind.other);
+    expect(o.source, isNull);
+    expect(o.movesMoney, isFalse);
+  });
+
   test('SourceMessage.sms keys the sender and finds the institution', () {
     final m = SourceMessage.sms(
       eventId: 7,

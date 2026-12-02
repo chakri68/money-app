@@ -4,7 +4,11 @@ import android.app.Activity
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 
-/** core flavor: no SMS capture. Dart sees supported=false. */
+/**
+ * core flavor: no SMS capture. Dart sees supported=false. Every other method,
+ * `ledgerKey` included, answers UNSUPPORTED: this build has no ledger yet (it
+ * gets its own key path when it needs one).
+ */
 object CaptureBridge {
     fun attach(activity: Activity, messenger: BinaryMessenger) {
         MethodChannel(messenger, "money/capture").setMethodCallHandler { call, result ->

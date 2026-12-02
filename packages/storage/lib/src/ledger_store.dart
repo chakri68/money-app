@@ -1,0 +1,441 @@
+/// The ledger persisted in Drift: [LedgerStore.record] stores a message's
+/// current reading, decides it and applies the decision in one database
+/// transaction, with the same outcome as `MemoryLedger`.
+library;
+
+import 'dart:convert';
+
+import 'package:drift/drift.dart';
+import 'package:money_ingestion/money_ingestion.dart';
+import 'package:money_reconciliation/money_reconciliation.dart';
+
+import 'database.dart';
+
+/// Counts for the home screen.
+final class LedgerSummary {
+  /// Posted transactions.
+  final int posted;
+
+  /// Posted transactions backed by a confirmed rule or validated model reading.
+  final int verified;
+
+  /// Messages linked (live evidence) to a posted transaction.
+  final int linkedMessages;
+
+  /// Messages waiting for review.
+  final int review;
+
+  /// Upcoming items.
+  final int upcoming;
+
+  const LedgerSummary({
+    required this.posted,
+    required this.verified,
+    required this.linkedMessages,
+    required this.review,
+    required this.upcoming,
+  });
+
+  @override
+  String toString() =>
+      'LedgerSummary(posted: $posted, verified: $verified, linked: $linkedMessages, '
+      'review: $review, upcoming: $upcoming)';
+}
+
+/// A message's stored reading and what the ledger did with it.
+final class ObservationRecord {
+  final String messageId;
+  final String reader;
+  final Observation observation;
+
+  /// [decisionName] of the last decision (a detach is stored as what followed it).
+  final String decision;
+
+  /// The transaction the message is linked to now, if any.
+  final String? txnId;
+
+  /// Review only.
+  final String? reason;
+
+  /// Review only; sorted.
+  final List<String> candidateTxnIds;
+  final DateTime updatedAt;
+
+  const ObservationRecord({
+    required this.messageId,
+    required this.reader,
+    required this.observation,
+    required this.decision,
+    this.txnId,
+    this.reason,
+    this.candidateTxnIds = const [],
+    required this.updatedAt,
+  });
+}
+
+/// Stored name of [d]; a [Detach] is named after what followed it.
+String decisionName(Decision d) => switch (d) {
+  Skip() => 'skip',
+  NewTxn() => 'newTxn',
+  Attach() => 'attach',
+  KeepAndRefresh() => 'keep',
+  Upcoming() => 'upcoming',
+  Review() => 'review',
+  Detach(:final next) => decisionName(next),
+};
+
+/// Reach of the window prefetch: at least what `decide` asks `postedNear` for
+/// (twice the widest source-pair window). A wider superset is harmless.
+const _reach = Duration(days: 7);
+
+final class LedgerStore {
+  LedgerStore._(this._db, this._clock);
+
+  final LedgerDatabase _db;
+  final DateTime Function() _clock;
+
+  /// The ledger on [e] (the app passes an encrypted file executor; tests an
+  /// in-memory one). Tables are created on first use.
+  static LedgerStore open(QueryExecutor e, {DateTime Function()? clock}) =>
+      LedgerStore._(LedgerDatabase(e), clock ?? DateTime.now);
+
+  Future<void> close() => _db.close();
+
+  /// Stores [o], the current reading of [m] (never [m]'s body), decides it and
+  /// applies the decision, all in one database transaction. The reader is
+  /// `o.parser`; [o] carries the message context (`Observation.withMessage`).
+  Future<Decision> record(SourceMessage m, Observation o) => _db.transaction(() async {
+    final now = _clock();
+    // A write first, so the transaction holds the write lock (waiting out
+    // another engine's write with busy_timeout) before anything is read.
+    await _db.into(_db.observations).insertOnConflictUpdate(_observationRow(m.id, o, now, decision: 'pending'));
+
+    final ws = await _WorkingSet.load(_db, m.id, o);
+    var next = ws.nextN;
+    final newNs = <String, int>{};
+    String newTxnId() {
+      final n = next++;
+      newNs['txn:$n'] = n;
+      return 'txn:$n';
+    }
+
+    final mem = MemoryLedger(clock: _clock, newTxnId: newTxnId);
+    mem.load(txns: ws.txns.values, evidence: ws.evidence, accounts: ws.accounts.values);
+    final d = mem.record(m.id, o, reader: o.parser);
+    await _writeBack(m.id, ws, mem, newNs);
+
+    final review = _finalDecision(d);
+    await _db.into(_db.observations).insertOnConflictUpdate(
+      _observationRow(
+        m.id,
+        o,
+        now,
+        decision: decisionName(d),
+        txnId: mem.liveEvidenceFor(m.id)?.txnId,
+        review: review is Review ? review : null,
+      ),
+    );
+    return d;
+  });
+
+  static Decision _finalDecision(Decision d) => d is Detach ? _finalDecision(d.next) : d;
+
+  ObservationsCompanion _observationRow(
+    String messageId,
+    Observation o,
+    DateTime now, {
+    required String decision,
+    String? txnId,
+    Review? review,
+  }) => ObservationsCompanion.insert(
+    messageId: messageId,
+    reader: o.parser,
+    json: jsonEncode(o.toJson()),
+    kind: o.kind.name,
+    status: o.status.name,
+    occurredAt: Value(o.occurredAt?.millisecondsSinceEpoch),
+    amountMinor: Value(o.amountMinor),
+    reference: Value(o.reference),
+    decision: decision,
+    txnId: Value(txnId),
+    reason: Value(review?.reason),
+    candidates: Value(review == null ? null : jsonEncode(review.candidateTxnIds)),
+    updatedAt: now.millisecondsSinceEpoch,
+  );
+
+  /// Writes what [mem] changed relative to [ws]. Only the recorded message's
+  /// evidence and upcoming item, and the txns and accounts it touches, change.
+  Future<void> _writeBack(String messageId, _WorkingSet ws, MemoryLedger mem, Map<String, int> newNs) async {
+    for (final t in mem.txns) {
+      if (identical(ws.txns[t.id], t)) continue;
+      final n = ws.txnN[t.id] ?? newNs[t.id]!;
+      await _db.into(_db.txns).insertOnConflictUpdate(_txnRow(n, t));
+    }
+
+    final evidence = mem.evidence;
+    for (var i = 0; i < evidence.length; i++) {
+      final e = evidence[i];
+      if (i < ws.evidence.length) {
+        if (identical(ws.evidence[i], e)) continue;
+        await (_db.update(_db.evidenceRows)..where((r) => r.id.equals(ws.evidenceIds[i]))).write(_evidenceRow(e));
+      } else {
+        await _db.into(_db.evidenceRows).insert(_evidenceRow(e));
+      }
+    }
+
+    for (final a in mem.accounts) {
+      if (ws.accounts.containsKey(a.id)) continue;
+      await _db
+          .into(_db.accounts)
+          .insert(
+            AccountsCompanion.insert(
+              id: a.id,
+              institutionId: Value(a.institutionId),
+              mask: Value(a.mask),
+              type: a.type.name,
+            ),
+            mode: InsertMode.insertOrIgnore,
+          );
+    }
+
+    await (_db.delete(_db.upcomingItems)..where((u) => u.messageId.equals(messageId))).go();
+    for (final u in mem.upcoming) {
+      await _db
+          .into(_db.upcomingItems)
+          .insert(
+            UpcomingItemsCompanion.insert(
+              messageId: u.messageId,
+              amountMinor: u.amountMinor,
+              occurredAt: Value(u.occurredAt?.millisecondsSinceEpoch),
+              counterparty: Value(u.counterparty),
+              institutionId: Value(u.institutionId),
+            ),
+          );
+    }
+  }
+
+  static TxnsCompanion _txnRow(int n, LedgerTxn t) => TxnsCompanion.insert(
+    n: Value(n),
+    id: t.id,
+    amountMinor: t.amountMinor,
+    currency: t.currency,
+    direction: t.direction.name,
+    occurredAt: t.occurredAt.millisecondsSinceEpoch,
+    accountId: Value(t.accountId),
+    counterparty: Value(t.counterparty),
+    reference: Value(t.reference),
+    state: t.state.name,
+    verified: t.verified,
+  );
+
+  static EvidenceRowsCompanion _evidenceRow(Evidence e) => EvidenceRowsCompanion.insert(
+    messageId: e.messageId,
+    source: e.source.name,
+    txnId: e.txnId,
+    reader: e.reader,
+    createdBy: e.createdBy.name,
+    removedAt: Value(e.removedAt?.millisecondsSinceEpoch),
+    observation: jsonEncode(e.observation.toJson()),
+    occurredAt: Value(e.observation.occurredAt?.millisecondsSinceEpoch),
+    referenceKey: Value(normalizeReference(e.observation.reference)),
+  );
+
+  // --- Reads ---------------------------------------------------------------
+
+  /// All transactions, void ones included, in creation order.
+  Future<List<LedgerTxn>> txns() async =>
+      [for (final r in await (_db.select(_db.txns)..orderBy([(t) => OrderingTerm(expression: t.n)])).get()) _txn(r)];
+
+  /// Posted transactions, in creation order.
+  Future<List<LedgerTxn>> posted() async => [
+    for (final r
+        in await (_db.select(_db.txns)
+              ..where((t) => t.state.equals(TxnState.posted.name))
+              ..orderBy([(t) => OrderingTerm(expression: t.n)]))
+            .get())
+      _txn(r),
+  ];
+
+  Future<LedgerTxn?> txn(String id) async {
+    final r = await (_db.select(_db.txns)..where((t) => t.id.equals(id))).getSingleOrNull();
+    return r == null ? null : _txn(r);
+  }
+
+  /// All evidence, removed included, in creation order.
+  Future<List<Evidence>> evidence() async => [
+    for (final r in await (_db.select(_db.evidenceRows)..orderBy([(e) => OrderingTerm(expression: e.id)])).get())
+      _evidence(r),
+  ];
+
+  Future<List<Account>> accounts() async => [for (final r in await _db.select(_db.accounts).get()) _account(r)];
+
+  Future<List<UpcomingItem>> upcoming() async => [
+    for (final r in await _db.select(_db.upcomingItems).get())
+      UpcomingItem(
+        messageId: r.messageId,
+        amountMinor: r.amountMinor,
+        occurredAt: _time(r.occurredAt),
+        counterparty: r.counterparty,
+        institutionId: r.institutionId,
+      ),
+  ];
+
+  /// Messages waiting for review, by message id.
+  Future<Map<String, Review>> reviews() async => {
+    for (final r in await (_db.select(_db.observations)..where((o) => o.decision.equals('review'))).get())
+      r.messageId: Review(_candidates(r.candidates), r.reason ?? ''),
+  };
+
+  /// The stored reading of [messageId], if it was ever recorded.
+  Future<ObservationRecord?> observation(String messageId) async {
+    final r = await (_db.select(_db.observations)..where((o) => o.messageId.equals(messageId))).getSingleOrNull();
+    if (r == null) return null;
+    return ObservationRecord(
+      messageId: r.messageId,
+      reader: r.reader,
+      observation: Observation.fromJson(jsonDecode(r.json) as Map<String, Object?>),
+      decision: r.decision,
+      txnId: r.txnId,
+      reason: r.reason,
+      candidateTxnIds: _candidates(r.candidates),
+      updatedAt: DateTime.fromMillisecondsSinceEpoch(r.updatedAt, isUtc: true),
+    );
+  }
+
+  Future<LedgerSummary> summary() async {
+    final row = await _db.customSelect('''
+      SELECT
+        (SELECT count(*) FROM txns WHERE state = 'posted') AS posted,
+        (SELECT count(*) FROM txns WHERE state = 'posted' AND verified) AS verified,
+        (SELECT count(DISTINCT e.message_id) FROM evidence e JOIN txns t ON t.id = e.txn_id
+           WHERE e.removed_at IS NULL AND t.state = 'posted') AS linked,
+        (SELECT count(*) FROM observations WHERE decision = 'review') AS review,
+        (SELECT count(*) FROM upcoming) AS upcoming
+    ''').getSingle();
+    return LedgerSummary(
+      posted: row.read<int>('posted'),
+      verified: row.read<int>('verified'),
+      linkedMessages: row.read<int>('linked'),
+      review: row.read<int>('review'),
+      upcoming: row.read<int>('upcoming'),
+    );
+  }
+}
+
+List<String> _candidates(String? json) => json == null ? const [] : (jsonDecode(json) as List).cast<String>();
+
+DateTime? _time(int? ms) => ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true);
+
+LedgerTxn _txn(TxnRow r) => LedgerTxn(
+  id: r.id,
+  amountMinor: r.amountMinor,
+  currency: r.currency,
+  direction: Direction.values.byName(r.direction),
+  occurredAt: DateTime.fromMillisecondsSinceEpoch(r.occurredAt, isUtc: true),
+  accountId: r.accountId,
+  counterparty: r.counterparty,
+  reference: r.reference,
+  state: TxnState.values.byName(r.state),
+  verified: r.verified,
+);
+
+Evidence _evidence(EvidenceRow r) => Evidence(
+  messageId: r.messageId,
+  source: MessageSource.values.byName(r.source),
+  txnId: r.txnId,
+  reader: r.reader,
+  createdBy: EvidenceBy.values.byName(r.createdBy),
+  removedAt: _time(r.removedAt),
+  observation: Observation.fromJson(jsonDecode(r.observation) as Map<String, Object?>),
+);
+
+Account _account(AccountRow r) => Account(
+  id: r.id,
+  institutionId: r.institutionId,
+  mask: r.mask,
+  type: AccountType.values.byName(r.type),
+);
+
+/// The part of the ledger `decide` can read for one message: its live
+/// evidence and txn; posted txns sharing its normalised reference; posted txns
+/// with its amount and direction that have live evidence near its time. Each
+/// loaded txn comes with all its live evidence and its account, so every
+/// [LedgerView] answer over this set equals the answer over the whole ledger.
+final class _WorkingSet {
+  final txns = <String, LedgerTxn>{};
+  final txnN = <String, int>{};
+
+  /// Live evidence of the loaded txns, in creation order, with row ids.
+  final evidence = <Evidence>[];
+  final evidenceIds = <int>[];
+  final accounts = <String, Account>{};
+  int nextN = 1;
+
+  static Future<_WorkingSet> load(LedgerDatabase db, String messageId, Observation o) async {
+    final ws = _WorkingSet();
+    final ids = <String>{};
+
+    final linked = await (db.select(
+      db.evidenceRows,
+    )..where((e) => e.messageId.equals(messageId) & e.removedAt.isNull())).get();
+    ids.addAll(linked.map((e) => e.txnId));
+
+    final ref = normalizeReference(o.reference);
+    if (ref != null) {
+      final rows = await db
+          .customSelect(
+            'SELECT DISTINCT e.txn_id FROM evidence e JOIN txns t ON t.id = e.txn_id '
+            "WHERE e.removed_at IS NULL AND t.state = 'posted' AND e.reference_key = ?",
+            variables: [Variable.withString(ref)],
+            readsFrom: {db.evidenceRows, db.txns},
+          )
+          .get();
+      ids.addAll(rows.map((r) => r.read<String>('txn_id')));
+    }
+
+    final at = o.occurredAt;
+    if (o.amountMinor != null && o.direction != null && at != null) {
+      final rows = await db
+          .customSelect(
+            'SELECT DISTINCT e.txn_id FROM evidence e JOIN txns t ON t.id = e.txn_id '
+            "WHERE e.removed_at IS NULL AND t.state = 'posted' AND t.amount_minor = ? AND t.direction = ? "
+            'AND e.occurred_at BETWEEN ? AND ?',
+            variables: [
+              Variable.withInt(o.amountMinor!),
+              Variable.withString(o.direction!.name),
+              Variable.withInt(at.subtract(_reach).millisecondsSinceEpoch),
+              Variable.withInt(at.add(_reach).millisecondsSinceEpoch),
+            ],
+            readsFrom: {db.evidenceRows, db.txns},
+          )
+          .get();
+      ids.addAll(rows.map((r) => r.read<String>('txn_id')));
+    }
+
+    if (ids.isNotEmpty) {
+      for (final r in await (db.select(db.txns)..where((t) => t.id.isIn(ids))).get()) {
+        ws.txns[r.id] = _txn(r);
+        ws.txnN[r.id] = r.n;
+      }
+      final live =
+          await (db.select(db.evidenceRows)
+                ..where((e) => e.txnId.isIn(ids) & e.removedAt.isNull())
+                ..orderBy([(e) => OrderingTerm(expression: e.id)]))
+              .get();
+      for (final r in live) {
+        ws.evidence.add(_evidence(r));
+        ws.evidenceIds.add(r.id);
+      }
+      final accountIds = {for (final t in ws.txns.values) ?t.accountId};
+      if (accountIds.isNotEmpty) {
+        for (final r in await (db.select(db.accounts)..where((a) => a.id.isIn(accountIds))).get()) {
+          ws.accounts[r.id] = _account(r);
+        }
+      }
+    }
+
+    final max = await db.customSelect('SELECT max(n) AS m FROM txns', readsFrom: {db.txns}).getSingle();
+    ws.nextN = (max.read<int?>('m') ?? 0) + 1;
+    return ws;
+  }
+}

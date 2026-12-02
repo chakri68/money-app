@@ -94,7 +94,9 @@ the bottom of the right section, with the date.
 | Transaction ids stay stable when a reading changes; a transaction with no live evidence becomes `void`, never deleted (2026-12-02) | The model's reading replaces the parser's without creating a duplicate |
 | The generic parser's provisional reading posts; a transaction is `verified` when a confirmed rule or validated model reading backs it (2026-12-02) | The app works with no model (spec §8) |
 | `review` decisions are stored on the observation and re-decided on every reconcile run; no resolution UI yet (2026-12-02) | They clear themselves when evidence changes |
-| Ledger is a Dart-side Drift database encrypted with SQLCipher, key wrapped by the Keystore; matching in pure-Dart `packages/reconciliation`, storage in `packages/storage` (2026-12-02; SQLCipher packaging decided in Task 7) | Headless jobs already run Dart; matching needs queries |
+| Ledger is a Dart-side Drift database encrypted with SQLCipher, key wrapped by the Keystore; matching in pure-Dart `packages/reconciliation`, storage in `packages/storage` (2026-12-02) | Headless jobs already run Dart; matching needs queries |
+| Ledger encryption: `package:sqlite3` hook with `source: sqlite3mc` (SQLite3MultipleCiphers) in SQLCipher 4 format; refuses to open without cipher support; key = 32 random bytes wrapped by the Keystore, over `ledgerKey` (2026-12-03, ADR-004) | Drift's current recommendation; `sqlcipher_flutter_libs` is end-of-life; no OpenSSL to bundle |
+| Storage reuses `MemoryLedger` as a per-message working set: load what `decide` can read, record, write back the diff, in one database transaction that writes first (2026-12-03) | One implementation of "apply"; the write lock is taken before reading |
 
 ## UI
 

@@ -129,7 +129,7 @@ final class Observation {
       status: status,
       parser: j['parser']! as String,
       kind: j['kind'] is String
-          ? ObservationKind.values.byName(j['kind']! as String)
+          ? _byNameOr(ObservationKind.values, j['kind']! as String, ObservationKind.other)!
           : _legacyKind(status, reason),
       amountMinor: j['amountMinor'] as int?,
       currency: (j['currency'] as String?) ?? 'INR',
@@ -143,9 +143,18 @@ final class Observation {
       reason: reason,
       occurredAt: occurredAt == null ? null : DateTime.fromMillisecondsSinceEpoch(occurredAt),
       institutionId: j['institutionId'] as String?,
-      source: j['source'] is String ? MessageSource.values.byName(j['source']! as String) : null,
+      source: j['source'] is String ? _byNameOr(MessageSource.values, j['source']! as String, null) : null,
     );
   }
+}
+
+/// [name]'s value, or [fallback] for a name this build does not know
+/// (JSON written by a newer build must still load).
+T? _byNameOr<T extends Enum>(List<T> values, String name, T? fallback) {
+  for (final v in values) {
+    if (v.name == name) return v;
+  }
+  return fallback;
 }
 
 /// Kind of a reading stored before kinds existed.

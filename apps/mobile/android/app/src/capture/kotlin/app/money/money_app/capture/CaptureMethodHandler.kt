@@ -234,6 +234,9 @@ class CaptureMethodHandler(
 
             "aiGet" -> background(result) { queue.aiGet(call.argument<String>("prefix") ?: "") }
 
+            // Key of the Dart-side ledger database (ADR-004). Never logged.
+            "ledgerKey" -> background(result) { KeystoreCrypto.ledgerKeyHex() }
+
             else -> result.notImplemented()
         }
     }

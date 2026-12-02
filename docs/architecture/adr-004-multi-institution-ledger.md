@@ -107,7 +107,30 @@ ledger from stored readings, resumable because `skip` is idempotent.
 - Not built this round: email, statement import, own-account transfers and card
   bill payments as non-spend (TODO), ledger UI, user-editable registry.
 
-## Open
+## Ledger encryption (decided 2026-12-03)
 
-- SQLCipher packaging: decided in Task 7 (implementer checks current
-  drift/sqlite3 docs and records the choice here).
+`package:sqlite3` 3.x builds
+its native library with a build hook; the workspace root `pubspec.yaml` sets
+`hooks: user_defines: sqlite3: source: sqlite3mc`, so the app (and host tests)
+bundle prebuilt SQLite3MultipleCiphers (`libsqlite3mc.so` per ABI in the APK)
+instead of plain SQLite. Each connection runs `PRAGMA cipher = 'sqlcipher'`,
+`PRAGMA legacy = 4`, then `PRAGMA key = '<64 hex>'`, so the file is in the
+SQLCipher 4 format; it refuses to open when `PRAGMA cipher` is unsupported
+rather than fall back to an unencrypted file, and fails at open on a wrong key
+(`prepareLedgerConnection` in `packages/storage`, used by `openLedger` in the
+app). The key is 32 random bytes, stored wrapped by the Keystore key like the
+queue's data key (`KeystoreCrypto.ledgerKeyHex`), sent to Dart as 64 lowercase
+hex over `ledgerKey` (capture flavor; `core` answers UNSUPPORTED until it has a
+ledger). The ledger is the file `ledger.db` in the app documents directory.
+- Why: drift's encryption page recommends `NativeDatabase` with
+  SQLite3MultipleCiphers for new apps, and `sqlcipher_flutter_libs` is
+  end-of-life (0.7.0+eol does nothing; replaced by sqlite3 3.x hooks). The
+  hook's `source: sqlcipher` option (SQLCipher community build) links OpenSSL
+  on Android and may carry an older SQLite; sqlite3mc has neither drawback and
+  still writes the standard SQLCipher 4 format, so the file can be read with
+  SQLCipher tools if ever needed.
+- Rejected: `encrypted_drift` / `sqflite_sqlcipher` (a second SQLite stack over
+  a platform channel; drift recommends against it for new apps).
+- Sources (2026-12-03): drift.simonbinder.eu/platforms/encryption,
+  pub.dev/packages/sqlcipher_flutter_libs, pub.dev/packages/sqlite3 (3.9.2),
+  github.com/simolus3/sqlite3.dart/blob/main/sqlite3/doc/hook.md.

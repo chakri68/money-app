@@ -60,6 +60,17 @@ class CaptureApi {
     return [for (final m in l ?? const <Map>[]) StoredEvent.fromMap(m)];
   }
 
+  // --- Ledger -----------------------------------------------------------
+
+  /// The ledger database key: 32 random bytes made once on this device and
+  /// kept wrapped by the Android Keystore, as 64 lowercase hex characters.
+  /// Capture flavor only (the core build answers UNSUPPORTED).
+  Future<String> ledgerKey() async {
+    final k = await _ch.invokeMethod<String>('ledgerKey');
+    if (k == null) throw StateError('no ledger key');
+    return k;
+  }
+
   // --- Local model (LiteRT-LM) -------------------------------------------
 
   Future<List<LlmModel>> llmModels() async {

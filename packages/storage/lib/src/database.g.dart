@@ -1,0 +1,4205 @@
+// GENERATED CODE - DO NOT MODIFY BY HAND
+
+part of 'database.dart';
+
+// ignore_for_file: type=lint
+class $ObservationsTable extends Observations
+    with TableInfo<$ObservationsTable, ObservationRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ObservationsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _messageIdMeta = const VerificationMeta(
+    'messageId',
+  );
+  @override
+  late final GeneratedColumn<String> messageId = GeneratedColumn<String>(
+    'message_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _readerMeta = const VerificationMeta('reader');
+  @override
+  late final GeneratedColumn<String> reader = GeneratedColumn<String>(
+    'reader',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _jsonMeta = const VerificationMeta('json');
+  @override
+  late final GeneratedColumn<String> json = GeneratedColumn<String>(
+    'json',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _kindMeta = const VerificationMeta('kind');
+  @override
+  late final GeneratedColumn<String> kind = GeneratedColumn<String>(
+    'kind',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _statusMeta = const VerificationMeta('status');
+  @override
+  late final GeneratedColumn<String> status = GeneratedColumn<String>(
+    'status',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _occurredAtMeta = const VerificationMeta(
+    'occurredAt',
+  );
+  @override
+  late final GeneratedColumn<int> occurredAt = GeneratedColumn<int>(
+    'occurred_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _amountMinorMeta = const VerificationMeta(
+    'amountMinor',
+  );
+  @override
+  late final GeneratedColumn<int> amountMinor = GeneratedColumn<int>(
+    'amount_minor',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _referenceMeta = const VerificationMeta(
+    'reference',
+  );
+  @override
+  late final GeneratedColumn<String> reference = GeneratedColumn<String>(
+    'reference',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _decisionMeta = const VerificationMeta(
+    'decision',
+  );
+  @override
+  late final GeneratedColumn<String> decision = GeneratedColumn<String>(
+    'decision',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _txnIdMeta = const VerificationMeta('txnId');
+  @override
+  late final GeneratedColumn<String> txnId = GeneratedColumn<String>(
+    'txn_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _reasonMeta = const VerificationMeta('reason');
+  @override
+  late final GeneratedColumn<String> reason = GeneratedColumn<String>(
+    'reason',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _candidatesMeta = const VerificationMeta(
+    'candidates',
+  );
+  @override
+  late final GeneratedColumn<String> candidates = GeneratedColumn<String>(
+    'candidates',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    messageId,
+    reader,
+    json,
+    kind,
+    status,
+    occurredAt,
+    amountMinor,
+    reference,
+    decision,
+    txnId,
+    reason,
+    candidates,
+    updatedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'observations';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ObservationRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('message_id')) {
+      context.handle(
+        _messageIdMeta,
+        messageId.isAcceptableOrUnknown(data['message_id']!, _messageIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_messageIdMeta);
+    }
+    if (data.containsKey('reader')) {
+      context.handle(
+        _readerMeta,
+        reader.isAcceptableOrUnknown(data['reader']!, _readerMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_readerMeta);
+    }
+    if (data.containsKey('json')) {
+      context.handle(
+        _jsonMeta,
+        json.isAcceptableOrUnknown(data['json']!, _jsonMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_jsonMeta);
+    }
+    if (data.containsKey('kind')) {
+      context.handle(
+        _kindMeta,
+        kind.isAcceptableOrUnknown(data['kind']!, _kindMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_kindMeta);
+    }
+    if (data.containsKey('status')) {
+      context.handle(
+        _statusMeta,
+        status.isAcceptableOrUnknown(data['status']!, _statusMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_statusMeta);
+    }
+    if (data.containsKey('occurred_at')) {
+      context.handle(
+        _occurredAtMeta,
+        occurredAt.isAcceptableOrUnknown(data['occurred_at']!, _occurredAtMeta),
+      );
+    }
+    if (data.containsKey('amount_minor')) {
+      context.handle(
+        _amountMinorMeta,
+        amountMinor.isAcceptableOrUnknown(
+          data['amount_minor']!,
+          _amountMinorMeta,
+        ),
+      );
+    }
+    if (data.containsKey('reference')) {
+      context.handle(
+        _referenceMeta,
+        reference.isAcceptableOrUnknown(data['reference']!, _referenceMeta),
+      );
+    }
+    if (data.containsKey('decision')) {
+      context.handle(
+        _decisionMeta,
+        decision.isAcceptableOrUnknown(data['decision']!, _decisionMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_decisionMeta);
+    }
+    if (data.containsKey('txn_id')) {
+      context.handle(
+        _txnIdMeta,
+        txnId.isAcceptableOrUnknown(data['txn_id']!, _txnIdMeta),
+      );
+    }
+    if (data.containsKey('reason')) {
+      context.handle(
+        _reasonMeta,
+        reason.isAcceptableOrUnknown(data['reason']!, _reasonMeta),
+      );
+    }
+    if (data.containsKey('candidates')) {
+      context.handle(
+        _candidatesMeta,
+        candidates.isAcceptableOrUnknown(data['candidates']!, _candidatesMeta),
+      );
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {messageId};
+  @override
+  ObservationRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ObservationRow(
+      messageId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}message_id'],
+      )!,
+      reader: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}reader'],
+      )!,
+      json: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}json'],
+      )!,
+      kind: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}kind'],
+      )!,
+      status: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}status'],
+      )!,
+      occurredAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}occurred_at'],
+      ),
+      amountMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}amount_minor'],
+      ),
+      reference: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}reference'],
+      ),
+      decision: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}decision'],
+      )!,
+      txnId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}txn_id'],
+      ),
+      reason: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}reason'],
+      ),
+      candidates: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}candidates'],
+      ),
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $ObservationsTable createAlias(String alias) {
+    return $ObservationsTable(attachedDatabase, alias);
+  }
+}
+
+class ObservationRow extends DataClass implements Insertable<ObservationRow> {
+  final String messageId;
+  final String reader;
+
+  /// `Observation.toJson()`.
+  final String json;
+  final String kind;
+  final String status;
+  final int? occurredAt;
+  final int? amountMinor;
+  final String? reference;
+
+  /// Decision name (`newTxn`, `attach`, `review`, ...; `detach` is stored as
+  /// its follow-up decision).
+  final String decision;
+
+  /// The transaction the message is linked to after the decision, if any.
+  final String? txnId;
+
+  /// Review only.
+  final String? reason;
+
+  /// Review only: JSON list of transaction ids, sorted.
+  final String? candidates;
+  final int updatedAt;
+  const ObservationRow({
+    required this.messageId,
+    required this.reader,
+    required this.json,
+    required this.kind,
+    required this.status,
+    this.occurredAt,
+    this.amountMinor,
+    this.reference,
+    required this.decision,
+    this.txnId,
+    this.reason,
+    this.candidates,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['message_id'] = Variable<String>(messageId);
+    map['reader'] = Variable<String>(reader);
+    map['json'] = Variable<String>(json);
+    map['kind'] = Variable<String>(kind);
+    map['status'] = Variable<String>(status);
+    if (!nullToAbsent || occurredAt != null) {
+      map['occurred_at'] = Variable<int>(occurredAt);
+    }
+    if (!nullToAbsent || amountMinor != null) {
+      map['amount_minor'] = Variable<int>(amountMinor);
+    }
+    if (!nullToAbsent || reference != null) {
+      map['reference'] = Variable<String>(reference);
+    }
+    map['decision'] = Variable<String>(decision);
+    if (!nullToAbsent || txnId != null) {
+      map['txn_id'] = Variable<String>(txnId);
+    }
+    if (!nullToAbsent || reason != null) {
+      map['reason'] = Variable<String>(reason);
+    }
+    if (!nullToAbsent || candidates != null) {
+      map['candidates'] = Variable<String>(candidates);
+    }
+    map['updated_at'] = Variable<int>(updatedAt);
+    return map;
+  }
+
+  ObservationsCompanion toCompanion(bool nullToAbsent) {
+    return ObservationsCompanion(
+      messageId: Value(messageId),
+      reader: Value(reader),
+      json: Value(json),
+      kind: Value(kind),
+      status: Value(status),
+      occurredAt: occurredAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(occurredAt),
+      amountMinor: amountMinor == null && nullToAbsent
+          ? const Value.absent()
+          : Value(amountMinor),
+      reference: reference == null && nullToAbsent
+          ? const Value.absent()
+          : Value(reference),
+      decision: Value(decision),
+      txnId: txnId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(txnId),
+      reason: reason == null && nullToAbsent
+          ? const Value.absent()
+          : Value(reason),
+      candidates: candidates == null && nullToAbsent
+          ? const Value.absent()
+          : Value(candidates),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory ObservationRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ObservationRow(
+      messageId: serializer.fromJson<String>(json['messageId']),
+      reader: serializer.fromJson<String>(json['reader']),
+      json: serializer.fromJson<String>(json['json']),
+      kind: serializer.fromJson<String>(json['kind']),
+      status: serializer.fromJson<String>(json['status']),
+      occurredAt: serializer.fromJson<int?>(json['occurredAt']),
+      amountMinor: serializer.fromJson<int?>(json['amountMinor']),
+      reference: serializer.fromJson<String?>(json['reference']),
+      decision: serializer.fromJson<String>(json['decision']),
+      txnId: serializer.fromJson<String?>(json['txnId']),
+      reason: serializer.fromJson<String?>(json['reason']),
+      candidates: serializer.fromJson<String?>(json['candidates']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'messageId': serializer.toJson<String>(messageId),
+      'reader': serializer.toJson<String>(reader),
+      'json': serializer.toJson<String>(json),
+      'kind': serializer.toJson<String>(kind),
+      'status': serializer.toJson<String>(status),
+      'occurredAt': serializer.toJson<int?>(occurredAt),
+      'amountMinor': serializer.toJson<int?>(amountMinor),
+      'reference': serializer.toJson<String?>(reference),
+      'decision': serializer.toJson<String>(decision),
+      'txnId': serializer.toJson<String?>(txnId),
+      'reason': serializer.toJson<String?>(reason),
+      'candidates': serializer.toJson<String?>(candidates),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+    };
+  }
+
+  ObservationRow copyWith({
+    String? messageId,
+    String? reader,
+    String? json,
+    String? kind,
+    String? status,
+    Value<int?> occurredAt = const Value.absent(),
+    Value<int?> amountMinor = const Value.absent(),
+    Value<String?> reference = const Value.absent(),
+    String? decision,
+    Value<String?> txnId = const Value.absent(),
+    Value<String?> reason = const Value.absent(),
+    Value<String?> candidates = const Value.absent(),
+    int? updatedAt,
+  }) => ObservationRow(
+    messageId: messageId ?? this.messageId,
+    reader: reader ?? this.reader,
+    json: json ?? this.json,
+    kind: kind ?? this.kind,
+    status: status ?? this.status,
+    occurredAt: occurredAt.present ? occurredAt.value : this.occurredAt,
+    amountMinor: amountMinor.present ? amountMinor.value : this.amountMinor,
+    reference: reference.present ? reference.value : this.reference,
+    decision: decision ?? this.decision,
+    txnId: txnId.present ? txnId.value : this.txnId,
+    reason: reason.present ? reason.value : this.reason,
+    candidates: candidates.present ? candidates.value : this.candidates,
+    updatedAt: updatedAt ?? this.updatedAt,
+  );
+  ObservationRow copyWithCompanion(ObservationsCompanion data) {
+    return ObservationRow(
+      messageId: data.messageId.present ? data.messageId.value : this.messageId,
+      reader: data.reader.present ? data.reader.value : this.reader,
+      json: data.json.present ? data.json.value : this.json,
+      kind: data.kind.present ? data.kind.value : this.kind,
+      status: data.status.present ? data.status.value : this.status,
+      occurredAt: data.occurredAt.present
+          ? data.occurredAt.value
+          : this.occurredAt,
+      amountMinor: data.amountMinor.present
+          ? data.amountMinor.value
+          : this.amountMinor,
+      reference: data.reference.present ? data.reference.value : this.reference,
+      decision: data.decision.present ? data.decision.value : this.decision,
+      txnId: data.txnId.present ? data.txnId.value : this.txnId,
+      reason: data.reason.present ? data.reason.value : this.reason,
+      candidates: data.candidates.present
+          ? data.candidates.value
+          : this.candidates,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ObservationRow(')
+          ..write('messageId: $messageId, ')
+          ..write('reader: $reader, ')
+          ..write('json: $json, ')
+          ..write('kind: $kind, ')
+          ..write('status: $status, ')
+          ..write('occurredAt: $occurredAt, ')
+          ..write('amountMinor: $amountMinor, ')
+          ..write('reference: $reference, ')
+          ..write('decision: $decision, ')
+          ..write('txnId: $txnId, ')
+          ..write('reason: $reason, ')
+          ..write('candidates: $candidates, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    messageId,
+    reader,
+    json,
+    kind,
+    status,
+    occurredAt,
+    amountMinor,
+    reference,
+    decision,
+    txnId,
+    reason,
+    candidates,
+    updatedAt,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ObservationRow &&
+          other.messageId == this.messageId &&
+          other.reader == this.reader &&
+          other.json == this.json &&
+          other.kind == this.kind &&
+          other.status == this.status &&
+          other.occurredAt == this.occurredAt &&
+          other.amountMinor == this.amountMinor &&
+          other.reference == this.reference &&
+          other.decision == this.decision &&
+          other.txnId == this.txnId &&
+          other.reason == this.reason &&
+          other.candidates == this.candidates &&
+          other.updatedAt == this.updatedAt);
+}
+
+class ObservationsCompanion extends UpdateCompanion<ObservationRow> {
+  final Value<String> messageId;
+  final Value<String> reader;
+  final Value<String> json;
+  final Value<String> kind;
+  final Value<String> status;
+  final Value<int?> occurredAt;
+  final Value<int?> amountMinor;
+  final Value<String?> reference;
+  final Value<String> decision;
+  final Value<String?> txnId;
+  final Value<String?> reason;
+  final Value<String?> candidates;
+  final Value<int> updatedAt;
+  final Value<int> rowid;
+  const ObservationsCompanion({
+    this.messageId = const Value.absent(),
+    this.reader = const Value.absent(),
+    this.json = const Value.absent(),
+    this.kind = const Value.absent(),
+    this.status = const Value.absent(),
+    this.occurredAt = const Value.absent(),
+    this.amountMinor = const Value.absent(),
+    this.reference = const Value.absent(),
+    this.decision = const Value.absent(),
+    this.txnId = const Value.absent(),
+    this.reason = const Value.absent(),
+    this.candidates = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  ObservationsCompanion.insert({
+    required String messageId,
+    required String reader,
+    required String json,
+    required String kind,
+    required String status,
+    this.occurredAt = const Value.absent(),
+    this.amountMinor = const Value.absent(),
+    this.reference = const Value.absent(),
+    required String decision,
+    this.txnId = const Value.absent(),
+    this.reason = const Value.absent(),
+    this.candidates = const Value.absent(),
+    required int updatedAt,
+    this.rowid = const Value.absent(),
+  }) : messageId = Value(messageId),
+       reader = Value(reader),
+       json = Value(json),
+       kind = Value(kind),
+       status = Value(status),
+       decision = Value(decision),
+       updatedAt = Value(updatedAt);
+  static Insertable<ObservationRow> custom({
+    Expression<String>? messageId,
+    Expression<String>? reader,
+    Expression<String>? json,
+    Expression<String>? kind,
+    Expression<String>? status,
+    Expression<int>? occurredAt,
+    Expression<int>? amountMinor,
+    Expression<String>? reference,
+    Expression<String>? decision,
+    Expression<String>? txnId,
+    Expression<String>? reason,
+    Expression<String>? candidates,
+    Expression<int>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (messageId != null) 'message_id': messageId,
+      if (reader != null) 'reader': reader,
+      if (json != null) 'json': json,
+      if (kind != null) 'kind': kind,
+      if (status != null) 'status': status,
+      if (occurredAt != null) 'occurred_at': occurredAt,
+      if (amountMinor != null) 'amount_minor': amountMinor,
+      if (reference != null) 'reference': reference,
+      if (decision != null) 'decision': decision,
+      if (txnId != null) 'txn_id': txnId,
+      if (reason != null) 'reason': reason,
+      if (candidates != null) 'candidates': candidates,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  ObservationsCompanion copyWith({
+    Value<String>? messageId,
+    Value<String>? reader,
+    Value<String>? json,
+    Value<String>? kind,
+    Value<String>? status,
+    Value<int?>? occurredAt,
+    Value<int?>? amountMinor,
+    Value<String?>? reference,
+    Value<String>? decision,
+    Value<String?>? txnId,
+    Value<String?>? reason,
+    Value<String?>? candidates,
+    Value<int>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return ObservationsCompanion(
+      messageId: messageId ?? this.messageId,
+      reader: reader ?? this.reader,
+      json: json ?? this.json,
+      kind: kind ?? this.kind,
+      status: status ?? this.status,
+      occurredAt: occurredAt ?? this.occurredAt,
+      amountMinor: amountMinor ?? this.amountMinor,
+      reference: reference ?? this.reference,
+      decision: decision ?? this.decision,
+      txnId: txnId ?? this.txnId,
+      reason: reason ?? this.reason,
+      candidates: candidates ?? this.candidates,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (messageId.present) {
+      map['message_id'] = Variable<String>(messageId.value);
+    }
+    if (reader.present) {
+      map['reader'] = Variable<String>(reader.value);
+    }
+    if (json.present) {
+      map['json'] = Variable<String>(json.value);
+    }
+    if (kind.present) {
+      map['kind'] = Variable<String>(kind.value);
+    }
+    if (status.present) {
+      map['status'] = Variable<String>(status.value);
+    }
+    if (occurredAt.present) {
+      map['occurred_at'] = Variable<int>(occurredAt.value);
+    }
+    if (amountMinor.present) {
+      map['amount_minor'] = Variable<int>(amountMinor.value);
+    }
+    if (reference.present) {
+      map['reference'] = Variable<String>(reference.value);
+    }
+    if (decision.present) {
+      map['decision'] = Variable<String>(decision.value);
+    }
+    if (txnId.present) {
+      map['txn_id'] = Variable<String>(txnId.value);
+    }
+    if (reason.present) {
+      map['reason'] = Variable<String>(reason.value);
+    }
+    if (candidates.present) {
+      map['candidates'] = Variable<String>(candidates.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<int>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ObservationsCompanion(')
+          ..write('messageId: $messageId, ')
+          ..write('reader: $reader, ')
+          ..write('json: $json, ')
+          ..write('kind: $kind, ')
+          ..write('status: $status, ')
+          ..write('occurredAt: $occurredAt, ')
+          ..write('amountMinor: $amountMinor, ')
+          ..write('reference: $reference, ')
+          ..write('decision: $decision, ')
+          ..write('txnId: $txnId, ')
+          ..write('reason: $reason, ')
+          ..write('candidates: $candidates, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $AccountsTable extends Accounts
+    with TableInfo<$AccountsTable, AccountRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $AccountsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _institutionIdMeta = const VerificationMeta(
+    'institutionId',
+  );
+  @override
+  late final GeneratedColumn<String> institutionId = GeneratedColumn<String>(
+    'institution_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _maskMeta = const VerificationMeta('mask');
+  @override
+  late final GeneratedColumn<String> mask = GeneratedColumn<String>(
+    'mask',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _typeMeta = const VerificationMeta('type');
+  @override
+  late final GeneratedColumn<String> type = GeneratedColumn<String>(
+    'type',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [id, institutionId, mask, type];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'accounts';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<AccountRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('institution_id')) {
+      context.handle(
+        _institutionIdMeta,
+        institutionId.isAcceptableOrUnknown(
+          data['institution_id']!,
+          _institutionIdMeta,
+        ),
+      );
+    }
+    if (data.containsKey('mask')) {
+      context.handle(
+        _maskMeta,
+        mask.isAcceptableOrUnknown(data['mask']!, _maskMeta),
+      );
+    }
+    if (data.containsKey('type')) {
+      context.handle(
+        _typeMeta,
+        type.isAcceptableOrUnknown(data['type']!, _typeMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_typeMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  AccountRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return AccountRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      institutionId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}institution_id'],
+      ),
+      mask: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}mask'],
+      ),
+      type: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}type'],
+      )!,
+    );
+  }
+
+  @override
+  $AccountsTable createAlias(String alias) {
+    return $AccountsTable(attachedDatabase, alias);
+  }
+}
+
+class AccountRow extends DataClass implements Insertable<AccountRow> {
+  final String id;
+  final String? institutionId;
+  final String? mask;
+  final String type;
+  const AccountRow({
+    required this.id,
+    this.institutionId,
+    this.mask,
+    required this.type,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    if (!nullToAbsent || institutionId != null) {
+      map['institution_id'] = Variable<String>(institutionId);
+    }
+    if (!nullToAbsent || mask != null) {
+      map['mask'] = Variable<String>(mask);
+    }
+    map['type'] = Variable<String>(type);
+    return map;
+  }
+
+  AccountsCompanion toCompanion(bool nullToAbsent) {
+    return AccountsCompanion(
+      id: Value(id),
+      institutionId: institutionId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(institutionId),
+      mask: mask == null && nullToAbsent ? const Value.absent() : Value(mask),
+      type: Value(type),
+    );
+  }
+
+  factory AccountRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return AccountRow(
+      id: serializer.fromJson<String>(json['id']),
+      institutionId: serializer.fromJson<String?>(json['institutionId']),
+      mask: serializer.fromJson<String?>(json['mask']),
+      type: serializer.fromJson<String>(json['type']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'institutionId': serializer.toJson<String?>(institutionId),
+      'mask': serializer.toJson<String?>(mask),
+      'type': serializer.toJson<String>(type),
+    };
+  }
+
+  AccountRow copyWith({
+    String? id,
+    Value<String?> institutionId = const Value.absent(),
+    Value<String?> mask = const Value.absent(),
+    String? type,
+  }) => AccountRow(
+    id: id ?? this.id,
+    institutionId: institutionId.present
+        ? institutionId.value
+        : this.institutionId,
+    mask: mask.present ? mask.value : this.mask,
+    type: type ?? this.type,
+  );
+  AccountRow copyWithCompanion(AccountsCompanion data) {
+    return AccountRow(
+      id: data.id.present ? data.id.value : this.id,
+      institutionId: data.institutionId.present
+          ? data.institutionId.value
+          : this.institutionId,
+      mask: data.mask.present ? data.mask.value : this.mask,
+      type: data.type.present ? data.type.value : this.type,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AccountRow(')
+          ..write('id: $id, ')
+          ..write('institutionId: $institutionId, ')
+          ..write('mask: $mask, ')
+          ..write('type: $type')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(id, institutionId, mask, type);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is AccountRow &&
+          other.id == this.id &&
+          other.institutionId == this.institutionId &&
+          other.mask == this.mask &&
+          other.type == this.type);
+}
+
+class AccountsCompanion extends UpdateCompanion<AccountRow> {
+  final Value<String> id;
+  final Value<String?> institutionId;
+  final Value<String?> mask;
+  final Value<String> type;
+  final Value<int> rowid;
+  const AccountsCompanion({
+    this.id = const Value.absent(),
+    this.institutionId = const Value.absent(),
+    this.mask = const Value.absent(),
+    this.type = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  AccountsCompanion.insert({
+    required String id,
+    this.institutionId = const Value.absent(),
+    this.mask = const Value.absent(),
+    required String type,
+    this.rowid = const Value.absent(),
+  }) : id = Value(id),
+       type = Value(type);
+  static Insertable<AccountRow> custom({
+    Expression<String>? id,
+    Expression<String>? institutionId,
+    Expression<String>? mask,
+    Expression<String>? type,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (institutionId != null) 'institution_id': institutionId,
+      if (mask != null) 'mask': mask,
+      if (type != null) 'type': type,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  AccountsCompanion copyWith({
+    Value<String>? id,
+    Value<String?>? institutionId,
+    Value<String?>? mask,
+    Value<String>? type,
+    Value<int>? rowid,
+  }) {
+    return AccountsCompanion(
+      id: id ?? this.id,
+      institutionId: institutionId ?? this.institutionId,
+      mask: mask ?? this.mask,
+      type: type ?? this.type,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (institutionId.present) {
+      map['institution_id'] = Variable<String>(institutionId.value);
+    }
+    if (mask.present) {
+      map['mask'] = Variable<String>(mask.value);
+    }
+    if (type.present) {
+      map['type'] = Variable<String>(type.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AccountsCompanion(')
+          ..write('id: $id, ')
+          ..write('institutionId: $institutionId, ')
+          ..write('mask: $mask, ')
+          ..write('type: $type, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $TxnsTable extends Txns with TableInfo<$TxnsTable, TxnRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $TxnsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _nMeta = const VerificationMeta('n');
+  @override
+  late final GeneratedColumn<int> n = GeneratedColumn<int>(
+    'n',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways('UNIQUE'),
+  );
+  static const VerificationMeta _amountMinorMeta = const VerificationMeta(
+    'amountMinor',
+  );
+  @override
+  late final GeneratedColumn<int> amountMinor = GeneratedColumn<int>(
+    'amount_minor',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _currencyMeta = const VerificationMeta(
+    'currency',
+  );
+  @override
+  late final GeneratedColumn<String> currency = GeneratedColumn<String>(
+    'currency',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _directionMeta = const VerificationMeta(
+    'direction',
+  );
+  @override
+  late final GeneratedColumn<String> direction = GeneratedColumn<String>(
+    'direction',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _occurredAtMeta = const VerificationMeta(
+    'occurredAt',
+  );
+  @override
+  late final GeneratedColumn<int> occurredAt = GeneratedColumn<int>(
+    'occurred_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _accountIdMeta = const VerificationMeta(
+    'accountId',
+  );
+  @override
+  late final GeneratedColumn<String> accountId = GeneratedColumn<String>(
+    'account_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _counterpartyMeta = const VerificationMeta(
+    'counterparty',
+  );
+  @override
+  late final GeneratedColumn<String> counterparty = GeneratedColumn<String>(
+    'counterparty',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _referenceMeta = const VerificationMeta(
+    'reference',
+  );
+  @override
+  late final GeneratedColumn<String> reference = GeneratedColumn<String>(
+    'reference',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _stateMeta = const VerificationMeta('state');
+  @override
+  late final GeneratedColumn<String> state = GeneratedColumn<String>(
+    'state',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _verifiedMeta = const VerificationMeta(
+    'verified',
+  );
+  @override
+  late final GeneratedColumn<bool> verified = GeneratedColumn<bool>(
+    'verified',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("verified" IN (0, 1))',
+    ),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    n,
+    id,
+    amountMinor,
+    currency,
+    direction,
+    occurredAt,
+    accountId,
+    counterparty,
+    reference,
+    state,
+    verified,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'txns';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<TxnRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('n')) {
+      context.handle(_nMeta, n.isAcceptableOrUnknown(data['n']!, _nMeta));
+    }
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('amount_minor')) {
+      context.handle(
+        _amountMinorMeta,
+        amountMinor.isAcceptableOrUnknown(
+          data['amount_minor']!,
+          _amountMinorMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_amountMinorMeta);
+    }
+    if (data.containsKey('currency')) {
+      context.handle(
+        _currencyMeta,
+        currency.isAcceptableOrUnknown(data['currency']!, _currencyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_currencyMeta);
+    }
+    if (data.containsKey('direction')) {
+      context.handle(
+        _directionMeta,
+        direction.isAcceptableOrUnknown(data['direction']!, _directionMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_directionMeta);
+    }
+    if (data.containsKey('occurred_at')) {
+      context.handle(
+        _occurredAtMeta,
+        occurredAt.isAcceptableOrUnknown(data['occurred_at']!, _occurredAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_occurredAtMeta);
+    }
+    if (data.containsKey('account_id')) {
+      context.handle(
+        _accountIdMeta,
+        accountId.isAcceptableOrUnknown(data['account_id']!, _accountIdMeta),
+      );
+    }
+    if (data.containsKey('counterparty')) {
+      context.handle(
+        _counterpartyMeta,
+        counterparty.isAcceptableOrUnknown(
+          data['counterparty']!,
+          _counterpartyMeta,
+        ),
+      );
+    }
+    if (data.containsKey('reference')) {
+      context.handle(
+        _referenceMeta,
+        reference.isAcceptableOrUnknown(data['reference']!, _referenceMeta),
+      );
+    }
+    if (data.containsKey('state')) {
+      context.handle(
+        _stateMeta,
+        state.isAcceptableOrUnknown(data['state']!, _stateMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_stateMeta);
+    }
+    if (data.containsKey('verified')) {
+      context.handle(
+        _verifiedMeta,
+        verified.isAcceptableOrUnknown(data['verified']!, _verifiedMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_verifiedMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {n};
+  @override
+  TxnRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return TxnRow(
+      n: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}n'],
+      )!,
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}id'],
+      )!,
+      amountMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}amount_minor'],
+      )!,
+      currency: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}currency'],
+      )!,
+      direction: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}direction'],
+      )!,
+      occurredAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}occurred_at'],
+      )!,
+      accountId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}account_id'],
+      ),
+      counterparty: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}counterparty'],
+      ),
+      reference: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}reference'],
+      ),
+      state: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}state'],
+      )!,
+      verified: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}verified'],
+      )!,
+    );
+  }
+
+  @override
+  $TxnsTable createAlias(String alias) {
+    return $TxnsTable(attachedDatabase, alias);
+  }
+}
+
+class TxnRow extends DataClass implements Insertable<TxnRow> {
+  /// Creation order; [id] is `txn:<n>`.
+  final int n;
+  final String id;
+  final int amountMinor;
+  final String currency;
+  final String direction;
+  final int occurredAt;
+  final String? accountId;
+  final String? counterparty;
+  final String? reference;
+  final String state;
+  final bool verified;
+  const TxnRow({
+    required this.n,
+    required this.id,
+    required this.amountMinor,
+    required this.currency,
+    required this.direction,
+    required this.occurredAt,
+    this.accountId,
+    this.counterparty,
+    this.reference,
+    required this.state,
+    required this.verified,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['n'] = Variable<int>(n);
+    map['id'] = Variable<String>(id);
+    map['amount_minor'] = Variable<int>(amountMinor);
+    map['currency'] = Variable<String>(currency);
+    map['direction'] = Variable<String>(direction);
+    map['occurred_at'] = Variable<int>(occurredAt);
+    if (!nullToAbsent || accountId != null) {
+      map['account_id'] = Variable<String>(accountId);
+    }
+    if (!nullToAbsent || counterparty != null) {
+      map['counterparty'] = Variable<String>(counterparty);
+    }
+    if (!nullToAbsent || reference != null) {
+      map['reference'] = Variable<String>(reference);
+    }
+    map['state'] = Variable<String>(state);
+    map['verified'] = Variable<bool>(verified);
+    return map;
+  }
+
+  TxnsCompanion toCompanion(bool nullToAbsent) {
+    return TxnsCompanion(
+      n: Value(n),
+      id: Value(id),
+      amountMinor: Value(amountMinor),
+      currency: Value(currency),
+      direction: Value(direction),
+      occurredAt: Value(occurredAt),
+      accountId: accountId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(accountId),
+      counterparty: counterparty == null && nullToAbsent
+          ? const Value.absent()
+          : Value(counterparty),
+      reference: reference == null && nullToAbsent
+          ? const Value.absent()
+          : Value(reference),
+      state: Value(state),
+      verified: Value(verified),
+    );
+  }
+
+  factory TxnRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return TxnRow(
+      n: serializer.fromJson<int>(json['n']),
+      id: serializer.fromJson<String>(json['id']),
+      amountMinor: serializer.fromJson<int>(json['amountMinor']),
+      currency: serializer.fromJson<String>(json['currency']),
+      direction: serializer.fromJson<String>(json['direction']),
+      occurredAt: serializer.fromJson<int>(json['occurredAt']),
+      accountId: serializer.fromJson<String?>(json['accountId']),
+      counterparty: serializer.fromJson<String?>(json['counterparty']),
+      reference: serializer.fromJson<String?>(json['reference']),
+      state: serializer.fromJson<String>(json['state']),
+      verified: serializer.fromJson<bool>(json['verified']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'n': serializer.toJson<int>(n),
+      'id': serializer.toJson<String>(id),
+      'amountMinor': serializer.toJson<int>(amountMinor),
+      'currency': serializer.toJson<String>(currency),
+      'direction': serializer.toJson<String>(direction),
+      'occurredAt': serializer.toJson<int>(occurredAt),
+      'accountId': serializer.toJson<String?>(accountId),
+      'counterparty': serializer.toJson<String?>(counterparty),
+      'reference': serializer.toJson<String?>(reference),
+      'state': serializer.toJson<String>(state),
+      'verified': serializer.toJson<bool>(verified),
+    };
+  }
+
+  TxnRow copyWith({
+    int? n,
+    String? id,
+    int? amountMinor,
+    String? currency,
+    String? direction,
+    int? occurredAt,
+    Value<String?> accountId = const Value.absent(),
+    Value<String?> counterparty = const Value.absent(),
+    Value<String?> reference = const Value.absent(),
+    String? state,
+    bool? verified,
+  }) => TxnRow(
+    n: n ?? this.n,
+    id: id ?? this.id,
+    amountMinor: amountMinor ?? this.amountMinor,
+    currency: currency ?? this.currency,
+    direction: direction ?? this.direction,
+    occurredAt: occurredAt ?? this.occurredAt,
+    accountId: accountId.present ? accountId.value : this.accountId,
+    counterparty: counterparty.present ? counterparty.value : this.counterparty,
+    reference: reference.present ? reference.value : this.reference,
+    state: state ?? this.state,
+    verified: verified ?? this.verified,
+  );
+  TxnRow copyWithCompanion(TxnsCompanion data) {
+    return TxnRow(
+      n: data.n.present ? data.n.value : this.n,
+      id: data.id.present ? data.id.value : this.id,
+      amountMinor: data.amountMinor.present
+          ? data.amountMinor.value
+          : this.amountMinor,
+      currency: data.currency.present ? data.currency.value : this.currency,
+      direction: data.direction.present ? data.direction.value : this.direction,
+      occurredAt: data.occurredAt.present
+          ? data.occurredAt.value
+          : this.occurredAt,
+      accountId: data.accountId.present ? data.accountId.value : this.accountId,
+      counterparty: data.counterparty.present
+          ? data.counterparty.value
+          : this.counterparty,
+      reference: data.reference.present ? data.reference.value : this.reference,
+      state: data.state.present ? data.state.value : this.state,
+      verified: data.verified.present ? data.verified.value : this.verified,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('TxnRow(')
+          ..write('n: $n, ')
+          ..write('id: $id, ')
+          ..write('amountMinor: $amountMinor, ')
+          ..write('currency: $currency, ')
+          ..write('direction: $direction, ')
+          ..write('occurredAt: $occurredAt, ')
+          ..write('accountId: $accountId, ')
+          ..write('counterparty: $counterparty, ')
+          ..write('reference: $reference, ')
+          ..write('state: $state, ')
+          ..write('verified: $verified')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    n,
+    id,
+    amountMinor,
+    currency,
+    direction,
+    occurredAt,
+    accountId,
+    counterparty,
+    reference,
+    state,
+    verified,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is TxnRow &&
+          other.n == this.n &&
+          other.id == this.id &&
+          other.amountMinor == this.amountMinor &&
+          other.currency == this.currency &&
+          other.direction == this.direction &&
+          other.occurredAt == this.occurredAt &&
+          other.accountId == this.accountId &&
+          other.counterparty == this.counterparty &&
+          other.reference == this.reference &&
+          other.state == this.state &&
+          other.verified == this.verified);
+}
+
+class TxnsCompanion extends UpdateCompanion<TxnRow> {
+  final Value<int> n;
+  final Value<String> id;
+  final Value<int> amountMinor;
+  final Value<String> currency;
+  final Value<String> direction;
+  final Value<int> occurredAt;
+  final Value<String?> accountId;
+  final Value<String?> counterparty;
+  final Value<String?> reference;
+  final Value<String> state;
+  final Value<bool> verified;
+  const TxnsCompanion({
+    this.n = const Value.absent(),
+    this.id = const Value.absent(),
+    this.amountMinor = const Value.absent(),
+    this.currency = const Value.absent(),
+    this.direction = const Value.absent(),
+    this.occurredAt = const Value.absent(),
+    this.accountId = const Value.absent(),
+    this.counterparty = const Value.absent(),
+    this.reference = const Value.absent(),
+    this.state = const Value.absent(),
+    this.verified = const Value.absent(),
+  });
+  TxnsCompanion.insert({
+    this.n = const Value.absent(),
+    required String id,
+    required int amountMinor,
+    required String currency,
+    required String direction,
+    required int occurredAt,
+    this.accountId = const Value.absent(),
+    this.counterparty = const Value.absent(),
+    this.reference = const Value.absent(),
+    required String state,
+    required bool verified,
+  }) : id = Value(id),
+       amountMinor = Value(amountMinor),
+       currency = Value(currency),
+       direction = Value(direction),
+       occurredAt = Value(occurredAt),
+       state = Value(state),
+       verified = Value(verified);
+  static Insertable<TxnRow> custom({
+    Expression<int>? n,
+    Expression<String>? id,
+    Expression<int>? amountMinor,
+    Expression<String>? currency,
+    Expression<String>? direction,
+    Expression<int>? occurredAt,
+    Expression<String>? accountId,
+    Expression<String>? counterparty,
+    Expression<String>? reference,
+    Expression<String>? state,
+    Expression<bool>? verified,
+  }) {
+    return RawValuesInsertable({
+      if (n != null) 'n': n,
+      if (id != null) 'id': id,
+      if (amountMinor != null) 'amount_minor': amountMinor,
+      if (currency != null) 'currency': currency,
+      if (direction != null) 'direction': direction,
+      if (occurredAt != null) 'occurred_at': occurredAt,
+      if (accountId != null) 'account_id': accountId,
+      if (counterparty != null) 'counterparty': counterparty,
+      if (reference != null) 'reference': reference,
+      if (state != null) 'state': state,
+      if (verified != null) 'verified': verified,
+    });
+  }
+
+  TxnsCompanion copyWith({
+    Value<int>? n,
+    Value<String>? id,
+    Value<int>? amountMinor,
+    Value<String>? currency,
+    Value<String>? direction,
+    Value<int>? occurredAt,
+    Value<String?>? accountId,
+    Value<String?>? counterparty,
+    Value<String?>? reference,
+    Value<String>? state,
+    Value<bool>? verified,
+  }) {
+    return TxnsCompanion(
+      n: n ?? this.n,
+      id: id ?? this.id,
+      amountMinor: amountMinor ?? this.amountMinor,
+      currency: currency ?? this.currency,
+      direction: direction ?? this.direction,
+      occurredAt: occurredAt ?? this.occurredAt,
+      accountId: accountId ?? this.accountId,
+      counterparty: counterparty ?? this.counterparty,
+      reference: reference ?? this.reference,
+      state: state ?? this.state,
+      verified: verified ?? this.verified,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (n.present) {
+      map['n'] = Variable<int>(n.value);
+    }
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (amountMinor.present) {
+      map['amount_minor'] = Variable<int>(amountMinor.value);
+    }
+    if (currency.present) {
+      map['currency'] = Variable<String>(currency.value);
+    }
+    if (direction.present) {
+      map['direction'] = Variable<String>(direction.value);
+    }
+    if (occurredAt.present) {
+      map['occurred_at'] = Variable<int>(occurredAt.value);
+    }
+    if (accountId.present) {
+      map['account_id'] = Variable<String>(accountId.value);
+    }
+    if (counterparty.present) {
+      map['counterparty'] = Variable<String>(counterparty.value);
+    }
+    if (reference.present) {
+      map['reference'] = Variable<String>(reference.value);
+    }
+    if (state.present) {
+      map['state'] = Variable<String>(state.value);
+    }
+    if (verified.present) {
+      map['verified'] = Variable<bool>(verified.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('TxnsCompanion(')
+          ..write('n: $n, ')
+          ..write('id: $id, ')
+          ..write('amountMinor: $amountMinor, ')
+          ..write('currency: $currency, ')
+          ..write('direction: $direction, ')
+          ..write('occurredAt: $occurredAt, ')
+          ..write('accountId: $accountId, ')
+          ..write('counterparty: $counterparty, ')
+          ..write('reference: $reference, ')
+          ..write('state: $state, ')
+          ..write('verified: $verified')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $EvidenceRowsTable extends EvidenceRows
+    with TableInfo<$EvidenceRowsTable, EvidenceRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $EvidenceRowsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    hasAutoIncrement: true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'PRIMARY KEY AUTOINCREMENT',
+    ),
+  );
+  static const VerificationMeta _messageIdMeta = const VerificationMeta(
+    'messageId',
+  );
+  @override
+  late final GeneratedColumn<String> messageId = GeneratedColumn<String>(
+    'message_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _sourceMeta = const VerificationMeta('source');
+  @override
+  late final GeneratedColumn<String> source = GeneratedColumn<String>(
+    'source',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _txnIdMeta = const VerificationMeta('txnId');
+  @override
+  late final GeneratedColumn<String> txnId = GeneratedColumn<String>(
+    'txn_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _readerMeta = const VerificationMeta('reader');
+  @override
+  late final GeneratedColumn<String> reader = GeneratedColumn<String>(
+    'reader',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _createdByMeta = const VerificationMeta(
+    'createdBy',
+  );
+  @override
+  late final GeneratedColumn<String> createdBy = GeneratedColumn<String>(
+    'created_by',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _removedAtMeta = const VerificationMeta(
+    'removedAt',
+  );
+  @override
+  late final GeneratedColumn<int> removedAt = GeneratedColumn<int>(
+    'removed_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _observationMeta = const VerificationMeta(
+    'observation',
+  );
+  @override
+  late final GeneratedColumn<String> observation = GeneratedColumn<String>(
+    'observation',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _occurredAtMeta = const VerificationMeta(
+    'occurredAt',
+  );
+  @override
+  late final GeneratedColumn<int> occurredAt = GeneratedColumn<int>(
+    'occurred_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _referenceKeyMeta = const VerificationMeta(
+    'referenceKey',
+  );
+  @override
+  late final GeneratedColumn<String> referenceKey = GeneratedColumn<String>(
+    'reference_key',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    id,
+    messageId,
+    source,
+    txnId,
+    reader,
+    createdBy,
+    removedAt,
+    observation,
+    occurredAt,
+    referenceKey,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'evidence';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<EvidenceRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('message_id')) {
+      context.handle(
+        _messageIdMeta,
+        messageId.isAcceptableOrUnknown(data['message_id']!, _messageIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_messageIdMeta);
+    }
+    if (data.containsKey('source')) {
+      context.handle(
+        _sourceMeta,
+        source.isAcceptableOrUnknown(data['source']!, _sourceMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_sourceMeta);
+    }
+    if (data.containsKey('txn_id')) {
+      context.handle(
+        _txnIdMeta,
+        txnId.isAcceptableOrUnknown(data['txn_id']!, _txnIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_txnIdMeta);
+    }
+    if (data.containsKey('reader')) {
+      context.handle(
+        _readerMeta,
+        reader.isAcceptableOrUnknown(data['reader']!, _readerMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_readerMeta);
+    }
+    if (data.containsKey('created_by')) {
+      context.handle(
+        _createdByMeta,
+        createdBy.isAcceptableOrUnknown(data['created_by']!, _createdByMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdByMeta);
+    }
+    if (data.containsKey('removed_at')) {
+      context.handle(
+        _removedAtMeta,
+        removedAt.isAcceptableOrUnknown(data['removed_at']!, _removedAtMeta),
+      );
+    }
+    if (data.containsKey('observation')) {
+      context.handle(
+        _observationMeta,
+        observation.isAcceptableOrUnknown(
+          data['observation']!,
+          _observationMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_observationMeta);
+    }
+    if (data.containsKey('occurred_at')) {
+      context.handle(
+        _occurredAtMeta,
+        occurredAt.isAcceptableOrUnknown(data['occurred_at']!, _occurredAtMeta),
+      );
+    }
+    if (data.containsKey('reference_key')) {
+      context.handle(
+        _referenceKeyMeta,
+        referenceKey.isAcceptableOrUnknown(
+          data['reference_key']!,
+          _referenceKeyMeta,
+        ),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  EvidenceRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return EvidenceRow(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      messageId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}message_id'],
+      )!,
+      source: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}source'],
+      )!,
+      txnId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}txn_id'],
+      )!,
+      reader: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}reader'],
+      )!,
+      createdBy: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}created_by'],
+      )!,
+      removedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}removed_at'],
+      ),
+      observation: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}observation'],
+      )!,
+      occurredAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}occurred_at'],
+      ),
+      referenceKey: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}reference_key'],
+      ),
+    );
+  }
+
+  @override
+  $EvidenceRowsTable createAlias(String alias) {
+    return $EvidenceRowsTable(attachedDatabase, alias);
+  }
+}
+
+class EvidenceRow extends DataClass implements Insertable<EvidenceRow> {
+  final int id;
+  final String messageId;
+  final String source;
+  final String txnId;
+  final String reader;
+  final String createdBy;
+  final int? removedAt;
+
+  /// Snapshot of the reading this evidence was decided from
+  /// (`Observation.toJson()`), not a join to [Observations].
+  final String observation;
+
+  /// Query copies of the snapshot's fields.
+  final int? occurredAt;
+
+  /// `normalizeReference` of the snapshot's reference.
+  final String? referenceKey;
+  const EvidenceRow({
+    required this.id,
+    required this.messageId,
+    required this.source,
+    required this.txnId,
+    required this.reader,
+    required this.createdBy,
+    this.removedAt,
+    required this.observation,
+    this.occurredAt,
+    this.referenceKey,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['message_id'] = Variable<String>(messageId);
+    map['source'] = Variable<String>(source);
+    map['txn_id'] = Variable<String>(txnId);
+    map['reader'] = Variable<String>(reader);
+    map['created_by'] = Variable<String>(createdBy);
+    if (!nullToAbsent || removedAt != null) {
+      map['removed_at'] = Variable<int>(removedAt);
+    }
+    map['observation'] = Variable<String>(observation);
+    if (!nullToAbsent || occurredAt != null) {
+      map['occurred_at'] = Variable<int>(occurredAt);
+    }
+    if (!nullToAbsent || referenceKey != null) {
+      map['reference_key'] = Variable<String>(referenceKey);
+    }
+    return map;
+  }
+
+  EvidenceRowsCompanion toCompanion(bool nullToAbsent) {
+    return EvidenceRowsCompanion(
+      id: Value(id),
+      messageId: Value(messageId),
+      source: Value(source),
+      txnId: Value(txnId),
+      reader: Value(reader),
+      createdBy: Value(createdBy),
+      removedAt: removedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(removedAt),
+      observation: Value(observation),
+      occurredAt: occurredAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(occurredAt),
+      referenceKey: referenceKey == null && nullToAbsent
+          ? const Value.absent()
+          : Value(referenceKey),
+    );
+  }
+
+  factory EvidenceRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return EvidenceRow(
+      id: serializer.fromJson<int>(json['id']),
+      messageId: serializer.fromJson<String>(json['messageId']),
+      source: serializer.fromJson<String>(json['source']),
+      txnId: serializer.fromJson<String>(json['txnId']),
+      reader: serializer.fromJson<String>(json['reader']),
+      createdBy: serializer.fromJson<String>(json['createdBy']),
+      removedAt: serializer.fromJson<int?>(json['removedAt']),
+      observation: serializer.fromJson<String>(json['observation']),
+      occurredAt: serializer.fromJson<int?>(json['occurredAt']),
+      referenceKey: serializer.fromJson<String?>(json['referenceKey']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'messageId': serializer.toJson<String>(messageId),
+      'source': serializer.toJson<String>(source),
+      'txnId': serializer.toJson<String>(txnId),
+      'reader': serializer.toJson<String>(reader),
+      'createdBy': serializer.toJson<String>(createdBy),
+      'removedAt': serializer.toJson<int?>(removedAt),
+      'observation': serializer.toJson<String>(observation),
+      'occurredAt': serializer.toJson<int?>(occurredAt),
+      'referenceKey': serializer.toJson<String?>(referenceKey),
+    };
+  }
+
+  EvidenceRow copyWith({
+    int? id,
+    String? messageId,
+    String? source,
+    String? txnId,
+    String? reader,
+    String? createdBy,
+    Value<int?> removedAt = const Value.absent(),
+    String? observation,
+    Value<int?> occurredAt = const Value.absent(),
+    Value<String?> referenceKey = const Value.absent(),
+  }) => EvidenceRow(
+    id: id ?? this.id,
+    messageId: messageId ?? this.messageId,
+    source: source ?? this.source,
+    txnId: txnId ?? this.txnId,
+    reader: reader ?? this.reader,
+    createdBy: createdBy ?? this.createdBy,
+    removedAt: removedAt.present ? removedAt.value : this.removedAt,
+    observation: observation ?? this.observation,
+    occurredAt: occurredAt.present ? occurredAt.value : this.occurredAt,
+    referenceKey: referenceKey.present ? referenceKey.value : this.referenceKey,
+  );
+  EvidenceRow copyWithCompanion(EvidenceRowsCompanion data) {
+    return EvidenceRow(
+      id: data.id.present ? data.id.value : this.id,
+      messageId: data.messageId.present ? data.messageId.value : this.messageId,
+      source: data.source.present ? data.source.value : this.source,
+      txnId: data.txnId.present ? data.txnId.value : this.txnId,
+      reader: data.reader.present ? data.reader.value : this.reader,
+      createdBy: data.createdBy.present ? data.createdBy.value : this.createdBy,
+      removedAt: data.removedAt.present ? data.removedAt.value : this.removedAt,
+      observation: data.observation.present
+          ? data.observation.value
+          : this.observation,
+      occurredAt: data.occurredAt.present
+          ? data.occurredAt.value
+          : this.occurredAt,
+      referenceKey: data.referenceKey.present
+          ? data.referenceKey.value
+          : this.referenceKey,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('EvidenceRow(')
+          ..write('id: $id, ')
+          ..write('messageId: $messageId, ')
+          ..write('source: $source, ')
+          ..write('txnId: $txnId, ')
+          ..write('reader: $reader, ')
+          ..write('createdBy: $createdBy, ')
+          ..write('removedAt: $removedAt, ')
+          ..write('observation: $observation, ')
+          ..write('occurredAt: $occurredAt, ')
+          ..write('referenceKey: $referenceKey')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    messageId,
+    source,
+    txnId,
+    reader,
+    createdBy,
+    removedAt,
+    observation,
+    occurredAt,
+    referenceKey,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is EvidenceRow &&
+          other.id == this.id &&
+          other.messageId == this.messageId &&
+          other.source == this.source &&
+          other.txnId == this.txnId &&
+          other.reader == this.reader &&
+          other.createdBy == this.createdBy &&
+          other.removedAt == this.removedAt &&
+          other.observation == this.observation &&
+          other.occurredAt == this.occurredAt &&
+          other.referenceKey == this.referenceKey);
+}
+
+class EvidenceRowsCompanion extends UpdateCompanion<EvidenceRow> {
+  final Value<int> id;
+  final Value<String> messageId;
+  final Value<String> source;
+  final Value<String> txnId;
+  final Value<String> reader;
+  final Value<String> createdBy;
+  final Value<int?> removedAt;
+  final Value<String> observation;
+  final Value<int?> occurredAt;
+  final Value<String?> referenceKey;
+  const EvidenceRowsCompanion({
+    this.id = const Value.absent(),
+    this.messageId = const Value.absent(),
+    this.source = const Value.absent(),
+    this.txnId = const Value.absent(),
+    this.reader = const Value.absent(),
+    this.createdBy = const Value.absent(),
+    this.removedAt = const Value.absent(),
+    this.observation = const Value.absent(),
+    this.occurredAt = const Value.absent(),
+    this.referenceKey = const Value.absent(),
+  });
+  EvidenceRowsCompanion.insert({
+    this.id = const Value.absent(),
+    required String messageId,
+    required String source,
+    required String txnId,
+    required String reader,
+    required String createdBy,
+    this.removedAt = const Value.absent(),
+    required String observation,
+    this.occurredAt = const Value.absent(),
+    this.referenceKey = const Value.absent(),
+  }) : messageId = Value(messageId),
+       source = Value(source),
+       txnId = Value(txnId),
+       reader = Value(reader),
+       createdBy = Value(createdBy),
+       observation = Value(observation);
+  static Insertable<EvidenceRow> custom({
+    Expression<int>? id,
+    Expression<String>? messageId,
+    Expression<String>? source,
+    Expression<String>? txnId,
+    Expression<String>? reader,
+    Expression<String>? createdBy,
+    Expression<int>? removedAt,
+    Expression<String>? observation,
+    Expression<int>? occurredAt,
+    Expression<String>? referenceKey,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (messageId != null) 'message_id': messageId,
+      if (source != null) 'source': source,
+      if (txnId != null) 'txn_id': txnId,
+      if (reader != null) 'reader': reader,
+      if (createdBy != null) 'created_by': createdBy,
+      if (removedAt != null) 'removed_at': removedAt,
+      if (observation != null) 'observation': observation,
+      if (occurredAt != null) 'occurred_at': occurredAt,
+      if (referenceKey != null) 'reference_key': referenceKey,
+    });
+  }
+
+  EvidenceRowsCompanion copyWith({
+    Value<int>? id,
+    Value<String>? messageId,
+    Value<String>? source,
+    Value<String>? txnId,
+    Value<String>? reader,
+    Value<String>? createdBy,
+    Value<int?>? removedAt,
+    Value<String>? observation,
+    Value<int?>? occurredAt,
+    Value<String?>? referenceKey,
+  }) {
+    return EvidenceRowsCompanion(
+      id: id ?? this.id,
+      messageId: messageId ?? this.messageId,
+      source: source ?? this.source,
+      txnId: txnId ?? this.txnId,
+      reader: reader ?? this.reader,
+      createdBy: createdBy ?? this.createdBy,
+      removedAt: removedAt ?? this.removedAt,
+      observation: observation ?? this.observation,
+      occurredAt: occurredAt ?? this.occurredAt,
+      referenceKey: referenceKey ?? this.referenceKey,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (messageId.present) {
+      map['message_id'] = Variable<String>(messageId.value);
+    }
+    if (source.present) {
+      map['source'] = Variable<String>(source.value);
+    }
+    if (txnId.present) {
+      map['txn_id'] = Variable<String>(txnId.value);
+    }
+    if (reader.present) {
+      map['reader'] = Variable<String>(reader.value);
+    }
+    if (createdBy.present) {
+      map['created_by'] = Variable<String>(createdBy.value);
+    }
+    if (removedAt.present) {
+      map['removed_at'] = Variable<int>(removedAt.value);
+    }
+    if (observation.present) {
+      map['observation'] = Variable<String>(observation.value);
+    }
+    if (occurredAt.present) {
+      map['occurred_at'] = Variable<int>(occurredAt.value);
+    }
+    if (referenceKey.present) {
+      map['reference_key'] = Variable<String>(referenceKey.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('EvidenceRowsCompanion(')
+          ..write('id: $id, ')
+          ..write('messageId: $messageId, ')
+          ..write('source: $source, ')
+          ..write('txnId: $txnId, ')
+          ..write('reader: $reader, ')
+          ..write('createdBy: $createdBy, ')
+          ..write('removedAt: $removedAt, ')
+          ..write('observation: $observation, ')
+          ..write('occurredAt: $occurredAt, ')
+          ..write('referenceKey: $referenceKey')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $UpcomingItemsTable extends UpcomingItems
+    with TableInfo<$UpcomingItemsTable, UpcomingRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $UpcomingItemsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _messageIdMeta = const VerificationMeta(
+    'messageId',
+  );
+  @override
+  late final GeneratedColumn<String> messageId = GeneratedColumn<String>(
+    'message_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _amountMinorMeta = const VerificationMeta(
+    'amountMinor',
+  );
+  @override
+  late final GeneratedColumn<int> amountMinor = GeneratedColumn<int>(
+    'amount_minor',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _occurredAtMeta = const VerificationMeta(
+    'occurredAt',
+  );
+  @override
+  late final GeneratedColumn<int> occurredAt = GeneratedColumn<int>(
+    'occurred_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _counterpartyMeta = const VerificationMeta(
+    'counterparty',
+  );
+  @override
+  late final GeneratedColumn<String> counterparty = GeneratedColumn<String>(
+    'counterparty',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _institutionIdMeta = const VerificationMeta(
+    'institutionId',
+  );
+  @override
+  late final GeneratedColumn<String> institutionId = GeneratedColumn<String>(
+    'institution_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    messageId,
+    amountMinor,
+    occurredAt,
+    counterparty,
+    institutionId,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'upcoming';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<UpcomingRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('message_id')) {
+      context.handle(
+        _messageIdMeta,
+        messageId.isAcceptableOrUnknown(data['message_id']!, _messageIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_messageIdMeta);
+    }
+    if (data.containsKey('amount_minor')) {
+      context.handle(
+        _amountMinorMeta,
+        amountMinor.isAcceptableOrUnknown(
+          data['amount_minor']!,
+          _amountMinorMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_amountMinorMeta);
+    }
+    if (data.containsKey('occurred_at')) {
+      context.handle(
+        _occurredAtMeta,
+        occurredAt.isAcceptableOrUnknown(data['occurred_at']!, _occurredAtMeta),
+      );
+    }
+    if (data.containsKey('counterparty')) {
+      context.handle(
+        _counterpartyMeta,
+        counterparty.isAcceptableOrUnknown(
+          data['counterparty']!,
+          _counterpartyMeta,
+        ),
+      );
+    }
+    if (data.containsKey('institution_id')) {
+      context.handle(
+        _institutionIdMeta,
+        institutionId.isAcceptableOrUnknown(
+          data['institution_id']!,
+          _institutionIdMeta,
+        ),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {messageId};
+  @override
+  UpcomingRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return UpcomingRow(
+      messageId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}message_id'],
+      )!,
+      amountMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}amount_minor'],
+      )!,
+      occurredAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}occurred_at'],
+      ),
+      counterparty: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}counterparty'],
+      ),
+      institutionId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}institution_id'],
+      ),
+    );
+  }
+
+  @override
+  $UpcomingItemsTable createAlias(String alias) {
+    return $UpcomingItemsTable(attachedDatabase, alias);
+  }
+}
+
+class UpcomingRow extends DataClass implements Insertable<UpcomingRow> {
+  final String messageId;
+  final int amountMinor;
+  final int? occurredAt;
+  final String? counterparty;
+  final String? institutionId;
+  const UpcomingRow({
+    required this.messageId,
+    required this.amountMinor,
+    this.occurredAt,
+    this.counterparty,
+    this.institutionId,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['message_id'] = Variable<String>(messageId);
+    map['amount_minor'] = Variable<int>(amountMinor);
+    if (!nullToAbsent || occurredAt != null) {
+      map['occurred_at'] = Variable<int>(occurredAt);
+    }
+    if (!nullToAbsent || counterparty != null) {
+      map['counterparty'] = Variable<String>(counterparty);
+    }
+    if (!nullToAbsent || institutionId != null) {
+      map['institution_id'] = Variable<String>(institutionId);
+    }
+    return map;
+  }
+
+  UpcomingItemsCompanion toCompanion(bool nullToAbsent) {
+    return UpcomingItemsCompanion(
+      messageId: Value(messageId),
+      amountMinor: Value(amountMinor),
+      occurredAt: occurredAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(occurredAt),
+      counterparty: counterparty == null && nullToAbsent
+          ? const Value.absent()
+          : Value(counterparty),
+      institutionId: institutionId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(institutionId),
+    );
+  }
+
+  factory UpcomingRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return UpcomingRow(
+      messageId: serializer.fromJson<String>(json['messageId']),
+      amountMinor: serializer.fromJson<int>(json['amountMinor']),
+      occurredAt: serializer.fromJson<int?>(json['occurredAt']),
+      counterparty: serializer.fromJson<String?>(json['counterparty']),
+      institutionId: serializer.fromJson<String?>(json['institutionId']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'messageId': serializer.toJson<String>(messageId),
+      'amountMinor': serializer.toJson<int>(amountMinor),
+      'occurredAt': serializer.toJson<int?>(occurredAt),
+      'counterparty': serializer.toJson<String?>(counterparty),
+      'institutionId': serializer.toJson<String?>(institutionId),
+    };
+  }
+
+  UpcomingRow copyWith({
+    String? messageId,
+    int? amountMinor,
+    Value<int?> occurredAt = const Value.absent(),
+    Value<String?> counterparty = const Value.absent(),
+    Value<String?> institutionId = const Value.absent(),
+  }) => UpcomingRow(
+    messageId: messageId ?? this.messageId,
+    amountMinor: amountMinor ?? this.amountMinor,
+    occurredAt: occurredAt.present ? occurredAt.value : this.occurredAt,
+    counterparty: counterparty.present ? counterparty.value : this.counterparty,
+    institutionId: institutionId.present
+        ? institutionId.value
+        : this.institutionId,
+  );
+  UpcomingRow copyWithCompanion(UpcomingItemsCompanion data) {
+    return UpcomingRow(
+      messageId: data.messageId.present ? data.messageId.value : this.messageId,
+      amountMinor: data.amountMinor.present
+          ? data.amountMinor.value
+          : this.amountMinor,
+      occurredAt: data.occurredAt.present
+          ? data.occurredAt.value
+          : this.occurredAt,
+      counterparty: data.counterparty.present
+          ? data.counterparty.value
+          : this.counterparty,
+      institutionId: data.institutionId.present
+          ? data.institutionId.value
+          : this.institutionId,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('UpcomingRow(')
+          ..write('messageId: $messageId, ')
+          ..write('amountMinor: $amountMinor, ')
+          ..write('occurredAt: $occurredAt, ')
+          ..write('counterparty: $counterparty, ')
+          ..write('institutionId: $institutionId')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    messageId,
+    amountMinor,
+    occurredAt,
+    counterparty,
+    institutionId,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is UpcomingRow &&
+          other.messageId == this.messageId &&
+          other.amountMinor == this.amountMinor &&
+          other.occurredAt == this.occurredAt &&
+          other.counterparty == this.counterparty &&
+          other.institutionId == this.institutionId);
+}
+
+class UpcomingItemsCompanion extends UpdateCompanion<UpcomingRow> {
+  final Value<String> messageId;
+  final Value<int> amountMinor;
+  final Value<int?> occurredAt;
+  final Value<String?> counterparty;
+  final Value<String?> institutionId;
+  final Value<int> rowid;
+  const UpcomingItemsCompanion({
+    this.messageId = const Value.absent(),
+    this.amountMinor = const Value.absent(),
+    this.occurredAt = const Value.absent(),
+    this.counterparty = const Value.absent(),
+    this.institutionId = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  UpcomingItemsCompanion.insert({
+    required String messageId,
+    required int amountMinor,
+    this.occurredAt = const Value.absent(),
+    this.counterparty = const Value.absent(),
+    this.institutionId = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : messageId = Value(messageId),
+       amountMinor = Value(amountMinor);
+  static Insertable<UpcomingRow> custom({
+    Expression<String>? messageId,
+    Expression<int>? amountMinor,
+    Expression<int>? occurredAt,
+    Expression<String>? counterparty,
+    Expression<String>? institutionId,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (messageId != null) 'message_id': messageId,
+      if (amountMinor != null) 'amount_minor': amountMinor,
+      if (occurredAt != null) 'occurred_at': occurredAt,
+      if (counterparty != null) 'counterparty': counterparty,
+      if (institutionId != null) 'institution_id': institutionId,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  UpcomingItemsCompanion copyWith({
+    Value<String>? messageId,
+    Value<int>? amountMinor,
+    Value<int?>? occurredAt,
+    Value<String?>? counterparty,
+    Value<String?>? institutionId,
+    Value<int>? rowid,
+  }) {
+    return UpcomingItemsCompanion(
+      messageId: messageId ?? this.messageId,
+      amountMinor: amountMinor ?? this.amountMinor,
+      occurredAt: occurredAt ?? this.occurredAt,
+      counterparty: counterparty ?? this.counterparty,
+      institutionId: institutionId ?? this.institutionId,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (messageId.present) {
+      map['message_id'] = Variable<String>(messageId.value);
+    }
+    if (amountMinor.present) {
+      map['amount_minor'] = Variable<int>(amountMinor.value);
+    }
+    if (occurredAt.present) {
+      map['occurred_at'] = Variable<int>(occurredAt.value);
+    }
+    if (counterparty.present) {
+      map['counterparty'] = Variable<String>(counterparty.value);
+    }
+    if (institutionId.present) {
+      map['institution_id'] = Variable<String>(institutionId.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('UpcomingItemsCompanion(')
+          ..write('messageId: $messageId, ')
+          ..write('amountMinor: $amountMinor, ')
+          ..write('occurredAt: $occurredAt, ')
+          ..write('counterparty: $counterparty, ')
+          ..write('institutionId: $institutionId, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+abstract class _$LedgerDatabase extends GeneratedDatabase {
+  _$LedgerDatabase(QueryExecutor e) : super(e);
+  $LedgerDatabaseManager get managers => $LedgerDatabaseManager(this);
+  late final $ObservationsTable observations = $ObservationsTable(this);
+  late final $AccountsTable accounts = $AccountsTable(this);
+  late final $TxnsTable txns = $TxnsTable(this);
+  late final $EvidenceRowsTable evidenceRows = $EvidenceRowsTable(this);
+  late final $UpcomingItemsTable upcomingItems = $UpcomingItemsTable(this);
+  late final Index evidenceMessage = Index(
+    'evidence_message',
+    'CREATE INDEX evidence_message ON evidence (message_id)',
+  );
+  late final Index evidenceTxn = Index(
+    'evidence_txn',
+    'CREATE INDEX evidence_txn ON evidence (txn_id)',
+  );
+  late final Index evidenceReference = Index(
+    'evidence_reference',
+    'CREATE INDEX evidence_reference ON evidence (reference_key)',
+  );
+  late final Index evidenceTime = Index(
+    'evidence_time',
+    'CREATE INDEX evidence_time ON evidence (occurred_at)',
+  );
+  @override
+  Iterable<TableInfo<Table, Object?>> get allTables =>
+      allSchemaEntities.whereType<TableInfo<Table, Object?>>();
+  @override
+  List<DatabaseSchemaEntity> get allSchemaEntities => [
+    observations,
+    accounts,
+    txns,
+    evidenceRows,
+    upcomingItems,
+    evidenceMessage,
+    evidenceTxn,
+    evidenceReference,
+    evidenceTime,
+  ];
+}
+
+typedef $$ObservationsTableCreateCompanionBuilder =
+    ObservationsCompanion Function({
+      required String messageId,
+      required String reader,
+      required String json,
+      required String kind,
+      required String status,
+      Value<int?> occurredAt,
+      Value<int?> amountMinor,
+      Value<String?> reference,
+      required String decision,
+      Value<String?> txnId,
+      Value<String?> reason,
+      Value<String?> candidates,
+      required int updatedAt,
+      Value<int> rowid,
+    });
+typedef $$ObservationsTableUpdateCompanionBuilder =
+    ObservationsCompanion Function({
+      Value<String> messageId,
+      Value<String> reader,
+      Value<String> json,
+      Value<String> kind,
+      Value<String> status,
+      Value<int?> occurredAt,
+      Value<int?> amountMinor,
+      Value<String?> reference,
+      Value<String> decision,
+      Value<String?> txnId,
+      Value<String?> reason,
+      Value<String?> candidates,
+      Value<int> updatedAt,
+      Value<int> rowid,
+    });
+
+class $$ObservationsTableFilterComposer
+    extends Composer<_$LedgerDatabase, $ObservationsTable> {
+  $$ObservationsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get messageId => $composableBuilder(
+    column: $table.messageId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get reader => $composableBuilder(
+    column: $table.reader,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get json => $composableBuilder(
+    column: $table.json,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get occurredAt => $composableBuilder(
+    column: $table.occurredAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get amountMinor => $composableBuilder(
+    column: $table.amountMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get reference => $composableBuilder(
+    column: $table.reference,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get decision => $composableBuilder(
+    column: $table.decision,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get txnId => $composableBuilder(
+    column: $table.txnId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get reason => $composableBuilder(
+    column: $table.reason,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get candidates => $composableBuilder(
+    column: $table.candidates,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$ObservationsTableOrderingComposer
+    extends Composer<_$LedgerDatabase, $ObservationsTable> {
+  $$ObservationsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get messageId => $composableBuilder(
+    column: $table.messageId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get reader => $composableBuilder(
+    column: $table.reader,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get json => $composableBuilder(
+    column: $table.json,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get kind => $composableBuilder(
+    column: $table.kind,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get status => $composableBuilder(
+    column: $table.status,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get occurredAt => $composableBuilder(
+    column: $table.occurredAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get amountMinor => $composableBuilder(
+    column: $table.amountMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get reference => $composableBuilder(
+    column: $table.reference,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get decision => $composableBuilder(
+    column: $table.decision,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get txnId => $composableBuilder(
+    column: $table.txnId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get reason => $composableBuilder(
+    column: $table.reason,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get candidates => $composableBuilder(
+    column: $table.candidates,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$ObservationsTableAnnotationComposer
+    extends Composer<_$LedgerDatabase, $ObservationsTable> {
+  $$ObservationsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get messageId =>
+      $composableBuilder(column: $table.messageId, builder: (column) => column);
+
+  GeneratedColumn<String> get reader =>
+      $composableBuilder(column: $table.reader, builder: (column) => column);
+
+  GeneratedColumn<String> get json =>
+      $composableBuilder(column: $table.json, builder: (column) => column);
+
+  GeneratedColumn<String> get kind =>
+      $composableBuilder(column: $table.kind, builder: (column) => column);
+
+  GeneratedColumn<String> get status =>
+      $composableBuilder(column: $table.status, builder: (column) => column);
+
+  GeneratedColumn<int> get occurredAt => $composableBuilder(
+    column: $table.occurredAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get amountMinor => $composableBuilder(
+    column: $table.amountMinor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get reference =>
+      $composableBuilder(column: $table.reference, builder: (column) => column);
+
+  GeneratedColumn<String> get decision =>
+      $composableBuilder(column: $table.decision, builder: (column) => column);
+
+  GeneratedColumn<String> get txnId =>
+      $composableBuilder(column: $table.txnId, builder: (column) => column);
+
+  GeneratedColumn<String> get reason =>
+      $composableBuilder(column: $table.reason, builder: (column) => column);
+
+  GeneratedColumn<String> get candidates => $composableBuilder(
+    column: $table.candidates,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$ObservationsTableTableManager
+    extends
+        RootTableManager<
+          _$LedgerDatabase,
+          $ObservationsTable,
+          ObservationRow,
+          $$ObservationsTableFilterComposer,
+          $$ObservationsTableOrderingComposer,
+          $$ObservationsTableAnnotationComposer,
+          $$ObservationsTableCreateCompanionBuilder,
+          $$ObservationsTableUpdateCompanionBuilder,
+          (
+            ObservationRow,
+            BaseReferences<
+              _$LedgerDatabase,
+              $ObservationsTable,
+              ObservationRow
+            >,
+          ),
+          ObservationRow,
+          PrefetchHooks Function()
+        > {
+  $$ObservationsTableTableManager(_$LedgerDatabase db, $ObservationsTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ObservationsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ObservationsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$ObservationsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> messageId = const Value.absent(),
+                Value<String> reader = const Value.absent(),
+                Value<String> json = const Value.absent(),
+                Value<String> kind = const Value.absent(),
+                Value<String> status = const Value.absent(),
+                Value<int?> occurredAt = const Value.absent(),
+                Value<int?> amountMinor = const Value.absent(),
+                Value<String?> reference = const Value.absent(),
+                Value<String> decision = const Value.absent(),
+                Value<String?> txnId = const Value.absent(),
+                Value<String?> reason = const Value.absent(),
+                Value<String?> candidates = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ObservationsCompanion(
+                messageId: messageId,
+                reader: reader,
+                json: json,
+                kind: kind,
+                status: status,
+                occurredAt: occurredAt,
+                amountMinor: amountMinor,
+                reference: reference,
+                decision: decision,
+                txnId: txnId,
+                reason: reason,
+                candidates: candidates,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String messageId,
+                required String reader,
+                required String json,
+                required String kind,
+                required String status,
+                Value<int?> occurredAt = const Value.absent(),
+                Value<int?> amountMinor = const Value.absent(),
+                Value<String?> reference = const Value.absent(),
+                required String decision,
+                Value<String?> txnId = const Value.absent(),
+                Value<String?> reason = const Value.absent(),
+                Value<String?> candidates = const Value.absent(),
+                required int updatedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => ObservationsCompanion.insert(
+                messageId: messageId,
+                reader: reader,
+                json: json,
+                kind: kind,
+                status: status,
+                occurredAt: occurredAt,
+                amountMinor: amountMinor,
+                reference: reference,
+                decision: decision,
+                txnId: txnId,
+                reason: reason,
+                candidates: candidates,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$ObservationsTable, ObservationRow>(table),
+                  BaseReferences<
+                    _$LedgerDatabase,
+                    $ObservationsTable,
+                    ObservationRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$ObservationsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$LedgerDatabase,
+      $ObservationsTable,
+      ObservationRow,
+      $$ObservationsTableFilterComposer,
+      $$ObservationsTableOrderingComposer,
+      $$ObservationsTableAnnotationComposer,
+      $$ObservationsTableCreateCompanionBuilder,
+      $$ObservationsTableUpdateCompanionBuilder,
+      (
+        ObservationRow,
+        BaseReferences<_$LedgerDatabase, $ObservationsTable, ObservationRow>,
+      ),
+      ObservationRow,
+      PrefetchHooks Function()
+    >;
+typedef $$AccountsTableCreateCompanionBuilder = AccountsCompanion Function({
+  required String id,
+  Value<String?> institutionId,
+  Value<String?> mask,
+  required String type,
+  Value<int> rowid,
+});
+typedef $$AccountsTableUpdateCompanionBuilder = AccountsCompanion Function({
+  Value<String> id,
+  Value<String?> institutionId,
+  Value<String?> mask,
+  Value<String> type,
+  Value<int> rowid,
+});
+
+class $$AccountsTableFilterComposer
+    extends Composer<_$LedgerDatabase, $AccountsTable> {
+  $$AccountsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get institutionId => $composableBuilder(
+    column: $table.institutionId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get mask => $composableBuilder(
+    column: $table.mask,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get type => $composableBuilder(
+    column: $table.type,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$AccountsTableOrderingComposer
+    extends Composer<_$LedgerDatabase, $AccountsTable> {
+  $$AccountsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get institutionId => $composableBuilder(
+    column: $table.institutionId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get mask => $composableBuilder(
+    column: $table.mask,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get type => $composableBuilder(
+    column: $table.type,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$AccountsTableAnnotationComposer
+    extends Composer<_$LedgerDatabase, $AccountsTable> {
+  $$AccountsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get institutionId => $composableBuilder(
+    column: $table.institutionId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get mask =>
+      $composableBuilder(column: $table.mask, builder: (column) => column);
+
+  GeneratedColumn<String> get type =>
+      $composableBuilder(column: $table.type, builder: (column) => column);
+}
+
+class $$AccountsTableTableManager
+    extends
+        RootTableManager<
+          _$LedgerDatabase,
+          $AccountsTable,
+          AccountRow,
+          $$AccountsTableFilterComposer,
+          $$AccountsTableOrderingComposer,
+          $$AccountsTableAnnotationComposer,
+          $$AccountsTableCreateCompanionBuilder,
+          $$AccountsTableUpdateCompanionBuilder,
+          (
+            AccountRow,
+            BaseReferences<_$LedgerDatabase, $AccountsTable, AccountRow>,
+          ),
+          AccountRow,
+          PrefetchHooks Function()
+        > {
+  $$AccountsTableTableManager(_$LedgerDatabase db, $AccountsTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$AccountsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$AccountsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$AccountsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> id = const Value.absent(),
+                Value<String?> institutionId = const Value.absent(),
+                Value<String?> mask = const Value.absent(),
+                Value<String> type = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => AccountsCompanion(
+                id: id,
+                institutionId: institutionId,
+                mask: mask,
+                type: type,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String id,
+                Value<String?> institutionId = const Value.absent(),
+                Value<String?> mask = const Value.absent(),
+                required String type,
+                Value<int> rowid = const Value.absent(),
+              }) => AccountsCompanion.insert(
+                id: id,
+                institutionId: institutionId,
+                mask: mask,
+                type: type,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$AccountsTable, AccountRow>(table),
+                  BaseReferences<_$LedgerDatabase, $AccountsTable, AccountRow>(
+                    db,
+                    table,
+                    e,
+                  ),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$AccountsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$LedgerDatabase,
+      $AccountsTable,
+      AccountRow,
+      $$AccountsTableFilterComposer,
+      $$AccountsTableOrderingComposer,
+      $$AccountsTableAnnotationComposer,
+      $$AccountsTableCreateCompanionBuilder,
+      $$AccountsTableUpdateCompanionBuilder,
+      (
+        AccountRow,
+        BaseReferences<_$LedgerDatabase, $AccountsTable, AccountRow>,
+      ),
+      AccountRow,
+      PrefetchHooks Function()
+    >;
+typedef $$TxnsTableCreateCompanionBuilder = TxnsCompanion Function({
+  Value<int> n,
+  required String id,
+  required int amountMinor,
+  required String currency,
+  required String direction,
+  required int occurredAt,
+  Value<String?> accountId,
+  Value<String?> counterparty,
+  Value<String?> reference,
+  required String state,
+  required bool verified,
+});
+typedef $$TxnsTableUpdateCompanionBuilder = TxnsCompanion Function({
+  Value<int> n,
+  Value<String> id,
+  Value<int> amountMinor,
+  Value<String> currency,
+  Value<String> direction,
+  Value<int> occurredAt,
+  Value<String?> accountId,
+  Value<String?> counterparty,
+  Value<String?> reference,
+  Value<String> state,
+  Value<bool> verified,
+});
+
+class $$TxnsTableFilterComposer extends Composer<_$LedgerDatabase, $TxnsTable> {
+  $$TxnsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get n => $composableBuilder(
+    column: $table.n,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get amountMinor => $composableBuilder(
+    column: $table.amountMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get currency => $composableBuilder(
+    column: $table.currency,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get direction => $composableBuilder(
+    column: $table.direction,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get occurredAt => $composableBuilder(
+    column: $table.occurredAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get accountId => $composableBuilder(
+    column: $table.accountId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get counterparty => $composableBuilder(
+    column: $table.counterparty,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get reference => $composableBuilder(
+    column: $table.reference,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get state => $composableBuilder(
+    column: $table.state,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get verified => $composableBuilder(
+    column: $table.verified,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$TxnsTableOrderingComposer
+    extends Composer<_$LedgerDatabase, $TxnsTable> {
+  $$TxnsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get n => $composableBuilder(
+    column: $table.n,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get amountMinor => $composableBuilder(
+    column: $table.amountMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get currency => $composableBuilder(
+    column: $table.currency,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get direction => $composableBuilder(
+    column: $table.direction,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get occurredAt => $composableBuilder(
+    column: $table.occurredAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get accountId => $composableBuilder(
+    column: $table.accountId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get counterparty => $composableBuilder(
+    column: $table.counterparty,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get reference => $composableBuilder(
+    column: $table.reference,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get state => $composableBuilder(
+    column: $table.state,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get verified => $composableBuilder(
+    column: $table.verified,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$TxnsTableAnnotationComposer
+    extends Composer<_$LedgerDatabase, $TxnsTable> {
+  $$TxnsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get n =>
+      $composableBuilder(column: $table.n, builder: (column) => column);
+
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<int> get amountMinor => $composableBuilder(
+    column: $table.amountMinor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get currency =>
+      $composableBuilder(column: $table.currency, builder: (column) => column);
+
+  GeneratedColumn<String> get direction =>
+      $composableBuilder(column: $table.direction, builder: (column) => column);
+
+  GeneratedColumn<int> get occurredAt => $composableBuilder(
+    column: $table.occurredAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get accountId =>
+      $composableBuilder(column: $table.accountId, builder: (column) => column);
+
+  GeneratedColumn<String> get counterparty => $composableBuilder(
+    column: $table.counterparty,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get reference =>
+      $composableBuilder(column: $table.reference, builder: (column) => column);
+
+  GeneratedColumn<String> get state =>
+      $composableBuilder(column: $table.state, builder: (column) => column);
+
+  GeneratedColumn<bool> get verified =>
+      $composableBuilder(column: $table.verified, builder: (column) => column);
+}
+
+class $$TxnsTableTableManager
+    extends
+        RootTableManager<
+          _$LedgerDatabase,
+          $TxnsTable,
+          TxnRow,
+          $$TxnsTableFilterComposer,
+          $$TxnsTableOrderingComposer,
+          $$TxnsTableAnnotationComposer,
+          $$TxnsTableCreateCompanionBuilder,
+          $$TxnsTableUpdateCompanionBuilder,
+          (TxnRow, BaseReferences<_$LedgerDatabase, $TxnsTable, TxnRow>),
+          TxnRow,
+          PrefetchHooks Function()
+        > {
+  $$TxnsTableTableManager(_$LedgerDatabase db, $TxnsTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$TxnsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$TxnsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$TxnsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<int> n = const Value.absent(),
+                Value<String> id = const Value.absent(),
+                Value<int> amountMinor = const Value.absent(),
+                Value<String> currency = const Value.absent(),
+                Value<String> direction = const Value.absent(),
+                Value<int> occurredAt = const Value.absent(),
+                Value<String?> accountId = const Value.absent(),
+                Value<String?> counterparty = const Value.absent(),
+                Value<String?> reference = const Value.absent(),
+                Value<String> state = const Value.absent(),
+                Value<bool> verified = const Value.absent(),
+              }) => TxnsCompanion(
+                n: n,
+                id: id,
+                amountMinor: amountMinor,
+                currency: currency,
+                direction: direction,
+                occurredAt: occurredAt,
+                accountId: accountId,
+                counterparty: counterparty,
+                reference: reference,
+                state: state,
+                verified: verified,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> n = const Value.absent(),
+                required String id,
+                required int amountMinor,
+                required String currency,
+                required String direction,
+                required int occurredAt,
+                Value<String?> accountId = const Value.absent(),
+                Value<String?> counterparty = const Value.absent(),
+                Value<String?> reference = const Value.absent(),
+                required String state,
+                required bool verified,
+              }) => TxnsCompanion.insert(
+                n: n,
+                id: id,
+                amountMinor: amountMinor,
+                currency: currency,
+                direction: direction,
+                occurredAt: occurredAt,
+                accountId: accountId,
+                counterparty: counterparty,
+                reference: reference,
+                state: state,
+                verified: verified,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$TxnsTable, TxnRow>(table),
+                  BaseReferences<_$LedgerDatabase, $TxnsTable, TxnRow>(
+                    db,
+                    table,
+                    e,
+                  ),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$TxnsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$LedgerDatabase,
+      $TxnsTable,
+      TxnRow,
+      $$TxnsTableFilterComposer,
+      $$TxnsTableOrderingComposer,
+      $$TxnsTableAnnotationComposer,
+      $$TxnsTableCreateCompanionBuilder,
+      $$TxnsTableUpdateCompanionBuilder,
+      (TxnRow, BaseReferences<_$LedgerDatabase, $TxnsTable, TxnRow>),
+      TxnRow,
+      PrefetchHooks Function()
+    >;
+typedef $$EvidenceRowsTableCreateCompanionBuilder =
+    EvidenceRowsCompanion Function({
+      Value<int> id,
+      required String messageId,
+      required String source,
+      required String txnId,
+      required String reader,
+      required String createdBy,
+      Value<int?> removedAt,
+      required String observation,
+      Value<int?> occurredAt,
+      Value<String?> referenceKey,
+    });
+typedef $$EvidenceRowsTableUpdateCompanionBuilder =
+    EvidenceRowsCompanion Function({
+      Value<int> id,
+      Value<String> messageId,
+      Value<String> source,
+      Value<String> txnId,
+      Value<String> reader,
+      Value<String> createdBy,
+      Value<int?> removedAt,
+      Value<String> observation,
+      Value<int?> occurredAt,
+      Value<String?> referenceKey,
+    });
+
+class $$EvidenceRowsTableFilterComposer
+    extends Composer<_$LedgerDatabase, $EvidenceRowsTable> {
+  $$EvidenceRowsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get messageId => $composableBuilder(
+    column: $table.messageId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get source => $composableBuilder(
+    column: $table.source,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get txnId => $composableBuilder(
+    column: $table.txnId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get reader => $composableBuilder(
+    column: $table.reader,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get createdBy => $composableBuilder(
+    column: $table.createdBy,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get removedAt => $composableBuilder(
+    column: $table.removedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get observation => $composableBuilder(
+    column: $table.observation,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get occurredAt => $composableBuilder(
+    column: $table.occurredAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get referenceKey => $composableBuilder(
+    column: $table.referenceKey,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$EvidenceRowsTableOrderingComposer
+    extends Composer<_$LedgerDatabase, $EvidenceRowsTable> {
+  $$EvidenceRowsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get messageId => $composableBuilder(
+    column: $table.messageId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get source => $composableBuilder(
+    column: $table.source,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get txnId => $composableBuilder(
+    column: $table.txnId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get reader => $composableBuilder(
+    column: $table.reader,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get createdBy => $composableBuilder(
+    column: $table.createdBy,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get removedAt => $composableBuilder(
+    column: $table.removedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get observation => $composableBuilder(
+    column: $table.observation,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get occurredAt => $composableBuilder(
+    column: $table.occurredAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get referenceKey => $composableBuilder(
+    column: $table.referenceKey,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$EvidenceRowsTableAnnotationComposer
+    extends Composer<_$LedgerDatabase, $EvidenceRowsTable> {
+  $$EvidenceRowsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get messageId =>
+      $composableBuilder(column: $table.messageId, builder: (column) => column);
+
+  GeneratedColumn<String> get source =>
+      $composableBuilder(column: $table.source, builder: (column) => column);
+
+  GeneratedColumn<String> get txnId =>
+      $composableBuilder(column: $table.txnId, builder: (column) => column);
+
+  GeneratedColumn<String> get reader =>
+      $composableBuilder(column: $table.reader, builder: (column) => column);
+
+  GeneratedColumn<String> get createdBy =>
+      $composableBuilder(column: $table.createdBy, builder: (column) => column);
+
+  GeneratedColumn<int> get removedAt =>
+      $composableBuilder(column: $table.removedAt, builder: (column) => column);
+
+  GeneratedColumn<String> get observation => $composableBuilder(
+    column: $table.observation,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get occurredAt => $composableBuilder(
+    column: $table.occurredAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get referenceKey => $composableBuilder(
+    column: $table.referenceKey,
+    builder: (column) => column,
+  );
+}
+
+class $$EvidenceRowsTableTableManager
+    extends
+        RootTableManager<
+          _$LedgerDatabase,
+          $EvidenceRowsTable,
+          EvidenceRow,
+          $$EvidenceRowsTableFilterComposer,
+          $$EvidenceRowsTableOrderingComposer,
+          $$EvidenceRowsTableAnnotationComposer,
+          $$EvidenceRowsTableCreateCompanionBuilder,
+          $$EvidenceRowsTableUpdateCompanionBuilder,
+          (
+            EvidenceRow,
+            BaseReferences<_$LedgerDatabase, $EvidenceRowsTable, EvidenceRow>,
+          ),
+          EvidenceRow,
+          PrefetchHooks Function()
+        > {
+  $$EvidenceRowsTableTableManager(_$LedgerDatabase db, $EvidenceRowsTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$EvidenceRowsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$EvidenceRowsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$EvidenceRowsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                Value<String> messageId = const Value.absent(),
+                Value<String> source = const Value.absent(),
+                Value<String> txnId = const Value.absent(),
+                Value<String> reader = const Value.absent(),
+                Value<String> createdBy = const Value.absent(),
+                Value<int?> removedAt = const Value.absent(),
+                Value<String> observation = const Value.absent(),
+                Value<int?> occurredAt = const Value.absent(),
+                Value<String?> referenceKey = const Value.absent(),
+              }) => EvidenceRowsCompanion(
+                id: id,
+                messageId: messageId,
+                source: source,
+                txnId: txnId,
+                reader: reader,
+                createdBy: createdBy,
+                removedAt: removedAt,
+                observation: observation,
+                occurredAt: occurredAt,
+                referenceKey: referenceKey,
+              ),
+          createCompanionCallback:
+              ({
+                Value<int> id = const Value.absent(),
+                required String messageId,
+                required String source,
+                required String txnId,
+                required String reader,
+                required String createdBy,
+                Value<int?> removedAt = const Value.absent(),
+                required String observation,
+                Value<int?> occurredAt = const Value.absent(),
+                Value<String?> referenceKey = const Value.absent(),
+              }) => EvidenceRowsCompanion.insert(
+                id: id,
+                messageId: messageId,
+                source: source,
+                txnId: txnId,
+                reader: reader,
+                createdBy: createdBy,
+                removedAt: removedAt,
+                observation: observation,
+                occurredAt: occurredAt,
+                referenceKey: referenceKey,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$EvidenceRowsTable, EvidenceRow>(table),
+                  BaseReferences<
+                    _$LedgerDatabase,
+                    $EvidenceRowsTable,
+                    EvidenceRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$EvidenceRowsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$LedgerDatabase,
+      $EvidenceRowsTable,
+      EvidenceRow,
+      $$EvidenceRowsTableFilterComposer,
+      $$EvidenceRowsTableOrderingComposer,
+      $$EvidenceRowsTableAnnotationComposer,
+      $$EvidenceRowsTableCreateCompanionBuilder,
+      $$EvidenceRowsTableUpdateCompanionBuilder,
+      (
+        EvidenceRow,
+        BaseReferences<_$LedgerDatabase, $EvidenceRowsTable, EvidenceRow>,
+      ),
+      EvidenceRow,
+      PrefetchHooks Function()
+    >;
+typedef $$UpcomingItemsTableCreateCompanionBuilder =
+    UpcomingItemsCompanion Function({
+      required String messageId,
+      required int amountMinor,
+      Value<int?> occurredAt,
+      Value<String?> counterparty,
+      Value<String?> institutionId,
+      Value<int> rowid,
+    });
+typedef $$UpcomingItemsTableUpdateCompanionBuilder =
+    UpcomingItemsCompanion Function({
+      Value<String> messageId,
+      Value<int> amountMinor,
+      Value<int?> occurredAt,
+      Value<String?> counterparty,
+      Value<String?> institutionId,
+      Value<int> rowid,
+    });
+
+class $$UpcomingItemsTableFilterComposer
+    extends Composer<_$LedgerDatabase, $UpcomingItemsTable> {
+  $$UpcomingItemsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get messageId => $composableBuilder(
+    column: $table.messageId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get amountMinor => $composableBuilder(
+    column: $table.amountMinor,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get occurredAt => $composableBuilder(
+    column: $table.occurredAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get counterparty => $composableBuilder(
+    column: $table.counterparty,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get institutionId => $composableBuilder(
+    column: $table.institutionId,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$UpcomingItemsTableOrderingComposer
+    extends Composer<_$LedgerDatabase, $UpcomingItemsTable> {
+  $$UpcomingItemsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get messageId => $composableBuilder(
+    column: $table.messageId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get amountMinor => $composableBuilder(
+    column: $table.amountMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get occurredAt => $composableBuilder(
+    column: $table.occurredAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get counterparty => $composableBuilder(
+    column: $table.counterparty,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get institutionId => $composableBuilder(
+    column: $table.institutionId,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$UpcomingItemsTableAnnotationComposer
+    extends Composer<_$LedgerDatabase, $UpcomingItemsTable> {
+  $$UpcomingItemsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get messageId =>
+      $composableBuilder(column: $table.messageId, builder: (column) => column);
+
+  GeneratedColumn<int> get amountMinor => $composableBuilder(
+    column: $table.amountMinor,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get occurredAt => $composableBuilder(
+    column: $table.occurredAt,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get counterparty => $composableBuilder(
+    column: $table.counterparty,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get institutionId => $composableBuilder(
+    column: $table.institutionId,
+    builder: (column) => column,
+  );
+}
+
+class $$UpcomingItemsTableTableManager
+    extends
+        RootTableManager<
+          _$LedgerDatabase,
+          $UpcomingItemsTable,
+          UpcomingRow,
+          $$UpcomingItemsTableFilterComposer,
+          $$UpcomingItemsTableOrderingComposer,
+          $$UpcomingItemsTableAnnotationComposer,
+          $$UpcomingItemsTableCreateCompanionBuilder,
+          $$UpcomingItemsTableUpdateCompanionBuilder,
+          (
+            UpcomingRow,
+            BaseReferences<_$LedgerDatabase, $UpcomingItemsTable, UpcomingRow>,
+          ),
+          UpcomingRow,
+          PrefetchHooks Function()
+        > {
+  $$UpcomingItemsTableTableManager(
+    _$LedgerDatabase db,
+    $UpcomingItemsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$UpcomingItemsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$UpcomingItemsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$UpcomingItemsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> messageId = const Value.absent(),
+                Value<int> amountMinor = const Value.absent(),
+                Value<int?> occurredAt = const Value.absent(),
+                Value<String?> counterparty = const Value.absent(),
+                Value<String?> institutionId = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => UpcomingItemsCompanion(
+                messageId: messageId,
+                amountMinor: amountMinor,
+                occurredAt: occurredAt,
+                counterparty: counterparty,
+                institutionId: institutionId,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String messageId,
+                required int amountMinor,
+                Value<int?> occurredAt = const Value.absent(),
+                Value<String?> counterparty = const Value.absent(),
+                Value<String?> institutionId = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => UpcomingItemsCompanion.insert(
+                messageId: messageId,
+                amountMinor: amountMinor,
+                occurredAt: occurredAt,
+                counterparty: counterparty,
+                institutionId: institutionId,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$UpcomingItemsTable, UpcomingRow>(table),
+                  BaseReferences<
+                    _$LedgerDatabase,
+                    $UpcomingItemsTable,
+                    UpcomingRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$UpcomingItemsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$LedgerDatabase,
+      $UpcomingItemsTable,
+      UpcomingRow,
+      $$UpcomingItemsTableFilterComposer,
+      $$UpcomingItemsTableOrderingComposer,
+      $$UpcomingItemsTableAnnotationComposer,
+      $$UpcomingItemsTableCreateCompanionBuilder,
+      $$UpcomingItemsTableUpdateCompanionBuilder,
+      (
+        UpcomingRow,
+        BaseReferences<_$LedgerDatabase, $UpcomingItemsTable, UpcomingRow>,
+      ),
+      UpcomingRow,
+      PrefetchHooks Function()
+    >;
+
+class $LedgerDatabaseManager {
+  final _$LedgerDatabase _db;
+  $LedgerDatabaseManager(this._db);
+  $$ObservationsTableTableManager get observations =>
+      $$ObservationsTableTableManager(_db, _db.observations);
+  $$AccountsTableTableManager get accounts =>
+      $$AccountsTableTableManager(_db, _db.accounts);
+  $$TxnsTableTableManager get txns => $$TxnsTableTableManager(_db, _db.txns);
+  $$EvidenceRowsTableTableManager get evidenceRows =>
+      $$EvidenceRowsTableTableManager(_db, _db.evidenceRows);
+  $$UpcomingItemsTableTableManager get upcomingItems =>
+      $$UpcomingItemsTableTableManager(_db, _db.upcomingItems);
+}

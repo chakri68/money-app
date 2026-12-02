@@ -11,7 +11,8 @@ the bottom of the right section, with the date.
 | Personal tool; APK published on GitHub for anyone who wants it | Not a commercial app; no Play Store dependency |
 | Android only at first | SMS access and background capture are Android-only |
 | Goal order: automatic capture and accuracy, then weighted splitting (GST/fees), then the receipts vault | User's stated priorities |
-| Accounts in scope: HDFC savings (Acme debit), HDFC Acme credit cards (RuPay and Visa), UPI via GPay (mostly) and Paytm | GPay doesn't notify outgoing payments, so bank SMS and email are the reliable sources |
+| Accounts in scope: HDFC savings (Acme debit), HDFC Acme credit cards (RuPay and Visa), UPI via GPay (mostly) and Paytm (the owner's accounts, the first corpus; widened 2026-12-02, see below) | GPay doesn't notify outgoing payments, so bank SMS and email are the reliable sources |
+| **The product is for any bank, card or wallet, India first; HDFC is the first corpus, not the scope** ([ADR-004](adr-004-multi-institution-ledger.md), 2026-12-02) | The product is for anyone; the owner's accounts only decide what is tested first |
 
 ## Distribution
 
@@ -35,7 +36,8 @@ the bottom of the right section, with the date.
 | Kotlin `SmsReceiver` writes raw SMS to an encrypted SQLite queue; Dart parses later | Capture must work without a Flutter engine and never lose a message |
 | Per-row AES-GCM, keys in Android Keystore; HMAC dedupe hash | SMS are sensitive; the hash can't be brute-forced from the DB file |
 | Queue rows are marked, never deleted, by processing | Safe replay and re-parsing |
-| Only HDFC senders are captured; OTPs are rejected first | Scope and privacy |
+| ~~Only HDFC senders are captured; OTPs are rejected first~~ (superseded 2026-12-02) | |
+| **Capture rule B: keep any business-sender SMS (DLT header or alphanumeric, not a phone number) with an amount; OTPs rejected first** ([ADR-004](adr-004-multi-institution-ledger.md), 2026-12-02) | Banks not in any list are still captured; the model and review sort out promotions |
 | Envelope encryption: one random data key, wrapped by the Keystore key, unwrapped once per process (2026-12-01) | Per-row Keystore calls made reads 40x slower; the DB file is still useless without the device Keystore |
 | Notifications are private on the lock screen, only for live SMS under 10 min old, and >3 collapse into one | No storms from history imports |
 
@@ -59,6 +61,9 @@ the bottom of the right section, with the date.
 | Every rule can be undone; the apply job re-parses its messages the ordinary way | Bulk actions must be reversible |
 | "Not a payment" is a rule kind (`ignore`), confirmed and undone like any rule; bulk ignore is offered only for formats with no money-movement wording, as a checklist | Promotions and notices leave the list without a separate mechanism |
 | User corrections pick fields from spans actually in the message (no free typing) | A corrected rule can never invent data |
+| **Bank knowledge is data: an institution registry (sender ids, vocabulary, phrases) in `packages/ingestion`; only HDFC carries vocabulary and phrases for now** ([ADR-004](adr-004-multi-institution-ledger.md), 2026-12-02) | A bank name or phrase added blindly could re-group real HDFC messages, break confirmed rules or flip a direction |
+| **India specifics (currency, amount prefixes, reference and IFSC shapes, base vocabulary and phrases) live in one region pack** ([ADR-004](adr-004-multi-institution-ledger.md), 2026-12-02) | No scattered literals; other regions can come later |
+| Existing signatures must not change in this refactor; `signatureVersion` stays 4, checked by a golden test (2026-12-02) | Confirmed rules keep matching |
 | Signatures are versioned; rules from an older version match by pattern until the apply job re-keys them from a message they parsed. Saved AI readings are found by message id as well as format id | Improving grouping must not break confirmed rules or throw away model work |
 | A hyphen never joins tokens (except "e-mandate"); names joined by hyphens still group as one name (signature v4, 2026-12-01) | Users select fields in the message and selections snap to tokens, so "LIMITED-NAME" and "PQR-HSBCN…" must split |
 
@@ -73,6 +78,21 @@ the bottom of the right section, with the date.
 | Two job lanes: `model` (read, formats, selftest) and `rules` (apply, applyVerified); they run independently | Applying or undoing rules never waits minutes for the model |
 | The apply job reconciles stored readings with current rules **and** current parser code, and runs on every app start | Parser fixes and interrupted confirms/undos repair themselves |
 | Never log message content | Privacy; logs are readable over adb |
+
+| **Observation has a `kind` (transaction, upcoming, failed, reversal, balance, other); only `parsed` + `transaction` posts** ([ADR-004](adr-004-multi-institution-ledger.md), 2026-12-02) | Status says if the reading is trusted, kind says what the message is; upcoming items leave review |
+| **The prompt input includes the sender; prompt changes land in one commit** ([ADR-004](adr-004-multi-institution-ledger.md), 2026-12-02) | A prompt change re-reads every money message (~75 min) |
+| **Model reads known institutions first, newest first, then unlabelled senders; no cap, no pre-model filter** ([ADR-004](adr-004-multi-institution-ledger.md), 2026-12-02) | A filter could hide a real payment |
+
+## Ledger and reconciliation ([ADR-004](adr-004-multi-institution-ledger.md))
+
+| Decision | Why |
+|---|---|
+| Journal, observation, ledger: transactions are linked to the observations that evidence them (2026-12-02) | A payment described by several messages is counted once |
+| Match by reference first; otherwise same amount, direction, compatible account, within a window (sms/email 30 min, any/statement 3 days) and no evidence from the same source kind yet; one candidate attaches, several go to review (2026-12-02) | Two SMS with the same amount are two payments unless references match |
+| Transaction ids stay stable when a reading changes; a transaction with no live evidence becomes `void`, never deleted (2026-12-02) | The model's reading replaces the parser's without creating a duplicate |
+| The generic parser's provisional reading posts; a transaction is `verified` when a confirmed rule or validated model reading backs it (2026-12-02) | The app works with no model (spec §8) |
+| `review` decisions are stored on the observation and re-decided on every reconcile run; no resolution UI yet (2026-12-02) | They clear themselves when evidence changes |
+| Ledger is a Dart-side Drift database encrypted with SQLCipher, key wrapped by the Keystore; matching in pure-Dart `packages/reconciliation`, storage in `packages/storage` (2026-12-02; SQLCipher packaging decided in Task 7) | Headless jobs already run Dart; matching needs queries |
 
 ## UI
 

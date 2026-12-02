@@ -6,6 +6,18 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
 
 ## Next
 
+Branch `multi-institution` (plan: `docs/superpowers/plans/`, design: `docs/superpowers/specs/2026-12-02-multi-institution-design.md`, [ADR-004](architecture/adr-004-multi-institution-ledger.md)):
+
+- **Region pack and institution registry**; HDFC literals move into data, signatures unchanged (golden test).
+- **Source-neutral message and observation with `kind`**; old stored JSON still loads.
+- **Prompt with the sender**, generalised prompt and self-test cases, in one commit.
+- **Capture rule B** in the Kotlin filter, including history import.
+- **`packages/reconciliation`**: `decide`, accounts, stable ids on re-read, property tests.
+- **`packages/storage`**: Drift ledger, SQLCipher on Android.
+- **Wiring**: read job and queue write to the ledger, "reconcile all" job, ledger summary on the spike Activity page.
+
+Then:
+
 1. **Check the first full AI reading run** over the backlog (~690 messages):
    how many end in review, and why (self-test is 16/16 as of 2026-12-02).
 2. **Live notifications from the model**: a new SMS is notified from the instant
@@ -39,6 +51,7 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
 
 ## Done
 
+- Validator checks "not completed" before direction; future wording without a direction verb holds (`a504fd1`, `f5ef921`)
 - SMS capture spike: receiver → encrypted queue → headless Dart → notification (`35077af` and earlier)
 - Local model in the app; user-selectable LiteRT-LM models; self-test (`c388154`, `eefb49b`)
 - Format grouping improved: 410 → 73 formats (`c388154`)

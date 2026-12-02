@@ -4,6 +4,7 @@ Read before changing anything:
 - `docs/TODO.md`: what to work on, in order. Keep it updated (move finished items to Done with the commit hash).
 - `docs/architecture/decisions.md`: decisions so far. Add new ones there.
 - `spec.md`: the product spec.
+- Scope: the product is for any bank, card or wallet, India first; HDFC is only the first corpus (ADR-004).
 
 ## Rules
 - **Long or must-not-lose work runs in a background job, never in a screen** (ADR-002). Screens only start/stop jobs and show saved state. Jobs save results as they go and are resumable.

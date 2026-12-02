@@ -1,12 +1,13 @@
 # Money — trimmed spec (personal, Android-first)
 
-**v0.3 · 2026-12-01** · supersedes the scope (not the principles) of `spec-flutter.md` v0.2.
+**v0.4 · 2026-12-02** · supersedes the scope (not the principles) of `spec-flutter.md` v0.2.
 Principles kept: deterministic code for money, integer paise, source journal → observation → reconciliation → ledger, no hosted backend, no AI arithmetic, provenance + undo for every change.
 
 ## 1. Decisions
 
 | Question | Decision | Consequence |
 |---|---|---|
+| Product scope | **For any bank, card or wallet; India first.** The owner's HDFC accounts are the first test corpus, not the scope | Bank knowledge is data (institution registry), India specifics sit in one region pack; see `docs/architecture/adr-004-multi-institution-ledger.md` |
 | Audience | Personal tool; signed APK on GitHub Releases for anyone who wants it | No Play Store review; no Gmail OAuth verification; distribution friction instead (see §2) |
 | Platform | Android only. iOS deferred, no Mac needed | Drop iOS adapters, Swift, share extension, Apple models from scope. Keep platform interfaces so iOS stays possible |
 | Primary goal | **Automatic capture + accuracy** | Everything in P0–P1 serves this |
@@ -32,7 +33,7 @@ SMS alone is incomplete in India: UPI Lite payments send no bank SMS, and some b
 | Source | Phase | Role |
 |---|---|---|
 | Manual quick entry | P1 | Cash, corrections. Home-screen widget + quick-settings tile, ≤2 taps |
-| Android SMS: history import + live receiver | P1 (`capture`) | Primary real-time source |
+| Android SMS: history import + live receiver | P1 (`capture`) | Primary real-time source. **Capture rule B:** keep any message from a business sender (DLT header such as `AX-HDFCBK`, or any alphanumeric non-phone sender) whose body has an amount (`Rs`/`INR`/`₹` + digit); OTPs are rejected first. The institution registry only labels the sender, it never drops a message |
 | Statement import: CSV, XLS, password-protected PDF (bank + credit card) | P1 | **Ground truth.** Monthly reconciliation closes SMS gaps |
 | Notification listener: Gmail + GPay/Paytm (`capture`, opt-in) | **P2** | **Trigger and hint, not source of truth.** A Gmail notification from an allowlisted sender (HDFC alerts, merchants) wakes the IMAP connector to fetch that one message immediately → near-real-time email capture without polling. If the snippet contains a parseable amount, create a *provisional* observation that the full email later confirms. GPay/Paytm notifications only exist for incoming money → settlement hints. Limits: snippet is truncated (no items), Gmail doesn't notify for Updates/Promotions categories by default (where alerts and receipts often land), notifications can be grouped/missed and have no history. Filter by package + sender in Kotlin; drop everything else unstored. Extra cost on top of SMS is only the restricted-settings toggle (Play Protect already reacts to SMS). |
 | Share-to-app (text, PDF, image) | P2 | Anything else |
@@ -102,7 +103,7 @@ Bill
 - **Single parser, in Dart.** Kotlin `BroadcastReceiver`/listener only appends raw events to an encrypted native queue and enqueues WorkManager work. Processing runs Dart in a headless engine (WorkManager callback). The notification is posted after canonical processing, so no "provisional" duplicate parser. Validate in P0 that latency is acceptable (target < 10 s from SMS to notification).
 - Native queue: small SQLCipher (or Keystore-wrapped AES file) DB owned by Kotlin; Dart drains it in a transaction and acks by id. Idempotent on content hash.
 - Storage: Drift + SQLCipher; key wrapped by Android Keystore; optional biometric gate.
-- Packages: `domain` (money, allocation, ledger invariants), `ingestion` (parsers + corpus), `reconciliation`, `storage`, `app`. Others (connectors SDK, intelligence, charts, motion) start as folders inside `app` and split out only when needed.
+- Packages: `domain` (money, allocation, ledger invariants), `ingestion` (region pack, institution registry, parsers + corpus), `reconciliation` (matching, pure Dart), `storage` (Drift ledger), `app`. Others (connectors SDK, intelligence, charts, motion) start as folders inside `app` and split out only when needed.
 - Backup: encrypted, passphrase-held export file; optional upload to the user's own Google Drive app-data folder (`drive.appdata`, non-restricted). This is the only answer to "phone lost".
 - Design: one design-system pass (Mobbin references → tokens, components, motion tokens) before P1 UI, not a research gate per feature. Motion and accessibility requirements from v0.2 §11 stay.
 
@@ -147,9 +148,9 @@ Receipt OCR (ML Kit) for paper bills → editable items → allocation engine, d
 ### P4 — Ask and richer intelligence
 Natural-language Ask (typed read-only query plans over deterministic aggregation), semantic categorization/group suggestions, local embeddings if useful. Never required.
 
-## 9. Initial source set (owner's accounts → P0 corpus)
+## 9. First corpus (owner's accounts)
 
-All accounts are HDFC Bank, so P1 needs **one bank's formats**, not a generic parser zoo.
+The product is for any bank (§1). The owner's accounts are all HDFC Bank, so the first corpus and the first formats are HDFC's; other banks are added from their real messages, not guessed.
 
 | Account | Typical payment paths | Evidence available |
 |---|---|---|

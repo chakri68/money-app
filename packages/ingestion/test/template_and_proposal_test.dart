@@ -169,6 +169,16 @@ void main() {
       expect(v.observation.reason, startsWith('not a completed transaction'));
     });
 
+    test('no backed direction plus future wording holds as not completed', () {
+      final v = validateProposal(
+        'Rs.5000.00 is due on 07/03/26 for Acme Invest SIP. Please keep funds ready.',
+        const FieldProposal(amount: '5000.00', direction: 'debit', kind: 'transaction'),
+        parserId: 'llm:test',
+      );
+      expect(v.observation.status, ObservationStatus.needsReview);
+      expect(v.observation.reason, startsWith('not a completed transaction'));
+    });
+
     test('upcoming overrule still posts a plainly completed mandate', () {
       final v = validateProposal(
         'UPI Mandate: Sent Rs.199.00 from HDFC Bank A/c 1111 To Acme Music 05/03/26 Ref 498765432109',

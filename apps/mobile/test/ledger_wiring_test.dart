@@ -1,4 +1,6 @@
 // All messages in this file are synthetic test data, not real messages.
+import 'dart:convert';
+
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
@@ -8,6 +10,7 @@ import 'package:money_app/capture/capture_api.dart';
 import 'package:money_app/capture/formats.dart';
 import 'package:money_app/capture/ledger.dart';
 import 'package:money_app/capture/process_queue.dart';
+import 'package:money_ingestion/money_ingestion.dart' show modelInput, smsExtractSystemPrompt;
 import 'package:money_storage/money_storage.dart';
 
 import 'formats_test.dart' show JobApi, upiA;
@@ -44,6 +47,29 @@ class WiringApi extends JobApi {
 
   @override
   Future<String> ledgerKey() async => throw PlatformException(code: ledgerKeyError ?? 'UNSUPPORTED');
+
+  /// The model also reads the UPI reference when the message has one.
+  @override
+  Future<({String raw, int ms})> llmPropose(String system, String message) async {
+    final r = await super.llmPropose(system, message);
+    final ref = RegExp(r'Ref (\d{12})').firstMatch(message)?.group(1);
+    if (ref == null) return r;
+    return (raw: r.raw.replaceFirst('}', ',"reference":"$ref"}'), ms: r.ms);
+  }
+
+  /// Cancels a job once this many rows were completed (null: never).
+  int? cancelAfterCompletes;
+  var completes = 0;
+
+  @override
+  Future<void> complete(int id, {required String status, required String resultJson}) async {
+    completes++;
+    await super.complete(id, status: status, resultJson: resultJson);
+  }
+
+  @override
+  Future<bool> jobCancelled() async =>
+      (cancelAfterCompletes != null && completes >= cancelAfterCompletes!) || await super.jobCancelled();
 }
 
 /// Everything the ledger holds, as one comparable text.
@@ -115,6 +141,52 @@ void main() {
     expect((await ledger.summary()).upcoming, 1);
     await runApplyJob(api, ledger: ledger);
     expect(await stateOf(ledger), first);
+  });
+
+  test("reconcile-all over an older snapshot never rolls back the model's reading", () async {
+    final api = WiringApi()..arrive(1, upiA, now);
+    await processPendingQueue(api, now: () => now, ledger: ledger);
+    final older = await api.events(); // holds the generic parser's reading
+    await runReadJob(api, ledger: ledger);
+    final read = (await ledger.posted()).single;
+    expect(read.verified, isTrue);
+    expect(read.reference, '612345678901');
+
+    expect(await reconcileAll(ledger, older), 0);
+    final txn = (await ledger.posted()).single;
+    expect(txn.id, read.id);
+    expect(txn.verified, isTrue);
+    expect(txn.reference, '612345678901');
+    expect((await ledger.observation('sms:1'))!.reader, startsWith('ai:'));
+  });
+
+  test('reconcile-all records nothing for messages the ledger already has as stored', () async {
+    final api = WiringApi()
+      ..arrive(1, upiA, now)
+      ..arrive(2, upcomingBody, now.add(const Duration(minutes: 1)));
+    await processPendingQueue(api, now: () => now, ledger: ledger);
+    await runReadJob(api, ledger: ledger);
+    final before = await stateOf(ledger);
+    final updated = [for (final id in ['sms:1', 'sms:2']) (await ledger.observation(id))!.updatedAt];
+    expect(await reconcileAll(ledger, await api.events()), 0);
+    expect(await stateOf(ledger), before);
+    expect([for (final id in ['sms:1', 'sms:2']) (await ledger.observation(id))!.updatedAt], updated);
+  });
+
+  test("the apply job's rewrite pass records the reading it changes", () async {
+    final api = WiringApi()..arrive(1, upiA, now);
+    await processPendingQueue(api, now: () => now, ledger: ledger);
+    expect((await ledger.posted()).single.verified, isFalse);
+    // A model reading saved, but its job stopped before updating the row.
+    final r = await api.llmPropose(smsExtractSystemPrompt, modelInput((await api.events()).single.message));
+    await api.aiPut(readKey(1), jsonEncode(AiRead(raw: r.raw, model: 'm.litertlm', prompt: promptVersion, ms: 1).toJson()));
+    // Stop the job right after the rewrite pass, before reconcile-all.
+    api.cancelAfterCompletes = api.completes + 1;
+    await runApplyJob(api, ledger: ledger);
+    expect(api.completes, 2, reason: 'the reading was rewritten');
+    final txn = (await ledger.posted()).single;
+    expect(txn.verified, isTrue);
+    expect((await ledger.observation('sms:1'))!.reader, 'ai:m.litertlm');
   });
 
   test('without a ledger (core build, or no key yet) the jobs still finish', () async {

@@ -416,6 +416,9 @@ Future<void> _apply(CaptureApi api, bool verifiedOnly, LedgerStore? ledger) asyn
     }
     final (e, o) = changes[i];
     await api.complete(e.id, status: 'processed', resultJson: observationJson(o, e.body));
+    // The new reading is the current one: record it now, whatever its reader
+    // (reconcile-all only backfills and never downgrades).
+    await recordInLedger(ledger, e.message, o);
   }
   if (ledger != null) {
     await reconcileAll(ledger, await api.events(), onItem: (i, n) async {

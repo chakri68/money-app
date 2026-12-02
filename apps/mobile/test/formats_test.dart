@@ -172,7 +172,7 @@ void main() {
       }),
     });
     final api = JobApi([legacy, stored(2, upiA)]);
-    expect(needsKindRecompute(await api.events()), isTrue);
+    expect((await api.events()).any((e) => isLegacyReading(e.resultJson)), isTrue);
     expect(Observation.fromJson(jsonDecode(legacy.resultJson) as Map<String, Object?>).kind,
         ObservationKind.upcoming);
     api.store[readKey(1)] = jsonEncode(const AiRead(
@@ -188,7 +188,7 @@ void main() {
     expect(o.kind, ObservationKind.transaction);
     expect(o.status, ObservationStatus.needsReview);
     expect(o.reason, 'model direction not supported by text');
-    expect(needsKindRecompute(await api.events()), isFalse);
+    expect((await api.events()).any((e) => isLegacyReading(e.resultJson)), isFalse);
   });
 
   test('formatId is stable', () {

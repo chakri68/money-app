@@ -1,4 +1,5 @@
-/// Connection setup for the ledger file: encryption key, WAL, busy timeout.
+/// Connection setup for the ledger file: encryption key, in-memory temp
+/// store, WAL, busy timeout.
 library;
 
 import 'package:sqlite3/common.dart';
@@ -25,6 +26,8 @@ void prepareLedgerConnection(CommonDatabase db, {required String hexKey}) {
   db.execute('PRAGMA key = "x\'$hexKey\'"');
   // Fails here (not at first use) when the key is wrong.
   db.select('SELECT count(*) FROM sqlite_master');
+  // Temp tables and sort spills in memory, never as plaintext temp files.
+  db.execute('PRAGMA temp_store = MEMORY');
   db.execute('PRAGMA busy_timeout = 5000');
   db.execute('PRAGMA journal_mode = WAL');
 }

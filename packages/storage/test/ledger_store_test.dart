@@ -432,6 +432,8 @@ void main() {
       prepareLedgerConnection(again, hexKey: key);
       expect(again.select('PRAGMA journal_mode').single.values.single, 'wal');
       expect(again.select('PRAGMA busy_timeout').single.values.single, 5000);
+      // Temp tables and sort spills stay in memory, never as plaintext files.
+      expect(again.select('PRAGMA temp_store').single.values.single, 2);
       expect(again.select('SELECT count(*) AS n FROM txns').single['n'], 1);
       again.close();
 

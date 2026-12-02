@@ -43,7 +43,13 @@ reading trustworthy). Old stored JSON loads: `not a completed transaction`
 becomes `upcoming`, anything else `transaction`. A validated upcoming, failed or
 reversal reading is `parsed` with that kind; `balance` and `other` are
 `ignored`. Text "not completed" wording or the model's non-transaction kind sets
-the kind; neither can turn a non-transaction into a transaction.
+the kind; neither can turn a non-transaction into a transaction. Two limits
+(2026-12-03): the model's `failed`/`reversal` stands only when the text has
+failed/declined or reversed/reversal wording, otherwise the reading stays a
+`transaction` in review ("model says failed, text does not"); and a confirmed
+rule's reading is never posted when the text says the message is not completed
+(free words are wildcards, so one rule can cover "executed" and "registered"):
+it goes to review with the text's kind, as the generic parser does.
 
 **What posts.** Only `parsed` + `transaction`, including the generic parser's
 provisional reading, so the app works with no model. A transaction is

@@ -42,10 +42,10 @@ final amountNumber = india.amountNumber;
 
 /// Boilerplate and meaning-bearing words of bank/UPI messages: the region's
 /// plus every institution's. Lower-case.
-final Set<String> smsVocabulary = {
+final Set<String> smsVocabulary = Set.unmodifiable({
   ...india.vocabulary,
   for (final i in institutions) ...i.vocabulary,
-};
+});
 
 bool isVocabWord(String w) => smsVocabulary.contains(w.toLowerCase());
 

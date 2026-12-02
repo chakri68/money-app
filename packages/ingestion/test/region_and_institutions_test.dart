@@ -35,4 +35,10 @@ void main() {
     expect(india.ifscShape.hasMatch('HSBC0000123'), isTrue);
     expect(smsVocabulary, containsAll(['hdfc', 'hdfcbank', 'debited']));
   });
+
+  test('the registry and the vocabulary cannot be changed at run time', () {
+    expect(() => institutions.add(institutions.first), throwsUnsupportedError);
+    expect(() => smsVocabulary.add('acme'), throwsUnsupportedError);
+    expect(isVocabWord('acme'), isFalse);
+  });
 }

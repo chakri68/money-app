@@ -59,7 +59,7 @@ Per account and month: `statement rows matched / statement rows`, SMS-only items
 - Recognize and never ingest OTPs. Separate states: pending / settled / failed / reversed / unknown. Card mandate pre-debit notices and UPI AutoPay notices → **upcoming** items, not transactions.
 - "Teach this format" (manual highlight of spans) remains the fallback when the model is absent or wrong; it produces the same kind of rule.
 
-**Reconciliation** (unchanged from v0.2 §5, keep all of it): source identity → reference match (UPI RRN, card auth code, IMPS/NEFT ref) scoped by account → scored candidates (amount, time window, merchant alias, account hint) → auto-link only with a unique strong match and margin → otherwise review. Many-to-many links with explicit allocated amounts. Revision/undo, never silent delete.
+**Reconciliation** (unchanged from v0.2 §5, keep all of it; the current first cut is [ADR-004](docs/architecture/adr-004-multi-institution-ledger.md): reference match first, then a single candidate in a time window, excluding a transaction that already has evidence from the same source kind; several candidates go to review): source identity → reference match (UPI RRN, card auth code, IMPS/NEFT ref) scoped by account → scored candidates (amount, time window, merchant alias, account hint) → auto-link only with a unique strong match and margin → otherwise review. Many-to-many links with explicit allocated amounts. Revision/undo, never silent delete.
 
 Explicitly handled in P1: duplicate SMS, SMS ↔ notification ↔ statement triple for one payment, failed + retried UPI, reversals, card bill payment vs card purchases, self-transfers between own accounts, ATM → cash account, refunds.
 

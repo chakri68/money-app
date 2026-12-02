@@ -34,8 +34,8 @@ final class Institution {
   });
 }
 
-final List<Institution> institutions = [
-  const Institution(
+const List<Institution> institutions = [
+  Institution(
     id: 'hdfc',
     name: 'HDFC Bank',
     type: InstitutionType.bank,
@@ -49,37 +49,37 @@ final List<Institution> institutions = [
       r'\bused on\b[^\n]{0,40}?\bcard\b',
     ],
   ),
-  const Institution(
+  Institution(
     id: 'icici',
     name: 'ICICI Bank',
     type: InstitutionType.bank,
     smsSenders: ['ICICIB', 'ICICIT'],
   ),
-  const Institution(
+  Institution(
     id: 'sbi',
     name: 'State Bank of India',
     type: InstitutionType.bank,
     smsSenders: ['SBIINB', 'SBIPSG'],
   ),
-  const Institution(
+  Institution(
     id: 'sbicard',
     name: 'SBI Card',
     type: InstitutionType.card,
     smsSenders: ['SBICRD'],
   ),
-  const Institution(
+  Institution(
     id: 'axis',
     name: 'Axis Bank',
     type: InstitutionType.bank,
     smsSenders: ['AXISBK'],
   ),
-  const Institution(
+  Institution(
     id: 'kotak',
     name: 'Kotak Mahindra Bank',
     type: InstitutionType.bank,
     smsSenders: ['KOTAKB'],
   ),
-  const Institution(
+  Institution(
     id: 'paytmbank',
     name: 'Paytm Payments Bank',
     type: InstitutionType.wallet,

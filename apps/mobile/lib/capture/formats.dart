@@ -43,9 +43,6 @@ bool isLegacyReading(String resultJson) {
   }
 }
 
-/// Some stored reading predates kinds: start the apply job to recompute it.
-bool needsKindRecompute(List<StoredEvent> events) => events.any((e) => isLegacyReading(e.resultJson));
-
 /// Formats with no confirmed rule, largest first. Messages the generic parser
 /// already ignores (OTPs, no amount) are left out.
 List<FormatCluster> unconfirmedFormats(List<StoredEvent> events, RuleBook book) {

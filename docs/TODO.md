@@ -14,11 +14,21 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   registry carries vocabulary for HDFC only).
 - **Check the ledger on the phone**: first open in the headless worker,
   "reconcile all" over the backlog, the Activity summary line.
+- **Check the first upgrade start on the phone**: the legacy-reading rewrite and
+  the ledger backfill run while the read job runs.
+- **OTP filter drops real transaction SMS** whose footer says "do not share" /
+  "never share your OTP" (Kotlin `SmsFilter` and the Dart generic `_otp`);
+  revisit for non-HDFC banks.
+- **Amounts without a Rs/INR/₹ prefix** ("debited by 20.0") are not captured;
+  Dart `amountPrefix` is case-sensitive ("Inr") while the Kotlin hint is not.
+- **`api.events()` limit 5000 caps apply and "reconcile all"**; capture rule B
+  raises message volume.
 
 Then:
 
 1. **Check the first full AI reading run** over the backlog (~690 messages):
-   how many end in review, and why (self-test is 16/16 as of 2026-12-02).
+   how many end in review, and why (the self-test has 21 cases now; re-run it
+   on the phone after this branch).
 2. **Live notifications from the model**: a new SMS is notified from the instant
    parse; update or delay it until the model's reading (a few seconds).
 3. **Payee quality**: HDFC writes some UPI IDs with a space instead of '@'
@@ -55,6 +65,7 @@ Branch `multi-institution` ([ADR-004](architecture/adr-004-multi-institution-led
 - `packages/reconciliation`: `decide`, accounts, stable ids on re-read, property tests (`9923554`, `60b3432`)
 - `packages/storage`: Drift ledger, SQLCipher (sqlite3mc), key from the Keystore (`0174048`)
 - Wiring: queue, read and apply jobs record into the ledger; "reconcile all" in the apply job; summary on Activity; raw key, safe first open (`f01a001`)
+- Branch review fixes: rules and model kinds never post or hide against the text (`86f81f9`); prompt merchant example grounded, account may follow "ending" (`ca885ed`); docs, unmodifiable registry/vocabulary, in-memory temp store
 
 
 - Validator checks "not completed" before direction; future wording without a direction verb holds (`a504fd1`, `f5ef921`)

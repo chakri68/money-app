@@ -174,14 +174,14 @@ void main() {
       expect(v.observation.movesMoney, isFalse);
     });
 
-    test('a due reminder with no payment verb is an upcoming item', () {
+    test('a due reminder with no payment verb is upcoming; the model said transaction, so a person checks', () {
       final v = validateProposal(
         'Rs.5000.00 is due on 07/03/26 for Acme Invest SIP. Please keep funds ready.',
         const FieldProposal(amount: '5000.00', direction: 'debit', kind: 'transaction'),
         parserId: 'llm:test',
       );
       expect(v.observation.kind, ObservationKind.upcoming);
-      expect(v.observation.status, ObservationStatus.parsed);
+      expect(v.observation.status, ObservationStatus.needsReview);
       expect(v.observation.amountMinor, 500000);
       expect(v.observation.reason, startsWith('not a completed transaction'));
       expect(v.observation.movesMoney, isFalse);

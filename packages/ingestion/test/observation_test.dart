@@ -166,14 +166,33 @@ void main() {
       expect(o.status, ObservationStatus.needsReview);
     });
 
-    test('due reminder read as a debit is upcoming (future words, no payment verb)', () {
-      final o = validate(
-        'Rs.5000.00 is due on 07/03/26 for Acme Invest SIP. Please keep funds ready.',
-        const FieldProposal(amount: '5000.00', direction: 'debit', kind: 'transaction'),
-      );
+    const due = 'Rs.5000.00 is due on 07/03/26 for Acme Invest SIP. Please keep funds ready.';
+
+    test('due reminder the model calls a transaction: upcoming, but in review (weak signal only)', () {
+      final o = validate(due, const FieldProposal(amount: '5000.00', direction: 'debit', kind: 'transaction'));
+      expect(o.kind, ObservationKind.upcoming);
+      expect(o.status, ObservationStatus.needsReview);
+      expect(o.amountMinor, 500000);
+      expect(o.reason, startsWith('not a completed transaction'));
+      final noKind = validate(due, const FieldProposal(amount: '5000.00', direction: 'debit'));
+      expect(noKind.kind, ObservationKind.upcoming);
+      expect(noKind.status, ObservationStatus.needsReview);
+    });
+
+    test('due reminder the model calls upcoming leaves review', () {
+      final o = validate(due, const FieldProposal(amount: '5000.00', direction: 'debit', kind: 'upcoming'));
       expect(o.kind, ObservationKind.upcoming);
       expect(o.status, ObservationStatus.parsed);
       expect(o.amountMinor, 500000);
+    });
+
+    test('a processed payment with no known verb is never silently upcoming', () {
+      final o = validate(
+        'Your payment of Rs.2,000 for Card XX1234 has been processed. Total due Rs.0',
+        const FieldProposal(amount: '2,000', direction: 'debit', kind: 'transaction'),
+      );
+      expect(o.kind, ObservationKind.upcoming);
+      expect(o.status, ObservationStatus.needsReview);
       expect(o.reason, startsWith('not a completed transaction'));
     });
 

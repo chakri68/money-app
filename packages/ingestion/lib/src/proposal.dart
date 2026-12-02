@@ -230,6 +230,16 @@ ValidatedProposal validateProposal(
         dropped);
   }
 
+  // Upcoming only from the weak signal (future words, no payment verb) while
+  // the model says transaction: verb lists are narrow ("processed"), so a
+  // person checks instead of it silently leaving review.
+  if (kind == ObservationKind.upcoming && strongKind == null && modelKind == null) {
+    return ValidatedProposal(
+        review('not a completed transaction (upcoming)', amount: amount, dir: dir, kind: kind),
+        spans,
+        dropped);
+  }
+
   if (modelOnly) {
     return ValidatedProposal(
         review('model says ${p.kind}, text reads as a payment', amount: amount, dir: dir, kind: kind),

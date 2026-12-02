@@ -37,8 +37,6 @@ const golden = <String, List<Object>>{
     'e-mandate!\n{AMT} will be deducted on #/#/#, #:#:#\nfor {X} mandate', true, false, true],
   'E-Mandate! Rs.5000.00 will be deducted on 07/03/26 For Acme Invest SIP': [
     'e-mandate! {AMT} will be deducted on #/#/# for {X} sip', true, false, true],
-  'HDFC BANK DIGITAL CREDIT': [
-    'hdfc bank {X} credit', false, false, false],
   'INR 5.00 deposited in HDFC Bank A/c XX7709 on 30-NOV-26': [
     '{AMT} deposited in hdfc bank a/c {ID} on #-{X}-#', false, true, false],
   'Payment of Rs.18,450.00 received towards your HDFC Bank Credit Card XX9876 on 25-11-26. Thank you.': [
@@ -153,6 +151,12 @@ const golden = <String, List<Object>>{
     'your statement is {X} to netbanking.', false, false, false],
   'e-mandate registered': [
     'e-mandate {X}', false, false, true],
+  'Welcome Bonus\nGet 10% cashback on HDFC Bank Digital Rupee app. Load: https://1.hdfc.bank.in/HDFCBK/s/smpl0001 T&C': [
+    '{X}\n{X} #% {X} on hdfc bank {X}: {URL} {X}', false, false, false],
+  'Welcome Bonus\nGet 10% cashback on HDFC Bank Digital Rupee app. Load: https://1.hdfc.bank.in/HDFCBK/s/smpl0002 T&C': [
+    '{X}\n{X} #% {X} on hdfc bank {X}: {URL} {X}', false, false, false],
+  'Sent Rs.1.20\nFrom HDFC Bank A/C *7709\nTo HDFC BANK DIGITAL CREDIT \nOn 30/11/26\nRef 612300004405\nNot You?': [
+    'sent {AMT}\nfrom hdfc bank a/c *#\nto hdfc bank {X} credit\non #/#/#\nref #\nnot you?', true, false, false],
 };
 
 void main() {

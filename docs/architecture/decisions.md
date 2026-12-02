@@ -66,6 +66,9 @@ the bottom of the right section, with the date.
 | Existing signatures must not change in this refactor; `signatureVersion` stays 4, checked by a golden test (2026-12-02) | Confirmed rules keep matching |
 | Signatures are versioned; rules from an older version match by pattern until the apply job re-keys them from a message they parsed. Saved AI readings are found by message id as well as format id | Improving grouping must not break confirmed rules or throw away model work |
 | A hyphen never joins tokens (except "e-mandate"); names joined by hyphens still group as one name (signature v4, 2026-12-01) | Users select fields in the message and selections snap to tokens, so "LIMITED-NAME" and "PQR-HSBCN…" must split |
+| **Observation has a `kind` (transaction, upcoming, failed, reversal, balance, other); only `parsed` + `transaction` posts** ([ADR-004](adr-004-multi-institution-ledger.md), 2026-12-02) | Status says if the reading is trusted, kind says what the message is; upcoming items leave review |
+| **The prompt input includes the sender; prompt changes land in one commit** ([ADR-004](adr-004-multi-institution-ledger.md), 2026-12-02) | A prompt change re-reads every money message (~75 min) |
+| **Model reads known institutions first, newest first, then unlabelled senders; no cap, no pre-model filter** ([ADR-004](adr-004-multi-institution-ledger.md), 2026-12-02) | A filter could hide a real payment |
 
 ## App architecture ([ADR-002](adr-002-background-work.md))
 
@@ -78,10 +81,6 @@ the bottom of the right section, with the date.
 | Two job lanes: `model` (read, formats, selftest) and `rules` (apply, applyVerified); they run independently | Applying or undoing rules never waits minutes for the model |
 | The apply job reconciles stored readings with current rules **and** current parser code, and runs on every app start | Parser fixes and interrupted confirms/undos repair themselves |
 | Never log message content | Privacy; logs are readable over adb |
-
-| **Observation has a `kind` (transaction, upcoming, failed, reversal, balance, other); only `parsed` + `transaction` posts** ([ADR-004](adr-004-multi-institution-ledger.md), 2026-12-02) | Status says if the reading is trusted, kind says what the message is; upcoming items leave review |
-| **The prompt input includes the sender; prompt changes land in one commit** ([ADR-004](adr-004-multi-institution-ledger.md), 2026-12-02) | A prompt change re-reads every money message (~75 min) |
-| **Model reads known institutions first, newest first, then unlabelled senders; no cap, no pre-model filter** ([ADR-004](adr-004-multi-institution-ledger.md), 2026-12-02) | A filter could hide a real payment |
 
 ## Ledger and reconciliation ([ADR-004](adr-004-multi-institution-ledger.md))
 

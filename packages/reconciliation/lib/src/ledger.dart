@@ -89,7 +89,10 @@ final class Evidence {
   final EvidenceBy createdBy;
   final DateTime? removedAt;
 
-  /// The reading this evidence stands for (txn fields are derived from it).
+  /// Snapshot of the reading this evidence was decided from, stored with the
+  /// evidence (not a join to the message's current observation): txn fields
+  /// are derived from it, and a re-read by the same reader with a different
+  /// reading is detected by comparing against it.
   final Observation observation;
 
   const Evidence({
@@ -115,7 +118,8 @@ final class Evidence {
   );
 }
 
-/// Money that will move (mandate, reminder, bill due). Never posted.
+/// Money that will move (mandate, reminder, bill due), from a `parsed`
+/// `upcoming` reading. Never posted.
 final class UpcomingItem {
   final String messageId;
   final int amountMinor;

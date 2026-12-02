@@ -48,7 +48,7 @@ void main() {
     expect(l.upcoming.single.messageId, 'sms:1');
     expect(l.upcoming.single.amountMinor, 50000);
 
-    // A legacy held reading (needsReview + upcoming) is an upcoming item too, never posted.
+    // A held reading (needsReview + upcoming) may be a real payment: no upcoming item, never posted.
     final legacy = Observation.fromJson({
       'status': 'needsReview',
       'parser': 'ai:g',
@@ -56,9 +56,9 @@ void main() {
       'direction': 'debit',
       'reason': 'not a completed transaction (upcoming)',
     });
-    expect(rec(l, 'sms:2', legacy), isA<Upcoming>());
+    expect(rec(l, 'sms:2', legacy), isA<Skip>());
     expect(l.posted, isEmpty);
-    expect(l.upcoming, hasLength(2));
+    expect(l.upcoming, hasLength(1));
   });
 
   test('failed and ignored never post', () {
@@ -209,6 +209,27 @@ void main() {
     expect(txn.reference, 'UTR5');
     expect(l.evidence, hasLength(1));
     expect(l.liveEvidenceFor('sms:1')!.reader, 'ai:gemma');
+  });
+
+  test('a reference found on re-read merges a re-sent sms (both orders)', () {
+    final later = t0.add(const Duration(hours: 1));
+    Observation generic({DateTime? at}) => reading(parser: genericParserId, at: at);
+    Observation ai({DateTime? at}) => reading(parser: 'ai:g', reference: 'UTR123456789', at: at);
+
+    final l = MemoryLedger();
+    expect(rec(l, 'sms:1', generic()), isA<NewTxn>());
+    expect(rec(l, 'sms:2', generic(at: later)), isA<NewTxn>());
+    final first = l.posted.first.id;
+    final second = l.posted.last.id;
+    expect(rec(l, 'sms:1', ai()), KeepAndRefresh(first));
+    expect(rec(l, 'sms:2', ai(at: later)), Detach(second, Attach(first)));
+    expect(l.posted.single.id, first);
+    expect(l.txn(second)!.state, TxnState.void_);
+
+    final m = MemoryLedger();
+    expect(rec(m, 'sms:1', ai()), isA<NewTxn>());
+    expect(rec(m, 'sms:2', ai(at: later)), isA<Attach>());
+    expect(m.posted, hasLength(1));
   });
 
   test('reread with a different amount detaches and voids', () {

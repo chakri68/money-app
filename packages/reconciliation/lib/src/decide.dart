@@ -190,9 +190,12 @@ int _byTrust(Evidence a, Evidence b) {
 /// ledger seen through [view].
 ///
 /// 1. Linked already: still a parsed transaction with the txn's amount and
-///    direction → [Skip] if the reading is unchanged, else [KeepAndRefresh].
-///    Otherwise [Detach] with the decision for an unlinked message.
-/// 2. Unlinked: upcoming → [Upcoming]; anything but a parsed transaction
+///    direction, and its reference names no other compatible posted txn →
+///    [Skip] if the reading is unchanged, else [KeepAndRefresh]. Otherwise
+///    [Detach] with the decision for the message unlinked (so a reference
+///    found on re-read merges it into the payment that has it).
+/// 2. Unlinked: parsed upcoming → [Upcoming] (a held `needsReview` upcoming
+///    may be a real payment: [Skip]); anything but a parsed transaction
 ///    with amount and direction → [Skip].
 /// 3. Reference: posted txns with live evidence carrying the same reference
 ///    and a compatible institution. One with the same amount and direction
@@ -205,16 +208,29 @@ Decision decide(String messageId, Observation o, LedgerView view, {required Stri
   final linked = view.liveEvidenceFor(messageId);
   if (linked != null) {
     final txn = view.txn(linked.txnId);
-    if (txn != null && o.movesMoney && o.amountMinor == txn.amountMinor && o.direction == txn.direction) {
+    final without = _Without(view, linked);
+    if (txn != null &&
+        o.movesMoney &&
+        o.amountMinor == txn.amountMinor &&
+        o.direction == txn.direction &&
+        !_referencesAnotherTxn(o, without, txn.id)) {
       return linked.reader == reader && _sameReading(linked.observation, o) ? const Skip() : KeepAndRefresh(txn.id);
     }
-    return Detach(linked.txnId, _decideUnlinked(messageId, o, _Without(view, linked)));
+    return Detach(linked.txnId, _decideUnlinked(messageId, o, without));
   }
   return _decideUnlinked(messageId, o, view);
 }
 
+/// [o]'s reference names a compatible posted txn other than [linkedTxnId]
+/// (a re-read found the reference of a payment already in the ledger).
+bool _referencesAnotherTxn(Observation o, LedgerView view, String linkedTxnId) {
+  final ref = normalizeReference(o.reference);
+  if (ref == null) return false;
+  return view.postedByReference(ref).any((t) => t.id != linkedTxnId && _institutionCompatible(o, view, t));
+}
+
 Decision _decideUnlinked(String messageId, Observation o, LedgerView view) {
-  if (o.kind == ObservationKind.upcoming && o.status != ObservationStatus.ignored && o.amountMinor != null) {
+  if (o.kind == ObservationKind.upcoming && o.status == ObservationStatus.parsed && o.amountMinor != null) {
     return const Upcoming();
   }
   if (!o.movesMoney) return const Skip();

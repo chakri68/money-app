@@ -16,4 +16,4 @@ export 'src/period.dart';
 export 'src/recurrence.dart';
 export 'src/settlement.dart';
 export 'src/spend_query.dart';
-export 'src/stats.dart' show medianOf, percentChange;
+export 'src/stats.dart' show floorToRupee, medianOf, percentChange;

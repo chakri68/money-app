@@ -152,7 +152,7 @@ void main() {
     final n = shown.shown.single;
     expect((n.kind, n.title), (NudgeKind.digest, 'Today: ₹250 spent · 1 payment'));
     expect(n.route, 'money://activity?day=2026-12-15&filter=spent');
-    expect((await log().last(JobKind.digest))!.state, {'posted': 'digest:2026-12-15'});
+    expect((await log().last(JobKind.digest))!.state, {'posted': 'digest:day:2026-12-15'});
   });
 
   test('the digest keeps the Track-from date and the Review count when it computes insights', () {

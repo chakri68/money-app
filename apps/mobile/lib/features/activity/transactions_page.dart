@@ -138,10 +138,11 @@ class _TransactionsPageState extends State<TransactionsPage> {
     _query = '';
   }
 
-  /// "3 Dec", "16–22 Nov", or "30 Nov – 6 Dec".
+  /// "Today", "Yesterday", "3 Dec" (as the day headers), "16–22 Nov", or
+  /// "30 Nov – 6 Dec".
   String _daysLabel((DateTime, DateTime) days) {
     final (from, to) = days;
-    if (from == to) return shortDate(from);
+    if (from == to) return _dayLabel(from);
     if (from.year == to.year && from.month == to.month) return '${from.day}–${shortDate(to)}';
     return '${shortDate(from)} – ${shortDate(to)}';
   }
@@ -298,7 +299,7 @@ class _TransactionsPageState extends State<TransactionsPage> {
                     )
                   : Text(
                       days != null && _query.isEmpty && _filter == null
-                          ? 'Nothing on ${_daysLabel(days)}.'
+                          ? 'Nothing on ${days.$1 == days.$2 ? shortDate(days.$1) : _daysLabel(days)}.'
                           : 'Nothing matches.',
                       textAlign: TextAlign.center,
                       style: t.bodyMedium?.copyWith(color: c.muted),

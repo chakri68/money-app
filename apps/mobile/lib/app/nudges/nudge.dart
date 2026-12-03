@@ -53,8 +53,11 @@ enum NudgeKind {
     detail: 'Daily or weekly, at the time you choose.',
     lockScreen: 'Your spending summary',
     dedupeFor: Duration(hours: 20),
+    // One at a time, but a summary held overnight (shown at 08:00) must not
+    // block that evening's: the window is shorter than that gap. Once per
+    // occurrence comes from its dedupe key and JobRunner (T9 review I1).
     rateLimit: 1,
-    rateWindow: Duration(hours: 20),
+    rateWindow: Duration(hours: 6),
     // Tonight's summary is still worth reading in the morning; not later.
     staleAfter: Duration(hours: 12),
     live: true,

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../digest.dart' show digestSumsUpPreviousDay;
 import '../jobs/job_kind.dart';
 import '../jobs/job_runner.dart';
 import '../prefs.dart';
@@ -325,6 +326,16 @@ class _NotificationsSectionState extends State<NotificationsSection> {
                 ),
               ],
             ),
+            if (digestSumsUpPreviousDay(schedule)) ...[
+              const SizedBox(height: Space.sm),
+              Text(
+                schedule.cadence == DigestCadence.weekly
+                    ? 'Summary of the seven days up to the previous day.'
+                    : 'Summary of the previous day.',
+                key: const ValueKey('digest-previous-day'),
+                style: t.bodySmall?.copyWith(color: muted),
+              ),
+            ],
             if (quiet.contains(at)) ...[
               const SizedBox(height: Space.sm),
               Text(

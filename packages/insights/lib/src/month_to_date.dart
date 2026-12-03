@@ -28,7 +28,7 @@ final class MonthToDate {
 
   /// [leftMinor] from whole-rupee figures as shown (income and spend each
   /// floored to the rupee), so the three figures on screen add up.
-  int get leftShownMinor => incomeMinor ~/ 100 * 100 - spentMinor ~/ 100 * 100;
+  int get leftShownMinor => floorToRupee(incomeMinor) - floorToRupee(spentMinor);
 
   /// Spend last month up to the same day and time ([Period.likeForLike]);
   /// null when last month was not tracked from its first day.

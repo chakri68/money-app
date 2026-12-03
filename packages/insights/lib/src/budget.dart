@@ -5,6 +5,7 @@ import 'month_to_date.dart';
 import 'payment.dart';
 import 'period.dart';
 import 'spend_query.dart';
+import 'stats.dart';
 
 /// A budget of [limitMinor] for [period] at a moment.
 final class BudgetState {
@@ -56,8 +57,8 @@ final class BudgetState {
   /// exact one (red only beside "₹X over"; T8 review nit, decided in T9).
   BudgetState get shown => BudgetState(
     period: period,
-    limitMinor: limitMinor ~/ 100 * 100,
-    spentMinor: spentMinor ~/ 100 * 100,
+    limitMinor: floorToRupee(limitMinor),
+    spentMinor: floorToRupee(spentMinor),
     daysLeft: daysLeft,
     onPaceMinor: onPaceMinor,
     crossed: crossed,

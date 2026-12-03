@@ -42,18 +42,16 @@ final class Digest {
   int? get changePercent => usualMinor == null ? null : percentChange(totalMinor, usualMinor!);
 
   /// [totalMinor] floored to the rupee, as compact amounts show it.
-  int get totalShownMinor => _rupee(totalMinor);
+  int get totalShownMinor => floorToRupee(totalMinor);
 
   /// [usualMinor] floored to the rupee, if known.
-  int? get usualShownMinor => usualMinor == null ? null : _rupee(usualMinor!);
+  int? get usualShownMinor => usualMinor == null ? null : floorToRupee(usualMinor!);
 
   /// The difference from [usualMinor] as shown: [totalShownMinor] −
   /// [usualShownMinor] (positive: more), so "₹8,450 · ₹910 more than last
   /// week (₹7,540)" adds up on screen. Null when usual is unknown.
   int? get changeShownMinor => usualShownMinor == null ? null : totalShownMinor - usualShownMinor!;
 }
-
-int _rupee(int minor) => minor ~/ 100 * 100;
 
 /// The digest of [period] for [flow]. "Usual" looks back at up to
 /// [lookback] previous periods that start at or after [trackedFrom] (by

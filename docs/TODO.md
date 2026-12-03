@@ -6,6 +6,15 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
 
 ## Next
 
+- **Digest: payments the model is still reading** (T9 review M3): the
+  digest counts Review as the tab does, so holds waiting for the model (a
+  read waiting for the charger at 21:00) are in neither the total nor "to
+  review". Consider a "N still being read" line.
+- **New-payment tap → `money://txn/<id>`** (T9 review M6): a bare
+  `money://activity` link resets Activity's view (day chip, filter,
+  search) so a new payment is never hidden; opening the payment's sheet
+  instead would leave the view alone. Next task touching new-payment nudges.
+
 - **Unusable-readings count is computed when Settings opens** (model-json re-review): it scans every reading; move the count into the read job's saved state before ledgers reach thousands of messages.
 
 - **Refunds read as "reversal"**: with the short prompt (2026-12-03) the
@@ -257,9 +266,13 @@ Then:
    - A day with no spend and nothing to review sends nothing. Never twice
      for one day or week; after the phone is off over a summary time, at
      most the latest one comes (up to 6 h late), never a backlog.
-   - Set the time to 23:00 (inside the default quiet hours): it shows at
-     08:00 and names the day ("Thu 3 Dec: …"), not "Today"; Doze/App
+   - Set the time to 23:00 (inside the default quiet hours): each night's
+     shows at 08:00 as "Yesterday: …", every day (none lost); Doze/App
      Standby lateness noted (WorkManager is inexact).
+   - Set 08:00: Settings says "Summary of the previous day"; the summary is
+     "Yesterday: …" and opens yesterday ("Yesterday ×" chip).
+   - Nothing spent but items in Review: "Nothing spent today · N to
+     review" opens Review.
 
 ## Later
 
@@ -319,6 +332,7 @@ Branch `everyday` ([ADR-005](architecture/adr-005-shared-foundations.md)):
 - T8 Budgets: a monthly total and per-category budgets in Prefs (unset by default); figures from insights (`monthlyBudgets`, pace marker, `suggestedBudget` rounded up to ₹500); Overview "₹X left · ₹Y/day for N days" or "₹Z over" with a progress bar and today's tick, category budget rows, "Set a budget"; the Budgets page and keypad sheet (keypad shared with the add sheet) from `money://budget`, the Overview and Settings; stateless 80%/100% alerts from the insights job (highest only, `budget:<yyyy-mm>:<id>:<t>`); "Over by" renamed "Net this month"; category changes chain insights; digest/reminders compute insights without saving (R1, R2); M12 recorded as not changed; jobs tests on a fixed NudgeCenter clock; owner's lock-screen actions decision recorded (`a7f3fab`)
 - T8 review fixes: budget and Net figures in whole rupees that add up (`BudgetState.shown`, `MonthToDate.leftShownMinor`); alerts never go backwards (generic `Nudge.coveredBy` in NudgeCenter, also for held ones at flush); a changed limit re-arms (limit in the key); alert body without days left; only category writes and renames chain insights; Budgets card under the spend card; generic alert wording on the Budgets page; "based on October" hint; `Space.xxs`; stale "Over by" docs; full amounts and refunds recorded, budget-on-your-share TODO (`b15666f`)
 - T9 Digest: a daily or weekly spending summary from the `digest` job through NudgeCenter (`lib/app/digest.dart`, `DigestEntry.digestNudges`): insights' `digestOf` (top categories, like-for-like week, whole-rupee shown figures that add up) and the total budget's pace; quiet when nothing was spent and nothing waits in Review; one per day or ISO week, no back-fill, a held one dropped when stale (12 h), named when not shown on its day; expanded notification text (`BigTextStyle`); tap opens Activity at that day or week with Spent picked: `ActivityRoute.range`, `ActivityFilter`, `RouteFocus` (taken once), a removable day chip; Settings → Notifications: Off/Daily/Weekly, time and day, a quiet-hours note; T8 nit: budget colour follows `BudgetState.shown` (less than ₹1 over is "₹0 left", amber); `?digest=weekly|off` in the preview (`a2bafc8`)
+- T9 review fixes: digest rate window 6 h (a held summary no longer blocks the next: none lost at 23:00 or under Doze); keyed by occurrence (`digest:day:`/`digest:week:<date>`; a moved weekday sends both); a time before 12:00 sums up the previous day (Settings says so); nothing spent → opens Review; a past month's window gives that month's budget; days named for when they show ("Yesterday"); `floorToRupee` in insights; "Today ×"/"Yesterday ×" chips; selected segment w600; TODO for M3, M6 (`this commit`)
 
 Branch `real-ui`:
 - Web preview builds again: device tabs moved to `lib/app/device_pages.dart` (only `lib/main.dart` imports it); `AppShell` takes its pages; `test/preview_imports_test.dart` guards the preview's import graph (`32c79ef`)

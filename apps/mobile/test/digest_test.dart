@@ -68,7 +68,7 @@ void main() {
       expect(n.kind, NudgeKind.digest);
       expect(n.title, 'Today: ₹1,240 spent · 3 payments');
       expect(n.body, 'Most on Food: ₹800');
-      expect(n.dedupeKey, 'digest:2026-12-03');
+      expect(n.dedupeKey, 'digest:day:2026-12-03');
       expect(n.tag, 'digest');
       expect(n.route, ActivityRoute(day: DateTime(2026, 12, 3), filter: ActivityFilter.spent.name));
       expect(n.route!.toUri().toString(), 'money://activity?day=2026-12-03&filter=spent');
@@ -109,6 +109,7 @@ void main() {
       expect(digest(today, toReview: 2)!.body, 'Most on Food: ₹800\n2 to review');
       final none = digest(const [], toReview: 1)!;
       expect((none.title, none.body), ('Nothing spent today', '1 to review'));
+      expect(none.route, const ReviewRoute(), reason: 'nothing spent: the tap opens Review, not an empty day');
     });
 
     test('quiet: nothing spent and nothing to review sends nothing (income alone is not spend)', () {
@@ -117,17 +118,57 @@ void main() {
       expect(digest([spend('y', DateTime(2026, 12, 2, 10), 5000)]), isNull, reason: "yesterday's spend");
     });
 
-    test('made late, or held by quiet hours: it names its day', () {
+    test('made late, or held by quiet hours: named for when it shows', () {
       final late = digest(today, now_: DateTime(2026, 12, 4, 1))!;
-      expect(late.title, 'Thu 3 Dec: ₹1,940 spent · 4 payments', reason: 'the whole day, 22:00 included');
-      expect(late.dedupeKey, 'digest:2026-12-03');
+      expect(late.title, 'Yesterday: ₹1,940 spent · 4 payments', reason: 'the whole day, 22:00 included; shows at 08:00');
+      expect(late.dedupeKey, 'digest:day:2026-12-03', reason: 'the occurrence it is for');
       final held = digest(
         today,
         at_: DateTime(2026, 12, 3, 23),
         now_: DateTime(2026, 12, 3, 23),
         quiet: const QuietHours(startMinute: 22 * 60 + 30, endMinute: 8 * 60),
       )!;
-      expect(held.title, startsWith('Thu 3 Dec: '));
+      expect(held.title, startsWith('Yesterday: '));
+      final notHeld = digest(today, now_: DateTime(2026, 12, 4, 1), quiet: const QuietHours(on: false))!;
+      expect(notHeld.title, startsWith('Yesterday: '));
+      expect(digest(today, now_: DateTime(2026, 12, 5, 9))!.title, startsWith('Thu 3 Dec: '), reason: 'older: its date');
+    });
+
+    test('a morning time sums up the previous day (keyed by its own date, opening that day)', () {
+      const morning = DigestSchedule(minute: 8 * 60);
+      final n = digest(
+        [...today, spend('m', DateTime(2026, 12, 4, 7), 99900)],
+        schedule: morning,
+        at_: DateTime(2026, 12, 4, 8),
+        now_: DateTime(2026, 12, 4, 8),
+      )!;
+      expect(n.title, 'Yesterday: ₹1,940 spent · 4 payments', reason: "the 3rd's whole day; the 4th's 07:00 is tomorrow's");
+      expect(n.dedupeKey, 'digest:day:2026-12-04');
+      expect(n.route, ActivityRoute(day: DateTime(2026, 12, 3), filter: ActivityFilter.spent.name));
+      expect(digestSumsUpPreviousDay(const DigestSchedule(minute: 11 * 60 + 59)), isTrue);
+      expect(digestSumsUpPreviousDay(const DigestSchedule(minute: 12 * 60)), isFalse);
+      final week = digestPeriodOf(const DigestSchedule(cadence: DigestCadence.weekly, minute: 9 * 60, weekday: DateTime.monday), DateTime(2026, 12, 7, 9));
+      expect((week.start, lastDayOf(week)), (DateTime(2026, 11, 30), DateTime(2026, 12, 6)), reason: 'Monday morning: last Mon–Sun');
+    });
+
+    test("a summary of a day in last month gives that month's budget, not the new one's", () {
+      final ps = [spend('a', DateTime(2026, 11, 30, 12), 120050), spend('b', DateTime(2026, 11, 2), 500000)];
+      final n = digest(
+        ps,
+        schedule: const DigestSchedule(minute: 8 * 60),
+        at_: DateTime(2026, 12, 1, 8),
+        now_: DateTime(2026, 12, 1, 8),
+        budgets: [const MonthlyBudget(limitMinor: 1000000)],
+      )!;
+      expect(n.body.split('\n').last, "₹3,800 left in November's budget");
+      final over = digest(
+        ps,
+        schedule: const DigestSchedule(minute: 8 * 60),
+        at_: DateTime(2026, 12, 1, 8),
+        now_: DateTime(2026, 12, 1, 8),
+        budgets: [const MonthlyBudget(limitMinor: 500000)],
+      )!;
+      expect(over.body.split('\n').last, "₹1,200 over November's budget");
     });
 
     test('property: the title figure is insights\' day spend up to now, floored to the rupee', () {
@@ -166,7 +207,7 @@ void main() {
       final n = digest(week, schedule: weekly, at_: sunday, now_: sunday)!;
       expect(n.title, 'This week: ₹8,450 spent · 4 payments');
       expect(n.body, '₹910 more than last week (₹7,540)\nMost on Food ₹5,050 · Shopping ₹1,900');
-      expect(n.dedupeKey, 'digest:2026-W49');
+      expect(n.dedupeKey, 'digest:week:2026-12-06');
       expect(
         n.route,
         ActivityRoute.range(DateTime(2026, 11, 30), DateTime(2026, 12, 6), filter: ActivityFilter.spent.name),
@@ -190,14 +231,6 @@ void main() {
       final n = digest(week, schedule: weekly, at_: sunday, now_: DateTime(2026, 12, 7, 1))!;
       expect(n.title, startsWith('30 Nov – 6 Dec: '));
     });
-  });
-
-  test('ISO weeks', () {
-    expect(isoWeekOf(DateTime(2026, 12, 6)), '2026-W49');
-    expect(isoWeekOf(DateTime(2026, 12, 7)), '2026-W50');
-    expect(isoWeekOf(DateTime(2027, 1, 3)), '2026-W53');
-    expect(isoWeekOf(DateTime(2024, 12, 30)), '2025-W01');
-    expect(isoWeekOf(DateTime(2021, 1, 3)), '2020-W53');
   });
 
   group('the digest job', () {
@@ -226,7 +259,7 @@ void main() {
       final ps = [...today, spend('n', DateTime(2026, 12, 4, 10), 12300)];
       final run = await runAt(now, ps);
       expect((run!.period, run.finished), ('2026-12-03', true));
-      expect(run.state, {'posted': 'digest:2026-12-03'});
+      expect(run.state, {'posted': 'digest:day:2026-12-03'});
       await runAt(DateTime(2026, 12, 3, 22), ps);
       expect(shown.shown, hasLength(1));
       final n = shown.shown.single;
@@ -254,7 +287,7 @@ void main() {
       // Off from the 1st's evening to the 4th at 01:00: the 3rd's digest only.
       final run = await runAt(DateTime(2026, 12, 4, 1), ps);
       expect(run!.period, '2026-12-03');
-      expect([for (final s in shown.shown) s.title], ['Today: ₹100 spent · 1 payment', 'Thu 3 Dec: ₹300 spent · 1 payment']);
+      expect([for (final s in shown.shown) s.title], ['Today: ₹100 spent · 1 payment', 'Yesterday: ₹300 spent · 1 payment']);
       // Back at 04:00 the next night (more than six hours late): nothing.
       expect(await runAt(DateTime(2026, 12, 5, 4), ps), isNull);
       expect(shown.shown, hasLength(2));
@@ -263,11 +296,11 @@ void main() {
     test('held by quiet hours: shown when they end that morning, dropped when stale by then', () async {
       await prefs.write(Prefs.quietHours, const QuietHours(startMinute: 20 * 60, endMinute: 8 * 60));
       final run = await runAt(now, today);
-      expect(run!.outcomes, {'digest:2026-12-03': NudgeOutcome.deferred});
+      expect(run!.outcomes, {'digest:day:2026-12-03': NudgeOutcome.deferred});
       expect(shown.shown, isEmpty);
       clock = DateTime(2026, 12, 4, 8);
       expect(await center().flush(), 1, reason: 'eleven hours later: still worth reading');
-      expect(shown.shown.single.title, 'Thu 3 Dec: ₹1,240 spent · 3 payments', reason: 'named: it shows the next day');
+      expect(shown.shown.single.title, 'Yesterday: ₹1,240 spent · 3 payments', reason: 'named: it shows the next day');
 
       // The next evening's digest held, and the phone asleep past the next morning.
       final next = [spend('n', DateTime(2026, 12, 4, 10), 12300)];
@@ -277,12 +310,50 @@ void main() {
       expect(shown.shown, hasLength(1));
     });
 
-    test('weekly: keyed by ISO week, on its day only', () async {
+    test('weekly: keyed by its occurrence, on its day only', () async {
       await prefs.write(Prefs.digest, weekly);
       expect(await runAt(now, today), isNull, reason: 'Thursday');
       final run = await runAt(DateTime(2026, 12, 6, 21), today);
-      expect(run!.state, {'posted': 'digest:2026-W49'});
+      expect(run!.state, {'posted': 'digest:week:2026-12-06'});
       expect(shown.shown.single.route, 'money://activity?from=2026-11-30&to=2026-12-06&filter=spent');
+      await runAt(DateTime(2026, 12, 6, 22), today);
+      expect(shown.shown, hasLength(1), reason: 'the same occurrence never twice');
+    });
+
+    test('the weekly day moved within a week: both summaries come (overlap, never a gap)', () async {
+      await prefs.write(Prefs.quietHours, const QuietHours(on: false));
+      await prefs.write(Prefs.digest, const DigestSchedule(cadence: DigestCadence.weekly, weekday: DateTime.wednesday));
+      final ps = [spend('w', DateTime(2026, 12, 1, 12), 10000), spend('s', DateTime(2026, 12, 5, 12), 20000)];
+      await runAt(DateTime(2026, 12, 2, 21), ps);
+      await prefs.write(Prefs.digest, weekly);
+      final run = await runAt(DateTime(2026, 12, 6, 21), ps);
+      expect(run!.outcomes, {'digest:week:2026-12-06': NudgeOutcome.shown});
+      expect([for (final n in shown.shown) n.title], ['This week: ₹100 spent · 1 payment', 'This week: ₹300 spent · 2 payments']);
+    });
+
+    test('held every night (23:00 inside quiet hours): each one shows at 08:00, none rate-limited', () async {
+      await prefs.write(Prefs.digest, const DigestSchedule(minute: 23 * 60));
+      final ps = [for (var d = 1; d <= 4; d++) spend('d$d', DateTime(2026, 12, d, 12), 10000 * d)];
+      for (var d = 1; d <= 4; d++) {
+        final run = await runAt(DateTime(2026, 12, d, 23), ps);
+        expect(run!.outcomes.values.single, NudgeOutcome.deferred, reason: 'night $d');
+        clock = DateTime(2026, 12, d + 1, 8);
+        expect(await center().flush(), 1, reason: 'morning ${d + 1}');
+      }
+      expect([for (final n in shown.shown) n.title], [
+        for (var d = 1; d <= 4; d++) 'Yesterday: ₹${d * 100} spent · 1 payment',
+      ]);
+    });
+
+    test('one held late (22:40, shown at 08:00) does not stop that evening\'s on-time summary', () async {
+      await prefs.write(Prefs.digest, const DigestSchedule(minute: 22 * 60));
+      final ps = [spend('a', DateTime(2026, 12, 3, 12), 10000), spend('b', DateTime(2026, 12, 4, 12), 20000)];
+      await runAt(DateTime(2026, 12, 3, 22, 40), ps);
+      clock = DateTime(2026, 12, 4, 8);
+      expect(await center().flush(), 1);
+      final next = await runAt(DateTime(2026, 12, 4, 22), ps);
+      expect(next!.outcomes, {'digest:day:2026-12-04': NudgeOutcome.shown});
+      expect(shown.shown, hasLength(2));
     });
 
     test("a pre-T9 run's saved state still reads: its period is not run again", () async {

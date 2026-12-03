@@ -14,35 +14,40 @@ import 'nudges/nudge.dart';
 import 'prefs.dart';
 import 'routes.dart';
 
+/// A digest time before this (minutes after midnight, 12:00) sums up the
+/// previous day, or the seven days up to it: a morning summary of today so
+/// far would almost always be empty.
+const digestMorningUntil = 12 * 60;
+
+/// Whether [schedule]'s time sums up the day before (a morning time).
+bool digestSumsUpPreviousDay(DigestSchedule schedule) => schedule.minute < digestMorningUntil;
+
 /// What a digest at [at] sums up: daily, that local day; weekly, the seven
-/// days ending on [at]'s day (Monday to Sunday for the default Sunday).
-Period digestPeriodOf(DigestSchedule schedule, DateTime at) => switch (schedule.cadence) {
-  DigestCadence.daily => Period.day(at),
-  DigestCadence.weekly => Period.week(at, firstDay: at.toLocal().weekday % 7 + 1),
-};
+/// days ending on [at]'s day (Monday to Sunday for the default Sunday). A
+/// morning time ([digestSumsUpPreviousDay]) sums up the day before [at], or
+/// the seven days ending the day before.
+Period digestPeriodOf(DigestSchedule schedule, DateTime at) {
+  final l = at.toLocal();
+  final day = digestSumsUpPreviousDay(schedule) ? DateTime(l.year, l.month, l.day - 1) : DateTime(l.year, l.month, l.day);
+  return switch (schedule.cadence) {
+    DigestCadence.daily => Period.day(day),
+    DigestCadence.weekly => Period.week(day, firstDay: day.weekday % 7 + 1),
+  };
+}
 
 /// The last local day of [p] (its end is exclusive).
 DateTime lastDayOf(Period p) => DateTime(p.end.year, p.end.month, p.end.day - 1);
 
-/// The digest's dedupe key: `digest:2026-12-03` for a day, `digest:2026-W49`
-/// (the ISO week of its last day) for a week. One digest per day or per
-/// week, whatever the job's runs (NudgeCenter dedupes; JobRunner posts once
-/// per period). Changing the weekday within a week does not send a second
-/// one for overlapping days.
-String digestKeyOf(DigestCadence cadence, Period period) => switch (cadence) {
-  DigestCadence.daily => 'digest:${dayKey(period.start)}',
-  DigestCadence.weekly => 'digest:${isoWeekOf(lastDayOf(period))}',
+/// The digest's dedupe key: the scheduled occurrence it is for,
+/// `digest:day:2026-12-03` or `digest:week:2026-12-06` ([at]'s local date,
+/// as `JobRunner`'s period). One summary per occurrence, whatever the job's
+/// runs. Moving the weekly day within a week is a new occurrence: its
+/// summary comes too, even though its window overlaps the last one's (an
+/// overlap beats days never summed up).
+String digestKeyOf(DigestCadence cadence, DateTime at) => switch (cadence) {
+  DigestCadence.daily => 'digest:day:${dayKey(at)}',
+  DigestCadence.weekly => 'digest:week:${dayKey(at)}',
 };
-
-/// `2026-W49`: the ISO 8601 week of [day] (weeks start on Monday; week 1
-/// holds the year's first Thursday).
-String isoWeekOf(DateTime day) {
-  final d = day.toLocal();
-  // The Thursday of its week decides the year.
-  final thursday = DateTime.utc(d.year, d.month, d.day + DateTime.thursday - d.weekday);
-  final week = thursday.difference(DateTime.utc(thursday.year)).inDays ~/ 7 + 1;
-  return '${thursday.year}-W${week.toString().padLeft(2, '0')}';
-}
 
 /// The digest for the time [at] (`dueDigestAt`), made at [now], over the
 /// screens' [payments] (from the Track-from date, [trackedFrom]); null when
@@ -54,11 +59,13 @@ String isoWeekOf(DateTime day) {
 /// set, and what waits in Review. Weekly: "This week: …", then the change
 /// from last week up to the same day and time (only when last week was
 /// tracked from its start), the top two categories, the pace and Review.
-/// "Today" and "This week" only when it shows now; a digest made late, or
-/// one quiet hours will hold until the morning, names its day or week.
+/// The day is named for when it will show (now, or when quiet hours end):
+/// "Today", "Yesterday" (a morning summary, or one held overnight), else
+/// its date; a week is "This week" only on its last day, else its dates.
 ///
 /// The lock screen shows the kind's line only (no amounts or payees); a
-/// tap opens Activity at that day or week, money spent only.
+/// tap opens Activity at that day or week, money spent only, or Review when
+/// nothing was spent and only Review has something.
 Nudge? digestNudge({
   required DigestSchedule schedule,
   required DateTime at,
@@ -71,32 +78,48 @@ Nudge? digestNudge({
 }) {
   final weekly = schedule.cadence == DigestCadence.weekly;
   final period = digestPeriodOf(schedule, at);
+  final last = lastDayOf(period);
   final d = digestOf(payments, period, now: now, trackedFrom: trackedFrom, lookback: 1, top: weekly ? 2 : 1);
   if (d.isEmpty && toReview <= 0) return null;
 
-  final current = period.contains(now.toLocal()) && !quiet.contains(now);
-  final when = weekly
-      ? (current ? 'This week' : _days(period.start, lastDayOf(period)))
-      : (current ? 'Today' : '${_weekday(period.start)} ${_dayMonth(period.start)}');
+  // When it will show: now, or when the quiet hours holding it end.
+  final shows = quiet.endAfter(now).toLocal();
+  final showDay = DateTime(shows.year, shows.month, shows.day);
+  final String when;
+  if (weekly) {
+    when = last == showDay ? 'This week' : _days(period.start, last);
+  } else if (period.start == showDay) {
+    when = 'Today';
+  } else if (period.start == DateTime(showDay.year, showDay.month, showDay.day - 1)) {
+    when = 'Yesterday';
+  } else {
+    when = '${_weekday(period.start)} ${_dayMonth(period.start)}';
+  }
   final title = d.isEmpty
-      ? (current ? 'Nothing spent ${weekly ? 'this week' : 'today'}' : 'Nothing spent: $when')
+      ? switch (when) {
+          'Today' || 'Yesterday' || 'This week' => 'Nothing spent ${when.toLowerCase()}',
+          _ => 'Nothing spent: $when',
+        }
       : '$when: ${rupees(d.totalShownMinor)} spent · ${d.count} ${d.count == 1 ? 'payment' : 'payments'}';
 
   final lines = <String>[
     if (weekly) ?_change(d),
     if (!d.isEmpty) ?_where(d, weekly: weekly),
-    ?_pace(payments, budgets, now: now, trackedFrom: trackedFrom),
+    ?_pace(payments, budgets, now: now, last: last, trackedFrom: trackedFrom),
     if (toReview > 0) '$toReview to review',
   ];
   return Nudge(
     kind: NudgeKind.digest,
     title: title,
     body: lines.join('\n'),
-    dedupeKey: digestKeyOf(schedule.cadence, period),
+    dedupeKey: digestKeyOf(schedule.cadence, at),
     // One summary on screen: a new one replaces the last.
     tag: 'digest',
-    route: weekly
-        ? ActivityRoute.range(period.start, lastDayOf(period), filter: ActivityFilter.spent.name)
+    route: d.isEmpty
+        // Only Review has something: an empty day would open on nothing.
+        ? const ReviewRoute()
+        : weekly
+        ? ActivityRoute.range(period.start, last, filter: ActivityFilter.spent.name)
         : ActivityRoute(day: period.start, filter: ActivityFilter.spent.name),
     createdAt: now,
   );
@@ -124,24 +147,56 @@ String? _where(Digest d, {required bool weekly}) {
   }
   final top = d.topCategories;
   if (top.isEmpty) return null;
-  if (!weekly || top.length == 1) return 'Most on ${label(top.first.key)}: ${rupees(top.first.totalMinor ~/ 100 * 100)}';
-  return 'Most on ${[for (final g in top) '${label(g.key)} ${rupees(g.totalMinor ~/ 100 * 100)}'].join(' · ')}';
+  String amount(Group g) => rupees(floorToRupee(g.totalMinor));
+  if (!weekly || top.length == 1) return 'Most on ${label(top.first.key)}: ${amount(top.first)}';
+  return 'Most on ${[for (final g in top) '${label(g.key)} ${amount(g)}'].join(' · ')}';
 }
 
 /// The monthly budget's pace (the total budget only), as the Overview
 /// shows it: "₹8,896 left this month · ₹329/day", or "₹1,200 over this
-/// month's budget".
-String? _pace(List<Payment> payments, List<MonthlyBudget> budgets, {required DateTime now, DateTime? trackedFrom}) {
+/// month's budget". For a window that ended in an earlier month than [now]
+/// (a morning summary of the 30th, a late one), that month's budget at its
+/// end: "₹420 left in November's budget", never the new month's.
+String? _pace(
+  List<Payment> payments,
+  List<MonthlyBudget> budgets, {
+  required DateTime now,
+  required DateTime last,
+  DateTime? trackedFrom,
+}) {
   if (!budgets.any((b) => b.category == null)) return null;
-  final lines = monthlyBudgets(monthToDate(payments, now: now, trackedFrom: trackedFrom), budgets, now: now);
+  now = now.toLocal();
+  final sameMonth = now.year == last.year && now.month == last.month;
+  final at = sameMonth ? now : DateTime(last.year, last.month, last.day, 23, 59, 59);
+  final lines = monthlyBudgets(monthToDate(payments, now: at, trackedFrom: trackedFrom), budgets, now: at);
   final total = lines.where((l) => l.budget.category == null).firstOrNull;
   if (total == null) return null;
   final s = total.state.shown;
+  if (!sameMonth) {
+    final month = _monthNames[last.month - 1];
+    return s.over
+        ? "${rupees(-s.leftMinor)} over $month's budget"
+        : "${rupees(s.leftMinor)} left in $month's budget";
+  }
   if (s.over) return "${rupees(-s.leftMinor)} over this month's budget";
   if (s.daysLeft <= 0 || s.perDayMinor <= 0) return '${rupees(s.leftMinor)} left this month';
   return '${rupees(s.leftMinor)} left this month · ${rupees(s.perDayMinor)}/day';
 }
 
+const _monthNames = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+];
 const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const _weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 

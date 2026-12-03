@@ -106,6 +106,10 @@ void main() {
     }
   });
 
+  test('floorToRupee: the one whole-rupee rule', () {
+    expect([floorToRupee(0), floorToRupee(99), floorToRupee(100), floorToRupee(845099)], [0, 0, 100, 845000]);
+  });
+
   test('an empty period', () {
     final d = digestOf(const [], Period.month(DateTime(2026, 12)));
     expect(d.totalMinor, 0);

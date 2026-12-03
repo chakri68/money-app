@@ -30,3 +30,8 @@ int daysBetween(DateTime a, DateTime b) =>
 
 /// Days in [month] of [year].
 int daysInMonth(int year, int month) => DateTime.utc(year, month + 1, 0).day;
+
+/// [minor] paise floored to a whole rupee (as compact amounts show it): the
+/// one rounding rule for every figure shown in whole rupees (budgets, Net,
+/// digests), so figures derived from each other add up.
+int floorToRupee(int minor) => minor ~/ 100 * 100;

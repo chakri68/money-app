@@ -141,6 +141,12 @@ void main() {
     await prefs.write(Prefs.digest, const DigestSchedule(minute: 23 * 60));
     await t.pumpAndSettle();
     expect(find.text('That is inside quiet hours: it waits until 8:00 AM.'), findsOneWidget);
+    expect(find.byKey(const ValueKey('digest-previous-day')), findsNothing);
+
+    // A morning time sums up the previous day, and says so.
+    await prefs.write(Prefs.digest, const DigestSchedule(minute: 8 * 60));
+    await t.pumpAndSettle();
+    expect(find.text('Summary of the previous day.'), findsOneWidget);
   });
 
   testWidgets('a build without notifications says so', (t) async {

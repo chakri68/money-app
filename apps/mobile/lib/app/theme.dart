@@ -385,7 +385,11 @@ ThemeData buildTheme(Brightness brightness) {
         ),
         foregroundColor: WidgetStateColor.resolveWith((s) => s.contains(WidgetState.selected) ? c.background : c.text),
         iconColor: WidgetStateColor.resolveWith((s) => s.contains(WidgetState.selected) ? c.background : c.text),
-        textStyle: WidgetStatePropertyAll(text.labelLarge?.copyWith(fontWeight: FontWeight.w500)),
+        // Selected a step bolder, like the chips (dark text on a light pill
+        // reads thinner).
+        textStyle: WidgetStateProperty.resolveWith(
+          (s) => text.labelLarge?.copyWith(fontWeight: s.contains(WidgetState.selected) ? FontWeight.w600 : FontWeight.w500),
+        ),
       ),
     ),
     inputDecorationTheme: InputDecorationTheme(

@@ -91,6 +91,16 @@ void main() {
     expect(t.widget<TextField>(find.byType(TextField)).controller!.text, isEmpty);
   });
 
+  testWidgets('a one-day chip reads like the day headers: Today, Yesterday', (t) async {
+    final focus = await show(t);
+    focus.open(ActivityRoute(day: DateTime(2026, 12, 7)));
+    await t.pumpAndSettle();
+    expect(find.widgetWithText(InputChip, 'Today'), findsOneWidget);
+    focus.open(ActivityRoute(day: DateTime(2026, 12, 6)));
+    await t.pumpAndSettle();
+    expect(find.widgetWithText(InputChip, 'Yesterday'), findsOneWidget);
+  });
+
   testWidgets('a day with nothing says so', (t) async {
     final focus = await show(t);
     focus.open(ActivityRoute(day: DateTime(2026, 12, 1)));

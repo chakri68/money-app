@@ -586,10 +586,13 @@ class LedgerMoneySource extends ChangeNotifier
   }
 
   /// Remembers the account a payment just added named (Prefs), for the next
-  /// one. Never fails the add: a default is not worth losing a payment.
+  /// one, written only when it changed (a write tells every Prefs listener).
+  /// Never fails the add: a default is not worth losing a payment.
   Future<void> _rememberEntryAccount(String? accountId) async {
     try {
-      await prefsOf(api).write(Prefs.lastEntryAccount, accountId);
+      final prefs = prefsOf(api);
+      if (await prefs.read(Prefs.lastEntryAccount) == accountId) return;
+      await prefs.write(Prefs.lastEntryAccount, accountId);
     } on Object catch (e) {
       debugPrint('Last entry account not saved: ${e.runtimeType}');
     }

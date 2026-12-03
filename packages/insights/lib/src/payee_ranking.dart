@@ -43,7 +43,8 @@ final class PayeeRank {
 
 /// Every payee of [flow] in [payments] (those with a [Payment.payeeKey] not
 /// in [exclude], such as payees the user hid), highest [PayeeRank.score]
-/// first; ties (and payees outside the window, all 0) by name, then key.
+/// first; ties (in practice payees outside the window, all 0) by the most
+/// recently paid, then name, then key.
 /// Payments after [now] are not counted. Independent of input order: scores
 /// are summed oldest first ([byTime]).
 List<PayeeRank> rankPayees(
@@ -71,6 +72,8 @@ List<PayeeRank> rankPayees(
   ];
   out.sort((a, b) {
     var c = b.score.compareTo(a.score);
+    if (c != 0) return c;
+    c = b.lastAt.compareTo(a.lastAt);
     if (c != 0) return c;
     c = a.name.toLowerCase().compareTo(b.name.toLowerCase());
     return c != 0 ? c : a.key.compareTo(b.key);

@@ -44,6 +44,19 @@ void main() {
     expect(half.score, closeTo(0.5, 1e-9));
   });
 
+  test('payees outside the window (score 0) by the most recently paid, then name', () {
+    final r = rankPayees(
+      [
+        pay('a', ago(200), 100, payee: 'aaa'),
+        pay('b', ago(100), 100, payee: 'zzz'),
+        pay('c', ago(200), 100, payee: 'bbb'),
+      ],
+      flow: MoneyFlow.spend,
+      now: now,
+    );
+    expect(keys(r), ['zzz', 'aaa', 'bbb']);
+  });
+
   test('payments older than 90 days add nothing, but the payee is still listed', () {
     final r = rankPayees(
       [

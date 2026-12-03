@@ -126,8 +126,9 @@ void main() {
 
   testWidgets('payee chips: ranked, filtered as the user types, a tap fills the payee', (t) async {
     await open(t);
-    // Shown before anything is typed, with the keypad up.
-    expect(chips(t), ['Tea Point', 'Corner Shop', 'Book Nook']);
+    // Shown before anything is typed, with the keypad up; Book Nook (paid
+    // 150 days ago) only when typed.
+    expect(chips(t), ['Tea Point', 'Corner Shop']);
     expect(find.byKey(const ValueKey('key-1')), findsOneWidget);
 
     await t.enterText(find.byKey(const ValueKey('entry-payee')), 'sh');
@@ -244,6 +245,7 @@ void main() {
     await t.tap(find.byKey(const ValueKey('add-payment')));
     await t.pumpAndSettle();
     expect(chips(t), hasLength(6));
+    expect(chips(t), isNot(contains('Index fund SIP')), reason: 'an investment is not entered by hand');
     await t.enterText(find.byKey(const ValueKey('entry-payee')), 'zom');
     await t.pump();
     await t.tap(find.text('Zomato'));

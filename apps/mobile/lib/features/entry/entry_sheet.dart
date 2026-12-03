@@ -162,7 +162,7 @@ class _EntrySheetState extends State<EntrySheet> {
   /// The amount as typed on the keypad ("1250", "12.5").
   late String _typed = _old == null ? '' : _digitsOf(_old.amountMinor);
   late bool _credit = _old?.credit ?? widget.credit;
-  late final _payee = TextEditingController(text: _old?.entry?.payee ?? widget.payee ?? '');
+  late final _payee = TextEditingController(text: _old != null ? (_old.entry?.payee ?? '') : (widget.payee ?? ''));
   late final _note = TextEditingController(text: _old?.entry?.note ?? '');
   final _payeeFocus = FocusNode();
   final _noteFocus = FocusNode();
@@ -354,7 +354,10 @@ class _EntrySheetState extends State<EntrySheet> {
     final typing = _payeeFocus.hasFocus || _noteFocus.hasFocus;
     // Chips while the payee is being typed, or before one is.
     final suggestions = _payeeFocus.hasFocus || _payee.text.trim().isEmpty ? _suggestions : const <PayeeSuggestion>[];
+    // Worked out once per build (not per chip).
     final usual = _profile?.suggestedMinor;
+    final account = _account;
+    final category = _category;
     final now = (widget.now ?? DateTime.now)();
     final today = DateTime(now.year, now.month, now.day);
     final day = DateTime(_at.year, _at.month, _at.day);
@@ -366,7 +369,7 @@ class _EntrySheetState extends State<EntrySheet> {
     final accounts = [
       ...widget.accounts,
       // An edited entry may name an account no longer known.
-      if (_account != null && !widget.accounts.any((a) => a.id == _account)) AccountChoice(_account!, 'Account'),
+      if (account != null && !widget.accounts.any((a) => a.id == account)) AccountChoice(account, 'Account'),
     ];
 
     // As tall as its content (the keypad sits right under the fields).
@@ -473,7 +476,7 @@ class _EntrySheetState extends State<EntrySheet> {
                             key: ValueKey('entry-category-${k.name}'),
                             avatar: Icon(k.icon, size: 16, color: k.colorIn(context)),
                             label: Text(k.label),
-                            selected: _category == k,
+                            selected: category == k,
                             onSelected: (_) => setState(() => _picked = k),
                           ),
                     ],
@@ -491,13 +494,13 @@ class _EntrySheetState extends State<EntrySheet> {
                         ChoiceChip(
                           key: ValueKey('entry-account-${a.id}'),
                           label: Text(a.label),
-                          selected: _account == a.id,
+                          selected: account == a.id,
                           onSelected: (_) => setState(() => _accountChosen = (a.id,)),
                         ),
                       ChoiceChip(
                         key: const ValueKey('entry-account-none'),
                         label: const Text('Other account'),
-                        selected: _account == null,
+                        selected: account == null,
                         onSelected: (_) => setState(() => _accountChosen = (null,)),
                       ),
                     ],

@@ -62,6 +62,22 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   every raw counterparty a profile's payments showed is noted
   (`payee_raw_keys`), so a rename keeps the choice; a payee renamed *and* seen
   in a new message form at once (e.g. a new card descriptor) starts fresh.
+- **A payee's display name and hand entries** (T6 review M2): the add sheet's
+  chips use the payee's on-screen title, and an entry is keyed by its typed
+  text (`PayeeRef.entered`). The task that first shows
+  `PayeeChoices.displayName` as a title must map the override back to the
+  payee's key on save (or store the ref or raw key with the entry), else an
+  entry picked from a renamed chip starts a new payee. A test already checks
+  that a chip's name keys its payee (`payee_memory_test`, round trip).
+- **Match the add sheet's account by id, not label** (T6 review M3): a payee's
+  last account is found by `Txn.account`'s label ("Card ••2391"), so two
+  accounts with the same mask at different banks can pick the wrong one;
+  carry the account id on `Txn` and `Payment.account`.
+- **Confirm a usual amount** (T6 review M7): nothing in the app calls
+  `PayeeActions.setUsualAmount` yet, so on the phone the hint is only
+  insights' steady amount (the preview's Zomato ₹450 is a sample of a
+  confirmed one). Add "Remember ₹X as usual" (the hint's long press, or the
+  payment's sheet).
 - **Snackbars with Undo stay until dismissed** (Flutter's default for a snackbar
   with an action): Review, Splits and sheet ones queue up; the hand-entry ones
   now go after 6 s (`persist: false`). Decide one rule for all.

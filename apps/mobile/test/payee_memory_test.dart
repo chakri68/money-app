@@ -1,6 +1,7 @@
 // Synthetic payees and amounts only.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:money_app/app/insights.dart' show AnomalyReason, paymentsOf;
+import 'package:money_app/app/payee.dart';
 import 'package:money_app/app/payee_memory.dart';
 import 'package:money_app/app/snapshot.dart';
 import 'package:money_app/preview/sample_source.dart';
@@ -160,6 +161,57 @@ void main() {
       expect(spent.first.payee, PayeeRef.named('Corner Shop', credit: false));
       expect([for (final s in memory.suggestions(credit: true, now: now)) s.name], ['Friend A']);
       expect(identical(memory.suggestions(credit: false, now: now), spent), isTrue);
+    });
+
+    test('before anything is typed: no transfers, investments, masked names or payees older than 90 days; typing finds them', () {
+      final memory = memoryOf(
+        [
+          _txn('Tea Point', 100, ago(1)),
+          _txn('Index Fund', 500000, ago(1), category: Category.investments),
+          _txn('Own Wallet', 100000, ago(1), category: Category.transfers),
+          _txn('UPI ••0101', 2000, ago(1)),
+          _txn('Asha Rao', 30000, ago(2)),
+          _txn('Old Gym', 100, ago(200)),
+          // The user's choice decides: a payee they moved to Food is offered.
+          _txn('Gift Fund', 100, ago(3), category: Category.investments),
+        ],
+        {PayeeRef.named('Gift Fund', credit: false)!: const PayeeChoices(category: Category.food)},
+      );
+      final all = memory.suggestions(credit: false, now: now);
+      List<String> names(String typed) => [for (final s in matchingPayees(all, typed)) s.name];
+      expect(names(''), ['Tea Point', 'Asha Rao', 'Gift Fund'], reason: 'people are kept');
+      expect(names('ind'), ['Index Fund']);
+      expect(names('own'), ['Own Wallet']);
+      expect(names('upi'), ['UPI ••0101']);
+      expect(names('old'), ['Old Gym']);
+    });
+
+    test("a chip's name entered as the payee keys the same payee (round trip)", () {
+      // Synthetic raw names through the loader's naming, as the chips show them.
+      final raws = [
+        'ACME FOODS PVT LTD',
+        'zomatoltd',
+        'blinkit.rzp@okaxis',
+        'rahul.sharma@okbank',
+        '9876543210@ybl',
+        'gpay-11223344@okbank',
+        'H&M',
+        'CORNER SHOP COM',
+        'VPA tea.point@upi',
+      ];
+      final txns = [
+        for (final (i, raw) in raws.indexed)
+          for (final credit in [false, true])
+            _txn(displayPayee(raw, merchant: null) ?? 'Payment', 100 + i, ago(i), credit: credit, raw: raw),
+      ];
+      final memory = memoryOf(txns);
+      for (final credit in [false, true]) {
+        final all = memory.suggestions(credit: credit, now: now);
+        expect(all, hasLength(raws.length));
+        for (final s in all) {
+          expect(PayeeRef.entered(s.name, credit: credit), s.payee, reason: s.name);
+        }
+      }
     });
 
     test('matching: prefix of the name or of a word, case ignored; the exact one left out; at most six', () {

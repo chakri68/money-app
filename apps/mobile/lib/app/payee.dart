@@ -27,6 +27,14 @@ String? displayPayee(String? counterparty, {String? merchant}) =>
     // word of 3+ letters.
     _clean(merchant, minLetters: 1) ?? _clean(counterparty);
 
+/// How [displayPayee] starts a masked id's name ("UPI ••0300"): a
+/// placeholder, not a payee anyone would type.
+const maskedPayeePrefix = 'UPI ••';
+
+/// [name] is [displayPayee]'s placeholder for a masked or phone-number UPI
+/// id (a person's, or a shared QR), not a real name.
+bool isMaskedPayee(String name) => name.startsWith(maskedPayeePrefix);
+
 /// Kept as written when title-casing ALL CAPS names.
 const payeeAcronyms = {
   'ICCL', 'UPI', 'NEFT', 'IMPS', 'RTGS', 'SIP', 'EMI', 'ATM', 'HDFC', 'ICICI', 'SBI', 'IDFC', 'LIC', 'BSE', //
@@ -136,7 +144,7 @@ String _fromVpa(String local) {
   final l = local.replaceAll('*', '');
   final digits = l.replaceAll(RegExp(r'\D'), '');
   final tail = digits.length >= 4 ? digits.substring(digits.length - 4) : l.substring(l.length < 4 ? 0 : l.length - 4);
-  final short = 'UPI ••$tail';
+  final short = '$maskedPayeePrefix$tail';
   if (masked || l.isEmpty) return short;
   final segments = l.toLowerCase().split(RegExp(r'[._\-]')).where((p) => p.isNotEmpty).toList();
   if (segments.isEmpty) return short;

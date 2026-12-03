@@ -37,9 +37,11 @@ final class PayeeFacts {
 
   /// The amount they are usually paid, when it is steady enough to suggest:
   /// the median of their newest [steadyLookback] payments when there are at
-  /// least [steadyMinCount] and the spread is small (the median absolute
+  /// least [steadyMinCount], the spread is small (the median absolute
   /// deviation is at most a tenth of the median, so one odd amount among
-  /// five, or a few paise of drift, still counts). Null otherwise.
+  /// the older ones, or a few paise of drift, still counts) and the newest
+  /// payment is within a tenth of the median too (after a price change the
+  /// old price is never offered). Null otherwise.
   final int? steadyMinor;
 
   /// The newest payment's category key.
@@ -104,5 +106,7 @@ int? steadyAmountOf(Iterable<int> amounts) {
   if (recent.length < steadyMinCount) return null;
   final median = medianOf(recent);
   if (median <= 0) return null;
-  return madOf(recent, median) * 10 <= median ? median : null;
+  if (madOf(recent, median) * 10 > median) return null;
+  // The newest payment must agree: a price that just changed is not usual.
+  return (recent.last - median).abs() * 10 <= median ? median : null;
 }

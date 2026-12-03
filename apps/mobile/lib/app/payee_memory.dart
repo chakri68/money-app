@@ -153,9 +153,11 @@ final class PayeeMemory {
   /// Every payee the user paid ([credit]: received money from), as the add
   /// sheet suggests them: insights' [rankPayees] over the listed payments
   /// (posted payments and entries by hand; frequency over the last 90 days,
-  /// recent ones counting more, ties by name). Computed once per memory
-  /// (one per snapshot) and direction, at the first call's [now]; the sheet
-  /// only filters it ([matchingPayees]).
+  /// recent ones counting more, ties by the most recently paid, then name).
+  /// Each says whether it is offered before anything is typed
+  /// ([PayeeSuggestion.offered]). Computed once per memory (one per
+  /// snapshot) and direction, at the first call's [now]; the sheet only
+  /// filters it ([matchingPayees]).
   List<PayeeSuggestion> suggestions({required bool credit, required DateTime now}) {
     List<PayeeSuggestion> rank() => [
       for (final r in rankPayees(
@@ -165,7 +167,20 @@ final class PayeeMemory {
         // The hook for payees the user hid: none can be hidden yet.
         exclude: const {},
       ))
-        PayeeSuggestion(PayeeRef._(credit, r.key, null), r.name),
+        () {
+          final payee = PayeeRef._(credit, r.key, null);
+          final profile = of(payee);
+          final category = profile.category ?? profile.lastCategory;
+          return PayeeSuggestion(
+            payee,
+            r.name,
+            offered:
+                r.score > 0 &&
+                !isMaskedPayee(r.name) &&
+                category != Category.transfers &&
+                category != Category.investments,
+          );
+        }(),
     ];
     return credit ? _received ??= rank() : _spent ??= rank();
   }
@@ -173,35 +188,46 @@ final class PayeeMemory {
 
 /// A payee the add sheet offers as a chip: [name] fills the payee field.
 final class PayeeSuggestion {
-  const PayeeSuggestion(this.payee, this.name);
+  const PayeeSuggestion(this.payee, this.name, {this.offered = true});
   final PayeeRef payee;
 
-  /// As their newest payment is titled.
+  /// As their newest payment is titled. Entered as the payee, it keys the
+  /// same payee ([PayeeRef.entered] of it equals [payee]; tested).
   final String name;
 
+  /// Shown before anything is typed: paid in the last 90 days, named (not
+  /// a masked "UPI ••0101"), and not a transfer or an investment (a SIP is
+  /// never entered by hand). The others still match what the user types.
+  final bool offered;
+
   @override
-  bool operator ==(Object other) => other is PayeeSuggestion && other.payee == payee && other.name == name;
+  bool operator ==(Object other) =>
+      other is PayeeSuggestion && other.payee == payee && other.name == name && other.offered == offered;
   @override
-  int get hashCode => Object.hash(payee, name);
+  int get hashCode => Object.hash(payee, name, offered);
   @override
   String toString() => 'PayeeSuggestion($name)';
 }
 
 /// The add sheet's payee chips: the first [limit] of [all] (in their order)
 /// whose name starts with [typed] or has a word that does, case and outer
-/// spaces ignored; all of them for nothing typed. The one named exactly as
-/// typed is left out (it is picked already). Cheap: one pass over a list.
+/// spaces ignored; for nothing typed, the [PayeeSuggestion.offered] ones.
+/// The one named exactly as typed is left out (it is picked already).
+/// Cheap: one pass over a list.
 List<PayeeSuggestion> matchingPayees(List<PayeeSuggestion> all, String typed, {int limit = 6}) {
-  final q = typed.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
-  bool matches(String name) {
-    final n = name.toLowerCase();
-    if (q.isEmpty) return true;
+  final q = typed.trim().replaceAll(_spaces, ' ').toLowerCase();
+  bool matches(PayeeSuggestion s) {
+    if (q.isEmpty) return s.offered;
+    final n = s.name.toLowerCase();
     if (n == q) return false;
-    return n.startsWith(q) || n.split(RegExp(r'[\s\-&.,/]+')).any((w) => w.startsWith(q));
+    return n.startsWith(q) || n.split(_wordBreak).any((w) => w.startsWith(q));
   }
 
-  return all.where((s) => matches(s.name)).take(limit).toList();
+  return all.where(matches).take(limit).toList();
 }
+
+final _spaces = RegExp(r'\s+');
+final _wordBreak = RegExp(r'[\s\-&.,/]+');
 
 /// The category a payment entered by hand to [typed] starts on: Income for
 /// money received; else, for a payee ([PayeeRef.entered], as it will be

@@ -63,8 +63,16 @@ void main() {
       expect(steadyAmountOf([10000, 20000, 30000, 40000]), isNull);
     });
 
-    test('one odd amount among five still leaves it steady', () {
+    test('one odd amount among the older ones still leaves it steady', () {
       expect(steadyAmountOf([18000, 18000, 90000, 18000, 18000]), 18000);
+      expect(steadyAmountOf([100, 900, 100, 100, 100]), 100);
+    });
+
+    test('the newest payment must agree: no old price after a change', () {
+      expect(steadyAmountOf([100, 100, 100, 120, 120]), isNull);
+      expect(steadyAmountOf([100, 100, 100, 120]), isNull);
+      expect(steadyAmountOf([100, 100, 100, 100, 900]), isNull);
+      expect(steadyAmountOf([100, 100, 100, 101]), 100, reason: 'a little drift is fine');
     });
 
     test('only the newest five count', () {

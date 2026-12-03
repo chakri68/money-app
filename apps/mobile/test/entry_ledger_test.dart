@@ -9,6 +9,7 @@ import 'package:money_app/app/payee_memory.dart';
 import 'package:money_app/app/snapshot.dart';
 import 'package:money_app/app/txn_detail.dart';
 import 'package:money_app/capture/capture_api.dart';
+import 'package:money_app/capture/capture_kv.dart' show prefsOf;
 import 'package:money_app/capture/ledger_snapshot.dart';
 import 'package:money_ingestion/money_ingestion.dart';
 import 'package:money_reconciliation/money_reconciliation.dart';
@@ -332,6 +333,13 @@ void main() {
     expect((await source.load()).lastEntryAccount, cashAccountId);
     await source.addEntry(cash(500, payee: 'Bakery').withAccount(card.id));
     expect((await source.load()).lastEntryAccount, card.id);
+    // Unchanged: not written again (a Prefs write tells every listener).
+    var told = 0;
+    prefsOf(source.api).addListener(() => told++);
+    await source.addEntry(cash(600, payee: 'Bakery').withAccount(card.id));
+    expect(told, 0);
+    await source.addEntry(cash(700, payee: 'Bakery'));
+    expect(told, 1);
   });
 
   test('an edit that now looks like a recorded payment says so', () async {

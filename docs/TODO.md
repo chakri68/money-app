@@ -23,6 +23,11 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   apply job). Review lists only the ledger's `review` decisions: readings in
   `needsReview` (e.g. "model says failed, text does not") are not posted and
   not on the Review tab yet; list them there too, with the same actions.
+- **Re-decide a message left alone on a transaction after a Detach**: when a
+  message is detached from a transaction (re-read, decision change), the other
+  messages still linked to it are not re-decided (same for automatic and
+  user links), so one left alone may now match another payment: possible
+  double count until it is read again.
 - **Words and phrases for non-HDFC institutions from real messages** (the
   registry carries vocabulary for HDFC only).
 - **Check the ledger on the phone**: first open in the headless worker,
@@ -86,7 +91,8 @@ Branch `real-ui`:
 - Overview and Activity from the ledger: `MoneySource` seam (`lib/app/money_source.dart`; `LedgerMoneySource` device-only, `SampleMoneySource` in the preview) with loading, empty and "ledger unavailable" states; payee keyword → category table; storage reads `postedBetween`, `inReview`, `upcoming(since:)`; Splits empty state; Review read-only from the ledger; the old Activity spike controls on a device-only Settings page from the Overview gear; `DeviceSession` starts the apply job once per app start (`5d5e42c`)
 - Overview figures: "Over by" when spend passes income; "vs last month" like for like (same day and time, clamped); categories also match a UPI id prefix; Split chip only when something is split; job refreshes only in the foreground; preview theme switch in Settings at phone width (`4b4a3c7`)
 - Transaction detail sheet: tap a payment (Activity or Overview's Recent) for amount, payee, time, account, category, reader, verified and its linked messages with their text, loaded on demand (`TxnDetailSource`; storage `evidenceOf`, capture channel `messages`); sample messages in the preview (`25c2d84`)
-- Review items can be settled: It's a payment, Same as (candidates with payee, time and amount), Not a payment; the user's decision is stored in the ledger (`user_decisions`, schema 2 with a Drift step migration), stands over every re-read and reconcile-all, and is undone from the transaction sheet ("Decided by you · Undo") or the Review tab's settled list (commit `Review items can be settled`)
+- Review items can be settled: It's a payment, Same as (candidates with payee, time and amount), Not a payment; the user's decision is stored in the ledger (`user_decisions`, schema 2 with a Drift step migration), stands over every re-read and reconcile-all, and is undone from the transaction sheet ("Decided by you · Undo") or the Review tab's settled list (`2bcce12`)
+- User decisions post only checked amounts (`Observation.amountChecked`; `verified` needs a parsed reading); "Undo your decision" on items back in review; buttons right-aligned (commit `User decisions post only checked amounts; review fixes`)
 
 Branch `track-from`:
 - Track from a date: import, read, record and count only from it; default start of this month, saved once; Activity row with three choices (`baddd09`); formats card and decisions follow the date (`571d0ce`)

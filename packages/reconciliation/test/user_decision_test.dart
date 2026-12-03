@@ -66,10 +66,13 @@ void main() {
       final (:l, a: _, b: _) = twoCandidates();
       settle(l, 'email:1', const ItsPayment(), email());
       final id = l.liveEvidenceFor('email:1')!.txnId;
+      // "model says other, text reads as a payment": the amount passed the
+      // text check, only the kind is disputed.
       final other = Observation(
-        status: ObservationStatus.ignored,
+        status: ObservationStatus.needsReview,
         parser: 'ai:g',
         kind: ObservationKind.other,
+        amountChecked: true,
         amountMinor: 50000,
         direction: Direction.debit,
         occurredAt: t0.add(const Duration(minutes: 5)),
@@ -78,14 +81,15 @@ void main() {
       );
       expect(rec(l, 'email:1', other), KeepAndRefresh(id));
       expect(l.txn(id)!.state, TxnState.posted);
+      expect(l.txn(id)!.verified, isFalse);
     });
 
     test('no amount or direction in the reading: never posted, back to review', () {
       final l = MemoryLedger();
       final none = email(amount: null);
-      expect(settle(l, 'email:1', const ItsPayment(), none), const Review([], reviewDecisionNeedsAmount));
+      expect(settle(l, 'email:1', const ItsPayment(), none), const Review([], reviewNoCheckedAmount));
       expect(l.posted, isEmpty);
-      expect(l.reviews['email:1'], const Review([], reviewDecisionNeedsAmount));
+      expect(l.reviews['email:1'], const Review([], reviewNoCheckedAmount));
       expect(settle(l, 'email:2', const ItsPayment(), email(direction: null)), isA<Review>());
       expect(l.posted, isEmpty);
 
@@ -94,12 +98,68 @@ void main() {
       final (l: l2, a: _, b: _) = twoCandidates();
       settle(l2, 'email:1', const ItsPayment(), email());
       final id = l2.liveEvidenceFor('email:1')!.txnId;
-      expect(rec(l2, 'email:1', none), Detach(id, const Review([], reviewDecisionNeedsAmount)));
+      expect(rec(l2, 'email:1', none), Detach(id, const Review([], reviewNoCheckedAmount)));
       expect(l2.txn(id)!.state, TxnState.void_);
       expect(l2.posted, hasLength(2));
       expect(rec(l2, 'email:1', email()), const NewTxn());
       expect(l2.posted, hasLength(3));
       expect(l2.txns.where((t) => t.id == id), hasLength(1), reason: 'voided, never deleted');
+    });
+  });
+
+  group('only a checked amount is posted under a decision', () {
+    // The model re-reads the email with an amount the text does not have.
+    final disputed = Observation(
+      status: ObservationStatus.needsReview,
+      parser: 'ai:g',
+      amountMinor: 990000,
+      direction: Direction.debit,
+      accountLast4: '1234',
+      counterparty: 'C',
+      reason: 'model amount disagrees with text',
+      occurredAt: t0.add(const Duration(minutes: 5)),
+      institutionId: 'hdfc',
+      source: MessageSource.email,
+    );
+
+    test("It's a payment, then a disputed re-read: voided and back in review, never ₹9,900", () {
+      final (:l, a: _, b: _) = twoCandidates();
+      settle(l, 'email:1', const ItsPayment(), email());
+      final id = l.liveEvidenceFor('email:1')!.txnId;
+      expect(rec(l, 'email:1', disputed), Detach(id, const Review([], reviewNoCheckedAmount)));
+      expect(l.txn(id)!.state, TxnState.void_);
+      expect(l.posted.map((t) => t.amountMinor), everyElement(50000));
+      expect(l.reviews['email:1'], const Review([], reviewNoCheckedAmount));
+      // Settled again on the disputed reading: still nothing posted.
+      expect(settle(l, 'email:1', const ItsPayment(), disputed), const Review([], reviewNoCheckedAmount));
+      expect(l.posted.map((t) => t.amountMinor), everyElement(50000));
+    });
+
+    test('Same as, then the same disputed re-read: detached, asked again', () {
+      final (:l, a: _, :b) = twoCandidates();
+      settle(l, 'email:1', SameAs(b), email());
+      expect(rec(l, 'email:1', disputed), Detach(b, Review([b], reviewNoCheckedAmount)));
+      expect(liveOf(l, b), ['sms:2']);
+      expect(l.txn(b)!.amountMinor, 50000);
+    });
+
+    test('a needsReview reading whose amount passed the check (kind disputed) still posts, unverified', () {
+      final (:l, a: _, b: _) = twoCandidates();
+      final kindDisputed = Observation(
+        status: ObservationStatus.needsReview,
+        parser: 'ai:g',
+        amountMinor: 50000,
+        direction: Direction.debit,
+        reason: 'model says failed, text does not',
+        amountChecked: true,
+        occurredAt: t0.add(const Duration(minutes: 5)),
+        institutionId: 'hdfc',
+        source: MessageSource.email,
+      );
+      expect(settle(l, 'email:1', const ItsPayment(), kindDisputed), const NewTxn());
+      final t = l.txn(l.liveEvidenceFor('email:1')!.txnId)!;
+      expect(t.amountMinor, 50000);
+      expect(t.verified, isFalse, reason: 'an ai: reader in needsReview is not a validated reading');
     });
   });
 

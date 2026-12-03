@@ -79,6 +79,23 @@ void main() {
       );
       expect(v.observation.status, ObservationStatus.needsReview);
       expect(v.observation.reason, 'model amount disagrees with text');
+      expect(v.observation.amountChecked, isFalse);
+    });
+
+    test('amountChecked: set only when the amount passed the text check', () {
+      ValidatedProposal v(FieldProposal p) => validateProposal(upiA, p, parserId: 'llm:test');
+      expect(v(goodA).observation.amountChecked, isTrue);
+      // Kind or direction in doubt, amount checked: usable under a user decision.
+      final failed = v(const FieldProposal(amount: '450.00', direction: 'debit', kind: 'failed')).observation;
+      expect(failed.status, ObservationStatus.needsReview);
+      expect(failed.amountChecked, isTrue);
+      expect(v(const FieldProposal(amount: '450.00', direction: 'credit')).observation.amountChecked, isTrue);
+      expect(v(const FieldProposal(amount: '9900', direction: 'debit')).observation.amountChecked, isFalse);
+      expect(parseGenericSms(upiA).amountChecked, isTrue);
+      // JSON keeps it only when it differs from status == parsed.
+      expect(failed.toJson()['amountChecked'], isTrue);
+      expect(v(goodA).observation.toJson().containsKey('amountChecked'), isFalse);
+      expect(Observation.fromJson(failed.toJson()).amountChecked, isTrue);
     });
 
     test('direction must be backed by a keyword', () {

@@ -121,8 +121,12 @@ ValidatedProposal validateProposal(
     return i < 0 ? null : FieldSpan(i, i + text.length);
   }
 
+  // [checked]: the amount passed the text cross-check below.
   Observation review(String reason,
-          {int? amount, Direction? dir, ObservationKind kind = ObservationKind.transaction}) =>
+          {int? amount,
+          Direction? dir,
+          ObservationKind kind = ObservationKind.transaction,
+          bool checked = false}) =>
       Observation(
         status: ObservationStatus.needsReview,
         parser: parserId,
@@ -130,6 +134,7 @@ ValidatedProposal validateProposal(
         amountMinor: amount,
         direction: dir,
         reason: reason,
+        amountChecked: checked,
       );
 
   // OTPs are never transactions, whatever the model says.
@@ -239,7 +244,7 @@ ValidatedProposal validateProposal(
 
   if (modelDisputed) {
     return ValidatedProposal(
-        review('model says ${p.kind}, text does not', amount: amount, dir: dir, kind: kind), spans, dropped);
+        review('model says ${p.kind}, text does not', amount: amount, dir: dir, kind: kind, checked: true), spans, dropped);
   }
 
   // Upcoming only from the weak signal (future words, no payment verb) while
@@ -247,14 +252,14 @@ ValidatedProposal validateProposal(
   // person checks instead of it silently leaving review.
   if (kind == ObservationKind.upcoming && strongKind == null && modelKind == null) {
     return ValidatedProposal(
-        review('not a completed transaction (upcoming)', amount: amount, dir: dir, kind: kind),
+        review('not a completed transaction (upcoming)', amount: amount, dir: dir, kind: kind, checked: true),
         spans,
         dropped);
   }
 
   if (modelOnly) {
     return ValidatedProposal(
-        review('model says ${p.kind}, text reads as a payment', amount: amount, dir: dir, kind: kind),
+        review('model says ${p.kind}, text reads as a payment', amount: amount, dir: dir, kind: kind, checked: true),
         spans,
         dropped);
   }
@@ -267,7 +272,7 @@ ValidatedProposal validateProposal(
   if (kind == ObservationKind.transaction && dir == null) {
     dropped.add('direction');
     return ValidatedProposal(
-        review('model direction not supported by text', amount: amount), spans, dropped);
+        review('model direction not supported by text', amount: amount, checked: true), spans, dropped);
   }
 
   // Optional fields: kept only if verbatim and well-formed.
@@ -321,6 +326,7 @@ ValidatedProposal validateProposal(
       status: ObservationStatus.parsed,
       parser: parserId,
       kind: kind,
+      amountChecked: true,
       amountMinor: amount,
       direction: dir,
       reason: kind == ObservationKind.transaction ? null : 'not a completed transaction (${kind.name})',

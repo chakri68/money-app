@@ -86,9 +86,10 @@ Future<MoneySnapshot> snapshotFromLedger(
   final accounts = inReview.any((r) => r.candidateTxnIds.isNotEmpty)
       ? {for (final a in await ledger.accounts()) a.id: a}
       : const <String, Account>{};
+  final decided = await ledger.userDecisionsOf(inReview.map((r) => r.messageId));
   final review = [
     for (final r in inReview)
-      _reviewItem(r, [
+      _reviewItem(r, decided: decided.containsKey(r.messageId), [
         for (final id in r.candidateTxnIds)
           // Only payments "Same as" can attach to (decide() refuses others).
           if (await ledger.txn(id) case final t?
@@ -150,7 +151,7 @@ TxnSource sourceOf(List<String> readers) {
   return TxnSource.parser;
 }
 
-ReviewItem _reviewItem(ObservationRecord r, List<ReviewCandidate> candidates) {
+ReviewItem _reviewItem(ObservationRecord r, List<ReviewCandidate> candidates, {bool decided = false}) {
   final o = r.observation;
   final n = candidates.length;
   final (title, why) = switch (r.reason) {
@@ -160,9 +161,10 @@ ReviewItem _reviewItem(ObservationRecord r, List<ReviewCandidate> candidates) {
     ),
     reviewSeveralByReference => ('Several payments share a reference', 'Which one is this message about?'),
     reviewSeveralCandidates => ('Possible duplicate', 'It matches $n recorded payments: which one is it?'),
-    reviewDecisionNeedsAmount => (
-      'No amount read',
-      "You said it's a payment, but its reading has no amount. Nothing is recorded until one is read.",
+    reviewNoCheckedAmount => (
+      'Amount not confirmed',
+      'You settled it, but its latest reading has no amount checked against the message. '
+          'Nothing is recorded until one is.',
     ),
     reviewChosenPaymentDiffers => (
       'The payment you chose changed',
@@ -175,9 +177,11 @@ ReviewItem _reviewItem(ObservationRecord r, List<ReviewCandidate> candidates) {
     kind: ReviewKind.check,
     title: title,
     detail: '${_who(o)}${_when(o)}. $why',
-    // Only a reading with both can be posted ("It's a payment").
-    amountMinor: o.direction == null ? null : o.amountMinor,
+    // Only a reading with both, checked against the text, can be posted
+    // ("It's a payment").
+    amountMinor: o.direction == null || !o.amountChecked ? null : o.amountMinor,
     candidates: candidates,
+    decided: decided,
   );
 }
 

@@ -123,6 +123,14 @@ class _ReviewCardState extends State<_ReviewCard> {
     if (mounted) setState(() => _busy = false);
   }
 
+  Future<void> _undo() async {
+    final actions = widget.actions!;
+    final id = widget.item.id!;
+    setState(() => _busy = true);
+    await _save(context, () => actions.undo(id), done: 'Undone. The message is checked again.');
+    if (mounted) setState(() => _busy = false);
+  }
+
   @override
   Widget build(BuildContext context) {
     final item = widget.item;
@@ -162,23 +170,28 @@ class _ReviewCardState extends State<_ReviewCard> {
                 ),
             ],
             const SizedBox(height: 8),
-            Wrap(
-              alignment: WrapAlignment.end,
-              spacing: 8,
-              runSpacing: 4,
-              children: [
-                OutlinedButton(
-                  onPressed: _busy ? null : () => _settle(const Settlement.notPayment(), 'Marked as not a payment.'),
-                  child: const Text('Not a payment'),
-                ),
-                // Never offered without an amount: the app does not post an
-                // amount it did not read.
-                if (item.amountMinor != null)
-                  FilledButton.tonal(
-                    onPressed: _busy ? null : () => _settle(const Settlement.payment(), 'Recorded as a payment.'),
-                    child: const Text("It's a payment"),
+            Align(
+              alignment: Alignment.centerRight,
+              child: Wrap(
+                alignment: WrapAlignment.end,
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  if (item.decided)
+                    TextButton(onPressed: _busy ? null : _undo, child: const Text('Undo your decision')),
+                  OutlinedButton(
+                    onPressed: _busy ? null : () => _settle(const Settlement.notPayment(), 'Marked as not a payment.'),
+                    child: const Text('Not a payment'),
                   ),
-              ],
+                  // Never offered without an amount: the app does not post an
+                  // amount it did not read.
+                  if (item.amountMinor != null)
+                    FilledButton.tonal(
+                      onPressed: _busy ? null : () => _settle(const Settlement.payment(), 'Recorded as a payment.'),
+                      child: const Text("It's a payment"),
+                    ),
+                ],
+              ),
             ),
           ] else if (item.kind != ReviewKind.held && widget.onCheck != null) ...[
             const SizedBox(height: 8),

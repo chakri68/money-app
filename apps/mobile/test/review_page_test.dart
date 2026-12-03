@@ -106,6 +106,29 @@ void main() {
     expect(actions.calls.last, 'settle email:1 Settlement(notPayment)');
   });
 
+  testWidgets('buttons sit at the right of the card', (t) async {
+    await show(t, ReviewPage(items: [duplicate], actions: FakeActions()));
+    expect(t.getTopRight(find.text("It's a payment")).dx, greaterThan(412 * 0.75));
+    expect(t.getTopLeft(find.text('Not a payment')).dx, greaterThan(412 * 0.3));
+  });
+
+  testWidgets('an item back in review under your decision offers "Undo your decision"', (t) async {
+    final actions = FakeActions();
+    const back = ReviewItem(
+      id: 'sms:9',
+      kind: ReviewKind.check,
+      title: 'Amount not confirmed',
+      detail: 'You settled it, but its latest reading has no amount checked against the message.',
+      decided: true,
+    );
+    await show(t, ReviewPage(items: const [back, noAmount], actions: actions));
+    expect(find.text('Undo your decision'), findsOneWidget);
+    await t.tap(find.text('Undo your decision'));
+    await t.pumpAndSettle();
+    expect(actions.calls, ['undo sms:9']);
+    expect(find.text('Undone. The message is checked again.'), findsOneWidget);
+  });
+
   testWidgets("no amount read: It's a payment is not offered", (t) async {
     await show(t, ReviewPage(items: [noAmount], actions: FakeActions()));
     expect(find.text("It's a payment"), findsNothing);

@@ -95,6 +95,23 @@ void main() {
         Settle('email:1', const ItsPayment()),
         Settle('email:1', null),
       ],
+      'a disputed re-read under a decision posts nothing (never its amount)': [
+        ...twoCandidates(),
+        Settle('email:1', const ItsPayment()),
+        Rec(
+          'email:1',
+          reading(
+            status: ObservationStatus.needsReview,
+            parser: 'ai:g',
+            amount: 990000,
+            source: MessageSource.email,
+            counterparty: 'C',
+            at: at5,
+          ),
+        ),
+        Settle('email:1', const SameAs('txn:2')),
+        Rec('email:1', emailReading()),
+      ],
       'Not a payment on a posted message, then undo': [
         Rec('sms:1', reading()),
         Settle('sms:1', const NotPayment()),

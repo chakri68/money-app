@@ -7,6 +7,14 @@ Observation validate(String body, FieldProposal p) =>
 
 void main() {
   group('legacy json', () {
+    test('amountChecked absent: derived from status (parsed only)', () {
+      expect(Observation.fromJson({'status': 'parsed', 'parser': 'ai:g', 'amountMinor': 1}).amountChecked, isTrue);
+      expect(
+        Observation.fromJson({'status': 'needsReview', 'parser': 'ai:g', 'amountMinor': 1}).amountChecked,
+        isFalse,
+      );
+    });
+
     test('a held reading from before kinds loads as upcoming and is not parsed', () {
       final o = Observation.fromJson({
         'status': 'needsReview',

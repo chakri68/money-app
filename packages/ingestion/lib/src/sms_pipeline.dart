@@ -73,6 +73,8 @@ Observation _textChecked(String body, Observation rule) {
     accountLast4: rule.accountLast4,
     reference: rule.reference,
     counterparty: rule.counterparty,
+    // The confirmed format read the amount; only the kind is in doubt.
+    amountChecked: rule.amountChecked,
     reason: 'not a completed transaction (${kind.name}; your confirmed format reads it as a payment)',
   );
 }

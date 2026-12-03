@@ -46,6 +46,8 @@ Observation resolveReading(String body, RuleBook book, {FieldProposal? ai, Strin
         reference: v.reference,
         counterparty: v.counterparty,
         merchantSuggestion: v.merchantSuggestion,
+        // The two readings may disagree on the amount: not checked.
+        amountChecked: false,
         reason: 'AI and your confirmed format disagree',
       );
     }

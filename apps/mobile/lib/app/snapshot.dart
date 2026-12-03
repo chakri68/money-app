@@ -88,6 +88,7 @@ class ReviewItem {
     required this.detail,
     this.amountMinor,
     this.candidates = const [],
+    this.decided = false,
   });
 
   /// The ledger's message id (null in sample data without actions).
@@ -102,6 +103,10 @@ class ReviewItem {
 
   /// Recorded payments this message may be about ("Same as …").
   final List<ReviewCandidate> candidates;
+
+  /// Back in review although the user settled it (its reading lost a checked
+  /// amount, or the chosen payment changed): the decision can be undone.
+  final bool decided;
 }
 
 /// A recorded payment a review item may be the same as.

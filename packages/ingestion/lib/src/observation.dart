@@ -61,6 +61,16 @@ final class Observation {
   final String? institutionId;
   final MessageSource? source;
 
+  /// Set only when it differs from the default (`status == parsed`).
+  final bool? _amountChecked;
+
+  /// The amount (and direction, when present) was checked against the
+  /// message text: a validated model reading whose amount passed the text
+  /// cross-check, the generic parser's single amount, a confirmed rule's
+  /// reading. A user decision posts a reading's amount only when this is
+  /// true. Unset (older stored JSON, most constructors): `status == parsed`.
+  bool get amountChecked => _amountChecked ?? status == ObservationStatus.parsed;
+
   const Observation({
     required this.status,
     required this.parser,
@@ -76,7 +86,8 @@ final class Observation {
     this.occurredAt,
     this.institutionId,
     this.source,
-  });
+    bool? amountChecked,
+  }) : _amountChecked = amountChecked;
 
   /// True only for a trustworthy reading of money that moved.
   bool get movesMoney => status == ObservationStatus.parsed && kind == ObservationKind.transaction;
@@ -102,8 +113,11 @@ final class Observation {
         occurredAt: occurredAt,
         institutionId: institutionId,
         source: source,
+        amountChecked: _amountChecked,
       );
 
+  /// `amountChecked` is written only when it differs from its default, so
+  /// readings stored before it existed encode the same as before.
   Map<String, Object?> toJson() => {
         'status': status.name,
         'parser': parser,
@@ -119,6 +133,7 @@ final class Observation {
         'occurredAt': occurredAt?.millisecondsSinceEpoch,
         'institutionId': institutionId,
         'source': source?.name,
+        if (amountChecked != (status == ObservationStatus.parsed)) 'amountChecked': amountChecked,
       };
 
   factory Observation.fromJson(Map<String, Object?> j) {
@@ -144,6 +159,7 @@ final class Observation {
       occurredAt: occurredAt == null ? null : DateTime.fromMillisecondsSinceEpoch(occurredAt),
       institutionId: j['institutionId'] as String?,
       source: j['source'] is String ? _byNameOr(MessageSource.values, j['source']! as String, null) : null,
+      amountChecked: j['amountChecked'] as bool?,
     );
   }
 }

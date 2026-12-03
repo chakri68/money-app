@@ -130,7 +130,7 @@ sealed class UserDecision {
 /// "It's a payment": its own transaction, never merged into another by
 /// reference or window. Posts only while the reading has an amount and a
 /// direction; otherwise the message goes back to review
-/// ([reviewDecisionNeedsAmount]).
+/// ([reviewNoCheckedAmount]).
 final class ItsPayment extends UserDecision {
   const ItsPayment();
   @override
@@ -177,9 +177,10 @@ const reviewSameReferenceConflict = 'same reference, different amount or directi
 const reviewSeveralByReference = 'several transactions have this reference';
 const reviewSeveralCandidates = 'several transactions match';
 
-/// The user said "It's a payment", but the reading has no amount or
-/// direction: nothing is posted until a reading has both.
-const reviewDecisionNeedsAmount = 'you said it is a payment, but the reading has no amount';
+/// The user settled the message (It's a payment, Same as), but its reading
+/// has no amount and direction checked against the text
+/// ([Observation.amountChecked]): nothing is posted until one has.
+const reviewNoCheckedAmount = 'you settled it, but the reading has no checked amount';
 
 /// The user said "Same as" a transaction that no longer has other messages
 /// with the reading's amount and direction.
@@ -241,13 +242,17 @@ LedgerTxn? deriveTxn(String id, Iterable<Evidence> live, {LedgerTxn? previous}) 
     accountId: firstOf((o) => accountOf(o)?.id),
     counterparty: firstOf((o) => o.counterparty),
     reference: firstOf((o) => o.reference),
-    verified: ordered.any((e) => isTrustedReader(e.reader)),
+    verified: ordered.any(_trusted),
   );
 }
 
+/// A confirmed rule's or validated model reading: a trusted reader and a
+/// `parsed` reading (a user decision can link a `needsReview` one).
+bool _trusted(Evidence e) => isTrustedReader(e.reader) && e.observation.status == ObservationStatus.parsed;
+
 int _byTrust(Evidence a, Evidence b) {
-  final ta = isTrustedReader(a.reader) ? 0 : 1;
-  final tb = isTrustedReader(b.reader) ? 0 : 1;
+  final ta = _trusted(a) ? 0 : 1;
+  final tb = _trusted(b) ? 0 : 1;
   if (ta != tb) return ta - tb;
   final da = a.observation.occurredAt;
   final db = b.observation.occurredAt;
@@ -314,7 +319,7 @@ Decision decide(
 /// [o] under the user's decision [user]:
 /// - [NotPayment]: unlinked ([Detach] if linked), [Skip].
 /// - [ItsPayment]: needs the reading's amount and direction, else
-///   [Review] ([reviewDecisionNeedsAmount]). Linked to a txn whose other live
+///   [Review] ([reviewNoCheckedAmount]). Linked to a txn whose other live
 ///   evidence (if any) has that amount and direction: kept ([Skip] or
 ///   [KeepAndRefresh]). Otherwise [NewTxn] (after a [Detach]).
 /// - [SameAs]: the chosen txn's other live evidence must have the reading's
@@ -326,7 +331,9 @@ Decision _decideByUser(String messageId, Observation o, LedgerView view, UserDec
   final without = linked == null ? view : _Without(view, linked);
   final amount = o.amountMinor;
   final direction = o.direction;
-  final hasAmount = amount != null && direction != null;
+  // Only an amount checked against the text: a decision never lets an
+  // unvalidated reading (e.g. "model amount disagrees with text") post.
+  final hasAmount = amount != null && direction != null && o.amountChecked;
 
   /// [txnId]'s live evidence other than this message agrees with [o].
   bool othersAgree(String txnId) => without
@@ -341,7 +348,7 @@ Decision _decideByUser(String messageId, Observation o, LedgerView view, UserDec
     case NotPayment():
       return after(const Skip());
     case ItsPayment():
-      if (!hasAmount) return after(const Review([], reviewDecisionNeedsAmount));
+      if (!hasAmount) return after(const Review([], reviewNoCheckedAmount));
       if (linked != null && othersAgree(linked.txnId)) return keep(linked.txnId);
       return after(const NewTxn());
     case SameAs(:final txnId):
@@ -349,7 +356,8 @@ Decision _decideByUser(String messageId, Observation o, LedgerView view, UserDec
       if (hasAmount && chosen.isNotEmpty && othersAgree(txnId)) {
         return linked?.txnId == txnId ? keep(txnId) : after(Attach(txnId));
       }
-      return after(Review([if (view.txn(txnId) != null) txnId], reviewChosenPaymentDiffers));
+      final candidates = [if (view.txn(txnId) != null) txnId];
+      return after(Review(candidates, hasAmount ? reviewChosenPaymentDiffers : reviewNoCheckedAmount));
   }
 }
 

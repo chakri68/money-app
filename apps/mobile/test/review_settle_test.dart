@@ -145,6 +145,33 @@ void main() {
     expect((await store.evidenceOf(uber)).map((e) => e.messageId), ['sms:1']);
   });
 
+  test('a disputed re-read under a decision: nothing posted, back in review with Undo, no amount offered', () async {
+    await source.settle('sms:4', const Settlement.payment());
+    expect((await source.load()).review.single.decided, isFalse, reason: 'the other item has no decision');
+    // The model reads sms:4 again with an amount the text does not have.
+    final disputed = Observation(
+      status: ObservationStatus.needsReview,
+      parser: 'ai:g',
+      amountMinor: 990000,
+      direction: Direction.debit,
+      accountLast4: '1234',
+      reference: 'R9',
+      counterparty: 'Cafe',
+      reason: 'model amount disagrees with text',
+      occurredAt: DateTime(2026, 12, 10, 10),
+      institutionId: 'hdfc',
+      source: MessageSource.sms,
+    );
+    await store.record(message('sms:4', disputed), disputed);
+    final s = await source.load();
+    expect(s.txns.map((t) => t.amountMinor), isNot(contains(990000)));
+    expect(s.spentMinor, 30000 * 2 + 100);
+    final back = s.review.firstWhere((r) => r.id == 'sms:4');
+    expect(back.decided, isTrue);
+    expect(back.title, 'Amount not confirmed');
+    expect(back.amountMinor, isNull, reason: "It's a payment is not offered");
+  });
+
   test('Not a payment: listed as settled, never posted; undo brings it back', () async {
     await source.settle('sms:4', const Settlement.notPayment());
     var s = await source.load();

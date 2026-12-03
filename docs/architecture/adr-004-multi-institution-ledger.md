@@ -161,8 +161,11 @@ decision is the user's:
   database transaction; `settle(id, null)` is undo.
 - `decide()` reads it first (`LedgerView.userDecision`), so a re-read by the
   model, a rule or the parser, and every reconcile-all pass, keep it.
-- Amounts still come only from readings. It's a payment posts the reading's
-  amount and direction, and only while it has both; Same as attaches only
+- Amounts still come only from readings, and only checked ones. It's a
+  payment posts the reading's amount and direction, and only while it has
+  both and `amountChecked` (the amount passed the text check: a validated
+  model reading, the generic parser's single amount, a confirmed rule; a
+  "model amount disagrees with text" reading never posts); Same as attaches only
   while the chosen transaction's other messages have the reading's amount
   and direction. Otherwise the message returns to review with a reason; a
   posted transaction is voided, never kept with a stale amount. Not a payment

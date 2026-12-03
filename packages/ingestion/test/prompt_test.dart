@@ -52,6 +52,10 @@ void main() {
     expect(modelInput(m), 'Sender: AX-ICICIB-S\nSMS: Rs 10.00 debited\nfrom Acct XX1234');
   });
 
+  test('the prompt stays short enough for the phone model (longer ones garble its answers)', () {
+    expect(smsExtractSystemPrompt.length, lessThanOrEqualTo(smsExtractPromptMaxChars));
+  });
+
   test('the instructions name no bank; only the examples do', () {
     final rules = smsExtractSystemPrompt.split('\nExamples:\n')[0];
     for (final name in ['HDFC', 'ICICI', 'SBI', 'State Bank', 'Axis', 'Kotak', 'Paytm']) {

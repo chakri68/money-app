@@ -17,7 +17,11 @@ List<Payment> synthetic(Random rnd, int n, {required DateTime from, required Dat
           id: 'p$i',
           at: from.add(Duration(minutes: rnd.nextInt(span))),
           amountMinor: rnd.nextInt(5) == 0 ? rnd.nextInt(10000000) : rnd.nextInt(50000),
-          flow: rnd.nextInt(5) == 0 ? MoneyFlow.income : MoneyFlow.spend,
+          flow: switch (rnd.nextInt(10)) {
+            0 || 1 => MoneyFlow.income,
+            2 => MoneyFlow.transfer,
+            _ => MoneyFlow.spend,
+          },
           category: categories[rnd.nextInt(categories.length)],
           payeeKey: payee,
           payee: payee?.toUpperCase(),
@@ -40,6 +44,8 @@ Payment pay(
   String? payee,
   String? account,
   List<Share> shares = const [],
+  String? paidBy,
+  bool mandate = false,
 }) => Payment(
   id: id,
   at: at,
@@ -50,4 +56,6 @@ Payment pay(
   payee: payee,
   account: account,
   shares: shares,
+  paidBy: paidBy,
+  mandate: mandate,
 );

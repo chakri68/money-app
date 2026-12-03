@@ -21,7 +21,8 @@ void main() {
     expect(m.spentBeforeMinor, 300);
     expect(m.changePercent, 433);
     expect(m.daily, [1600, 0, 0]);
-    expect(m.byCategory, [const Total('bills', 1600, 1)]);
+    expect([for (final g in m.byCategory) (g.key, g.totalMinor, g.count)], [('bills', 1600, 1)]);
+    expect(m.byCategoryTotalMinor, 1600);
   });
 
   test('on the 31st against a 30-day month: all of it', () {
@@ -40,6 +41,26 @@ void main() {
     final m = monthToDate(ps, now: DateTime(2026, 12, 3), trackedFrom: DateTime(2026, 12, 2));
     expect(m.spentMinor, 0);
     expect(m.incomeMinor, 50000);
+  });
+
+  test('a UTC now and UTC payments give the same figures as local ones', () {
+    final local = monthToDate(ps, now: DateTime(2026, 12, 3, 12), trackedFrom: DateTime(2026, 11));
+    final utc = monthToDate(
+      [for (final p in ps) pay(p.id, p.at.toUtc(), p.amountMinor, flow: p.flow, category: p.category)],
+      now: DateTime(2026, 12, 3, 12).toUtc(),
+      trackedFrom: DateTime(2026, 11),
+    );
+    expect(utc.spentMinor, local.spentMinor);
+    expect(utc.incomeMinor, local.incomeMinor);
+    expect(utc.spentBeforeMinor, local.spentBeforeMinor);
+    expect(utc.daily, local.daily);
+  });
+
+  test('transfers are neither spend nor income', () {
+    final m = monthToDate([
+      pay('t', DateTime(2026, 12, 1), 5000, flow: MoneyFlow.transfer),
+    ], now: DateTime(2026, 12, 2));
+    expect((m.spentMinor, m.incomeMinor), (0, 0));
   });
 
   test('over: left is negative', () {

@@ -1,10 +1,20 @@
 /// The input of every computation: a posted payment as plain values.
 library;
 
-/// Which way money moved: [spend] (a debit) or [income] (a credit).
-enum MoneyFlow { spend, income }
+/// Which way money moved.
+enum MoneyFlow {
+  /// A debit: money you paid.
+  spend,
 
-/// One person's part of a split payment.
+  /// A credit: money you received.
+  income,
+
+  /// Money moved between your own accounts, or a card bill paid from your
+  /// bank: neither spend nor income, so it is never in their totals.
+  transfer,
+}
+
+/// One other person's part of a split payment.
 final class Share {
   Share({required this.personId, required this.amountMinor, this.settled = false}) {
     if (amountMinor < 0) throw ArgumentError.value(amountMinor, 'amountMinor', 'must be >= 0');
@@ -21,9 +31,11 @@ final class Share {
 /// A posted payment, counted once (the ledger has already merged the
 /// messages about it). The app's loader builds these from its own types.
 final class Payment {
+  /// [at] is kept in local time (a UTC value is converted), since periods
+  /// are local calendar days.
   Payment({
     required this.id,
-    required this.at,
+    required DateTime at,
     required this.amountMinor,
     required this.flow,
     required this.category,
@@ -31,7 +43,11 @@ final class Payment {
     this.payee,
     this.account,
     this.shares = const [],
-  }) {
+    this.paidBy,
+    this.ownSettled = false,
+    this.mandate = false,
+    this.timeKnown = true,
+  }) : at = at.toLocal() {
     if (amountMinor < 0) throw ArgumentError.value(amountMinor, 'amountMinor', 'must be >= 0');
   }
 
@@ -39,7 +55,7 @@ final class Payment {
   /// results never depend on input order.
   final String id;
 
-  /// When it happened, in local time (periods are local calendar days).
+  /// When it happened, in local time.
   final DateTime at;
 
   /// The full amount, never negative; [flow] says which way.
@@ -51,7 +67,7 @@ final class Payment {
 
   /// Who was paid or paid you, normalised so the same payee always has the
   /// same key; null when unknown (then it is never "a new payee" and not in
-  /// top payees or recurrences).
+  /// payee groups or recurrences).
   final String? payeeKey;
 
   /// The payee's display name, if any (shown with results; never a key).
@@ -60,11 +76,34 @@ final class Payment {
   /// An account key or label, if known.
   final String? account;
 
-  /// The other people's parts when the payment is split.
+  /// The other people's parts when the payment is split (never yours).
   final List<Share> shares;
+
+  /// Who paid (for [MoneyFlow.spend]) or received the money (for
+  /// [MoneyFlow.income]) when it was not you: a [Share.personId]. Null: you.
+  /// Then your part ([ownShareMinor]) is owed to them, and the others'
+  /// parts are between them and that person.
+  final String? paidBy;
+
+  /// Your part was settled with [paidBy] (only when [paidBy] is set).
+  final bool ownSettled;
+
+  /// The payment came through a mandate, AutoPay or standing instruction
+  /// (a hint the loader takes from the message; recurrences report it).
+  final bool mandate;
+
+  /// The time of day is real. False for sources that give only a date
+  /// (statements): then the time is not judged (no "odd hour").
+  final bool timeKnown;
 
   /// Spend (a debit).
   bool get isSpend => flow == MoneyFlow.spend;
+
+  /// Your part: the amount less the others' parts (never below 0).
+  int get ownShareMinor {
+    final others = shares.fold(0, (a, s) => a + s.amountMinor);
+    return others >= amountMinor ? 0 : amountMinor - others;
+  }
 }
 
 /// Orders payments oldest first, ties by id: the one order every

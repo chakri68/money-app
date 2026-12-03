@@ -4,7 +4,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
 import '../../app/entry_actions.dart';
-import '../../app/insights.dart' show percentChange;
 import '../../app/money_view.dart';
 import '../../app/review_actions.dart';
 import '../../app/snapshot.dart';
@@ -147,7 +146,7 @@ class OverviewPage extends StatelessWidget {
             ),
           ),
           const SizedBox(width: Space.md),
-          Expanded(child: _LeftTile(leftMinor: data.incomeMinor - data.spentMinor)),
+          Expanded(child: _LeftTile(leftMinor: data.figures.leftMinor)),
         ]),
         if (data.review.where(toCheck).isNotEmpty) ...[
           const SizedBox(height: Space.md),
@@ -235,10 +234,9 @@ class _SpendCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final c = AppColors.of(context);
-    final last = data.spentLastMonthMinor;
-    final pct = last == null ? null : percentChange(data.spentMinor, last);
+    final pct = data.figures.changePercent;
     final byCat = data.spendByCategory;
-    final catTotal = byCat.values.fold(0, (a, b) => a + b);
+    final catTotal = data.monthByCategory.all.totalMinor;
     return Surface(
       padding: const EdgeInsets.fromLTRB(Space.xl, Space.xl, Space.xl, Space.xl),
       child: Column(
@@ -574,7 +572,7 @@ class _PeopleCard extends StatelessWidget {
     final t = Theme.of(context).textTheme;
     final c = AppColors.of(context);
     final owed = owedToYou(people);
-    final owe = people.where((p) => p.amountMinor < 0).fold(0, (a, p) => a - p.amountMinor);
+    final owe = youOwe(people);
     return Surface(
       onTap: onTap,
       child: Column(

@@ -7,19 +7,29 @@ import 'stats.dart';
 /// How often a recurring payment comes, with the gaps (in days) accepted
 /// as that cadence.
 enum Cadence {
-  weekly(6, 8),
-  monthly(27, 34),
-  yearly(358, 372);
+  weekly(6, 8, 7),
+  fortnightly(13, 16, 14),
+  monthly(27, 34, 30),
+  quarterly(85, 98, 91),
+  yearly(358, 372, 365);
 
-  const Cadence(this.minDays, this.maxDays);
+  const Cadence(this.minDays, this.maxDays, this.days);
   final int minDays;
   final int maxDays;
 
-  bool fits(int days) => days >= minDays && days <= maxDays;
+  /// The nominal gap.
+  final int days;
+
+  bool fits(int gap) => gap >= minDays && gap <= maxDays;
+
+  /// How late a payment may be before the series counts as lapsed.
+  int get graceDays => days ~/ 2;
 }
 
-/// A series of payments to (or from) one payee at a steady cadence and a
-/// similar amount.
+/// A series of payments to (or from) one payee at a steady cadence, at one
+/// price or at a price that changed in steps. A neutral fact: whether it is
+/// a subscription is the caller's call ([mandate], [spreadPercent] and
+/// [otherPayments] help tell one from regular shopping).
 final class Recurrence {
   const Recurrence({
     required this.payeeKey,
@@ -28,10 +38,17 @@ final class Recurrence {
     required this.flow,
     required this.cadence,
     required this.typicalMinor,
+    required this.currentMinor,
+    required this.previousMinor,
     required this.lastMinor,
     required this.lastAt,
     required this.nextAt,
     required this.priceChanged,
+    required this.priceChangedAt,
+    required this.spreadPercent,
+    required this.mandate,
+    required this.otherPayments,
+    required this.lapsed,
     required this.confidence,
     required this.paymentIds,
   });
@@ -46,95 +63,271 @@ final class Recurrence {
   final MoneyFlow flow;
   final Cadence cadence;
 
-  /// The median amount.
+  /// The median amount over the whole series.
   final int typicalMinor;
+
+  /// The median of the recent payments at the current price: what the next
+  /// one should cost.
+  final int currentMinor;
+
+  /// The median at the price before the current one, if it changed.
+  final int? previousMinor;
   final int lastMinor;
   final DateTime lastAt;
 
-  /// When the next one is expected (same day of month for monthly, clamped
-  /// to the month's end; same date for yearly; a week on for weekly), at the
-  /// last one's time of day.
+  /// When the next one is expected (same day of month for monthly and
+  /// quarterly, clamped to the month's end; same date for yearly; a week or
+  /// two on for weekly and fortnightly), at the last one's time of day.
   final DateTime nextAt;
 
-  /// The last amount is outside the tolerance of the ones before it.
+  /// The last payment is the first at a new price (the moment to say so).
   final bool priceChanged;
 
-  /// 0..100: how regular the gaps and amounts are, and how long the series.
+  /// When the current price started, if the price changed.
+  final DateTime? priceChangedAt;
+
+  /// (max − min) of the payments at the current price, in percent of
+  /// [currentMinor]: 0 for a fixed price; groceries vary.
+  final int spreadPercent;
+
+  /// Some payment in the series came through a mandate or AutoPay.
+  final bool mandate;
+
+  /// Other payments to the same payee (same flow) during the series: high
+  /// for a shop you also buy from.
+  final int otherPayments;
+
+  /// No payment came by [nextAt] plus half a cadence (as of `now`).
+  final bool lapsed;
+
+  /// 0..100: how regular the gaps are, how long the series is, and how
+  /// fixed the price is.
   final int confidence;
 
   /// Oldest first.
   final List<String> paymentIds;
 }
 
-/// The recurring series in [payments], soonest expected first (ties by
-/// payee key). A series is one payee key and flow; it needs
-/// [minOccurrences] payments (2 for yearly), at least 3 in 4 gaps of one
-/// [Cadence], and at least 3 in 4 amounts within [tolerancePercent] of the
-/// median. Deterministic and independent of input order.
-List<Recurrence> findRecurrences(Iterable<Payment> payments, {int tolerancePercent = 15, int minOccurrences = 3}) {
+/// The recurring series in [payments] as of [now], soonest expected first
+/// (ties by payee key, flow, first payment id). Deterministic and
+/// independent of input order.
+///
+/// Per payee key and flow, payments are banded by amount (within
+/// [tolerancePercent] of the band's smallest), so a subscription at a shop
+/// you also buy from is its own candidate; when a band keeps no cadence,
+/// its most common exact amount is tried alone. Two payments to one payee on the
+/// same day in one band are two parallel series. A band that starts right
+/// where another ends (no other payment of the payee between, the gap and
+/// its own gaps fitting the same cadence) continues it at a new price.
+/// A series needs at least 3 in 4 gaps of one [Cadence] and
+/// [minOccurrences] payments (yearly: at most 2).
+List<Recurrence> findRecurrences(
+  Iterable<Payment> payments, {
+  required DateTime now,
+  int tolerancePercent = 15,
+  int minOccurrences = 3,
+  int recent = 6,
+}) {
+  now = now.toLocal();
   final groups = <(String, MoneyFlow), List<Payment>>{};
   for (final p in payments) {
     if (p.payeeKey case final key?) (groups[(key, p.flow)] ??= []).add(p);
   }
   final out = <Recurrence>[];
-  for (final MapEntry(key: (key, flow), value: list) in groups.entries) {
-    list.sort(byTime);
-    if (list.length < 2) continue;
-    final gaps = [for (var i = 1; i < list.length; i++) daysBetween(list[i - 1].at, list[i].at)];
-    Cadence? cadence;
-    var fit = 0;
-    for (final c in Cadence.values) {
-      final n = gaps.where(c.fits).length;
-      if (n > fit) (cadence, fit) = (c, n);
+  for (final MapEntry(key: (key, flow), value: all) in groups.entries) {
+    all.sort(byTime);
+    final position = {for (final (i, p) in all.indexed) p.id: i};
+    final pieces = [for (final band in _bands(all, tolerancePercent)) ..._pieces(band)]
+      ..sort((a, b) => byTime(a.first, b.first));
+    final chains = <List<List<Payment>>>[];
+    for (final piece in pieces) {
+      final own = piece.length > 1 ? _cadenceOf(piece) : null;
+      List<List<Payment>>? into;
+      for (final chain in chains) {
+        final last = chain.last.last;
+        final cadence = _cadenceOf(chain.expand((s) => s).toList());
+        if (cadence == null || byTime(last, piece.first) >= 0) continue;
+        if (own != null && own != cadence) continue;
+        if (!cadence.fits(daysBetween(last.at, piece.first.at))) continue;
+        // Adjacent in the payee's own timeline: nothing else paid between.
+        if (position[piece.first.id]! != position[last.id]! + 1) continue;
+        into = chain;
+        break;
+      }
+      if (into != null) {
+        into.add(piece);
+      } else {
+        chains.add([piece]);
+      }
     }
-    if (cadence == null || fit * 4 < gaps.length * 3) continue;
-    if (list.length < (cadence == Cadence.yearly ? 2 : minOccurrences)) continue;
-    final amounts = [for (final p in list) p.amountMinor];
-    final typical = medianOf(amounts);
-    bool near(int a, int to) => (a - to).abs() * 100 <= to * tolerancePercent;
-    final steady = amounts.where((a) => near(a, typical)).length;
-    if (steady * 4 < amounts.length * 3) continue;
-    final last = list.last;
-    final earlier = amounts.sublist(0, amounts.length - 1);
-    out.add(
-      Recurrence(
-        payeeKey: key,
-        payee: last.payee,
-        category: last.category,
-        flow: flow,
-        cadence: cadence,
-        typicalMinor: typical,
-        lastMinor: last.amountMinor,
-        lastAt: last.at,
-        nextAt: _next(cadence, list),
-        priceChanged: !near(last.amountMinor, medianOf(earlier)),
-        confidence: 100 * fit * steady * (gaps.length < 4 ? gaps.length : 4) ~/ (gaps.length * amounts.length * 4),
-        paymentIds: List.unmodifiable([for (final p in list) p.id]),
-      ),
-    );
+    for (final chain in chains) {
+      final r = _recurrence(key, flow, chain, all, now, tolerancePercent, minOccurrences, recent);
+      if (r != null) out.add(r);
+    }
   }
   out.sort((a, b) {
-    final c = a.nextAt.compareTo(b.nextAt);
-    return c != 0 ? c : a.payeeKey.compareTo(b.payeeKey);
+    var c = a.nextAt.compareTo(b.nextAt);
+    if (c == 0) c = a.payeeKey.compareTo(b.payeeKey);
+    if (c == 0) c = a.flow.index.compareTo(b.flow.index);
+    return c != 0 ? c : a.paymentIds.first.compareTo(b.paymentIds.first);
   });
   return out;
+}
+
+Recurrence? _recurrence(
+  String key,
+  MoneyFlow flow,
+  List<List<Payment>> segments,
+  List<Payment> all,
+  DateTime now,
+  int tolerance,
+  int minOccurrences,
+  int recent,
+) {
+  final series = segments.expand((s) => s).toList()..sort(byTime);
+  if (series.length < 2) return null;
+  final gaps = [for (var i = 1; i < series.length; i++) daysBetween(series[i - 1].at, series[i].at)];
+  final (cadence, fit) = _best(gaps);
+  if (cadence == null || fit * 4 < gaps.length * 3) return null;
+  final needed = cadence == Cadence.yearly && minOccurrences > 2 ? 2 : minOccurrences;
+  if (series.length < needed) return null;
+
+  final current = segments.last;
+  final window = current.length > recent ? current.sublist(current.length - recent) : current;
+  final currentMinor = medianOf(window.map((p) => p.amountMinor));
+  // Over the whole current price level: a fixed price has none.
+  final amounts = [for (final p in current) p.amountMinor];
+  final spread = currentMinor == 0
+      ? 0
+      : (amounts.reduce((a, b) => a > b ? a : b) - amounts.reduce((a, b) => a < b ? a : b)) * 100 ~/ currentMinor;
+  final before = segments.length > 1 ? segments[segments.length - 2] : null;
+  final last = series.last;
+  final next = _next(cadence, series);
+  final ids = {for (final p in series) p.id};
+  final others = all.where((p) => !ids.contains(p.id) && byTime(p, series.first) > 0 && byTime(p, last) < 0).length;
+  final tol = tolerance < 1 ? 1 : tolerance;
+  final capped = spread < tol ? spread : tol;
+  final length = gaps.length < 4 ? gaps.length : 4;
+  return Recurrence(
+    payeeKey: key,
+    payee: last.payee,
+    category: last.category,
+    flow: flow,
+    cadence: cadence,
+    typicalMinor: medianOf(series.map((p) => p.amountMinor)),
+    currentMinor: currentMinor,
+    previousMinor: before == null ? null : medianOf(before.map((p) => p.amountMinor)),
+    lastMinor: last.amountMinor,
+    lastAt: last.at,
+    nextAt: next,
+    priceChanged: before != null && current.length == 1,
+    priceChangedAt: before == null ? null : current.first.at,
+    spreadPercent: spread,
+    mandate: series.any((p) => p.mandate),
+    otherPayments: others,
+    lapsed: now.isAfter(DateTime(next.year, next.month, next.day + cadence.graceDays, next.hour, next.minute)),
+    confidence: 100 * fit * length * (4 * tol - 3 * capped) ~/ (gaps.length * 4 * 4 * tol),
+    paymentIds: List.unmodifiable([for (final p in series) p.id]),
+  );
+}
+
+/// The cadence most gaps fit (ties: the shorter), and how many fit.
+(Cadence?, int) _best(List<int> gaps) {
+  Cadence? cadence;
+  var fit = 0;
+  for (final c in Cadence.values) {
+    final n = gaps.where(c.fits).length;
+    if (n > fit) (cadence, fit) = (c, n);
+  }
+  return (cadence, fit);
+}
+
+/// The cadence of [series] (oldest first) when at least 3 in 4 gaps fit it.
+Cadence? _cadenceOf(List<Payment> series) {
+  if (series.length < 2) return null;
+  final gaps = [for (var i = 1; i < series.length; i++) daysBetween(series[i - 1].at, series[i].at)];
+  final (cadence, fit) = _best(gaps);
+  return cadence != null && fit * 4 >= gaps.length * 3 ? cadence : null;
+}
+
+/// [payments] (oldest first) banded by amount: a band holds amounts within
+/// [tolerance] percent of its smallest. Each band oldest first.
+List<List<Payment>> _bands(List<Payment> payments, int tolerance) {
+  final byAmount = [...payments]
+    ..sort((a, b) {
+      final c = a.amountMinor.compareTo(b.amountMinor);
+      return c != 0 ? c : byTime(a, b);
+    });
+  final bands = <List<Payment>>[];
+  for (final p in byAmount) {
+    final band = bands.lastOrNull;
+    if (band != null && p.amountMinor * 100 <= band.first.amountMinor * (100 + tolerance)) {
+      band.add(p);
+    } else {
+      bands.add([p]);
+    }
+  }
+  return [for (final b in bands) b..sort(byTime)];
+}
+
+/// The candidate series of one amount band: its parallel series; or, when
+/// none of them keeps a cadence (orders at a shop around a subscription's
+/// price), the payments at the band's most common exact amount.
+List<List<Payment>> _pieces(List<Payment> band) {
+  final series = _parallel(band);
+  if (band.length < 3 || series.any((s) => _cadenceOf(s) != null)) return series;
+  final counts = <int, int>{};
+  for (final p in band) {
+    counts[p.amountMinor] = (counts[p.amountMinor] ?? 0) + 1;
+  }
+  var (mode, n) = (0, 0);
+  for (final MapEntry(:key, :value) in counts.entries) {
+    if (value > n || (value == n && key < mode)) (mode, n) = (key, value);
+  }
+  if (n < 2 || n == band.length) return series;
+  return _parallel([
+    for (final p in band)
+      if (p.amountMinor == mode) p,
+  ]);
+}
+
+/// [band] split into parallel series when it has several payments on one
+/// day (two SIPs of the same amount to one fund house): the n-th payment of
+/// each day goes to the n-th series.
+List<List<Payment>> _parallel(List<Payment> band) {
+  final byDay = <DateTime, List<Payment>>{};
+  for (final p in band) {
+    (byDay[DateTime(p.at.year, p.at.month, p.at.day)] ??= []).add(p);
+  }
+  final width = byDay.values.fold(0, (a, l) => l.length > a ? l.length : a);
+  if (width <= 1) return [band];
+  return [
+    for (var i = 0; i < width; i++)
+      [
+        for (final day in byDay.values)
+          if (day.length > i) day[i],
+      ],
+  ];
 }
 
 DateTime _next(Cadence cadence, List<Payment> series) {
   final t = series.last.at;
   DateTime on(int y, int m, int d) => DateTime(y, m, d, t.hour, t.minute, t.second, t.millisecond, t.microsecond);
-  switch (cadence) {
-    case Cadence.weekly:
-      return on(t.year, t.month, t.day + 7);
-    case Cadence.monthly:
-      // A payment on the 31st lands on the 30th in a short month: keep the
-      // series' own day when the last one sat on a month's end.
-      final monthEnd = t.day == daysInMonth(t.year, t.month);
-      final day = monthEnd ? series.map((p) => p.at.day).reduce((a, b) => a > b ? a : b) : t.day;
-      final days = daysInMonth(t.year, t.month + 1);
-      return on(t.year, t.month + 1, day < days ? day : days);
-    case Cadence.yearly:
-      final days = daysInMonth(t.year + 1, t.month);
-      return on(t.year + 1, t.month, t.day < days ? t.day : days);
+  DateTime monthsOn(int months) {
+    // A payment on the 31st lands on the 30th in a short month: keep the
+    // series' own day when the last one sat on a month's end.
+    final monthEnd = t.day == daysInMonth(t.year, t.month);
+    final day = monthEnd ? series.map((p) => p.at.day).reduce((a, b) => a > b ? a : b) : t.day;
+    final target = DateTime(t.year, t.month + months);
+    final days = daysInMonth(target.year, target.month);
+    return on(target.year, target.month, day < days ? day : days);
   }
+
+  return switch (cadence) {
+    Cadence.weekly => on(t.year, t.month, t.day + 7),
+    Cadence.fortnightly => on(t.year, t.month, t.day + 14),
+    Cadence.monthly => monthsOn(1),
+    Cadence.quarterly => monthsOn(3),
+    Cadence.yearly => monthsOn(12),
+  };
 }

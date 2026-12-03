@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
 import '../../app/entry_actions.dart';
+import '../../app/insights.dart' show Period, SpendQuery, evaluate, paymentsOf;
 import '../../app/money_view.dart' show PageHeader, StateCard, StateTone;
 import '../../app/review_actions.dart';
 import '../../app/snapshot.dart';
@@ -224,9 +225,7 @@ class _TransactionsPageState extends State<TransactionsPage> {
                           child: Text(_dayLabel(day), style: t.titleSmall?.copyWith(color: c.muted)),
                         ),
                         Amount(
-                          txns
-                              .where((x) => !x.credit)
-                              .fold(0, (a, x) => a + x.amountMinor),
+                          evaluate(SpendQuery(period: Period.day(day)), paymentsOf(txns)).all.totalMinor,
                           compact: true,
                           style: t.labelMedium?.copyWith(color: c.muted),
                         ),

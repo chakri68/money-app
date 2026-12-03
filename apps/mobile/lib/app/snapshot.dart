@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:money_domain/money_domain.dart' show SplitMethod, SplitParts;
 
+import 'package:money_insights/money_insights.dart' as insights show balancesOf, balanceTotals;
+
 import 'insights.dart';
 import 'theme.dart';
 
@@ -279,25 +281,31 @@ class PersonBalance {
 }
 
 /// Each person's balance over [payments] (their open shares: owed to you for
-/// a payment you made, owed by you for money you received), people with a
-/// balance first (largest first), then by name. Shares of orphaned splits are
-/// listed under the person but not counted. A person whose shares are all
-/// settled (or orphaned) is listed with 0.
+/// a payment you made, owed by you for money you received; computed by
+/// insights' `balancesOf`), people with a balance first (largest first),
+/// then by name. Shares of orphaned splits are listed under the person but
+/// not counted. A person whose shares are all settled (or orphaned) is
+/// listed with 0.
 List<PersonBalance> balancesOf(List<SplitPayment> payments) {
-  final byName = <String, (String, int, List<PersonShare>)>{};
+  final byKey = <String, (String, List<PersonShare>)>{};
   final ordered = [...payments]..sort((a, b) => (b.at ?? DateTime(0)).compareTo(a.at ?? DateTime(0)));
   for (final p in ordered) {
     for (final x in p.split.shares) {
-      final key = x.name.trim().toLowerCase();
-      final (name, sum, list) = byName[key] ?? (x.name, 0, <PersonShare>[]);
+      final (name, list) = byKey[personKey(x.name)] ??= (x.name, <PersonShare>[]);
       list.add(PersonShare(payment: p, amountMinor: x.amountMinor, settled: x.settled));
-      // An orphaned split is listed, never counted: its payment is no longer
-      // recorded (not a payment after all, or re-read as another one).
-      final counted = !x.settled && !p.orphaned;
-      byName[key] = (name, counted ? sum + (p.credit ? -x.amountMinor : x.amountMinor) : sum, list);
+      byKey[personKey(x.name)] = (name, list);
     }
   }
-  final out = [for (final (name, sum, list) in byName.values) PersonBalance(name, sum, payments: list)];
+  // An orphaned split is listed, never counted: its payment is no longer
+  // recorded (not a payment after all, or re-read as another one).
+  final amounts = insights.balancesOf([
+    for (final p in payments)
+      if (!p.orphaned) splitPaymentOf(p),
+  ]);
+  final out = [
+    for (final MapEntry(:key, value: (name, list)) in byKey.entries)
+      PersonBalance(name, amounts[key] ?? 0, payments: list),
+  ];
   out.sort((a, b) {
     final c = b.amountMinor.abs().compareTo(a.amountMinor.abs());
     return c != 0 ? c : a.name.toLowerCase().compareTo(b.name.toLowerCase());
@@ -306,7 +314,10 @@ List<PersonBalance> balancesOf(List<SplitPayment> payments) {
 }
 
 /// What people owe you in total (positive balances).
-int owedToYou(List<PersonBalance> people) => people.fold(0, (a, p) => p.amountMinor > 0 ? a + p.amountMinor : a);
+int owedToYou(List<PersonBalance> people) => insights.balanceTotals(people.map((p) => p.amountMinor)).owedToYou;
+
+/// What you owe people in total (negative balances, as a positive amount).
+int youOwe(List<PersonBalance> people) => insights.balanceTotals(people.map((p) => p.amountMinor)).youOwe;
 
 /// [held]: held back, nothing to do. [check]: settle it. [format]: confirm a
 /// format. [waiting]: a parser hold the model has not read yet (it may settle
@@ -487,10 +498,32 @@ class MoneySnapshot {
 
   bool get isEmpty => txns.isEmpty && upcoming.isEmpty && review.isEmpty && people.isEmpty;
 
-  /// Spend by category in [month], largest first (ties by name): from
-  /// insights over [txns].
-  Map<Category, int> get spendByCategory => {
-    for (final t in evaluate(SpendQuery(period: Period.month(month)), paymentsOf(txns)).byCategory)
-      categoryOfKey(t.key): t.totalMinor,
-  };
+  /// Spend by category in [month] (insights over [txns]; computed once per
+  /// snapshot).
+  SpendResult get monthByCategory => _byCategory[this] ??= evaluate(
+    SpendQuery(period: Period.month(month), groupBy: GroupBy.category),
+    paymentsOf(txns),
+  );
+
+  /// [monthByCategory] by [Category], largest first (ties by name).
+  Map<Category, int> get spendByCategory {
+    final out = <Category, int>{};
+    for (final g in monthByCategory.groups) {
+      final c = categoryOfKey(g.key);
+      out[c] = (out[c] ?? 0) + g.totalMinor;
+    }
+    return out;
+  }
+
+  /// The month's figures as insights types them (left, change in percent).
+  MonthToDate get figures => MonthToDate(
+    month: Period.month(month),
+    spentMinor: spentMinor,
+    incomeMinor: incomeMinor,
+    spentBeforeMinor: spentLastMonthMinor,
+    daily: dailySpendMinor,
+    byCategory: monthByCategory.groups,
+  );
 }
+
+final _byCategory = Expando<SpendResult>('spendByCategory');

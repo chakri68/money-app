@@ -28,6 +28,9 @@ void main() {
     final far = scoreAnomaly(pay('n', DateTime(2026, 12, 1, 12), 90000, payee: 'grocer'), history);
     expect(far.reasons, [AnomalyReason.farAboveUsual]);
     expect(far.history, 4);
+    expect(far.percentOfUsual, 439);
+    expect(far.spreadsAbove, 16, reason: '(90000 - 20500) / max(1.5 x 1500, 20500 / 5)');
+    expect(ok.spreadsAbove, 1);
   });
 
   test('a steady series (MAD 0) does not flag a small rise', () {
@@ -43,6 +46,23 @@ void main() {
     expect(later.reasons, [AnomalyReason.newPayee]);
     final two = scoreAnomaly(pay('n', DateTime(2026, 12, 1, 12), 90000, payee: 'grocer'), history.take(2));
     expect(two.reasons, isEmpty);
+  });
+
+  test('no odd hour when only the date is known; UTC times are read as local', () {
+    final dateOnly = Payment(
+      id: 'n',
+      at: DateTime(2026, 12, 1),
+      amountMinor: 21000,
+      flow: MoneyFlow.spend,
+      category: 'food',
+      payeeKey: 'grocer',
+      timeKnown: false,
+    );
+    expect(scoreAnomaly(dateOnly, history).reasons, isEmpty);
+    expect(scoreAnomaly(pay('n', DateTime(2026, 12, 1, 9).toUtc(), 21000, payee: 'grocer'), history).reasons, isEmpty);
+    expect(scoreAnomaly(pay('n', DateTime(2026, 12, 1, 3).toUtc(), 21000, payee: 'grocer'), history).reasons, [
+      AnomalyReason.oddHour,
+    ]);
   });
 
   test('odd hour, with wrap-around', () {

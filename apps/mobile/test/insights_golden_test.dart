@@ -63,7 +63,51 @@ import 'package:money_app/app/snapshot.dart';
   );
 }
 
+/// The Splits tab's balances before insights, frozen as the reference.
+Map<String, int> _oldBalances(List<SplitPayment> payments) {
+  final byName = <String, int>{};
+  for (final p in payments) {
+    for (final x in p.split.shares) {
+      final key = x.name.trim().toLowerCase();
+      final counted = !x.settled && !p.orphaned;
+      byName[key] = (byName[key] ?? 0) + (counted ? (p.credit ? -x.amountMinor : x.amountMinor) : 0);
+    }
+  }
+  return byName;
+}
+
 void main() {
+  test('insights gives the old split balances', () {
+    final rnd = Random(77);
+    const names = ['Asha', 'asha ', 'Ravi', 'Kabir'];
+    for (var i = 0; i < 500; i++) {
+      final payments = [
+        for (var j = 0; j < rnd.nextInt(8); j++)
+          () {
+            final shares = [
+              for (final n in names)
+                if (rnd.nextBool()) SplitShare(n, 1 + rnd.nextInt(50000), settled: rnd.nextInt(4) == 0),
+            ];
+            final others = shares.fold(0, (a, x) => a + x.amountMinor);
+            final yours = rnd.nextInt(50000);
+            return SplitPayment(
+              txnId: 't$j',
+              title: 'Dinner',
+              at: rnd.nextBool() ? null : DateTime(2026, 11, 1 + rnd.nextInt(30)),
+              credit: rnd.nextInt(4) == 0,
+              orphaned: rnd.nextInt(6) == 0,
+              split: TxnSplit(totalMinor: others + yours, method: SplitMethod.amounts, yourMinor: yours, shares: shares),
+            );
+          }(),
+      ];
+      final old = _oldBalances(payments);
+      final now_ = {for (final p in balancesOf(payments)) p.name.trim().toLowerCase(): p.amountMinor};
+      expect(now_, old);
+      expect(owedToYou(balancesOf(payments)), old.values.where((v) => v > 0).fold(0, (a, b) => a + b));
+      expect(youOwe(balancesOf(payments)), old.values.where((v) => v < 0).fold(0, (a, b) => a - b));
+    }
+  });
+
   test('insights gives the old Overview figures on synthetic ledgers', () {
     final rnd = Random(2026);
     final nows = [
@@ -129,6 +173,8 @@ void main() {
         txns: tracked,
         review: const [],
       ).spendByCategory;
+      // Map equality ignores order on purpose: equal totals are now ordered
+      // by category name (decisions.md), so only "largest first" is checked.
       expect(byCategory, old.byCategory, reason: reason);
       final values = byCategory.values.toList();
       expect(values, [...values]..sort((a, b) => b.compareTo(a)), reason: 'largest first');

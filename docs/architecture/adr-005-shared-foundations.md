@@ -19,7 +19,7 @@ Features depend on foundations, never on each other.
 
 | # | Foundation | Owner module | What it owns |
 |---|---|---|---|
-| F1 | **Insights** | `packages/insights` (pure Dart) | Every money computation over posted payments: `Period` (day/week/month/custom, local midnight, like for like), `SpendQuery` → `evaluate` (totals, daily series, by category, top payees), `monthToDate` (the Overview's figures), budget state, recurrences, anomaly reasons, digests, settlement transfers |
+| F1 | **Insights** | `packages/insights` (pure Dart) | Every money computation over posted payments: `Period` (day/week/month/quarter/year/custom, local midnight, like for like), `SpendQuery` → `evaluate` (measures, group-by, filters, exclusions, amount bounds), `monthToDate` (the Overview's figures), budget state, recurrences, anomaly reasons, digests, split balances (`balancesOf`, `netBalances`) and settlement transfers |
 | F2 | **Payee memory** | `packages/storage` + `lib/app/payee_memory.dart` | One profile per (direction, payee key): category choice, usual amount, display name, first/last seen |
 | F3 | **Nudges** | `lib/app/nudges/` + Kotlin `Notifier` | The only path to a notification: dedupe, rate limit, quiet hours, per-kind toggles, lock-screen redaction |
 | F4 | **Routes** | `lib/app/routes.dart` | The only way to open a screen from outside (widget, tile, shortcut, notification, share) |
@@ -39,7 +39,9 @@ Rules:
   foundation or duplicates its code.
 - **Insights is pure.** No Flutter, no storage, no IO, no clock: callers pass
   `now` and a list of `Payment` values (built by the app's loader from what
-  it shows, so on-screen lists and figures agree). Money is `int` paise;
+  it shows, so on-screen lists and figures agree). Times are converted to
+  local at the boundary (`Payment`, `Period`), so UTC values from storage
+  are safe. Money is `int` paise;
   results are deterministic and independent of input order (ties broken by
   key or id). Periods are built from local date fields, never by adding
   hours, so no zone offset or DST rule is assumed.

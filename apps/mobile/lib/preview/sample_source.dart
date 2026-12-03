@@ -5,6 +5,7 @@ import 'package:money_domain/money_domain.dart' show checkSplit;
 
 import '../app/categories.dart';
 import '../app/entry_actions.dart';
+import '../app/insights.dart' show monthToDate, paymentsOf;
 import '../app/money_source.dart';
 import '../app/payee.dart';
 import '../app/review_actions.dart';
@@ -95,16 +96,14 @@ class SampleMoneySource extends ChangeNotifier
       for (final t in [...paid, ...entries, ...s.txns]..sort((a, b) => b.at.compareTo(a.at)))
         _chosen(t.id != null && _splits.containsKey(t.id) ? t.withSplit(_splits[t.id]) : t),
     ];
-    int sum(bool credit) => entries.fold(
-      0,
-      (a, t) => t.credit == credit && t.at.year == s.month.year && t.at.month == s.month.month ? a + t.amountMinor : a,
+    // The sample month's figures plus what the preview added (payments
+    // settled from review, entries by hand), by insights.
+    final days = s.dailySpendMinor.length;
+    final extra = monthToDate(
+      paymentsOf([...paid, ...entries]),
+      now: DateTime(s.month.year, s.month.month, days < 1 ? 1 : days, 23, 59, 59),
     );
-    final daily = [...s.dailySpendMinor];
-    for (final t in entries) {
-      if (!t.credit && t.at.year == s.month.year && t.at.month == s.month.month && t.at.day <= daily.length) {
-        daily[t.at.day - 1] += t.amountMinor;
-      }
-    }
+    final daily = [for (final (i, d) in s.dailySpendMinor.indexed) d + (i < extra.daily.length ? extra.daily[i] : 0)];
     final orphans = [
       for (final p in sampleOrphanedSplits())
         if (!_splits.containsKey(p.txnId))
@@ -120,9 +119,9 @@ class SampleMoneySource extends ChangeNotifier
     }
     return MoneySnapshot(
       month: s.month,
-      spentMinor: s.spentMinor + paid.fold<int>(0, (a, t) => a + t.amountMinor) + sum(false),
+      spentMinor: s.spentMinor + extra.spentMinor,
       spentLastMonthMinor: s.spentLastMonthMinor,
-      incomeMinor: s.incomeMinor + sum(true),
+      incomeMinor: s.incomeMinor + extra.incomeMinor,
       dailySpendMinor: daily,
       upcoming: s.upcoming,
       coverage: s.coverage,

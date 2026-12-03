@@ -52,7 +52,7 @@ class SplitsPage extends StatelessWidget {
     final t = Theme.of(context).textTheme;
     final c = AppColors.of(context);
     final owed = owedToYou(people);
-    final owe = people.where((p) => p.amountMinor < 0).fold(0, (a, p) => a - p.amountMinor);
+    final owe = youOwe(people);
     return ListView(
       padding: pagePadding(context),
       children: [

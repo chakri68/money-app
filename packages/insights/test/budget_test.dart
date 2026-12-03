@@ -43,6 +43,17 @@ void main() {
     expect(b.crossedSince(b), isEmpty);
   });
 
+  test('crossedSince against another period hides nothing', () {
+    final last = budgetState(
+      period: Period.month(DateTime(2026, 11)),
+      limitMinor: 1000,
+      spentMinor: 900,
+      now: DateTime(2026, 11, 30),
+    );
+    final now = budgetState(period: dec, limitMinor: 1000, spentMinor: 850, now: DateTime(2026, 12, 20));
+    expect(now.crossedSince(last), [80]);
+  });
+
   test('rejects a non-positive limit', () {
     expect(() => budgetState(period: dec, limitMinor: 0, spentMinor: 0, now: DateTime(2026, 12)), throwsArgumentError);
   });

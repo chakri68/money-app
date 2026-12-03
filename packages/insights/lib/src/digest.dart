@@ -21,13 +21,14 @@ final class Digest {
   final int count;
 
   /// The category with the most spend, if any.
-  final Total? topCategory;
+  final Group? topCategory;
 
   /// The largest payment (ties: the earliest, then by id), if any.
   final Payment? biggest;
 
   /// The median total of the previous periods of the same kind that were
-  /// fully tracked; null when there are none.
+  /// fully tracked (each up to the same point when the period is still
+  /// running); null when there are none.
   final int? usualMinor;
 
   /// [totalMinor] against [usualMinor] in whole percent, if known.
@@ -36,32 +37,46 @@ final class Digest {
 
 /// The digest of [period] for [flow]. "Usual" looks back at up to
 /// [lookback] previous periods that start at or after [trackedFrom] (by
-/// default the day of the earliest payment given).
+/// default the day of the earliest payment given). With [now] inside
+/// [period] (a digest of today at 21:00), the period counts up to [now] and
+/// each earlier one up to the same point ([Period.likeForLike]), so a
+/// partial period is never compared with whole ones.
 Digest digestOf(
   Iterable<Payment> payments,
   Period period, {
   MoneyFlow flow = MoneyFlow.spend,
   DateTime? trackedFrom,
+  DateTime? now,
   int lookback = 3,
 }) {
   final all = payments.toList()..sort(byTime);
-  final result = evaluate(SpendQuery(period: period, flow: flow), all);
+  final running = now != null && period.contains(now.toLocal());
+  final current = running ? Period.custom(period.start, now.toLocal()) : period;
+  final result = evaluate(SpendQuery(period: current, flow: flow, groupBy: GroupBy.category, top: 1), all);
   Payment? biggest;
   for (final p in result.payments.reversed) {
     if (biggest == null || p.amountMinor > biggest.amountMinor) biggest = p;
   }
   final from = trackedFrom ?? (all.isEmpty ? null : DateTime(all.first.at.year, all.first.at.month, all.first.at.day));
   final usual = <int>[];
-  var p = period.previous();
-  for (var i = 0; i < lookback && from != null && !p.start.isBefore(from); i++, p = p.previous()) {
-    usual.add(evaluate(SpendQuery(period: p, flow: flow), all).totalMinor);
+  for (var back = 1; back <= lookback && from != null; back++) {
+    final earlier = running ? period.likeForLike(now, back: back) : _back(period, back);
+    if (earlier.start.isBefore(from)) break;
+    usual.add(evaluate(SpendQuery(period: earlier, flow: flow), all).all.totalMinor);
   }
   return Digest(
     period: period,
-    totalMinor: result.totalMinor,
-    count: result.count,
-    topCategory: result.byCategory.firstOrNull,
+    totalMinor: result.all.totalMinor,
+    count: result.all.count,
+    topCategory: result.groups.firstOrNull,
     biggest: biggest,
     usualMinor: usual.isEmpty ? null : medianOf(usual),
   );
+}
+
+Period _back(Period p, int n) {
+  for (var i = 0; i < n; i++) {
+    p = p.previous();
+  }
+  return p;
 }

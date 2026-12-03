@@ -33,11 +33,14 @@ final class BudgetState {
   int get perDayMinor => leftMinor > 0 && daysLeft > 0 ? leftMinor ~/ daysLeft : 0;
 
   /// Thresholds crossed now that were not crossed in [earlier] (what a
-  /// budget alert says once).
-  List<int> crossedSince(BudgetState earlier) => [
-    for (final t in crossed)
-      if (!earlier.crossed.contains(t)) t,
-  ];
+  /// budget alert says once). An [earlier] state of another period (last
+  /// month's) hides nothing: all of [crossed].
+  List<int> crossedSince(BudgetState earlier) => earlier.period != period
+      ? crossed
+      : [
+          for (final t in crossed)
+            if (!earlier.crossed.contains(t)) t,
+        ];
 }
 
 /// The state of a budget of [limitMinor] (positive) over [period] with
@@ -52,6 +55,7 @@ BudgetState budgetState({
 }) {
   if (limitMinor <= 0) throw ArgumentError.value(limitMinor, 'limitMinor', 'must be positive');
   if (spentMinor < 0) throw ArgumentError.value(spentMinor, 'spentMinor', 'must be >= 0');
+  now = now.toLocal();
   final daysLeft = now.isBefore(period.start)
       ? period.dayCount
       : !now.isBefore(period.end)

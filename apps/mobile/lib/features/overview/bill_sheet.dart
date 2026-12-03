@@ -91,7 +91,10 @@ class _BillSheetState extends State<BillSheet> {
                   children: [
                     Text(b.title, style: t.titleLarge, maxLines: 2, overflow: TextOverflow.ellipsis),
                     const SizedBox(height: 2),
-                    Text('Card bill', style: t.bodyMedium?.copyWith(color: c.muted)),
+                    Text(
+                      b.checked ? 'Card bill' : 'Card bill · not checked by the model yet',
+                      style: t.bodyMedium?.copyWith(color: c.muted),
+                    ),
                   ],
                 ),
               ),

@@ -61,7 +61,7 @@ Future<Map<int, AiRead>> loadReads(CaptureApi api) async {
 /// throws) counts as no model reading, so one bad stored answer never
 /// stalls the read or apply job.
 Observation readingFor(String body, RuleBook book, AiRead? read, {DateTime? sentAt}) {
-  if (read == null) return resolveReading(body, book);
+  if (read == null) return resolveReading(body, book, sentAt: sentAt);
   try {
     return resolveReading(body, book, ai: read.proposal, model: read.model, sentAt: sentAt);
   } on Object catch (err) {

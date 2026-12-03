@@ -64,6 +64,33 @@ void main() {
       }
     });
 
+    test('dates without a year are the next such day; more card number shapes (T11 review M2)', () {
+      final cases = <String, (String, DateTime)>{
+        'Card XX2391: Total Amt Due Rs.1,000.00, due by 15 Dec.': ('2391', DateTime(2026, 12, 15)),
+        'Card XX2391: Total Amt Due Rs.1,000.00. Due date 15/12.': ('2391', DateTime(2026, 12, 15)),
+        'Card XX2391: Total Amt Due Rs.1,000.00, pay by Dec 15th.': ('2391', DateTime(2026, 12, 15)),
+        'Card XX 2391: Total Amt Due Rs.1,000.00, due by 15-12-26.': ('2391', DateTime(2026, 12, 15)),
+        'Card 4XXX XXXX XXXX 2391: Total Amt Due Rs.1,000.00, due by 15-12-26.': ('2391', DateTime(2026, 12, 15)),
+        'Acme Bank Credit Card Account 4xxx2391: Total Amt Due Rs.1,000.00, due by 15-12-26.': ('2391', DateTime(2026, 12, 15)),
+      };
+      for (final MapEntry(key: body, value: (card, due)) in cases.entries) {
+        final b = bill(body);
+        expect((b?.card, b?.dueOn), (card, due), reason: body);
+      }
+      // Across the new year: a December message, a January date.
+      expect(bill('Card XX2391: Total Amt Due Rs.1,000.00, due by 5 Jan.', sentAt: DateTime(2026, 12, 20))!.dueOn,
+          DateTime(2027, 1, 5));
+      // Past this year's day and more than 60 days to next year's: none.
+      expect(bill('Card XX2391: Total Amt Due Rs.1,000.00, due by 15/11.'), isNull);
+      // A word that starts like a month is no date.
+      expect(bill('Card XX2391: Total Amt Due Rs.1,000.00, 15 declined, due by 15-12-26.')!.dueOn, DateTime(2026, 12, 15));
+    });
+
+    test('the date nearest after due wording wins over another date (T11 review M9)', () {
+      expect(bill('Card XX2391: Total Amt Due Rs.5,000.00, due by 15-12-26 (last payment Rs.5,000 on 01-12-26).')!.dueOn,
+          DateTime(2026, 12, 15));
+    });
+
     test('the due date may be the day the message came; a statement date that day is not it', () {
       final b = bill('Card XX2391 statement dated 21-11-26: Total Amt Due Rs.1,000.00, due by 11-12-26.');
       expect(b!.dueOn, DateTime(2026, 12, 11));
@@ -117,6 +144,23 @@ void main() {
       expect(read({'amount': null, 'kind': 'failed'}).bill, isNull);
     });
 
+    test('no usable answer (garbled, or no model yet): code\'s bill, provisional (T11 review M3)', () {
+      for (final o in [
+        read(const {}),
+        resolveReading(body, RuleBook(), sentAt: _sent),
+      ]) {
+        expect(o.bill?.checked, isFalse);
+        expect(o.bill?.totalMinor, 1234000);
+        expect((o.status, o.kind, o.movesMoney), (ObservationStatus.parsed, ObservationKind.upcoming, false));
+      }
+      final stored = read(const {}).bill!.toJson();
+      expect(stored['unchecked'], isTrue);
+      expect(CardBill.fromJson(stored)!.checked, isFalse);
+      expect(read({'kind': 'upcoming'}).bill!.toJson().containsKey('unchecked'), isFalse);
+      // A promo look-alike the model calls "other" stays hidden.
+      expect(read({'amount': null, 'kind': 'other'}).bill, isNull);
+    });
+
     test('without the message date there is no bill; a format marked "not a payment" stays ignored', () {
       expect(resolveReading(body, RuleBook(), ai: FieldProposal.fromJson({'kind': 'upcoming'})).bill, isNull);
       final ignore = RuleBook([TemplateRule.ignore(id: 'r', body: body)]);
@@ -154,6 +198,11 @@ void main() {
           const CardPayment(card: '9876'));
       expect(cardPaymentIn('Rs 5,000 paid from A/c XX1111 for credit card bill payment via BillDesk.'), const CardPayment());
       expect(cardPaymentIn('CC payment of INR 2,000.00 credited to card ending 7788.'), const CardPayment(card: '7788'));
+      // T11 review M4: "due" in an acknowledgement, and "paid ... to".
+      expect(cardPaymentIn('Payment of Rs.12,340 received on your Card XX2391. Total due is now Rs.0.00'),
+          const CardPayment(card: '2391'));
+      expect(cardPaymentIn('Rs 12,340 paid from A/c XX1111 to Acme Credit Card XX2391 via NetBanking'),
+          const CardPayment(card: '2391'));
     });
 
     test('a purchase, a refund, a reminder or a plain debit is not one', () {
@@ -163,6 +212,10 @@ void main() {
         'Your credit card payment of Rs.12,340.00 is due on 15-12-26.',
         'Rs.120.00 sent from A/c XX1111 to RAPIDO.',
         'Your credit card payment of Rs.300.00 failed.',
+        'Your credit card payment of Rs.12,340.00 will be debited on 15-12-26.',
+        // T11 review I1: purchases worded like a bill payment.
+        'Rs.200.00 debited from your Acme RuPay Credit Card XX2391 towards UPI payment to shop@upi',
+        'Rs.499.00 debited on your Credit Card XX2391 for NETFLIX. Payment successful.',
       ]) {
         expect(cardPaymentIn(body), isNull, reason: body);
       }

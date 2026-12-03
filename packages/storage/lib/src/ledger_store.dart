@@ -1595,10 +1595,8 @@ final class _WorkingSet {
   }
 }
 
-/// A reading's merchant and category suggestions (non-blank), from its
-/// stored JSON.
-/// A stored reading's `mandate` flag (`Observation.viaMandate`); a cheap
-/// look before decoding: only readings marked carry the key.
+/// A stored reading's card payment mark (`Observation.cardPayment`, T11); a
+/// cheap look before decoding: only readings marked carry the key.
 CardPayment? _cardPaymentOf(String json) {
   if (!json.contains('"cardPayment"')) return null;
   try {
@@ -1625,6 +1623,8 @@ String? _institutionOf(String json) {
   }
 }
 
+/// A stored reading's `mandate` flag (`Observation.viaMandate`); a cheap
+/// look before decoding: only readings marked carry the key.
 bool _viaMandate(String json) {
   if (!json.contains('"mandate"')) return false;
   try {
@@ -1634,6 +1634,8 @@ bool _viaMandate(String json) {
   }
 }
 
+/// A reading's merchant and category suggestions (non-blank), from its
+/// stored JSON.
 (String?, String?) _displayOf(String json) {
   try {
     final j = jsonDecode(json) as Map<String, Object?>;

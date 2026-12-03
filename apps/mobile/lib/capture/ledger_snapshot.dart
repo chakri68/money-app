@@ -149,6 +149,7 @@ Future<MoneySnapshot> snapshotFromLedger(
           dueOn: b.bill.dueOn,
           at: (b.occurredAt ?? now).toLocal(),
           issuer: shortIssuer(institutionName(b.institutionId)),
+          checked: b.bill.checked,
         ),
     ],
     payments,
@@ -285,19 +286,26 @@ Future<MoneySnapshot> snapshotFromLedger(
 /// The user's own card whose bill [p] pays (T11), or null: its message says
 /// it pays a card's bill (`PostedTxn.cardPayment`) and the card is one of
 /// [ownCards] (a card the ledger knows: an account, or one with a bill).
-/// The bank's debit names the card; the card's "payment received" is on the
-/// card itself (its account, when the text names no card). Such a payment
+/// The bank's debit names the card and comes from a known account that is
+/// not the card; the card's "payment received" is on the card itself (its
+/// account, or no account, when the text names the card). Such a payment
 /// is a transfer, neither spend nor income: the card's purchases were
-/// already counted (decisions.md, T11).
+/// already counted (decisions.md, T11). Anything less certain stays spend
+/// or income (T11 review I1, M5).
 String? ownCardPaid(PostedTxn p, Set<String> ownCards) {
   final paid = p.cardPayment;
   if (paid == null) return null;
   final credit = p.txn.direction == Direction.credit;
-  final card = paid.card ?? (credit ? p.account?.mask : null);
+  final mask = p.account?.mask;
+  final card = paid.card ?? (credit ? mask : null);
   if (card == null || !ownCards.contains(card)) return null;
-  // A debit on the card itself is a purchase, never its bill.
-  if (!credit && p.account?.mask == card) return null;
-  return card;
+  if (credit) {
+    // Money into a bank account that names a card is not the card's credit.
+    return mask == null || mask == card ? card : null;
+  }
+  // A debit on the card itself, or from an account not known, may be a
+  // purchase: never its bill.
+  return mask == null || mask == card ? null : card;
 }
 
 /// The category stored as [name] (`Category.name`), if this build knows it.

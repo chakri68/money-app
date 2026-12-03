@@ -160,8 +160,9 @@ class _TransactionsPageState extends State<TransactionsPage> {
     }
     return switch (_filter) {
       null => true,
-      ActivityFilter.spent => !t.credit,
-      ActivityFilter.received => t.credit,
+      // A card bill payment is neither (T11 review M6).
+      ActivityFilter.spent => !t.credit && !t.transfer,
+      ActivityFilter.received => t.credit && !t.transfer,
       ActivityFilter.split => t.splitWith.isNotEmpty,
       ActivityFilter.ai => t.source == TxnSource.ai,
     };

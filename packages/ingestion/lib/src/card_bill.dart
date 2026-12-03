@@ -25,7 +25,13 @@ const billDueWithin = Duration(days: 60);
 
 /// A credit card bill: the card, what is due, and by when.
 final class CardBill {
-  const CardBill({required this.card, required this.totalMinor, this.minimumMinor, required this.dueOn});
+  const CardBill({
+    required this.card,
+    required this.totalMinor,
+    this.minimumMinor,
+    required this.dueOn,
+    this.checked = true,
+  });
 
   /// The card's last four digits, as the message names it.
   final String card;
@@ -37,10 +43,21 @@ final class CardBill {
   /// The due date (a local calendar day, midnight).
   final DateTime dueOn;
 
+  /// The model agreed it is a bill. False: read by code alone, because the
+  /// model's answer was unusable or there is none yet (provisional; T11
+  /// review M3). Stored as `"unchecked": true`, only when false.
+  final bool checked;
+
   /// `2026-12-15`.
   String get dueKey => dayKeyOf(dueOn);
 
-  Map<String, Object?> toJson() => {'card': card, 'total': totalMinor, 'min': ?minimumMinor, 'due': dueKey};
+  Map<String, Object?> toJson() => {
+    'card': card,
+    'total': totalMinor,
+    'min': ?minimumMinor,
+    'due': dueKey,
+    if (!checked) 'unchecked': true,
+  };
 
   /// Null when [j] is not a bill this build reads.
   static CardBill? fromJson(Object? j) {
@@ -48,16 +65,27 @@ final class CardBill {
       final day = dayOfKey(due);
       final min = j['min'];
       if (day == null || total <= 0) return null;
-      return CardBill(card: card, totalMinor: total, minimumMinor: min is int ? min : null, dueOn: day);
+      return CardBill(
+        card: card,
+        totalMinor: total,
+        minimumMinor: min is int ? min : null,
+        dueOn: day,
+        checked: j['unchecked'] != true,
+      );
     }
     return null;
   }
 
   @override
   bool operator ==(Object o) =>
-      o is CardBill && o.card == card && o.totalMinor == totalMinor && o.minimumMinor == minimumMinor && o.dueOn == dueOn;
+      o is CardBill &&
+      o.card == card &&
+      o.totalMinor == totalMinor &&
+      o.minimumMinor == minimumMinor &&
+      o.dueOn == dueOn &&
+      o.checked == checked;
   @override
-  int get hashCode => Object.hash(card, totalMinor, minimumMinor, dueOn);
+  int get hashCode => Object.hash(card, totalMinor, minimumMinor, dueOn, checked);
   @override
   String toString() => 'CardBill(••$card, $totalMinor, min $minimumMinor, due $dueKey)';
 }
@@ -161,13 +189,32 @@ CardPayment? cardPaymentIn(String body, {Region? region}) {
 /// reading is a checked upcoming item for the total, with the card as its
 /// account and [CardBill] attached; never a payment. Null when there is no
 /// bill or the model disagrees (then [reading] stands).
-Observation? cardBillReading(Observation reading, String body, FieldProposal ai, {required DateTime sentAt}) {
-  if (ai.kind != 'upcoming' && ai.kind != 'balance') return null;
-  if (reading.kind != ObservationKind.upcoming && reading.kind != ObservationKind.balance) return null;
-  final bill = readCardBill(body, sentAt: sentAt);
-  if (bill == null) return null;
-  final said = ai.amount;
-  if (said != null) {
+///
+/// With no usable model answer ([ai] null, or no kind: garbled, or not
+/// read yet), code's bill stands as a provisional one ([CardBill.checked]
+/// false) unless [reading] is a payment; an answer that says anything else
+/// (a transaction, failed, other) still hides it (T11 review M3).
+Observation? cardBillReading(Observation reading, String body, FieldProposal? ai, {required DateTime sentAt}) {
+  final agreed = ai?.kind != null;
+  if (agreed) {
+    if (ai!.kind != 'upcoming' && ai.kind != 'balance') return null;
+    if (reading.kind != ObservationKind.upcoming && reading.kind != ObservationKind.balance) return null;
+  } else if (reading.movesMoney) {
+    return null;
+  }
+  final read = readCardBill(body, sentAt: sentAt);
+  if (read == null) return null;
+  final bill = agreed
+      ? read
+      : CardBill(
+          card: read.card,
+          totalMinor: read.totalMinor,
+          minimumMinor: read.minimumMinor,
+          dueOn: read.dueOn,
+          checked: false,
+        );
+  final said = ai?.amount;
+  if (agreed && said != null) {
     final v = _minor(said.replaceFirst(_prefix(india), ''));
     if (v != bill.totalMinor && v != bill.minimumMinor) return null;
   }
@@ -209,9 +256,11 @@ RegExp _prefix(Region r) => _prefixes[r] ??= RegExp('^${r.amountPrefix}\\s*');
 final _prefixes = Expando<RegExp>('amount prefix');
 
 /// Card wording, then the card's digits ("Card XX2391", "card ending 2391",
-/// "Card no. XXXX2391", an Amex-like 5-digit ending): the last four.
+/// "Card no. XXXX2391", "Card XX 2391", "Card 4XXX XXXX XXXX 2391", "Card
+/// Account 4xxx2391", an Amex-like 5-digit ending): the last four.
 final _card = RegExp(
-  r'\bcard\b(?:\s*(?:no\.?|number|member))?(?:\s*(?:ending|ending with|ending in))?\s*[:.]?\s*[x*]*\d?(\d{4})(?![0-9])',
+  r'\bcard\b(?:\s*(?:no\.?|number|member|account|a/c))?(?:\s*(?:ending|ending with|ending in))?\s*[:.]?\s*'
+  r'(?:\d{0,6}[x*]+[\s-]?)*\d?(\d{4})(?![0-9])',
   caseSensitive: false,
 );
 
@@ -234,22 +283,55 @@ int? _minor(String text) {
 const _monthNames = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const _mon = r'(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?';
 
-final _datePatterns = <(RegExp, DateTime? Function(Match))>[
+/// Month names a year-less date may use (whole words only: "15 declined"
+/// is no date).
+const _monWord =
+    r'(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec|january|february|march|april|june|july|august|'
+    r'september|october|november|december)\.?';
+
+/// Each pattern reads a date from a match; a year-less one ("15 Dec",
+/// "15/12") is its next occurrence on or after `from` (the message's day).
+final _datePatterns = <(RegExp, DateTime? Function(Match, DateTime))>[
   // 2026-12-15
-  (RegExp(r'\b(\d{4})-(\d{1,2})-(\d{1,2})\b'), (m) => _date(_int(m, 1), _int(m, 2), _int(m, 3))),
+  (RegExp(r'\b(\d{4})-(\d{1,2})-(\d{1,2})\b'), (m, _) => _date(_int(m, 1), _int(m, 2), _int(m, 3))),
   // 15-12-2026, 15/12/26, 15.12.26
-  (RegExp(r'\b(\d{1,2})[-/.](\d{1,2})[-/.](\d{4}|\d{2})\b'), (m) => _date(_year(m.group(3)!), _int(m, 2), _int(m, 1))),
+  (
+    RegExp(r'\b(\d{1,2})[-/.](\d{1,2})[-/.](\d{4}|\d{2})\b'),
+    (m, _) => _date(_year(m.group(3)!), _int(m, 2), _int(m, 1)),
+  ),
   // 15-Dec-26, 15 Dec 2026, 15th December, 2026, 15DEC26
   (
     RegExp('\\b(\\d{1,2})(?:st|nd|rd|th)?[-/ ]?$_mon[-/ ,]*(\\d{4}|\\d{2})\\b', caseSensitive: false),
-    (m) => _date(_year(m.group(3)!), _month(m.group(2)!), _int(m, 1)),
+    (m, _) => _date(_year(m.group(3)!), _month(m.group(2)!), _int(m, 1)),
   ),
   // Dec 15, 2026
   (
     RegExp('\\b$_mon\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(\\d{4})\\b', caseSensitive: false),
-    (m) => _date(_int(m, 3), _month(m.group(1)!), _int(m, 2)),
+    (m, _) => _date(_int(m, 3), _month(m.group(1)!), _int(m, 2)),
+  ),
+  // 15 Dec, 15th December, 15-Dec (no year)
+  (
+    RegExp('\\b(\\d{1,2})(?:st|nd|rd|th)?[- ]?$_monWord(?![a-z0-9])', caseSensitive: false),
+    (m, from) => _next(from, _month(m.group(2)!), _int(m, 1)),
+  ),
+  // Dec 15 (no year)
+  (
+    RegExp('\\b$_monWord\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b(?![,.]?\\s*\\d)', caseSensitive: false),
+    (m, from) => _next(from, _month(m.group(1)!), _int(m, 2)),
+  ),
+  // 15/12, 15-12 (no year; never part of a longer number or date)
+  (
+    RegExp(r'(?<![0-9.,/-])\b(\d{1,2})[-/](\d{1,2})\b(?![0-9,/-]|\.\d)'),
+    (m, from) => _next(from, _int(m, 2), _int(m, 1)),
   ),
 ];
+
+/// The day [m]-[d] on or after [from] (this year or next), or null.
+DateTime? _next(DateTime from, int m, int d) {
+  final x = _date(from.year, m, d);
+  if (x == null) return m == 2 && d == 29 ? _date(from.year + 1, m, d) : null;
+  return x.isBefore(from) ? _date(from.year + 1, m, d) : x;
+}
 
 int _int(Match m, int g) => int.parse(m.group(g)!);
 int _year(String y) => y.length == 2 ? 2000 + int.parse(y) : int.parse(y);
@@ -263,30 +345,46 @@ DateTime? _date(int y, int m, int d) {
 }
 
 /// The one due date in [body]: dates on or after [sentAt]'s day and at most
-/// [billDueWithin] later; when they differ, those after due wording
-/// ([dueWords], within 40 characters before the date); null unless exactly
-/// one date is left.
+/// [billDueWithin] later; when they differ, the one nearest after due
+/// wording ([dueWords], within 40 characters before the date, no digit
+/// between); null unless exactly one date is left.
 DateTime? _dueDate(String body, DateTime sentAt, List<RegExp> dueWords) {
   final local = sentAt.toLocal();
   final from = DateTime(local.year, local.month, local.day);
   final until = DateTime(from.year, from.month, from.day + billDueWithin.inDays);
-  final found = <(DateTime, bool)>[];
+  // Each date, and how far after due wording it is (null: none before it).
+  final found = <(DateTime, int?)>[];
   final taken = <(int, int)>[];
   for (final (re, read) in _datePatterns) {
     for (final m in re.allMatches(body)) {
       if (taken.any((t) => m.start < t.$2 && m.end > t.$1)) continue;
       taken.add((m.start, m.end));
-      final d = read(m);
+      final d = read(m, from);
       if (d == null || d.isBefore(from) || d.isAfter(until)) continue;
-      final before = body.substring(m.start < 40 ? 0 : m.start - 40, m.start);
-      found.add((d, dueWords.any((w) => w.hasMatch(before))));
+      final start = m.start < 40 ? 0 : m.start - 40;
+      final before = body.substring(start, m.start);
+      int? gap;
+      for (final w in dueWords) {
+        for (final x in w.allMatches(before)) {
+          // "Total Amt Due Rs.12,340 for 25-11-26" labels the amount, not
+          // the date: nothing numeric may stand between.
+          if (before.substring(x.end).contains(RegExp('[0-9]'))) continue;
+          final g = before.length - x.end;
+          if (gap == null || g < gap) gap = g;
+        }
+      }
+      found.add((d, gap));
     }
   }
   final all = {for (final f in found) f.$1};
   if (all.length == 1) return all.single;
-  final labelled = {
+  final labelled = [
     for (final f in found)
-      if (f.$2) f.$1,
-  };
-  return labelled.length == 1 ? labelled.single : null;
+      if (f.$2 != null) f,
+  ]..sort((a, b) => a.$2!.compareTo(b.$2!));
+  if (labelled.isEmpty) return null;
+  final nearest = labelled.first;
+  // Two different dates equally near due wording: unclear.
+  if (labelled.any((f) => f.$1 != nearest.$1 && f.$2 == nearest.$2)) return null;
+  return nearest.$1;
 }

@@ -33,11 +33,12 @@ bool needsAiReading(String body) => tokenize(body).any((t) => t.kind == TokenKin
 ///   message is not a completed transaction (checked in [RuleBook.match]).
 /// * With the message's [sentAt], a card bill (T11) that code reads in the
 ///   text and the model agrees with ([cardBillReading]) is the reading: an
-///   upcoming item for its total, with the bill attached. A format the user
-///   marked "not a payment" stays ignored.
+///   upcoming item for its total, with the bill attached; with no usable
+///   model answer, a provisional one. A format the user marked "not a
+///   payment" stays ignored.
 Observation resolveReading(String body, RuleBook book, {FieldProposal? ai, String model = 'model', DateTime? sentAt}) {
   final r = _resolve(body, book, ai: ai, model: model);
-  if (ai == null || sentAt == null || book.match(body)?.$1.kind == RuleKind.ignore) return r;
+  if (sentAt == null || book.match(body)?.$1.kind == RuleKind.ignore) return r;
   return cardBillReading(r, body, ai, sentAt: sentAt) ?? r;
 }
 

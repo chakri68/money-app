@@ -311,4 +311,11 @@ void main() {
     expect(l.account(ids[0]!)!.institutionId, 'hdfc');
     expect(l.account(ids[1]!)!.mask, '1234');
   });
+
+  test('re-recording an unchanged reading with a nested card payment is a Skip (T11 review M1)', () {
+    final l = MemoryLedger();
+    final paid = reading().withContext(cardPayment: const CardPayment(card: '2391'));
+    rec(l, 'sms:1', paid);
+    expect(rec(l, 'sms:1', reading().withContext(cardPayment: const CardPayment(card: '2391'))), const Skip());
+  });
 }

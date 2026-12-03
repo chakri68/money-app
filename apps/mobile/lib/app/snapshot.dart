@@ -217,7 +217,11 @@ class UpcomingCharge {
       amountMinor = bill.leftMinor,
       due = bill.dueOn,
       noticed = null,
-      via = 'Card bill',
+      via = bill.markedPaid
+          ? 'Marked paid'
+          : bill.checked
+          ? 'Card bill'
+          : 'Not checked',
       payeeKey = null;
 
   /// The card bill it is, if it is one.

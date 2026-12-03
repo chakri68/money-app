@@ -147,7 +147,7 @@ List<AskCandidate> askCandidates(List<Txn> txns, Map<PayeeRef, PayeeChoices> sto
     if (now.difference(list.last.at) > askNewFor) continue;
     if (list.any(
       (t) =>
-          t.categoryChosen || t.entry != null || t.category == Category.transfers || t.category == Category.investments,
+          t.categoryChosen || t.entry != null || t.transfer || t.category == Category.transfers || t.category == Category.investments,
     )) {
       continue;
     }

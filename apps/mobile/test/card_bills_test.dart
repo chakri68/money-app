@@ -18,6 +18,8 @@ import 'package:money_app/app/shell.dart';
 import 'package:money_app/app/snapshot.dart';
 import 'package:money_app/app/subscriptions.dart';
 import 'package:money_app/app/theme.dart';
+import 'package:money_app/app/route_focus.dart';
+import 'package:money_app/features/activity/transactions_page.dart';
 import 'package:money_app/features/overview/bill_sheet.dart';
 import 'package:money_app/features/overview/overview_page.dart';
 import 'package:money_app/preview/sample_snapshot.dart';
@@ -73,6 +75,36 @@ void main() {
       expect(other.markedPaid, isTrue);
       expect(other.settled, isTrue);
       expect(other.status.paidMinor, 0);
+    });
+
+    test('a reminder after a part payment restarts the cycle with what is left (T11 review M10)', () {
+      final bills = cardBillsOf(
+        [
+          seen('2391', 1234000, due, came, min: 62000, id: 'statement'),
+          seen('2391', 1234000, due, DateTime(2026, 11, 28), min: 62000, id: 'same'),
+          seen('2391', 734000, due, DateTime(2026, 12, 8), min: 62000, id: 'left'),
+        ],
+        [
+          paid('part', DateTime(2026, 12, 5), 500000, account: 'Bank ••1111'),
+          paid('rest', DateTime(2026, 12, 10), 734000, account: 'Bank ••1111'),
+        ],
+      );
+      final b = bills.single;
+      expect(b.from, DateTime(2026, 12, 8));
+      expect((b.totalMinor, b.status.paidMinor, b.status.state), (734000, 734000, BillState.paid));
+      // A repeated reminder does not restart it.
+      final same = cardBillsOf(
+        [seen('2391', 1234000, due, came, id: 'a'), seen('2391', 1234000, due, DateTime(2026, 12, 12), id: 'b')],
+        [paid('all', DateTime(2026, 12, 10), 1234000, account: 'Bank ••1111')],
+      ).single;
+      expect((same.from, same.settled), (came, true));
+    });
+
+    test('a hand-marked bill stays under Upcoming until its due date; a paid one leaves (T11 review I2)', () {
+      final b = cardBillsOf([seen('2391', 1000, due, came)], const [], marks: {'2391:2026-12-15': came});
+      expect(upcomingBills(b, DateTime(2026, 12, 15, 20)), hasLength(1));
+      expect(upcomingBills(b, DateTime(2026, 12, 16, 8)), isEmpty);
+      expect(UpcomingCharge.bill(b.single).via, 'Marked paid');
     });
 
     test('Upcoming: each card\'s newest unpaid bill, overdue up to 30 days, soonest first', () {
@@ -354,12 +386,44 @@ void main() {
       expect(find.text('You marked it paid'), findsOneWidget);
       await money.refresh();
       expect(money.snapshot!.cardBills.first.markedPaid, isTrue);
-      expect(upcomingOf(money.snapshot!).where((u) => u.bill != null), isEmpty, reason: 'cleared from Upcoming');
+      expect(
+        upcomingOf(money.snapshot!).where((u) => u.bill != null).single.via,
+        'Marked paid',
+        reason: 'kept until due, so the mark can be undone',
+      );
       await t.tap(find.byKey(const ValueKey('bill-unmark')));
       await t.pumpAndSettle();
       await money.refresh();
       expect(money.snapshot!.cardBills.first.markedPaid, isFalse);
       expect(find.byKey(const ValueKey('bill-mark')), findsOneWidget);
+    });
+
+    testWidgets('Activity: a bill payment is under neither Spent nor Received, shown neutral with ⇄ (T11 review M6)', (t) async {
+      t.view.physicalSize = const Size(412 * 2, 2400 * 2);
+      t.view.devicePixelRatio = 2;
+      addTearDown(t.view.reset);
+      final txns = [
+        for (final x in sampleSnapshot().txns)
+          if (x.at.day >= 18 && x.at.day <= 19 && x.at.month == 11) x,
+      ];
+      final focus = RouteFocus<ActivityRoute>();
+      addTearDown(focus.dispose);
+      await t.pumpWidget(
+        MaterialApp(
+          theme: buildTheme(Brightness.dark),
+          home: Scaffold(body: TransactionsPage(txns: txns, now: DateTime(2026, 11, 24, 21), focus: focus)),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(find.text('Payment received'), findsOneWidget);
+      expect(find.text('⇄ '), findsNWidgets(2));
+      expect(find.text('+₹8,450.00'), findsNothing, reason: 'not shown as income');
+      for (final f in [ActivityFilter.spent, ActivityFilter.received]) {
+        focus.open(ActivityRoute(filter: f.name));
+        await t.pumpAndSettle();
+        expect(find.text('Payment received'), findsNothing, reason: f.name);
+        expect(find.text('Acme Card ••4492'), findsNothing, reason: f.name);
+      }
     });
 
     testWidgets('a bill paid by a payment: Paid, no button', (t) async {

@@ -3,6 +3,8 @@
 /// store's job (see [MemoryLedger] for the reference behaviour).
 library;
 
+import 'dart:convert';
+
 import 'package:money_ingestion/money_ingestion.dart';
 
 import 'ledger.dart';
@@ -493,15 +495,9 @@ bool _accountCompatible(Observation o, LedgerView view, LedgerTxn t) {
   return theirs.mask == mine.mask && (theirs.institutionId == null || mine.institutionId == null);
 }
 
-bool _sameReading(Observation a, Observation b) {
-  final ja = a.toJson();
-  final jb = b.toJson();
-  if (ja.length != jb.length) return false;
-  for (final k in ja.keys) {
-    if (ja[k] != jb[k]) return false;
-  }
-  return true;
-}
+/// Compared as encoded JSON: nested values (a card bill, a card payment)
+/// are maps, never `==` to an equal copy.
+bool _sameReading(Observation a, Observation b) => jsonEncode(a.toJson()) == jsonEncode(b.toJson());
 
 /// [view] with [removed] (a message's live evidence) taken away, as the
 /// ledger will be after the detach.

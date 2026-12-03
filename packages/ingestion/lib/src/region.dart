@@ -155,7 +155,6 @@ final india = Region(
     r'\b(?:due|payable|pay|paid)\s+(?:date\s*)?(?:by|on|before)?\b',
     r'\bdue\s+date\b',
     r'\bpayment\s+date\b',
-    r'\bby\b',
   ],
   cardPaymentPhrases: const [
     // "Payment of Rs.X received towards your ... Credit Card XX1234"
@@ -165,9 +164,17 @@ final india = Region(
     r'\bcc\s*(?:bill\s*)?(?:payment|pmt)\b',
     // "paid towards your credit card"
     r'\b(?:paid|payment)\b[^\n]{0,30}?\btowards\b[^\n]{0,30}?\bcredit\s*card\b',
+    // "Rs X paid from A/c XX1111 to Acme Credit Card XX2391"
+    r'\bpaid\b[^\n]{0,40}?\bto\b[^\n]{0,30}?\bcredit\s*card\b',
   ],
   notCardPaymentPhrases: const [
-    r'\b(?:using|spent|purchase|refund(?:ed)?|cashback|revers(?:ed|al)|failed|declined|will be|due)\b',
+    r'\b(?:using|spent|purchase|refund(?:ed)?|cashback|revers(?:ed|al)|failed|declined)\b',
+    // A bill or notice ("is due on", "will be debited"), not "Total due is now".
+    r'\b(?:is|are)\s+due\b|\bdue\s+(?:on|by|date)\b|\bwill\s+be\s+(?:debited|charged|paid)\b',
+    // A purchase on the card: "debited from your Acme RuPay Credit Card",
+    // "debited on your Credit Card"; a UPI payment from it.
+    r'\bdebited\s+(?:from|on|to)\s+(?:your\s+)?(?:[a-z]+\s+){0,4}credit\s*card\b',
+    r'\bupi\s+payment\b',
   ],
   referenceShape: RegExp(r'^(?![A-Za-z]{4}0[A-Za-z0-9]{6}$)(?=[A-Za-z]*[0-9])[A-Za-z0-9]{6,24}$'),
   ifscShape: RegExp(r'^[A-Za-z]{4}0[A-Za-z0-9]{6}$'),

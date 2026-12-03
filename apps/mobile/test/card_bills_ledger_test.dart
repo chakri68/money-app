@@ -144,16 +144,32 @@ void main() {
     expect(notifier.cancelled, contains(shown.id));
     var s = await source().load();
     expect(s.cardBills.single.markedPaid, isTrue);
-    expect(upcomingOf(s), isEmpty);
-    // No reminder on the due day.
-    now = DateTime(2026, 12, 15, 9, 0, 30);
-    await runAppJob(api, JobKind.reminders, ledger: store, clock: () => now, scheduler: jobs, nudges: nudges);
-    expect(notifier.shown, hasLength(1));
+    // Still under Upcoming until it is due (T11 review I2): its tile opens
+    // the sheet with "Not paid yet".
+    final tile = upcomingOf(s).single;
+    expect((tile.bill?.card, tile.via), ('2391', 'Marked paid'));
 
+    // A mistaken tap, undone from the sheet the next day.
+    now = DateTime(2026, 12, 13, 9, 0, 30);
     await source().setBillPaid('2391', DateTime(2026, 12, 15), paid: false);
     s = await source().load();
     expect(s.cardBills.single.markedPaid, isFalse);
-    expect(s.cardBills.single.dueOn, DateTime(2026, 12, 15));
+    expect(upcomingOf(s).single.via, 'Card bill');
+    // The due-day reminder fires.
+    now = DateTime(2026, 12, 15, 9, 0, 30);
+    await runAppJob(api, JobKind.reminders, ledger: store, clock: () => now, scheduler: jobs, nudges: nudges);
+    expect(notifier.shown.map((n) => n.title), ['Card bill ₹12,340 due in 3 days', 'Card bill ₹12,340 due today']);
+    // Marked and left: gone from Upcoming after its due date.
+    await source().setBillPaid('2391', DateTime(2026, 12, 15), paid: true);
+    now = DateTime(2026, 12, 16, 9);
+    expect(upcomingOf(await source().load()), isEmpty);
+  });
+
+  test('a bill read while the model\'s answer is unusable: provisional, "Not checked" (T11 review M3)', () async {
+    await read(2, _statement, DateTime(2026, 11, 21, 10), const {});
+    final s = await source().load();
+    expect(s.cardBills.single.checked, isFalse);
+    expect(upcomingOf(s).single.via, 'Not checked');
   });
 
   test('the own-card rule', () {
@@ -177,5 +193,29 @@ void main() {
     expect(ownCardPaid(posted(Direction.debit, '2391', const CardPayment(card: '2391')), own), isNull, reason: 'a debit on the card is a purchase');
     expect(ownCardPaid(posted(Direction.credit, '2391', const CardPayment()), own), '2391', reason: 'the card\'s own credit');
     expect(ownCardPaid(posted(Direction.debit, '1111', null), own), isNull);
+    // T11 review I1: a debit from an account not known may be a purchase.
+    expect(ownCardPaid(posted(Direction.debit, null, const CardPayment(card: '2391')), own), isNull);
+    // T11 review M5: money into a bank account that names the card.
+    expect(ownCardPaid(posted(Direction.credit, '1111', const CardPayment(card: '2391')), own), isNull);
+    expect(ownCardPaid(posted(Direction.credit, null, const CardPayment(card: '2391')), own), '2391');
+  });
+
+  test('purchases on the card worded like a payment stay spend, with or without an account (T11 review I1)', () async {
+    await spendOnCard();
+    await statement();
+    const upi = 'Rs.200.00 debited from your Acme RuPay Credit Card XX2391 towards UPI payment to shop@upi';
+    const netflix = 'Rs.499.00 debited on your Credit Card XX2391 for NETFLIX. Payment successful.';
+    var id = 10;
+    for (final body in [upi, netflix]) {
+      final amount = RegExp(r'Rs\.(\d+\.\d\d)').firstMatch(body)!.group(1)!;
+      for (final account in [null, 'XX2391']) {
+        await read(id++, body, DateTime(2026, 12, 2, 10 + id % 10),
+            {'amount': amount, 'direction': 'debit', 'kind': 'transaction', 'account': ?account});
+      }
+    }
+    final s = await source().load();
+    expect(s.txns.where((t) => t.transfer), isEmpty);
+    expect(s.spentMinor, 200000 + 2 * (20000 + 49900));
+    expect(s.cardBills.single.status.paidMinor, 0);
   });
 }

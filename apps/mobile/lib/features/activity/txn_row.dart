@@ -31,7 +31,7 @@ class TxnRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final c = AppColors.of(context);
-    final meta = [hhmm(txn.at), ?txn.account].join(' · ');
+    final meta = [hhmm(txn.at), ?txn.account, if (txn.transfer) 'Card bill'].join(' · ');
     return InkWell(
       onTap: onTap,
       onLongPress: onLongPress,
@@ -75,21 +75,6 @@ class TxnRow extends StatelessWidget {
                         ),
                       ),
                     ],
-                    if (txn.transfer) ...[
-                      const SizedBox(width: 6),
-                      Semantics(
-                        label: 'Card bill payment, not counted as spend',
-                        child: ExcludeSemantics(
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.swap_horiz, size: 14, color: c.muted),
-                              Text(' Card bill', style: t.labelSmall?.copyWith(color: c.muted)),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
                   ]),
                 ],
               ),
@@ -98,12 +83,25 @@ class TxnRow extends StatelessWidget {
             Column(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                Amount(
-                  txn.amountMinor,
-                  credit: txn.credit,
-                  signed: txn.credit,
-                  style: rowAmountStyle(context),
-                ),
+                if (txn.transfer)
+                  // Neither spend nor income: neutral, "⇄" (T11 review M6).
+                  Semantics(
+                    label: 'Card bill payment, not counted as spend',
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text('⇄ ', style: rowAmountStyle(context).copyWith(color: c.muted)),
+                        Amount(txn.amountMinor, style: rowAmountStyle(context)),
+                      ],
+                    ),
+                  )
+                else
+                  Amount(
+                    txn.amountMinor,
+                    credit: txn.credit,
+                    signed: txn.credit,
+                    style: rowAmountStyle(context),
+                  ),
                 if (txn.source != TxnSource.rule) ...[
                   const SizedBox(height: 2),
                   _SourceTag(txn.source),

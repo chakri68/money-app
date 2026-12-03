@@ -36,8 +36,13 @@ final class BillSeen {
     required this.dueOn,
     required this.at,
     this.issuer,
+    this.checked = true,
   });
   final String messageId;
+
+  /// The model agreed it is a bill; false: read by code alone, provisional
+  /// (`CardBill.checked`).
+  final bool checked;
 
   /// The card's last four digits.
   final String card;
@@ -65,6 +70,7 @@ final class CardBillView {
     this.markedPaidAt,
     this.messageIds = const [],
     this.latest = true,
+    this.checked = true,
   });
 
   final String card;
@@ -90,6 +96,10 @@ final class CardBillView {
   /// The card's newest bill (an older one is superseded).
   final bool latest;
 
+  /// The model agreed with its newest message; false: read by code alone
+  /// (its answer was unusable or not there yet), shown as "Not checked".
+  final bool checked;
+
   /// `2391:2026-12-15`: one bill.
   String get key => '$card:${dayKey(dueOn)}';
 
@@ -103,7 +113,8 @@ final class CardBillView {
   bool get markedPaid => markedPaidAt != null;
 
   /// Paid (by the payments, at least the minimum; or the user said so): no
-  /// reminder, not under Upcoming.
+  /// reminder. Under Upcoming only when marked by hand, until its due date
+  /// ([upcomingBills]).
   bool get settled => markedPaid || status.settled;
 
   /// Left to pay: the total less what the payments paid (never below 0).
@@ -123,6 +134,7 @@ final class CardBillView {
     markedPaidAt: at,
     messageIds: messageIds,
     latest: latest,
+    checked: checked,
   );
 }
 
@@ -169,11 +181,16 @@ String billPaidFlag(DateTime dueOn) => '$billPaidPrefix${dayKey(dueOn)}';
 
 const billPaidPrefix = 'billPaid:';
 
-/// The bills [seen] gave, one per card and due date (the newest message's
-/// figures; the first message's time starts its cycle), each with what
-/// [payments] paid ([billStatus]: payments from when it came until the
-/// card's next bill came) and the user's mark ([marks], by
+/// The bills [seen] gave, one per card and due date, each with what
+/// [payments] paid ([billStatus]) and the user's mark ([marks], by
 /// [CardBillView.key]). Newest due date first.
+///
+/// The figures are the newest message's. Payments count from the newest
+/// statement: the newest message whose total or minimum differs from the
+/// one before it (a reminder repeating the statement's figures does not
+/// restart the cycle; one after a part payment that gives what is left
+/// does, so that payment is not counted against the smaller total again;
+/// T11 review M10), until the card's next bill came.
 List<CardBillView> cardBillsOf(
   List<BillSeen> seen,
   List<Payment> payments, {
@@ -186,7 +203,12 @@ List<CardBillView> cardBillsOf(
   final firsts = <(String, DateTime, List<BillSeen>)>[];
   for (final group in byBill.values) {
     group.sort((a, b) => a.at.compareTo(b.at));
-    firsts.add((group.first.card, group.first.at, group));
+    var from = group.first.at;
+    for (final (i, s) in group.indexed.skip(1)) {
+      final before = group[i - 1];
+      if (s.totalMinor != before.totalMinor || s.minimumMinor != before.minimumMinor) from = s.at;
+    }
+    firsts.add((group.first.card, from, group));
   }
   // Oldest first per card, so each knows when the next one came.
   firsts.sort((a, b) => a.$2.compareTo(b.$2));
@@ -213,6 +235,7 @@ List<CardBillView> cardBillsOf(
       status: billStatus(due, payments),
       messageIds: [for (final s in group) s.messageId],
       latest: next == null,
+      checked: newest.checked,
     );
     out.add(view.withMark(marks[view.key]));
   }
@@ -224,11 +247,14 @@ List<CardBillView> cardBillsOf(
 /// after its due date ("Was due 15 Dec"), unless the card's next bill came.
 const billOverdueShownFor = 30;
 
-/// The bills Upcoming shows at [now]: each card's newest bill, not settled,
-/// due at most [billOverdueShownFor] days ago; soonest first.
+/// The bills Upcoming shows at [now]: each card's newest bill, not paid by
+/// the payments, due at most [billOverdueShownFor] days ago; one marked
+/// paid by hand stays until its due date ("Marked paid"), so a mistaken
+/// "Paid" tap can be undone from its sheet (T11 review I2). Soonest first.
 List<CardBillView> upcomingBills(List<CardBillView> bills, DateTime now) => [
   for (final b in bills)
-    if (b.latest && !b.settled && daysBetween(now, b.dueOn) >= -billOverdueShownFor) b,
+    if (b.latest && !b.status.settled)
+      if (daysBetween(now, b.dueOn) case final d when b.markedPaid ? d >= 0 : d >= -billOverdueShownFor) b,
 ]..sort((a, b) => a.dueOn.compareTo(b.dueOn));
 
 // --- reminders (the reminders job) ------------------------------------------------

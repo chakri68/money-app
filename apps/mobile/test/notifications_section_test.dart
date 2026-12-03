@@ -110,6 +110,39 @@ void main() {
     expect(find.byType(ElevatedButton), findsNothing, reason: 'nothing here runs them');
   });
 
+  testWidgets('the spending summary: off, daily or weekly, its time and day; a note inside quiet hours', (t) async {
+    final (prefs, _) = await show(t);
+    final digest = find.byKey(const ValueKey('digest-settings'));
+    await t.ensureVisible(digest);
+    expect(find.descendant(of: digest, matching: find.text('At 9:00 PM')), findsOneWidget);
+    expect(find.text('On Sunday'), findsNothing, reason: 'daily by default');
+
+    await t.tap(find.text('Weekly'));
+    await t.pumpAndSettle();
+    expect((await prefs.read(Prefs.digest)).cadence, DigestCadence.weekly);
+    await t.tap(find.text('On Sunday'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Friday'));
+    await t.pumpAndSettle();
+    expect(await prefs.read(Prefs.digest), const DigestSchedule(cadence: DigestCadence.weekly, weekday: DateTime.friday));
+    expect(find.text('On Friday'), findsOneWidget);
+
+    await t.tap(find.text('Off'));
+    await t.pumpAndSettle();
+    expect(await prefs.read(Prefs.nudgeOn(NudgeKind.digest)), isFalse);
+    expect(find.text('On Friday'), findsNothing);
+    expect((await prefs.read(Prefs.digest)).weekday, DateTime.friday, reason: 'kept for when it is on again');
+
+    await t.tap(find.text('Daily'));
+    await t.pumpAndSettle();
+    expect(await prefs.read(Prefs.nudgeOn(NudgeKind.digest)), isTrue);
+    expect((await prefs.read(Prefs.digest)).cadence, DigestCadence.daily);
+
+    await prefs.write(Prefs.digest, const DigestSchedule(minute: 23 * 60));
+    await t.pumpAndSettle();
+    expect(find.text('That is inside quiet hours: it waits until 8:00 AM.'), findsOneWidget);
+  });
+
   testWidgets('a build without notifications says so', (t) async {
     await show(t, state: NotifyPermission.unsupported);
     expect(find.text("Notifications aren't part of this build."), findsOneWidget);

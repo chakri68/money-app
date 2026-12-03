@@ -123,9 +123,9 @@ Future<void> runAppJob(
       await _saveRun(log, kind, clock());
     case JobKind.digest || JobKind.reminders:
       try {
-        await _withPayments(api, ledger, clock, (payments) async {
+        await _withSnapshot(api, ledger, clock, countReview: kind == JobKind.digest, (s, _) async {
           final runner = JobRunner(log: log, nudges: center);
-          final c = await _freshContext(prefs, log, clock(), payments);
+          final c = await _freshContext(prefs, log, clock(), s);
           if (kind == JobKind.digest) {
             await runner.run(const DigestEntry(), c);
           } else {
@@ -142,8 +142,15 @@ Future<void> runAppJob(
   }
 }
 
-Future<JobContext> _context(Prefs prefs, JobLog log, DateTime now, List<Payment> payments) async =>
-    JobContext(now: now, prefs: await prefs.readAll(), payments: payments, insights: await log.insights());
+Future<JobContext> _context(Prefs prefs, JobLog log, DateTime now, List<Payment> payments, {MoneySnapshot? from}) async =>
+    JobContext(
+      now: now,
+      prefs: await prefs.readAll(),
+      payments: payments,
+      insights: await log.insights(),
+      trackedFrom: from?.trackedFrom,
+      toReview: from?.review.where(toCheck).length ?? 0,
+    );
 
 /// The context for the digest and reminders: insights computed now for
 /// their own use ("lapsed" and "next" depend on the date), never saved and
@@ -151,8 +158,8 @@ Future<JobContext> _context(Prefs prefs, JobLog log, DateTime now, List<Payment>
 /// T4 re-review R2) and budget alerts come only from it. A bug in the
 /// insights entry falls back to the insights saved last, so it can never
 /// stop a digest or a reminder (R1).
-Future<JobContext> _freshContext(Prefs prefs, JobLog log, DateTime now, List<Payment> payments) async =>
-    withFreshInsights(await _context(prefs, log, now, payments));
+Future<JobContext> _freshContext(Prefs prefs, JobLog log, DateTime now, MoneySnapshot s) async =>
+    withFreshInsights(await _context(prefs, log, now, paymentsOf(s.txns), from: s));
 
 /// [saved] with insights computed by [entry] now (not saved, nothing
 /// posted); [saved] itself when the entry throws (logged by type only).
@@ -160,36 +167,39 @@ Future<JobContext> _freshContext(Prefs prefs, JobLog log, DateTime now, List<Pay
 JobContext withFreshInsights(JobContext saved, {JobEntry<SavedInsights> entry = const InsightsEntry()}) {
   try {
     final fresh = entry.run(saved, null).state;
-    return JobContext(now: saved.now, prefs: saved.prefs, payments: saved.payments, insights: fresh);
+    return JobContext(
+      now: saved.now,
+      prefs: saved.prefs,
+      payments: saved.payments,
+      insights: fresh,
+      trackedFrom: saved.trackedFrom,
+      toReview: saved.toReview,
+    );
   } on Object catch (e) {
     debugPrint('Insights for the digest not computed: ${e.runtimeType}');
     return saved;
   }
 }
 
-/// The ledger's payments as the screens list them (`snapshotFromLedger`,
-/// from the Track-from date on), after payee memory's upkeep. Without a
-/// ledger (the core build, or it cannot be opened now) [body] does not run:
-/// no payments is not "nothing happened", and saved insights stay.
-Future<void> _withPayments(
-  CaptureApi api,
-  LedgerStore? ledger,
-  DateTime Function() clock,
-  Future<void> Function(List<Payment>) body,
-) => _withSnapshot(api, ledger, clock, (s, _) => body(paymentsOf(s.txns)));
-
-/// [_withPayments] with the whole snapshot (payee memory's stored choices
-/// too) and the open ledger.
+/// The screens' snapshot (`snapshotFromLedger`, from the Track-from date
+/// on: payments, payee memory's stored choices, Review) and the open
+/// ledger, after payee memory's upkeep. Without a ledger (the core build,
+/// or it cannot be opened now) [body] does not run: no payments is not
+/// "nothing happened", and saved insights stay. With [countReview], Review's items are
+/// counted as the Review tab counts them (a hold the model has not read yet
+/// waits apart): the digest's "to review".
 Future<void> _withSnapshot(
   CaptureApi api,
   LedgerStore? ledger,
   DateTime Function() clock,
-  Future<void> Function(MoneySnapshot, LedgerStore) body,
-) => withLedger(api, ledger, (ledger) async {
+  Future<void> Function(MoneySnapshot, LedgerStore) body, {
+  bool countReview = false,
+}) => withLedger(api, ledger, (ledger) async {
   if (ledger == null) return;
   final from = await loadTrackFrom(api, now: clock);
   await notePostedPayees(ledger, trackFrom: from);
-  final s = await snapshotFromLedger(ledger, trackFrom: from, now: clock());
+  final model = countReview && await modelInstalled(api);
+  final s = await snapshotFromLedger(ledger, trackFrom: from, now: clock(), modelInstalled: model);
   return body(s, ledger);
 });
 

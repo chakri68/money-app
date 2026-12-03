@@ -11,6 +11,7 @@ import 'app/money_source.dart';
 import 'app/money_view.dart';
 import 'app/nudges/nudge_center.dart';
 import 'app/prefs.dart';
+import 'app/route_focus.dart';
 import 'app/route_opener.dart';
 import 'app/routes.dart';
 import 'app/snapshot.dart' show Category;
@@ -73,12 +74,15 @@ class _PreviewAppState extends State<PreviewApp> {
   final _kv = MemoryKeyValueStore({
     ...sampleJobRuns(_sampleNow),
     ...sampleBudgets(Uri.base.queryParameters['budget']),
+    // ?digest=weekly|off: the spending summary's setting.
+    ...sampleDigest(Uri.base.queryParameters['digest']),
   });
   late final _prefs = Prefs(_kv);
   late final _nudges = NudgeCenter(prefs: _prefs, store: _kv, notifier: MemoryNudgeNotifier(), interactive: true);
 
   // ?link=money://… opens as if the app were started by that link.
   final _links = StaticLinks.parse(Uri.base.queryParameters['link']);
+  final _activity = RouteFocus<ActivityRoute>();
   late final _opener = RouteOpener(
     money: _money,
     details: _source,
@@ -87,6 +91,7 @@ class _PreviewAppState extends State<PreviewApp> {
     entries: _source,
     payees: _source,
     budgets: _source,
+    activity: _activity,
     openSettings: _openSettings,
     now: () => _sampleNow,
   );
@@ -184,6 +189,7 @@ class _PreviewAppState extends State<PreviewApp> {
     _mode.dispose();
     _links.dispose();
     _prefs.dispose();
+    _activity.dispose();
     super.dispose();
   }
 
@@ -284,6 +290,7 @@ class _PreviewAppState extends State<PreviewApp> {
                     accounts: data.accounts,
                     lastEntryAccount: data.lastEntryAccount,
                     trackedFrom: data.trackedFrom,
+                    focus: _activity,
                   ),
                 ),
                 MoneyView(

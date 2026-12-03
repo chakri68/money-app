@@ -11,14 +11,29 @@ import 'job_kind.dart';
 import 'saved_insights.dart';
 
 /// What a light job's entry sees: the time, the settings, the payments as
-/// the screens list them (insights' input) and the insights saved last.
-/// Built by the job's engine from saved state; entries never read storage.
+/// the screens list them (insights' input), the insights saved last, the
+/// Track-from date and how many items wait in Review. Built by the job's
+/// engine from saved state; entries never read storage.
 @immutable
 class JobContext {
-  const JobContext({required this.now, required this.prefs, this.payments = const [], this.insights});
+  const JobContext({
+    required this.now,
+    required this.prefs,
+    this.payments = const [],
+    this.insights,
+    this.trackedFrom,
+    this.toReview = 0,
+  });
   final DateTime now;
   final PrefValues prefs;
   final List<Payment> payments;
+
+  /// The Track-from date ([payments] start there): a comparison with an
+  /// earlier period is made only when it was tracked from its start.
+  final DateTime? trackedFrom;
+
+  /// Items to check in Review, as the Review tab counts them (`toCheck`).
+  final int toReview;
 
   /// What the insights job saved last (null before its first run). For the
   /// other jobs; the insights entry must not compare with it (it may be its

@@ -11,6 +11,7 @@ import '../features/splits/splits_page.dart';
 import 'links.dart';
 import 'money_source.dart';
 import 'money_view.dart';
+import 'route_focus.dart';
 import 'route_opener.dart';
 import 'routes.dart';
 import 'setup_actions.dart';
@@ -48,6 +49,7 @@ class _DeviceShellState extends State<DeviceShell> {
   late final AppLifecycleListener _lifecycle;
   PlatformLinks? _platformLinks;
   late final LinkSource _links = widget.links ?? (_platformLinks = PlatformLinks());
+  final _activity = RouteFocus<ActivityRoute>();
   late final _opener = RouteOpener(
     money: _money,
     details: _session.source,
@@ -56,6 +58,7 @@ class _DeviceShellState extends State<DeviceShell> {
     entries: _session.source,
     payees: _session.source,
     budgets: _session.source,
+    activity: _activity,
     openSettings: _openSettings,
   );
 
@@ -103,6 +106,7 @@ class _DeviceShellState extends State<DeviceShell> {
   void dispose() {
     _lifecycle.dispose();
     _platformLinks?.dispose();
+    _activity.dispose();
     _model?.dispose();
     if (widget.session == null) _session.dispose();
     super.dispose();
@@ -164,6 +168,7 @@ class _DeviceShellState extends State<DeviceShell> {
           accounts: data.accounts,
           lastEntryAccount: data.lastEntryAccount,
           trackedFrom: data.trackedFrom,
+          focus: _activity,
         ),
       ),
       MoneyView(

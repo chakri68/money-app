@@ -206,6 +206,16 @@ void main() {
       expect((s.over, -s.leftMinor), (true, 106400));
     });
 
+    test('less than a rupee over reads ₹0 left, not over (T9: one rule for text and colour)', () {
+      final b = budgetState(period: dec, limitMinor: 1000000, spentMinor: 1000050, now: DateTime(2026, 12, 24));
+      expect(b.over, isTrue, reason: 'the exact state: over');
+      expect(b.crossed, [80, 100], reason: 'alerts at 100%');
+      final s = b.shown;
+      expect((s.over, s.leftMinor, s.perDayMinor), (false, 0, 0));
+      final rupee = budgetState(period: dec, limitMinor: 1000000, spentMinor: 1000100, now: DateTime(2026, 12, 24));
+      expect((rupee.shown.over, -rupee.shown.leftMinor), (true, 100), reason: 'a full rupee over: "₹1 over"');
+    });
+
     test('property: shown spent + shown left = shown limit; spent shown is the floored rupee', () {
       final rnd = Random(8);
       for (var i = 0; i < 2000; i++) {

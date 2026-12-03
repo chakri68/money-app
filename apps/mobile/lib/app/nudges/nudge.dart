@@ -46,7 +46,8 @@ enum NudgeKind {
     live: true,
   ),
 
-  /// The daily or weekly summary (T9).
+  /// The daily or weekly summary (T9, `digest.dart`): once a day or week,
+  /// quiet when nothing happened.
   digest(
     label: 'Spending summary',
     detail: 'Daily or weekly, at the time you choose.',
@@ -56,6 +57,7 @@ enum NudgeKind {
     rateWindow: Duration(hours: 20),
     // Tonight's summary is still worth reading in the morning; not later.
     staleAfter: Duration(hours: 12),
+    live: true,
   ),
 
   /// A subscription or mandate due soon (T10).

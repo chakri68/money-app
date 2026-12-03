@@ -23,6 +23,15 @@ void main() {
       expect(const BudgetRoute().toUri().toString(), 'money://budget');
       expect(const AskRoute().toUri().toString(), 'money://ask');
       expect(ActivityRoute(day: DateTime(2026, 12, 3, 21)).toUri().toString(), 'money://activity?day=2026-12-03');
+      expect(
+        ActivityRoute.range(DateTime(2026, 11, 30), DateTime(2026, 12, 6, 21), filter: 'spent').toUri().toString(),
+        'money://activity?from=2026-11-30&to=2026-12-06&filter=spent',
+      );
+      expect(
+        ActivityRoute.range(DateTime(2026, 12, 3), DateTime(2026, 12, 3, 9)).toUri().toString(),
+        'money://activity?day=2026-12-03',
+        reason: 'a range of one day is that day',
+      );
       expect(const SettingsRoute(section: 'notifications').toUri().toString(), 'money://settings/notifications');
     });
 
@@ -46,6 +55,15 @@ void main() {
         AppRoute.parseString('money://activity?day=2026-02-28&filter=digest'),
         ActivityRoute(day: DateTime(2026, 2, 28), filter: 'digest'),
       );
+      expect(
+        AppRoute.parseString('money://activity?from=2026-11-30&to=2026-12-06'),
+        ActivityRoute.range(DateTime(2026, 11, 30), DateTime(2026, 12, 6)),
+      );
+      expect(
+        AppRoute.parseString('money://activity?from=2026-12-03&to=2026-12-03&filter=spent'),
+        ActivityRoute(day: DateTime(2026, 12, 3), filter: 'spent'),
+      );
+      expect((AppRoute.parseString('money://activity?day=2026-12-03') as ActivityRoute?)?.day, DateTime(2026, 12, 3));
       // Unknown query parameters are ignored (newer links, older build).
       expect(AppRoute.parseString('money://budget?from=widget'), const BudgetRoute());
     });
@@ -63,6 +81,11 @@ void main() {
         'money://activity?day=2026-02-31',
         'money://activity?day=yesterday',
         'money://activity?filter=Bad%20Filter',
+        'money://activity?from=2026-12-06&to=2026-11-30',
+        'money://activity?from=2026-11-30',
+        'money://activity?to=2026-11-30',
+        'money://activity?day=2026-12-03&from=2026-12-01&to=2026-12-03',
+        'money://activity?from=2026-11-31&to=2026-12-03',
         'money://settings/Not_A_Section',
         'money://txn/${'x' * 129}',
         'not a link at all',
@@ -92,10 +115,18 @@ void main() {
         4 => SplitsRoute(personId: maybe(id)),
         5 => const BudgetRoute(),
         6 => const AskRoute(),
-        7 => ActivityRoute(
+        7 when rnd.nextBool() => ActivityRoute(
           day: rnd.nextBool() ? day() : null,
           filter: rnd.nextBool() ? filters[rnd.nextInt(filters.length)] : null,
         ),
+        7 => () {
+          final from = day();
+          return ActivityRoute.range(
+            from,
+            DateTime(from.year, from.month, from.day + rnd.nextInt(40)),
+            filter: rnd.nextBool() ? filters[rnd.nextInt(filters.length)] : null,
+          );
+        }(),
         _ => SettingsRoute(section: rnd.nextBool() ? sections[rnd.nextInt(sections.length)] : null),
       };
       for (var i = 0; i < 3000; i++) {
@@ -108,6 +139,10 @@ void main() {
         final s = 'money://${id()}${rnd.nextBool() ? '/${id()}' : ''}${rnd.nextBool() ? '?${id()}' : ''}';
         expect(() => AppRoute.parseString(s), returnsNormally, reason: s);
       }
+    });
+
+    test('a range that ends before it starts is refused where it is made', () {
+      expect(() => ActivityRoute.range(DateTime(2026, 12, 6), DateTime(2026, 12, 5)), throwsArgumentError);
     });
 
     test('a route built in code that no link can carry fails in debug', () {

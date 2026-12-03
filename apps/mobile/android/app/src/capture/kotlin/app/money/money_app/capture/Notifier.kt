@@ -146,6 +146,9 @@ object Notifier {
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle(r.title)
             .setContentText(r.body)
+            // Expanded: every line of the body (a digest's lines); collapsed:
+            // the title and the first line.
+            .setStyle(NotificationCompat.BigTextStyle().bigText(r.body))
             .setVisibility(
                 if (r.showDetails) NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_PRIVATE,
             )

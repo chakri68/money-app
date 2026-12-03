@@ -27,7 +27,10 @@ abstract interface class BudgetActions {
 /// (the muted red).
 enum BudgetTone { onTrack, near, over }
 
-BudgetTone toneOf(BudgetState s) => s.over
+/// Over only as shown (`BudgetState.shown`: a full rupee past the limit),
+/// so a red bar always sits beside "₹X over", never "₹0 left"; less than a
+/// rupee over is near (100% reached).
+BudgetTone toneOf(BudgetState s) => s.shown.over
     ? BudgetTone.over
     : (s.crossed.isNotEmpty || s.aheadOfPace ? BudgetTone.near : BudgetTone.onTrack);
 

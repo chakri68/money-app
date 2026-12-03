@@ -8,6 +8,7 @@ import '../app/categories.dart';
 import '../app/entry_actions.dart';
 import '../app/insights.dart' show AnomalyReason, MonthlyBudget, monthToDate, paymentsOf;
 import '../app/money_source.dart';
+import '../app/nudges/nudge.dart';
 import '../app/payee.dart';
 import '../app/payee_memory.dart';
 import '../app/prefs.dart';
@@ -452,3 +453,11 @@ Map<String, String> sampleBudgets(String? variant) {
   ];
   return {Prefs.budgets.key: Prefs.budgets.encode(budgets)!};
 }
+
+/// The preview's spending summary as stored settings (`?digest=`): weekly
+/// on Sunday at 21:00 (`weekly`), off (`off`), else the default (daily).
+Map<String, String> sampleDigest(String? variant) => switch (variant) {
+  'weekly' => {Prefs.digest.key: Prefs.digest.encode(const DigestSchedule(cadence: DigestCadence.weekly))!},
+  'off' => {Prefs.nudgeOn(NudgeKind.digest).key: Prefs.nudgeOn(NudgeKind.digest).encode(false)!},
+  _ => const {},
+};

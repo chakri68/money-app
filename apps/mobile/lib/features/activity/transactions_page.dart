@@ -6,6 +6,8 @@ import '../../app/payee_memory.dart';
 import '../../app/insights.dart' show Period, SpendQuery, evaluate, paymentsOf;
 import '../../app/money_view.dart' show PageHeader, StateCard, StateTone;
 import '../../app/review_actions.dart';
+import '../../app/route_focus.dart';
+import '../../app/routes.dart';
 import '../../app/snapshot.dart';
 import '../../app/split_actions.dart';
 import '../../app/surfaces.dart';
@@ -18,6 +20,9 @@ import 'txn_row.dart';
 import 'txn_sheet.dart';
 
 /// Activity (spec §7): search, filter chips, transactions grouped by day.
+/// A link (`money://activity?day=…`, `from=…&to=…`, `filter=…`, through
+/// [focus]) shows one day or week, with a chip that clears it, and picks a
+/// filter.
 class TransactionsPage extends StatefulWidget {
   const TransactionsPage({
     super.key,
@@ -33,6 +38,7 @@ class TransactionsPage extends StatefulWidget {
     this.accounts = const [],
     this.lastEntryAccount,
     this.trackedFrom,
+    this.focus,
   });
   final List<Txn> txns;
   final DateTime? now;
@@ -68,21 +74,76 @@ class TransactionsPage extends StatefulWidget {
   /// The first day counted: payments entered by hand start there.
   final DateTime? trackedFrom;
 
+  /// Links to Activity (the shell's route handler): the page takes each
+  /// once and shows its day or week and filter.
+  final RouteFocus<ActivityRoute>? focus;
+
   @override
   State<TransactionsPage> createState() => _TransactionsPageState();
 }
 
-enum _Filter { all, spent, received, split, ai }
-
 class _TransactionsPageState extends State<TransactionsPage> {
-  var _filter = _Filter.all;
+  /// Null: all.
+  ActivityFilter? _filter;
   var _query = '';
   final _search = TextEditingController();
+  final _scroll = ScrollController();
+
+  /// The days shown (both included), from a link; null: all.
+  (DateTime, DateTime)? _days;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.focus?.addListener(_linked);
+    _apply(widget.focus?.take());
+  }
+
+  @override
+  void didUpdateWidget(TransactionsPage old) {
+    super.didUpdateWidget(old);
+    if (old.focus != widget.focus) {
+      old.focus?.removeListener(_linked);
+      widget.focus?.addListener(_linked);
+    }
+  }
 
   @override
   void dispose() {
+    widget.focus?.removeListener(_linked);
     _search.dispose();
+    _scroll.dispose();
     super.dispose();
+  }
+
+  void _linked() {
+    final route = widget.focus?.take();
+    if (route == null || !mounted) return;
+    setState(() => _apply(route));
+    // The list starts again at the top: the day or week is all there is.
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+  }
+
+  /// A link sets the view: its days (or all), its filter (or All), no search.
+  void _apply(ActivityRoute? route) {
+    if (route == null) return;
+    _days = switch ((route.from, route.to)) {
+      (final from?, final to?) => (from, to),
+      _ => null,
+    };
+    final filter = ActivityFilter.values.asNameMap()[route.filter];
+    // "Split" shows only when something is split.
+    _filter = filter == ActivityFilter.split && !widget.txns.any((t) => t.splitWith.isNotEmpty) ? null : filter;
+    _search.clear();
+    _query = '';
+  }
+
+  /// "3 Dec", "16–22 Nov", or "30 Nov – 6 Dec".
+  String _daysLabel((DateTime, DateTime) days) {
+    final (from, to) = days;
+    if (from == to) return shortDate(from);
+    if (from.year == to.year && from.month == to.month) return '${from.day}–${shortDate(to)}';
+    return '${shortDate(from)} – ${shortDate(to)}';
   }
 
   bool _keep(Txn t) {
@@ -92,12 +153,16 @@ class _TransactionsPageState extends State<TransactionsPage> {
     if (q.isNotEmpty && ![t.title, t.category.label, ?t.payee, ?t.merchant].any((s) => s.toLowerCase().contains(q))) {
       return false;
     }
+    if (_days case (final from, final to)) {
+      final day = DateTime(t.at.year, t.at.month, t.at.day);
+      if (day.isBefore(from) || day.isAfter(to)) return false;
+    }
     return switch (_filter) {
-      _Filter.all => true,
-      _Filter.spent => !t.credit,
-      _Filter.received => t.credit,
-      _Filter.split => t.splitWith.isNotEmpty,
-      _Filter.ai => t.source == TxnSource.ai,
+      null => true,
+      ActivityFilter.spent => !t.credit,
+      ActivityFilter.received => t.credit,
+      ActivityFilter.split => t.splitWith.isNotEmpty,
+      ActivityFilter.ai => t.source == TxnSource.ai,
     };
   }
 
@@ -135,13 +200,15 @@ class _TransactionsPageState extends State<TransactionsPage> {
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final c = AppColors.of(context);
-    final days = <DateTime, List<Txn>>{};
+    final byDay = <DateTime, List<Txn>>{};
     for (final tx in widget.txns.where(_keep)) {
-      days.putIfAbsent(DateTime(tx.at.year, tx.at.month, tx.at.day), () => []).add(tx);
+      byDay.putIfAbsent(DateTime(tx.at.year, tx.at.month, tx.at.day), () => []).add(tx);
     }
     final pad = pagePadding(context);
 
+    final days = _days;
     return CustomScrollView(
+      controller: _scroll,
       slivers: [
         SliverPadding(
           padding: EdgeInsets.fromLTRB(pad.left, pad.top, pad.right, 0),
@@ -174,13 +241,28 @@ class _TransactionsPageState extends State<TransactionsPage> {
                   scrollDirection: Axis.horizontal,
                   clipBehavior: Clip.none,
                   children: [
+                    if (days != null)
+                      Padding(
+                        padding: const EdgeInsets.only(right: Space.sm),
+                        child: InputChip(
+                          key: const ValueKey('activity-days'),
+                          // An inverted pill like a selected chip: it is on.
+                          avatar: Icon(Icons.event_outlined, size: 18, color: c.background),
+                          deleteIconColor: c.background,
+                          label: Text(_daysLabel(days), style: const TextStyle(fontWeight: FontWeight.w600)),
+                          selected: true,
+                          showCheckmark: false,
+                          deleteButtonTooltipMessage: 'Show all days',
+                          onDeleted: () => setState(() => _days = null),
+                        ),
+                      ),
                     for (final (f, label) in [
-                      (_Filter.all, 'All'),
-                      (_Filter.spent, 'Spent'),
-                      (_Filter.received, 'Received'),
+                      (null, 'All'),
+                      (ActivityFilter.spent, 'Spent'),
+                      (ActivityFilter.received, 'Received'),
                       // Only when something is split.
-                      if (widget.txns.any((t) => t.splitWith.isNotEmpty)) (_Filter.split, 'Split'),
-                      (_Filter.ai, 'Read by AI'),
+                      if (widget.txns.any((t) => t.splitWith.isNotEmpty)) (ActivityFilter.split, 'Split'),
+                      (ActivityFilter.ai, 'Read by AI'),
                     ])
                       Padding(
                         padding: const EdgeInsets.only(right: Space.sm),
@@ -200,7 +282,7 @@ class _TransactionsPageState extends State<TransactionsPage> {
             ],
           ),
         ),
-        if (days.isEmpty)
+        if (byDay.isEmpty)
           SliverPadding(
             padding: EdgeInsets.fromLTRB(pad.left, Space.xxl, pad.right, 0),
             sliver: SliverToBoxAdapter(
@@ -215,13 +297,15 @@ class _TransactionsPageState extends State<TransactionsPage> {
                           : OutlinedButton(onPressed: () => _add(context), child: const Text('Add a payment')),
                     )
                   : Text(
-                      'Nothing matches.',
+                      days != null && _query.isEmpty && _filter == null
+                          ? 'Nothing on ${_daysLabel(days)}.'
+                          : 'Nothing matches.',
                       textAlign: TextAlign.center,
                       style: t.bodyMedium?.copyWith(color: c.muted),
                     ),
             ),
           ),
-        for (final MapEntry(key: day, value: txns) in days.entries)
+        for (final MapEntry(key: day, value: txns) in byDay.entries)
           SliverPadding(
             padding: EdgeInsets.fromLTRB(pad.left, Space.xxl, pad.right, 0),
             sliver: SliverToBoxAdapter(

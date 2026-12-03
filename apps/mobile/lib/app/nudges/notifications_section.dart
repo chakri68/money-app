@@ -9,8 +9,9 @@ import 'nudge.dart';
 import 'nudge_center.dart';
 
 /// Settings → Notifications (device and preview): whether notifications are
-/// allowed, a toggle per kind that a feature posts, quiet hours and what the
-/// lock screen shows. Reads and writes only through [Prefs] and asks for the
+/// allowed, a toggle per kind that a feature posts (the spending summary:
+/// off, daily or weekly, its time and day), quiet hours and what the lock
+/// screen shows. Reads and writes only through [Prefs] and asks for the
 /// permission only through [NudgeCenter], in context: when a toggle is
 /// turned on or "Turn on" is tapped, never when the page opens. With [jobs],
 /// one line per background check (F6) says when it last ran (saved state:
@@ -93,6 +94,48 @@ class _NotificationsSectionState extends State<NotificationsSection> {
     if (on && _permission == NotifyPermission.denied) await _turnOn();
   }
 
+  /// Off, daily or weekly: off is the kind's toggle, so the scheduler and
+  /// NudgeCenter see one setting.
+  Future<void> _setDigest(DigestSchedule schedule, DigestCadence? cadence) async {
+    if (cadence == null) return _setKind(NudgeKind.digest, false);
+    if (cadence != schedule.cadence) await _write(Prefs.digest, schedule.copyWith(cadence: cadence));
+    await _setKind(NudgeKind.digest, true);
+  }
+
+  Future<void> _pickDigestTime(DigestSchedule schedule) async {
+    final t = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(hour: schedule.minute ~/ 60, minute: schedule.minute % 60),
+      helpText: 'Summary at',
+    );
+    if (t == null) return;
+    await _write(Prefs.digest, schedule.copyWith(minute: t.hour * 60 + t.minute));
+  }
+
+  Future<void> _pickDigestDay(DigestSchedule schedule) async {
+    final day = await showDialog<int>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Weekly summary on'),
+        children: [
+          RadioGroup<int>(
+            groupValue: schedule.weekday,
+            onChanged: (v) => Navigator.of(context).pop(v),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (var d = DateTime.monday; d <= DateTime.sunday; d++)
+                  RadioListTile<int>(value: d, title: Text(weekdayName(d))),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+    if (day == null) return;
+    await _write(Prefs.digest, schedule.copyWith(weekday: day));
+  }
+
   Future<void> _pickTime(QuietHours q, {required bool start}) async {
     final m = start ? q.startMinute : q.endMinute;
     final t = await showTimePicker(
@@ -152,13 +195,16 @@ class _NotificationsSectionState extends State<NotificationsSection> {
         ),
         const Divider(height: Space.xxl),
         for (final kind in NudgeKind.values.where((k) => k.live))
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: Text(kind.label),
-            subtitle: Text(kind.detail, style: t.bodySmall?.copyWith(color: muted)),
-            value: values.get(Prefs.nudgeOn(kind)),
-            onChanged: (on) => _setKind(kind, on),
-          ),
+          if (kind == NudgeKind.digest)
+            _digest(values, quiet, time)
+          else
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(kind.label),
+              subtitle: Text(kind.detail, style: t.bodySmall?.copyWith(color: muted)),
+              value: values.get(Prefs.nudgeOn(kind)),
+              onChanged: (on) => _setKind(kind, on),
+            ),
         const Divider(height: Space.xxl),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
@@ -228,6 +274,70 @@ class _NotificationsSectionState extends State<NotificationsSection> {
     );
   }
 
+  /// The spending summary: off, daily or weekly; its time, and its day when
+  /// weekly; a note when quiet hours will hold it.
+  Widget _digest(PrefValues values, QuietHours quiet, String Function(int minute) time) {
+    final t = Theme.of(context).textTheme;
+    final muted = AppColors.of(context).muted;
+    final schedule = values.get(Prefs.digest);
+    final on = values.get(Prefs.nudgeOn(NudgeKind.digest));
+    final at = DateTime(2000, 1, 1, schedule.minute ~/ 60, schedule.minute % 60);
+    return Padding(
+      key: const ValueKey('digest-settings'),
+      padding: const EdgeInsets.symmetric(vertical: Space.md),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // As the switches' titles above it.
+          Text(NudgeKind.digest.label, style: t.bodyLarge),
+          const SizedBox(height: 2),
+          Text(
+            'What you spent and where your budget stands. Nothing is sent on a quiet day.',
+            style: t.bodySmall?.copyWith(color: muted),
+          ),
+          const SizedBox(height: Space.md),
+          SegmentedButton<DigestCadence?>(
+            showSelectedIcon: false,
+            segments: const [
+              ButtonSegment(value: null, label: Text('Off')),
+              ButtonSegment(value: DigestCadence.daily, label: Text('Daily')),
+              ButtonSegment(value: DigestCadence.weekly, label: Text('Weekly')),
+            ],
+            selected: {on ? schedule.cadence : null},
+            onSelectionChanged: (s) => _setDigest(schedule, s.first),
+          ),
+          if (on) ...[
+            const SizedBox(height: Space.md),
+            Wrap(
+              spacing: Space.sm,
+              runSpacing: Space.sm,
+              children: [
+                if (schedule.cadence == DigestCadence.weekly)
+                  ActionChip(
+                    avatar: Icon(Icons.event_outlined, size: 18, color: muted),
+                    label: Text('On ${weekdayName(schedule.weekday)}'),
+                    onPressed: () => _pickDigestDay(schedule),
+                  ),
+                ActionChip(
+                  avatar: Icon(Icons.schedule, size: 18, color: muted),
+                  label: Text('At ${time(schedule.minute)}'),
+                  onPressed: () => _pickDigestTime(schedule),
+                ),
+              ],
+            ),
+            if (quiet.contains(at)) ...[
+              const SizedBox(height: Space.sm),
+              Text(
+                'That is inside quiet hours: it waits until ${time(quiet.endMinute)}.',
+                style: t.bodySmall?.copyWith(color: muted),
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
   String _lastRun(JobRun? run, String Function(int minute) time) {
     if (run == null) return 'Not run yet';
     final at = (run.finishedAt ?? run.startedAt).toLocal();
@@ -235,3 +345,7 @@ class _NotificationsSectionState extends State<NotificationsSection> {
     return run.finished ? 'Last run $when' : 'Started $when';
   }
 }
+
+/// "Monday" … "Sunday" for `DateTime.monday` … `DateTime.sunday`.
+String weekdayName(int weekday) =>
+    const ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'][weekday - 1];

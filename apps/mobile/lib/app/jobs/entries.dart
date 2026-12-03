@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../budgets.dart';
+import '../digest.dart';
 import '../insights.dart';
 import '../nudges/nudge.dart';
 import '../prefs.dart';
@@ -101,14 +102,19 @@ final class InsightsEntry extends JobEntry<SavedInsights> {
 
 // --- digest -----------------------------------------------------------------
 
-/// What the digest saved for one period (T9 adds what it summarised).
+/// What the digest saved for one period: the dedupe key of the summary it
+/// posted, or null when it was quiet (nothing spent, nothing to review).
 final class DigestState {
-  const DigestState();
+  const DigestState({this.posted});
+  final String? posted;
 }
 
-/// The spending summary at the time in `Prefs.digest`. Its period is that
-/// time's date (`2026-12-03`); a run more than [digestLateBy] after it does
-/// nothing. T9 fills in [digestNudges].
+/// The spending summary at the time in `Prefs.digest` (T9, `digest.dart`).
+/// Its period is that time's date (`2026-12-03`); a run more than
+/// [digestLateBy] after it does nothing, so a phone that was off posts at
+/// most the latest summary, never a backlog. Quiet hours hold it (the
+/// kind's policy) and a summary held past the kind's `staleAfter` (12 h:
+/// the next morning) is dropped by the flush.
 final class DigestEntry extends JobEntry<DigestState> {
   const DigestEntry();
 
@@ -122,17 +128,40 @@ final class DigestEntry extends JobEntry<DigestState> {
   };
 
   @override
-  JobStep<DigestState> run(JobContext c, DigestState? saved) => JobStep(const DigestState(), nudges: digestNudges(c));
+  JobStep<DigestState> run(JobContext c, DigestState? saved) {
+    final nudges = digestNudges(c);
+    return JobStep(DigestState(posted: nudges.firstOrNull?.dedupeKey), nudges: nudges);
+  }
 
-  /// T9: the day's (or week's) figures from `digestOf`, quiet when nothing
-  /// happened. Empty until then.
-  List<Nudge> digestNudges(JobContext c) => const [];
+  /// The day's (or week's) summary from insights ([digestNudge]); none when
+  /// nothing was spent and nothing waits in Review, or no time is due.
+  List<Nudge> digestNudges(JobContext c) {
+    final schedule = c.prefs.get(Prefs.digest);
+    final at = dueDigestAt(schedule, c.now);
+    if (at == null) return const [];
+    final n = digestNudge(
+      schedule: schedule,
+      at: at,
+      now: c.now,
+      payments: c.payments,
+      trackedFrom: c.trackedFrom,
+      budgets: c.prefs.get(Prefs.budgets),
+      toReview: c.toReview,
+      quiet: c.prefs.get(Prefs.quietHours),
+    );
+    return [?n];
+  }
 
   @override
-  Object? encode(DigestState state) => const <String, Object?>{};
+  Object? encode(DigestState state) => {'posted': state.posted};
 
   @override
-  DigestState decode(Object? json) => const DigestState();
+  DigestState? decode(Object? json) => switch (json) {
+    {'posted': final String? posted} => DigestState(posted: posted),
+    // Saved by the build before T9 (an empty map): nothing posted.
+    Map() => const DigestState(),
+    _ => null,
+  };
 }
 
 // --- reminders --------------------------------------------------------------

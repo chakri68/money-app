@@ -125,6 +125,13 @@ void main() {
       expect(() => prefs.setBudget('food', 0), throwsArgumentError);
     });
 
+    test('a digest schedule changes one field at a time', () {
+      const s = DigestSchedule();
+      expect(s.copyWith(cadence: DigestCadence.weekly), const DigestSchedule(cadence: DigestCadence.weekly));
+      expect(s.copyWith(minute: 600, weekday: 3), const DigestSchedule(minute: 600, weekday: 3));
+      expect(s.copyWith(), s);
+    });
+
     test('settings keys are plain and short (keys are not encrypted)', () {
       final keys = [
         Prefs.trackFrom.key,

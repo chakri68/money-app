@@ -2,7 +2,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:money_app/app/budgets.dart';
-import 'package:money_app/app/insights.dart' show MonthlyBudget;
+import 'package:money_app/app/insights.dart' show MonthlyBudget, Period, budgetState;
 import 'package:money_app/app/keypad.dart';
 import 'package:money_app/app/snapshot.dart';
 import 'package:money_app/app/theme.dart';
@@ -42,6 +42,15 @@ void main() {
     await t.pumpWidget(MaterialApp(theme: buildTheme(Brightness.light), home: page));
     await t.pumpAndSettle();
   }
+
+  test('colour follows the figures shown: less than a rupee over is near (₹0 left), a rupee over is over', () {
+    final dec = Period.month(DateTime(2026, 12));
+    BudgetTone tone(int spent) =>
+        toneOf(budgetState(period: dec, limitMinor: 1000000, spentMinor: spent, now: DateTime(2026, 12, 24)));
+    expect(tone(1000050), BudgetTone.near);
+    expect(tone(1000100), BudgetTone.over);
+    expect(tone(1000000), BudgetTone.near, reason: 'exactly used up');
+  });
 
   group('TypedAmount (the shared keypad)', () {
     test('digits, a point, two decimals at most, backspace', () {

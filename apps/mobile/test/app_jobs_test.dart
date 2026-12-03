@@ -141,6 +141,27 @@ void main() {
     expect(jobs.scheduled[JobKind.digest], DateTime(2026, 12, 16, 22));
   });
 
+  test("digest: tonight's spend from the ledger as the screens list it, posted once, opening that day", () async {
+    final o = reading(amount: 25000, at: DateTime(2026, 12, 15, 12), payee: 'Corner Cafe');
+    await store.record(message('sms:today', o), o);
+    final shown = MemoryNudgeNotifier();
+    final center = NudgeCenter(prefs: prefsOf(api), store: api.kv, notifier: shown, jobs: jobs, now: () => now);
+    for (var i = 0; i < 2; i++) {
+      await runAppJob(api, JobKind.digest, ledger: store, clock: () => now, scheduler: jobs, nudges: center);
+    }
+    final n = shown.shown.single;
+    expect((n.kind, n.title), (NudgeKind.digest, 'Today: ₹250 spent · 1 payment'));
+    expect(n.route, 'money://activity?day=2026-12-15&filter=spent');
+    expect((await log().last(JobKind.digest))!.state, {'posted': 'digest:2026-12-15'});
+  });
+
+  test('the digest keeps the Track-from date and the Review count when it computes insights', () {
+    final c = withFreshInsights(
+      JobContext(now: now, prefs: const PrefValues({}), trackedFrom: DateTime(2026, 8), toReview: 3),
+    );
+    expect((c.trackedFrom, c.toReview), (DateTime(2026, 8), 3));
+  });
+
   test('a digest run plans only its own next run: an overdue reminders run is left alone', () async {
     // Both came due in one maintenance window: today's reminders (09:00)
     // are queued and not started when the digest runs.

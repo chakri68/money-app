@@ -11,7 +11,7 @@ final class Digest {
     required this.period,
     required this.totalMinor,
     required this.count,
-    required this.topCategory,
+    required this.topCategories,
     required this.biggest,
     required this.usualMinor,
   });
@@ -20,8 +20,15 @@ final class Digest {
   final int totalMinor;
   final int count;
 
+  /// The categories with the most spend, largest first (ties by key), at
+  /// most the `top` asked for.
+  final List<Group> topCategories;
+
   /// The category with the most spend, if any.
-  final Group? topCategory;
+  Group? get topCategory => topCategories.firstOrNull;
+
+  /// Nothing in the period (a digest says nothing).
+  bool get isEmpty => count == 0;
 
   /// The largest payment (ties: the earliest, then by id), if any.
   final Payment? biggest;
@@ -33,14 +40,28 @@ final class Digest {
 
   /// [totalMinor] against [usualMinor] in whole percent, if known.
   int? get changePercent => usualMinor == null ? null : percentChange(totalMinor, usualMinor!);
+
+  /// [totalMinor] floored to the rupee, as compact amounts show it.
+  int get totalShownMinor => _rupee(totalMinor);
+
+  /// [usualMinor] floored to the rupee, if known.
+  int? get usualShownMinor => usualMinor == null ? null : _rupee(usualMinor!);
+
+  /// The difference from [usualMinor] as shown: [totalShownMinor] −
+  /// [usualShownMinor] (positive: more), so "₹8,450 · ₹910 more than last
+  /// week (₹7,540)" adds up on screen. Null when usual is unknown.
+  int? get changeShownMinor => usualShownMinor == null ? null : totalShownMinor - usualShownMinor!;
 }
+
+int _rupee(int minor) => minor ~/ 100 * 100;
 
 /// The digest of [period] for [flow]. "Usual" looks back at up to
 /// [lookback] previous periods that start at or after [trackedFrom] (by
 /// default the day of the earliest payment given). With [now] inside
 /// [period] (a digest of today at 21:00), the period counts up to [now] and
 /// each earlier one up to the same point ([Period.likeForLike]), so a
-/// partial period is never compared with whole ones.
+/// partial period is never compared with whole ones. [top] categories are
+/// kept (at least one).
 Digest digestOf(
   Iterable<Payment> payments,
   Period period, {
@@ -48,11 +69,13 @@ Digest digestOf(
   DateTime? trackedFrom,
   DateTime? now,
   int lookback = 3,
+  int top = 1,
 }) {
+  if (top < 1) throw ArgumentError.value(top, 'top', 'must be >= 1');
   final all = payments.toList()..sort(byTime);
   final running = now != null && period.contains(now.toLocal());
   final current = running ? Period.custom(period.start, now.toLocal()) : period;
-  final result = evaluate(SpendQuery(period: current, flow: flow, groupBy: GroupBy.category, top: 1), all);
+  final result = evaluate(SpendQuery(period: current, flow: flow, groupBy: GroupBy.category, top: top), all);
   Payment? biggest;
   for (final p in result.payments.reversed) {
     if (biggest == null || p.amountMinor > biggest.amountMinor) biggest = p;
@@ -68,7 +91,7 @@ Digest digestOf(
     period: period,
     totalMinor: result.all.totalMinor,
     count: result.all.count,
-    topCategory: result.groups.firstOrNull,
+    topCategories: result.groups,
     biggest: biggest,
     usualMinor: usual.isEmpty ? null : medianOf(usual),
   );

@@ -10,6 +10,7 @@ import 'entry_actions.dart';
 import 'money_source.dart';
 import 'payee_memory.dart';
 import 'review_actions.dart';
+import 'route_focus.dart';
 import 'routes.dart';
 import 'snapshot.dart';
 import 'split_actions.dart';
@@ -18,8 +19,9 @@ import 'txn_detail.dart';
 /// Opens what a route names over the tab the shell switched to: a sheet
 /// (add, a payment, its split), the Budgets page or Settings. Shared by the device app and
 /// the preview, which pass their own sources (the ledger, sample data).
-/// Routes that are a tab only (review, splits, ask, activity) need
-/// nothing here. A payment no longer in the snapshot is ignored.
+/// Activity's day, week and filter go to its page through [activity].
+/// Routes that are a tab only (review, splits, ask) need nothing here. A
+/// payment no longer in the snapshot is ignored.
 class RouteOpener {
   RouteOpener({
     required this.money,
@@ -30,6 +32,7 @@ class RouteOpener {
     required this.payees,
     required this.openSettings,
     this.budgets,
+    this.activity,
     this.now,
   });
 
@@ -43,6 +46,9 @@ class RouteOpener {
   /// Setting budgets (the Budgets page); null: `money://budget` only shows
   /// the Overview.
   final BudgetActions? budgets;
+
+  /// Where Activity's page takes its route from (its day or week, filter).
+  final RouteFocus<ActivityRoute>? activity;
 
   /// Pushes Settings, scrolled to [section] when given.
   final void Function(BuildContext context, {String? section}) openSettings;
@@ -101,7 +107,9 @@ class RouteOpener {
         final actions = budgets;
         if (actions == null || !context.mounted) return;
         await showBudgets(context, money: money, actions: actions);
-      case ReviewRoute() || SplitsRoute() || AskRoute() || ActivityRoute():
+      case ActivityRoute():
+        activity?.open(route);
+      case ReviewRoute() || SplitsRoute() || AskRoute():
         break;
     }
   }

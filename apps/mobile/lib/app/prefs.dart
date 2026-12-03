@@ -310,6 +310,12 @@ class DigestSchedule {
   final int minute;
   final int weekday;
 
+  DigestSchedule copyWith({DigestCadence? cadence, int? minute, int? weekday}) => DigestSchedule(
+    cadence: cadence ?? this.cadence,
+    minute: minute ?? this.minute,
+    weekday: weekday ?? this.weekday,
+  );
+
   @override
   bool operator ==(Object other) =>
       other is DigestSchedule && other.cadence == cadence && other.minute == minute && other.weekday == weekday;

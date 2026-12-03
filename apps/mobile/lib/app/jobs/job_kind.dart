@@ -12,7 +12,7 @@ enum JobKind {
   /// screens (`SavedInsights`). Chained after a pass that changed the ledger.
   insights(label: 'Recurring payments'),
 
-  /// The spending summary, at the time in `Prefs.digest` (T9 fills it in).
+  /// The spending summary, at the time in `Prefs.digest` (T9, `digest.dart`).
   digest(label: 'Summary check'),
 
   /// Renewals, card bills and splits due, each morning (T10–T12 fill it in).

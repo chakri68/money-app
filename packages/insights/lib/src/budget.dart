@@ -50,6 +50,10 @@ final class BudgetState {
   /// floored) and what is over (spent shown − limit) are derived from the
   /// figures on screen and add up exactly. Thresholds, [crossed] and the
   /// pace marker stay the exact state's.
+  ///
+  /// So less than a rupee over is not [over] here: it reads "₹0 left",
+  /// and a screen colouring a budget as over must ask this state, not the
+  /// exact one (red only beside "₹X over"; T8 review nit, decided in T9).
   BudgetState get shown => BudgetState(
     period: period,
     limitMinor: limitMinor ~/ 100 * 100,

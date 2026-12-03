@@ -11,7 +11,8 @@
 /// - `money://split/<txnId>`
 /// - `money://splits`, `money://splits/<personId>`
 /// - `money://budget`, `money://ask`
-/// - `money://activity?day=YYYY-MM-DD&filter=<filter>`
+/// - `money://activity?day=YYYY-MM-DD&filter=<filter>`,
+///   `money://activity?from=YYYY-MM-DD&to=YYYY-MM-DD&filter=<filter>` (days inclusive)
 /// - `money://settings`, `money://settings/<section>`
 ///
 /// Anything else (another scheme, an unknown host, extra path segments, an
@@ -102,19 +103,28 @@ sealed class AppRoute {
   }
 
   static AppRoute? _activity(Map<String, String> q) {
-    DateTime? day;
-    final d = q['day'];
-    if (d != null) {
-      final m = _day.firstMatch(d);
-      if (m == null) return null;
-      final (y, mo, da) = (int.parse(m[1]!), int.parse(m[2]!), int.parse(m[3]!));
-      day = DateTime(y, mo, da);
-      // 2026-02-31 is not a day.
-      if (day.year != y || day.month != mo || day.day != da) return null;
-    }
     final f = q['filter'];
     if (f != null && !_filter.hasMatch(f)) return null;
-    return ActivityRoute(day: day, filter: f);
+    final (d, from, to) = (q['day'], q['from'], q['to']);
+    if (d != null) {
+      // A day, or a range: not both.
+      if (from != null || to != null) return null;
+      final day = _dayOf(d);
+      return day == null ? null : ActivityRoute(day: day, filter: f);
+    }
+    if (from == null && to == null) return ActivityRoute(filter: f);
+    final (start, end) = (from == null ? null : _dayOf(from), to == null ? null : _dayOf(to));
+    if (start == null || end == null || end.isBefore(start)) return null;
+    return ActivityRoute.range(start, end, filter: f);
+  }
+
+  /// A `YYYY-MM-DD` that is a real day (2026-02-31 is not), else null.
+  static DateTime? _dayOf(String text) {
+    final m = _day.firstMatch(text);
+    if (m == null) return null;
+    final (y, mo, da) = (int.parse(m[1]!), int.parse(m[2]!), int.parse(m[3]!));
+    final day = DateTime(y, mo, da);
+    return day.year != y || day.month != mo || day.day != da ? null : day;
   }
 
   /// This route's link. Debug builds check it reads back as this route: a
@@ -245,27 +255,52 @@ final class AskRoute extends AppRoute {
   int get hashCode => 'ask'.hashCode;
 }
 
-/// The Activity tab, optionally at one local [day] and a [filter] (T9).
+/// Activity's filter chips a link may pick (`filter=`, by name). Links
+/// keep any well-formed filter (an older build ignores one it does not
+/// know).
+enum ActivityFilter { spent, received, split, ai }
+
+/// The Activity tab, optionally at one local [day] or a range of days
+/// ([from] to [to], both included), and a [filter] ([ActivityFilter] by
+/// name) (T9: the digest opens its day or week). A range of one day is that
+/// [day].
 final class ActivityRoute extends AppRoute {
-  ActivityRoute({DateTime? day, this.filter}) : day = day == null ? null : DateTime(day.year, day.month, day.day);
-  final DateTime? day;
+  ActivityRoute({DateTime? day, this.filter}) : from = _date(day), to = _date(day);
+
+  /// The days [from] to [to], both included ([to] not before [from]).
+  ActivityRoute.range(DateTime from, DateTime to, {this.filter}) : from = _date(from), to = _date(to) {
+    if (this.to!.isBefore(this.from!)) throw ArgumentError.value(to, 'to', 'is before from');
+  }
+
+  /// The first and last local day shown (midnight), or null for all.
+  final DateTime? from;
+  final DateTime? to;
   final String? filter;
 
+  /// The one day shown, when [from] is [to].
+  DateTime? get day => from != null && from == to ? from : null;
+
+  static DateTime? _date(DateTime? t) => t == null ? null : DateTime(t.year, t.month, t.day);
+
   static String _two(int n) => n.toString().padLeft(2, '0');
+  static String _text(DateTime d) => '${d.year.toString().padLeft(4, '0')}-${_two(d.month)}-${_two(d.day)}';
 
   @override
   Uri _link() => AppRoute._uri(
     'activity',
     query: {
-      if (day != null) 'day': '${day!.year.toString().padLeft(4, '0')}-${_two(day!.month)}-${_two(day!.day)}',
+      if (day case final d?)
+        'day': _text(d)
+      else if ((from, to) case (final f?, final t?)) ...{'from': _text(f), 'to': _text(t)},
       'filter': ?filter,
     },
   );
 
   @override
-  bool operator ==(Object other) => other is ActivityRoute && other.day == day && other.filter == filter;
+  bool operator ==(Object other) =>
+      other is ActivityRoute && other.from == from && other.to == to && other.filter == filter;
   @override
-  int get hashCode => Object.hash('activity', day, filter);
+  int get hashCode => Object.hash('activity', from, to, filter);
 }
 
 /// Settings, optionally scrolled to one [section] (e.g. `notifications`).

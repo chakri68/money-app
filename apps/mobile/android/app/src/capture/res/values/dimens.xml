@@ -7,4 +7,10 @@
     <dimen name="money_space_lg">16dp</dimen>
     <dimen name="money_radius_card">24dp</dimen>
     <dimen name="money_radius_tile">16dp</dimen>
+    <!-- The widget's own sizes (no theme.dart token). -->
+    <dimen name="money_widget_button_height">40dp</dimen>
+    <dimen name="money_widget_label">13sp</dimen>
+    <dimen name="money_widget_amount">28sp</dimen>
+    <dimen name="money_widget_add">22sp</dimen>
+    <dimen name="money_widget_button">14sp</dimen>
 </resources>

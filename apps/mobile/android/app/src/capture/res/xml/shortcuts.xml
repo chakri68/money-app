@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Launcher shortcuts (T5), capture build. Each opens its money:// route
      (QuickLinks) through ShortcutActivity, which hands it to MainActivity's
-     one route channel without clearing the running app. targetPackage is
-     the capture build's id; ShortcutsTest checks these against QuickLinks
-     and the manifest. -->
+     one route channel without clearing the running app (the system adds
+     NEW_TASK | CLEAR_TASK | TASK_ON_HOME to a static shortcut). targetPackage
+     is this build's applicationId, generated per variant (build.gradle.kts);
+     QuickLinksTest checks it, the links and the manifest. -->
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
     <shortcut
         android:enabled="true"
@@ -14,7 +15,7 @@
             android:action="android.intent.action.VIEW"
             android:data="money://add"
             android:targetClass="app.money.money_app.quick.ShortcutActivity"
-            android:targetPackage="app.money.money_app" />
+            android:targetPackage="@string/shortcut_package" />
     </shortcut>
     <shortcut
         android:enabled="true"
@@ -25,7 +26,7 @@
             android:action="android.intent.action.VIEW"
             android:data="money://add?dir=out&amp;cash=1"
             android:targetClass="app.money.money_app.quick.ShortcutActivity"
-            android:targetPackage="app.money.money_app" />
+            android:targetPackage="@string/shortcut_package" />
     </shortcut>
     <shortcut
         android:enabled="true"
@@ -36,6 +37,6 @@
             android:action="android.intent.action.VIEW"
             android:data="money://review"
             android:targetClass="app.money.money_app.quick.ShortcutActivity"
-            android:targetPackage="app.money.money_app" />
+            android:targetPackage="@string/shortcut_package" />
     </shortcut>
 </shortcuts>

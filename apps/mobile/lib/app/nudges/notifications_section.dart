@@ -196,12 +196,13 @@ class _NotificationsSectionState extends State<NotificationsSection> {
           value: values.get(Prefs.lockScreenDetails),
           onChanged: (on) => _write(Prefs.lockScreenDetails, on),
         ),
+        // Capture build only, as the widget: core (unsupported) returned above.
         SwitchListTile(
           key: const ValueKey('widget-amount'),
           contentPadding: EdgeInsets.zero,
           title: const Text("Today's spend on the home-screen widget"),
           subtitle: Text(
-            'Off: the widget shows only its buttons. It never shows payees.',
+            'Off: the widget hides the amount. It never shows payees.',
             style: t.bodySmall?.copyWith(color: muted),
           ),
           value: values.get(Prefs.widgetShowsAmount),

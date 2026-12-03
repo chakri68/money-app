@@ -1,6 +1,7 @@
 package app.money.money_app.quick
 
 import java.util.Calendar
+import java.util.Locale
 import java.util.TimeZone
 
 /**
@@ -41,7 +42,15 @@ data class TodayFigure(val day: String, val text: String?) {
         /** The local day of [millis] as Dart's `dayKey` writes it (`2026-12-03`). */
         fun dayKey(millis: Long, zone: TimeZone = TimeZone.getDefault()): String {
             val c = Calendar.getInstance(zone).apply { timeInMillis = millis }
-            return "%04d-%02d-%02d".format(c.get(Calendar.YEAR), c.get(Calendar.MONTH) + 1, c.get(Calendar.DAY_OF_MONTH))
+            // ASCII digits whatever the phone's language (Marathi, Bengali and
+            // Arabic default to their own digits), as Dart writes it.
+            return String.format(
+                Locale.ROOT,
+                "%04d-%02d-%02d",
+                c.get(Calendar.YEAR),
+                c.get(Calendar.MONTH) + 1,
+                c.get(Calendar.DAY_OF_MONTH),
+            )
         }
 
         /** The next local midnight after [millis] (from date fields: DST-safe). */

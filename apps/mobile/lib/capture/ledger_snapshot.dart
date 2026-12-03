@@ -6,6 +6,7 @@ import 'package:money_storage/money_storage.dart';
 
 import '../app/entry_actions.dart';
 import '../app/insights.dart' show AnomalyReason, monthToDate, paymentsOf;
+import '../app/jobs/job_kind.dart';
 import '../app/money_source.dart';
 import '../app/payee.dart';
 import '../app/payee_memory.dart';
@@ -14,6 +15,7 @@ import '../app/snapshot.dart';
 import '../app/split_actions.dart';
 import '../app/txn_detail.dart';
 import 'capture_api.dart';
+import 'capture_kv.dart' show CaptureJobScheduler;
 import 'ledger.dart';
 import 'track_from.dart';
 
@@ -495,9 +497,14 @@ SettleKind settleKindOf(UserDecision d) => switch (d) {
 /// [changed] tells the screens to load again.
 class LedgerMoneySource extends ChangeNotifier
     implements MoneySource, TxnDetailSource, ReviewActions, MessageReader, SplitActions, EntryActions, PayeeActions {
-  LedgerMoneySource(this.api, {this.now = DateTime.now, this.ledger});
+  LedgerMoneySource(this.api, {this.now = DateTime.now, this.ledger, JobScheduler? jobs})
+    : jobs = jobs ?? CaptureJobScheduler(api);
   final CaptureApi api;
   final DateTime Function() now;
+
+  /// Chains the insights job after a payment entered by hand changes, so
+  /// saved figures (the home-screen widget's today's spend) follow at once.
+  final JobScheduler jobs;
 
   /// A ledger to use instead of opening one (tests); kept open.
   final LedgerStore? ledger;
@@ -513,6 +520,18 @@ class LedgerMoneySource extends ChangeNotifier
   );
 
   void changed() => notifyListeners();
+
+  /// A hand-entry write changed the payments: the screens reload and the
+  /// insights job runs soon (as after an SMS pass). Never throws: no job
+  /// system in tests and the core build; the next app start catches up.
+  Future<void> _paymentsChanged() async {
+    changed();
+    try {
+      await jobs.chain(JobKind.insights);
+    } on Object catch (e) {
+      debugPrint('Insights not chained: ${e.runtimeType}');
+    }
+  }
 
   @override
   Future<MoneySnapshot> load() async {
@@ -674,40 +693,40 @@ class LedgerMoneySource extends ChangeNotifier
   @override
   Future<EntrySaved> addEntry(EntryInput input) async {
     final saved = await _read((store) => store.addManual(_manualInput(input)));
-    changed();
+    await _paymentsChanged();
     return EntrySaved(saved.entry.messageId, inReview: saved.txnId == null);
   }
 
   @override
   Future<EntrySaved> editEntry(String entryId, EntryInput input) async {
     final saved = await _read((store) => store.editManual(_entryId(entryId), _manualInput(input)));
-    changed();
+    await _paymentsChanged();
     return EntrySaved(saved.entry.messageId, inReview: saved.txnId == null, looksRecorded: saved.lookalikes.isNotEmpty);
   }
 
   @override
   Future<List<String>> notSamePayment(String entryId) async {
     final converted = await _read((store) => store.separateManual(_entryId(entryId)));
-    changed();
+    await _paymentsChanged();
     return converted;
   }
 
   @override
   Future<void> samePayment(String entryId, String txnId, {List<String> restore = const []}) async {
     await _read((store) => store.rejoinManual(_entryId(entryId), txnId, messages: restore));
-    changed();
+    await _paymentsChanged();
   }
 
   @override
   Future<void> deleteEntry(String entryId) async {
     await _read((store) => store.deleteManual(_entryId(entryId)));
-    changed();
+    await _paymentsChanged();
   }
 
   @override
   Future<void> restoreEntry(String entryId) async {
     await _read((store) => store.restoreManual(_entryId(entryId)));
-    changed();
+    await _paymentsChanged();
   }
 
   @override

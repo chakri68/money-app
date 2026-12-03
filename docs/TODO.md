@@ -143,17 +143,22 @@ Then:
      theme (switch it with the widget on screen); "+" opens the add sheet,
      "Cash" opens it on Spent with Cash picked, "Review" opens Review, each
      warm (app open, also with a sheet with typed input: it stays under) and
-     cold (app swiped away); after midnight it shows "—" (not yesterday's
-     figure) as soon as the screen is on, then ₹0 or today's figure within
-     a minute; Settings → Notifications → "Today's spend on the home-screen
-     widget" off shows "••••" at once; a reboot keeps it right.
+     cold (app swiped away); add ₹45 cash from the widget's "Cash", go
+     home: the figure includes it within about 15 s; within 10 minutes
+     after midnight it shows "—" (not yesterday's figure), then ₹0 or
+     today's figure within a minute; with the phone's language set to
+     Marathi (or Bengali) it still shows a figure; Settings → Notifications → "Today's spend on the home-screen
+     widget" off shows "••••" at once; a reboot keeps it right (the
+     widget receiver is not exported: placement, boot and clock changes
+     must still redraw it).
    - Tile: add "Add payment" to quick settings; a tap collapses the shade
      and opens the add sheet (Android 14+ and older if at hand); on a
      locked phone it asks to unlock first.
    - Shortcuts: long-press the launcher icon: "Add payment", "Add cash",
      "Review" each open their screen; with the app open and text typed in a
-     sheet, the app is not restarted (ShortcutActivity hands the link on;
-     if it restarts, the launcher applied CLEAR_TASK to MainActivity).
+     sheet, the app is not restarted (ShortcutActivity, not exported,
+     hands the link on); the shortcuts' package is generated per build
+     (`@string/shortcut_package`): they must open at all.
    - Each surface: the add sheet opens on the amount with the keypad up.
 
 ## Later

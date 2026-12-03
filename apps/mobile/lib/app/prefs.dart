@@ -129,8 +129,8 @@ class Prefs extends ChangeNotifier {
   /// home-screen widget hides today's spend while it is on.
   static final privacyMode = Pref.flag('privacyMode', false);
 
-  /// The home-screen widget shows today's spend (T5); off: only its buttons
-  /// and "Today" (never payees either way).
+  /// The home-screen widget shows today's spend (T5); off: it hides the
+  /// amount ("••••"; never payees either way).
   static final widgetShowsAmount = Pref.flag('widget.amount', true);
 
   static final _version = Pref<int>('version', 0, (v) => {'v': v}, (j) => switch (j) {

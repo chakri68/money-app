@@ -2,6 +2,7 @@
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:money_app/app/jobs/job_kind.dart';
 import 'package:money_app/app/prefs.dart';
 import 'package:money_app/app/entry_actions.dart';
 import 'package:money_app/app/snapshot.dart';
@@ -38,6 +39,7 @@ void main() {
   late LedgerStore store;
   late LedgerMoneySource source;
   late int told;
+  late MemoryJobScheduler jobs;
 
   Future<void> rec(String id, Observation o) => store.record(message(id, o), o);
 
@@ -45,7 +47,8 @@ void main() {
     store = LedgerStore.open(NativeDatabase.memory());
     await rec('sms:1', reading(amount: 64800, at: DateTime(2026, 12, 14, 20), payee: 'Swiggy'));
     await rec('sms:2', reading(amount: 50000, at: DateTime(2026, 12, 12, 9), payee: 'Swiggy'));
-    source = LedgerMoneySource(_Api(), now: () => now, ledger: store);
+    jobs = MemoryJobScheduler();
+    source = LedgerMoneySource(_Api(), now: () => now, ledger: store, jobs: jobs);
     told = 0;
     source.addListener(() => told++);
   });
@@ -288,6 +291,26 @@ void main() {
     await source.settle(item.id!, Settlement.sameAs(item.candidates.single.txnId));
     final t = (await source.load()).txns.where((t) => t.amountMinor == 2000).single;
     expect(t.category, Category.bills);
+  });
+
+  test('every hand-entry write chains the insights job (the widget follows a quick add)', () async {
+    final card = (await source.load()).accounts.firstWhere((a) => a.id != cashAccountId).id;
+    final saved = await source.addEntry(
+      EntryInput(amountMinor: 12300, credit: false, at: DateTime(2026, 12, 15, 10), payee: 'Bakery', accountId: card),
+    );
+    expect(jobs.chained, [JobKind.insights]);
+    await source.editEntry(
+      saved.entryId,
+      EntryInput(amountMinor: 12300, credit: false, at: DateTime(2026, 12, 15, 10), payee: 'Bakery', accountId: card),
+    );
+    expect(jobs.chained, hasLength(2));
+    await rec('sms:3', reading(amount: 12300, at: DateTime(2026, 12, 15, 10, 2), payee: 'bakery@upi'));
+    final merged = (await source.load()).txns.where((t) => t.amountMinor == 12300).single;
+    await source.notSamePayment(saved.entryId);
+    await source.samePayment(saved.entryId, merged.id!);
+    await source.deleteEntry(saved.entryId);
+    await source.restoreEntry(saved.entryId);
+    expect(jobs.chained, List.filled(6, JobKind.insights));
   });
 
   test('an edit that now looks like a recorded payment says so', () async {

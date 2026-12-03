@@ -22,9 +22,9 @@ import org.json.JSONObject
  * It reads saved state only: the figure the insights job saved
  * ([TodayFigure.KEY], in the capture queue's encrypted store), never the
  * ledger. Redrawn when that figure changes ([refresh], from Dart after an
- * insights run or a settings change), at local midnight (a non-waking
- * alarm, so it shows "—" rather than yesterday's figure and asks insights
- * for today's), and when the clock or zone changes. Plain RemoteViews:
+ * insights run or a settings change), within 10 minutes after local midnight
+ * (a non-waking window alarm, so it shows "—" rather than yesterday's figure
+ * and asks insights for today's), and when the clock or zone changes. Plain RemoteViews:
  * one small layout, no Compose/Glance dependency (decisions.md).
  */
 class MoneyWidget : AppWidgetProvider() {
@@ -52,10 +52,20 @@ class MoneyWidget : AppWidgetProvider() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
-        /** The next midnight's redraw: RTC (not waking), so it fires when the phone is next awake. */
+        /** How late the midnight redraw may come: the platform's smallest window (API 31+). */
+        const val DAY_WINDOW_MILLIS = 10 * 60_000L
+
+        /**
+         * The next midnight's redraw, within [DAY_WINDOW_MILLIS] after it.
+         * `setWindow`, not `set`: an inexact `set` may come up to an hour late
+         * (75% of the lead time, capped), showing yesterday's figure. RTC (not
+         * waking): with the phone asleep it comes when it next wakes. No
+         * exact-alarm permission.
+         */
         private fun armMidnight(context: Context) {
             val am = context.getSystemService(AlarmManager::class.java) ?: return
-            am.set(AlarmManager.RTC, TodayFigure.nextMidnight(System.currentTimeMillis()) + 1_000, dayAlarm(context))
+            val at = TodayFigure.nextMidnight(System.currentTimeMillis()) + 1_000
+            am.setWindow(AlarmManager.RTC, at, DAY_WINDOW_MILLIS, dayAlarm(context))
         }
 
         private fun readFigure(context: Context): TodayFigure? = try {

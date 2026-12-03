@@ -1,6 +1,7 @@
 package app.money.money_app.quick
 
 import android.content.Intent
+import app.money.money_app.BuildConfig
 import app.money.money_app.Links
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -56,10 +57,22 @@ class QuickLinksTest {
             val i = s.children("intent").single()
             assertEquals("android.intent.action.VIEW", i.getAttributeNS(android, "action"))
             assertEquals(ShortcutActivity::class.java.name, i.getAttributeNS(android, "targetClass"))
-            assertEquals("app.money.money_app", i.getAttributeNS(android, "targetPackage"))
+            // This build's own package, generated per variant (never a literal).
+            assertEquals("@string/shortcut_package", i.getAttributeNS(android, "targetPackage"))
             s.getAttributeNS(android, "shortcutId") to i.getAttributeNS(android, "data")
         }
         assertEquals(mapOf("add" to QuickLinks.ADD, "cash" to QuickLinks.CASH, "review" to QuickLinks.REVIEW), byId)
+    }
+
+    @Test
+    fun theShortcutPackageIsThisVariantsApplicationId() {
+        // The resource Gradle generated for the variant under test (captureDebug
+        // or captureRelease) names the id the APK is installed under.
+        val buildType = if (BuildConfig.DEBUG) "debug" else "release"
+        val dir = System.getProperty("money.buildDir") ?: error("money.buildDir not set")
+        val values = xml("$dir/generated/res/resValues/capture/$buildType/values/gradleResValues.xml")
+        val generated = values.children("string").single { it.getAttribute("name") == "shortcut_package" }
+        assertEquals(BuildConfig.APPLICATION_ID, generated.textContent.trim())
     }
 
     @Test
@@ -71,9 +84,13 @@ class QuickLinksTest {
         assertEquals("@xml/shortcuts", main.children("meta-data").single().getAttributeNS(android, "resource"))
         val trampoline = named("activity", ".quick.ShortcutActivity")
         assertEquals("true", trampoline.getAttributeNS(android, "excludeFromRecents"))
+        // Shortcuts start as this package: no other app may start it.
+        assertEquals("false", trampoline.getAttributeNS(android, "exported"))
         assertTrue(trampoline.getAttributeNS(android, "taskAffinity").endsWith(".shortcut"))
 
         val widget = named("receiver", ".quick.MoneyWidget")
+        // The widget host and the clock broadcasts are the system's.
+        assertEquals("false", widget.getAttributeNS(android, "exported"))
         val actions = widget.children("action").map { it.getAttributeNS(android, "name") }
         assertTrue("android.appwidget.action.APPWIDGET_UPDATE" in actions)
 

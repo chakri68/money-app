@@ -16,7 +16,7 @@
         android:layout_height="wrap_content"
         android:text="@string/widget_today"
         android:textColor="@color/money_muted"
-        android:textSize="13sp" />
+        android:textSize="@dimen/money_widget_label" />
 
     <TextView
         android:id="@+id/widget_amount"
@@ -28,7 +28,7 @@
         android:maxLines="1"
         android:text="—"
         android:textColor="@color/money_text"
-        android:textSize="28sp" />
+        android:textSize="@dimen/money_widget_amount" />
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -39,37 +39,37 @@
         <TextView
             android:id="@+id/widget_add"
             android:layout_width="0dp"
-            android:layout_height="40dp"
+            android:layout_height="@dimen/money_widget_button_height"
             android:layout_weight="1"
             android:background="@drawable/money_widget_add"
             android:contentDescription="@string/add_payment"
             android:gravity="center"
             android:text="+"
             android:textColor="@color/money_on_accent"
-            android:textSize="22sp" />
+            android:textSize="@dimen/money_widget_add" />
 
         <TextView
             android:id="@+id/widget_cash"
             android:layout_width="0dp"
-            android:layout_height="40dp"
+            android:layout_height="@dimen/money_widget_button_height"
             android:layout_marginStart="@dimen/money_space_sm"
             android:layout_weight="1"
             android:background="@drawable/money_widget_button"
             android:gravity="center"
             android:text="@string/widget_cash"
             android:textColor="@color/money_text"
-            android:textSize="14sp" />
+            android:textSize="@dimen/money_widget_button" />
 
         <TextView
             android:id="@+id/widget_review"
             android:layout_width="0dp"
-            android:layout_height="40dp"
+            android:layout_height="@dimen/money_widget_button_height"
             android:layout_marginStart="@dimen/money_space_sm"
             android:layout_weight="1"
             android:background="@drawable/money_widget_button"
             android:gravity="center"
             android:text="@string/widget_review"
             android:textColor="@color/money_text"
-            android:textSize="14sp" />
+            android:textSize="@dimen/money_widget_button" />
     </LinearLayout>
 </LinearLayout>

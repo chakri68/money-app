@@ -6,6 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Calendar
+import java.util.Locale
 import java.util.TimeZone
 
 /** The widget's figure: today's text, hidden, or "—" (never another day's). Synthetic amounts. */
@@ -59,6 +60,20 @@ class TodayFigureTest {
         assertEquals("2026-12-03", TodayFigure.dayKey(at(ist, 2026, 12, 3, 23, 59), ist))
         // 00:30 IST is still the 2nd in UTC: the local day counts.
         assertEquals("2026-12-02", TodayFigure.dayKey(at(ist, 2026, 12, 3, 0, 30), TimeZone.getTimeZone("UTC")))
+    }
+
+    @Test
+    fun dayKeyHasAsciiDigitsInEveryLanguage() {
+        val ist = TimeZone.getTimeZone("Asia/Kolkata")
+        val before = Locale.getDefault()
+        try {
+            for (tag in listOf("mr-IN", "bn-IN", "ar-EG", "hi-IN")) {
+                Locale.setDefault(Locale.forLanguageTag(tag))
+                assertEquals(tag, "2026-12-03", TodayFigure.dayKey(at(ist, 2026, 12, 3, 9), ist))
+            }
+        } finally {
+            Locale.setDefault(before)
+        }
     }
 
     @Test

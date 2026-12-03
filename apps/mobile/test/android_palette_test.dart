@@ -35,7 +35,8 @@ void main() {
   }
 
   test('dimens equal Space and Radii', () {
-    expect(values('values/dimens.xml', 'dimen'), {
+    final dimens = values('values/dimens.xml', 'dimen');
+    expect({for (final e in dimens.entries) if (!e.key.startsWith('money_widget_')) e.key: e.value}, {
       'money_space_sm': '${Space.sm.toInt()}dp',
       'money_space_md': '${Space.md.toInt()}dp',
       'money_space_lg': '${Space.lg.toInt()}dp',
@@ -48,6 +49,10 @@ void main() {
     for (final dir in ['layout', 'drawable']) {
       for (final f in Directory('$res/$dir').listSync().whereType<File>()) {
         expect(f.readAsStringSync(), isNot(contains(RegExp(r'"#[0-9A-Fa-f]{3,8}"'))), reason: f.path);
+        if (dir == 'layout') {
+          // Sizes from dimens.xml too (0dp is a weight, not a size).
+          expect(f.readAsStringSync(), isNot(contains(RegExp(r'"(?!0dp)\d+(dp|sp)"'))), reason: f.path);
+        }
       }
     }
   });

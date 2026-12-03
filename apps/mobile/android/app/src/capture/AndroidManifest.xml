@@ -29,20 +29,22 @@
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />
         </activity>
-        <!-- Shortcuts land here, in a task of their own (the launcher clears
-             a static shortcut's task), and are handed to MainActivity.
-             Exported like MainActivity's money:// filter: it only forwards
-             our own links. -->
+        <!-- Shortcuts land here, in a task of their own (the system's
+             ShortcutParser adds NEW_TASK | CLEAR_TASK | TASK_ON_HOME to a
+             static shortcut's intent), and are handed to MainActivity. Not
+             exported: shortcuts start as this package, so no other app can. -->
         <activity
             android:name=".quick.ShortcutActivity"
             android:excludeFromRecents="true"
-            android:exported="true"
+            android:exported="false"
             android:noHistory="true"
             android:taskAffinity="${applicationId}.shortcut"
             android:theme="@android:style/Theme.NoDisplay" />
+        <!-- Not exported: the widget host and the TIME_SET/TIMEZONE_CHANGED
+             broadcasts come from the system, which reaches it anyway. -->
         <receiver
             android:name=".quick.MoneyWidget"
-            android:exported="true"
+            android:exported="false"
             android:label="@string/widget_label">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />

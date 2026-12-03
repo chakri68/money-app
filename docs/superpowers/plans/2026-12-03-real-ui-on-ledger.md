@@ -125,3 +125,28 @@ Commit: `First-run setup`.
   `CaptureQueue.messages`; one `sms:` id helper in ingestion; one debit sign
   convention in list and sheet; institution as the message tile heading.
 Commit: `Readable payees and categories; sheet polish`.
+
+### Task 7: Restyle — solid, professional, transparency only on floating chrome
+The owner rejected the glass look on the phone (2026-12-03: "theme and the
+weird transparency colors"); they want it "professional", "clean transparent
+and themed": transparency only where needed. Approved direction (from ~40
+Pinterest finance-app references):
+- Background solid: dark ≈ #0B0C0E, light ≈ #F4F5F7. No gradient backdrop.
+- Cards solid, one step off the background (dark ≈ #17191C, light #FFFFFF),
+  radius 24, 1 px hairline border; no blur on any card or list surface.
+- Frosted glass (mostly opaque, soft blur) only on floating chrome: the bottom
+  tab bar, the top bar once content scrolls under it, and bottom sheets.
+- One accent, emerald: dark ≈ #2BD47D, light ≈ #0E9F5A — selected tab, primary
+  buttons, income, chart highlight. "Over by" muted red. Category colours a
+  small muted set (dots, bar segments). Charts accent + greys.
+- Overview: hero spend number large, bold, tabular figures; small muted labels;
+  daily bars and category bar in accent/greys; Income and Over by/Left as two
+  small stat tiles. Pill chips and buttons; list rows with round icons.
+- Light and dark follow the system setting (preview keeps its toggle).
+- Same screens, data and behaviour; only the look changes. Applies everywhere:
+  Overview, Activity, Review, Splits, Settings, first run, detail and message
+  sheets, empty/loading states. Replace `Glass` card usage with a solid surface
+  widget; keep a frosted widget for chrome only; remove the gradient backdrop.
+- Check: web preview screenshots in both themes at 412 px (headless Chrome) for
+  every screen; widget tests still green.
+Commit: `Restyle: solid surfaces, emerald accent, glass only on floating chrome`.

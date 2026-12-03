@@ -7,11 +7,20 @@ import 'snapshot.dart';
 /// [changed] false: what was paid was not the amount expected; nothing was
 /// written.
 class ShareChange {
-  const ShareChange({required this.appliedMinor, required this.paidMinor, required this.amountMinor, this.changed = true});
+  const ShareChange({
+    required this.appliedMinor,
+    required this.paidMinor,
+    required this.amountMinor,
+    this.changed = true,
+    this.settledAt,
+  });
   final int appliedMinor;
   final int paidMinor;
   final int amountMinor;
   final bool changed;
+
+  /// When it was settled (paid in full), if it is.
+  final DateTime? settledAt;
 
   /// What is still owed on it.
   int get openMinor => amountMinor - paidMinor;
@@ -42,9 +51,17 @@ abstract interface class SplitActions {
   /// amount; settled when it covers it. With [expectedPaid], only when what
   /// was paid is still that (else nothing is written: [ShareChange.changed]
   /// false). A delta of 0 writes nothing and tells where the share stands.
-  /// [personId] as for [settleShare]. Throws [StateError] when there is no
-  /// such share.
-  Future<ShareChange> payShare(String txnId, String person, int deltaMinor, {int? personId, int? expectedPaid});
+  /// When this write settles it, its settle time is [at] (default now), so
+  /// the caller can tell later that its own write settled it. [personId] as
+  /// for [settleShare]. Throws [StateError] when there is no such share.
+  Future<ShareChange> payShare(
+    String txnId,
+    String person,
+    int deltaMinor, {
+    int? personId,
+    int? expectedPaid,
+    DateTime? at,
+  });
 
   /// The people foundation (F7) the split editor chooses people through
   /// (from contacts too); null: by name only.

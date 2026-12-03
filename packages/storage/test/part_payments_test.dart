@@ -64,6 +64,21 @@ void main() {
       await expectLater(store.payShare('txn:99', ravi, 1), throwsA(isA<StateError>()));
     });
 
+    test('a write that settles it stamps its settle time; a retry tells it apart from a settle by hand', () async {
+      final stamp = DateTime(2026, 12, 4, 9, 30);
+      var r = await store.payShare(txn, ravi, 1000, expectedPaid: 0, at: stamp);
+      expect(r.settledAt?.millisecondsSinceEpoch, stamp.millisecondsSinceEpoch);
+      r = await store.payShare(txn, ravi, 1000, expectedPaid: 0, at: stamp);
+      expect((r.changed, r.settledAt?.millisecondsSinceEpoch), (false, stamp.millisecondsSinceEpoch));
+      await store.settleShare(txn, asha, settled: true);
+      r = await store.payShare(txn, asha, 1000, expectedPaid: 0, at: stamp);
+      expect(
+        (r.changed, r.settledAt?.millisecondsSinceEpoch),
+        (false, now.millisecondsSinceEpoch),
+        reason: 'settled by hand at its own time',
+      );
+    });
+
     test('with an expected paid amount, a retry applies nothing', () async {
       var r = await store.payShare(txn, ravi, 300, expectedPaid: 0);
       expect((r.appliedMinor, r.changed), (300, true));

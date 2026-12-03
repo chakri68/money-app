@@ -936,8 +936,13 @@ class LedgerMoneySource extends ChangeNotifier
 
   /// Writes the split to the ledger (one small write, on a tap) and reloads
   /// the screens. The ledger checks it adds up to the payment exactly.
+  /// Friends' payments then keep what they paid ([Paybacks.splitSaved]).
   @override
   Future<void> saveSplit(String txnId, TxnSplit split) async {
+    final before = {
+      for (final x in (await _read((store) => store.split(txnId)))?.shares ?? const <StoredShare>[])
+        x.person.id: x.paidMinor,
+    };
     await _read(
       (store) => store.saveSplit(
         txnId,
@@ -947,6 +952,11 @@ class LedgerMoneySource extends ChangeNotifier
         shares: [for (final x in split.shares) ShareInput(x.name, x.amountMinor, weight: x.weight, personId: x.personId)],
       ),
     );
+    try {
+      await paybacks.splitSaved(txnId, paidBefore: before);
+    } on Object catch (e) {
+      debugPrint('Paybacks not kept: ${e.runtimeType}');
+    }
     // A friend's payment that came before the split can settle it now.
     await _paymentsChanged();
   }
@@ -966,19 +976,32 @@ class LedgerMoneySource extends ChangeNotifier
   }
 
   @override
-  Future<ShareChange> payShare(String txnId, String person, int deltaMinor, {int? personId, int? expectedPaid}) async {
+  Future<ShareChange> payShare(
+    String txnId,
+    String person,
+    int deltaMinor, {
+    int? personId,
+    int? expectedPaid,
+    DateTime? at,
+  }) async {
     final out = await _read((store) async {
       final id = await _shareOf(store, txnId, person, personId);
       final share = (await store.split(txnId))!.shares.firstWhere((x) => x.person.id == id);
       if (deltaMinor == 0) {
-        return ShareChange(appliedMinor: 0, paidMinor: share.paidMinor, amountMinor: share.amountMinor);
+        return ShareChange(
+          appliedMinor: 0,
+          paidMinor: share.paidMinor,
+          amountMinor: share.amountMinor,
+          settledAt: share.settledAt,
+        );
       }
-      final r = await store.payShare(txnId, id, deltaMinor, expectedPaid: expectedPaid);
+      final r = await store.payShare(txnId, id, deltaMinor, expectedPaid: expectedPaid, at: at);
       return ShareChange(
         appliedMinor: r.appliedMinor,
         paidMinor: r.paidMinor,
         amountMinor: share.amountMinor,
         changed: r.changed,
+        settledAt: r.settledAt,
       );
     });
     if (out.appliedMinor != 0) changed();

@@ -546,11 +546,49 @@ class SampleMoneySource extends ChangeNotifier
   }
 
   @override
+  /// Keeps what was paid of each person's share, capped at their new
+  /// amount (as the ledger does); then friends' payments follow
+  /// ([Paybacks.splitSaved]).
+  @override
   Future<void> saveSplit(String txnId, TxnSplit split) async {
     checkSplit(split.totalMinor, split.parts);
-    _splits[txnId] = split;
+    final before = _current(txnId);
+    bool same(SplitShare a, SplitShare b) => a.personId != null && b.personId != null
+        ? a.personId == b.personId
+        : personKey(a.name) == personKey(b.name);
+    final paidBefore = <int, int>{};
+    _splits[txnId] = TxnSplit(
+      totalMinor: split.totalMinor,
+      method: split.method,
+      yourMinor: split.yourMinor,
+      yourWeight: split.yourWeight,
+      shares: [
+        for (final x in split.shares)
+          switch (before?.shares.where((b) => same(b, x)).firstOrNull) {
+            final b? => SplitShare(
+              x.name,
+              x.amountMinor,
+              weight: x.weight,
+              paidMinor: b.paidMinor.clamp(0, x.amountMinor),
+              personId: x.personId ?? b.personId,
+            ),
+            null => x,
+          },
+      ],
+    );
+    final ids = {for (final p in await _book.allPeople()) personKey(p.name): p.id};
+    for (final b in before?.shares ?? const <SplitShare>[]) {
+      if (b.personId ?? ids[personKey(b.name)] case final id?) paidBefore[id] = b.paidMinor;
+    }
     notifyListeners();
+    await paybacks.splitSaved(txnId, paidBefore: paidBefore);
   }
+
+  /// The split of [txnId] now, if any.
+  TxnSplit? _current(String txnId) => _splits.containsKey(txnId)
+      ? _splits[txnId]
+      : (sampleSnapshot().txns.where((t) => t.id == txnId).firstOrNull?.split ??
+            sampleOrphanedSplits().where((p) => p.txnId == txnId).firstOrNull?.split);
 
   @override
   Future<void> deleteSplit(String txnId) async {
@@ -564,22 +602,43 @@ class SampleMoneySource extends ChangeNotifier
   }
 
   @override
-  Future<ShareChange> payShare(String txnId, String person, int deltaMinor, {int? personId, int? expectedPaid}) async {
+  Future<ShareChange> payShare(
+    String txnId,
+    String person,
+    int deltaMinor, {
+    int? personId,
+    int? expectedPaid,
+    DateTime? at,
+  }) async {
     final x = _share(txnId, person, personId).$2;
+    final key = _stampKey(txnId, x);
     if (expectedPaid != null && x.paidMinor != expectedPaid) {
-      return ShareChange(appliedMinor: 0, paidMinor: x.paidMinor, amountMinor: x.amountMinor, changed: false);
+      return ShareChange(
+        appliedMinor: 0,
+        paidMinor: x.paidMinor,
+        amountMinor: x.amountMinor,
+        changed: false,
+        settledAt: _settledAt[key],
+      );
     }
     final paid = (x.paidMinor + deltaMinor).clamp(0, x.amountMinor);
-    if (deltaMinor != 0) _writeShare(txnId, person, personId, (_) => paid);
-    return ShareChange(appliedMinor: paid - x.paidMinor, paidMinor: paid, amountMinor: x.amountMinor);
+    if (deltaMinor != 0) _writeShare(txnId, person, personId, (_) => paid, at: at);
+    return ShareChange(
+      appliedMinor: paid - x.paidMinor,
+      paidMinor: paid,
+      amountMinor: x.amountMinor,
+      settledAt: _settledAt[key],
+    );
   }
+
+  /// When each share was settled (as storage keeps `settled_at`), by
+  /// [_stampKey].
+  final _settledAt = <String, DateTime>{};
+  String _stampKey(String txnId, SplitShare x) => '$txnId|${x.personId ?? personKey(x.name)}';
 
   /// The split of [txnId] now and [person]'s share in it.
   (TxnSplit, SplitShare) _share(String txnId, String person, int? personId) {
-    final current = _splits.containsKey(txnId)
-        ? _splits[txnId]
-        : (sampleSnapshot().txns.where((t) => t.id == txnId).firstOrNull?.split ??
-              sampleOrphanedSplits().where((p) => p.txnId == txnId).firstOrNull?.split);
+    final current = _current(txnId);
     final share = current?.shares.where((x) => _isShare(x, person, personId)).firstOrNull;
     if (current == null || share == null) throw StateError('no such share');
     return (current, share);
@@ -589,8 +648,14 @@ class SampleMoneySource extends ChangeNotifier
       personId != null && x.personId != null ? x.personId == personId : personKey(x.name) == personKey(person);
 
   /// [person]'s share of [txnId] with what [paid] says is paid of it.
-  void _writeShare(String txnId, String person, int? personId, int Function(SplitShare) paid) {
-    final (current, _) = _share(txnId, person, personId);
+  void _writeShare(String txnId, String person, int? personId, int Function(SplitShare) paid, {DateTime? at}) {
+    final (current, share) = _share(txnId, person, personId);
+    final key = _stampKey(txnId, share);
+    if (paid(share) >= share.amountMinor) {
+      _settledAt[key] ??= at ?? sampleSnapshot().asOf;
+    } else {
+      _settledAt.remove(key);
+    }
     _splits[txnId] = TxnSplit(
       totalMinor: current.totalMinor,
       method: current.method,

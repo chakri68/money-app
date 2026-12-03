@@ -37,7 +37,7 @@ class FakeSplits implements SplitActions {
   final paid = <(String, String, int, int?)>[];
 
   @override
-  Future<ShareChange> payShare(String txnId, String person, int deltaMinor, {int? personId, int? expectedPaid}) async {
+  Future<ShareChange> payShare(String txnId, String person, int deltaMinor, {int? personId, int? expectedPaid, DateTime? at}) async {
     paid.add((txnId, person, deltaMinor, expectedPaid));
     return ShareChange(appliedMinor: deltaMinor, paidMinor: 0, amountMinor: 30000);
   }
@@ -278,6 +278,43 @@ void main() {
     await t.tap(find.widgetWithText(TextButton, 'Undo'));
     await t.pumpAndSettle();
     expect(splits.settled.last, ('txn-1', 'Ravi', false));
+  });
+
+  testWidgets('Splits tab: a part paid shows what is still owed; Undo of a hand settle keeps the payment', (t) async {
+    const split = TxnSplit(
+      totalMinor: 200000,
+      method: SplitMethod.amounts,
+      yourMinor: 34000,
+      shares: [
+        // Settled by hand after a friend's ₹400 paid part of it.
+        SplitShare('Asha', 100000, paidMinor: 100000, personId: 1),
+        SplitShare('Ravi', 66000, paidMinor: 20000, personId: 2),
+      ],
+    );
+    final txn = dinner.withSplit(split);
+    final people = balancesOf(
+      [txn.splitPayment!],
+      ids: const {'asha': 1, 'ravi': 2},
+      paybacks: PaybackMarks(
+        settledBy: {
+          PaybackMarks.settledKey('txn-1', 1): SettledBy(
+            creditId: 'c1',
+            at: DateTime(2026, 12, 3),
+            amountMinor: 40000,
+            paidAfterMinor: 40000,
+          ),
+        },
+      ),
+    );
+    await host(t, (_) => SplitsPage(people: people, txns: [txn], actions: splits));
+    await t.pumpAndSettle();
+    expect(find.text('₹660.00'), findsNothing, reason: "Ravi's row shows his open ₹460, not his ₹660 part");
+    expect(find.text('₹460.00'), findsNWidgets(3), reason: 'the row, his balance and owed to you');
+    expect(find.textContaining('₹200 of ₹660 paid back'), findsOneWidget);
+    expect(find.textContaining('Paid back 3 Dec'), findsNothing, reason: 'the hand settled it, not the payment');
+    await t.tap(find.widgetWithText(TextButton, 'Undo'));
+    await t.pumpAndSettle();
+    expect(splits.paid.single, ('txn-1', 'Asha', -60000, 100000), reason: 'back to the ₹400 the payment paid');
   });
 
   testWidgets('Splits tab: an orphaned split is shown and can be deleted', (t) async {

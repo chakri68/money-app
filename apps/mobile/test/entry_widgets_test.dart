@@ -536,7 +536,7 @@ class _NoSplits implements SplitActions {
   Future<void> settleShare(String txnId, String person, {required bool settled, int? personId}) async {}
 
   @override
-  Future<ShareChange> payShare(String txnId, String person, int deltaMinor, {int? personId, int? expectedPaid}) async =>
+  Future<ShareChange> payShare(String txnId, String person, int deltaMinor, {int? personId, int? expectedPaid, DateTime? at}) async =>
       throw StateError('no such share');
 }
 

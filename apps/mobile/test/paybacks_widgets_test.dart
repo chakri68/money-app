@@ -115,6 +115,27 @@ void main() {
     expect(ravi.amountMinor, 67600, reason: 'nothing settled');
   });
 
+  test('preview: editing a split keeps what was paid; a smaller part notes the rest on the payment', () async {
+    final source = SampleMoneySource();
+    await source.load();
+    TxnSplit pvr(int ravi) => TxnSplit(
+      totalMinor: 92000,
+      method: SplitMethod.amounts,
+      yourMinor: 92000 - ravi,
+      shares: [SplitShare('Ravi', ravi)],
+    );
+    await source.saveSplit('sample-12', pvr(50000));
+    var s = await source.load();
+    var x = s.people.firstWhere((p) => p.name == 'Ravi').payments.firstWhere((p) => p.payment.txnId == 'sample-12');
+    expect((x.amountMinor, x.paidMinor), (50000, 20000));
+    await source.saveSplit('sample-12', pvr(15000));
+    s = await source.load();
+    x = s.people.firstWhere((p) => p.name == 'Ravi').payments.firstWhere((p) => p.payment.txnId == 'sample-12');
+    expect((x.paidMinor, x.settled), (15000, true));
+    final r = (await source.paybacks.log.read(samplePaybackPart))!;
+    expect((r.appliedMinor, r.leftMinor), (15000, 5000));
+  });
+
   testWidgets('Activity labels the payment "Paid back"; it stays money received', (t) async {
     final s = await SampleMoneySource().load();
     final paid = s.txns.firstWhere((x) => x.id == samplePaybackSettled);

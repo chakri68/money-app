@@ -320,6 +320,7 @@ PaybackMarks paybackMarks(Iterable<PaybackRecord> records, {Map<int, String> nam
           creditId: r.creditId,
           at: r.creditAt,
           amountMinor: r.amountMinor,
+          paidAfterMinor: part.appliedMinor == null ? null : part.paidBefore + part.appliedMinor!,
         );
       }
       paidBack[r.creditId] = TxnPayback(person: names[r.personId] ?? r.person, about: r.about, leftMinor: r.leftMinor);
@@ -380,6 +381,9 @@ Nudge settledNudge(PaybackRecord r, {required DateTime now, DateTime? paidOn}) {
     createdAt: now,
   );
 }
+
+/// [t] to the millisecond (as the ledger stores times).
+DateTime _ms(DateTime t) => DateTime.fromMillisecondsSinceEpoch(t.millisecondsSinceEpoch);
 
 /// What Undo says: what was taken back, or that nothing was (the shares
 /// changed since: reopened by hand, edited, or paid by another payment).
@@ -526,7 +530,7 @@ final class Paybacks {
         whole: exact?.whole ?? false,
         sameAmount: exact?.sameAmount ?? 1,
         auto: exact != null && auto,
-        appliedAt: exact != null && auto ? at : null,
+        appliedAt: exact != null && auto ? _ms(at) : null,
         at: at,
       );
       if (before != null && before.txnIds.join() == record.txnIds.join() && record.state == before.state) continue;
@@ -617,13 +621,27 @@ final class Paybacks {
   }
 
   /// Pays [part] of [r]'s sender's share; what was really applied.
+  /// A write that settles the share stamps it with [PaybackRecord.appliedAt],
+  /// so a retry after a cut tells its own settle from the owner's hand
+  /// settle made meanwhile (which has the same paid amount).
   Future<PaybackPart> _apply(PaybackRecord r, PaybackPart part) async {
     final want = part.appliedMinor ?? 0;
     try {
-      final c = await splits.payShare(part.txnId, r.person, want, personId: r.personId, expectedPaid: part.paidBefore);
+      final c = await splits.payShare(
+        part.txnId,
+        r.person,
+        want,
+        personId: r.personId,
+        expectedPaid: part.paidBefore,
+        at: r.appliedAt,
+      );
       if (c.changed) return part.withApplied(c.appliedMinor);
       // Applied by a cut run of this record; else paid by someone else since.
-      return part.withApplied(c.paidMinor == part.paidBefore + want ? want : 0);
+      if (c.paidMinor != part.paidBefore + want) return part.withApplied(0);
+      final settles = c.paidMinor >= c.amountMinor;
+      final stamp = r.appliedAt?.millisecondsSinceEpoch;
+      final ours = !settles || stamp == null || c.settledAt?.millisecondsSinceEpoch == stamp;
+      return part.withApplied(ours ? want : 0);
     } on StateError {
       // No such share any more: nothing applied.
       return part.withApplied(0);
@@ -667,6 +685,87 @@ final class Paybacks {
       }
     }
     return total;
+  }
+
+  /// After a split of [txnId] was saved (made, edited or made again; the
+  /// ledger keeps what was paid of a share, capped at its new amount):
+  /// [paidBefore] is what was paid of each person's share before, by person
+  /// id (absent: they had none). Friends' payments keep what they paid: a
+  /// share made again gets back what its credits still claim (up to its
+  /// amount), and what no longer fits a smaller share is noted on those
+  /// credits as more than owed (the latest applied first), never lost and
+  /// never a negative balance. A person left out of the split keeps the
+  /// claims, given back if they are added again.
+  Future<void> splitSaved(String txnId, {required Map<int, int> paidBefore}) async {
+    final byPerson = <int, List<PaybackRecord>>{};
+    for (final r in (await log.all()).values) {
+      if (r.settles && r.parts.any((p) => p.txnId == txnId)) (byPerson[r.personId] ??= []).add(r);
+    }
+    for (final MapEntry(key: personId, value: records) in byPerson.entries) {
+      final parts = [for (final r in records) r.parts.firstWhere((p) => p.txnId == txnId)];
+      // A first-build record (no amounts): nothing exact to keep.
+      if (parts.any((p) => p.appliedMinor == null)) continue;
+      final claimed = parts.fold(0, (a, p) => a + p.appliedMinor!);
+      if (claimed == 0) continue;
+      final ShareChange share;
+      try {
+        share = await splits.payShare(txnId, records.first.person, 0, personId: personId);
+      } on StateError {
+        continue; // Left out of the split: the claims wait.
+      }
+      var paid = share.paidMinor;
+      final before = paidBefore[personId];
+      final int excess;
+      if (before == null) {
+        // Made again: what its credits paid is paid again.
+        final want = claimed < share.amountMinor ? claimed : share.amountMinor;
+        if (paid < want) {
+          final c = await splits.payShare(
+            txnId,
+            records.first.person,
+            want - paid,
+            personId: personId,
+            expectedPaid: paid,
+          );
+          paid = c.paidMinor;
+        }
+        excess = claimed - want;
+      } else {
+        final was = claimed < before ? claimed : before;
+        final kept = claimed < paid ? claimed : paid;
+        excess = was - kept;
+      }
+      if (excess > 0) await _noteExcess([...records]..sort(_byApplied), txnId, excess);
+    }
+  }
+
+  /// [excess] of what [records] (oldest applied first) paid of [txnId] no
+  /// longer fits the share: taken off their parts, the latest first, and
+  /// noted as more than owed.
+  Future<void> _noteExcess(List<PaybackRecord> records, String txnId, int excess) async {
+    var left = excess;
+    for (final r in records.reversed) {
+      if (left == 0) break;
+      var current = r;
+      for (var attempt = 0; attempt < 3; attempt++) {
+        final i = current.parts.indexWhere((p) => p.txnId == txnId);
+        if (i < 0 || !current.settles) break;
+        final take = (current.parts[i].appliedMinor ?? 0).clamp(0, left);
+        if (take == 0) break;
+        final next = current.copyWith(
+          parts: [for (final (j, p) in current.parts.indexed) j == i ? p.withApplied(p.appliedMinor! - take) : p],
+          leftMinor: current.leftMinor + take,
+          at: now(),
+        );
+        if (await log.replace(current, next)) {
+          left -= take;
+          break;
+        }
+        final again = await log.read(r.creditId);
+        if (again == null) break;
+        current = again;
+      }
+    }
   }
 
   /// Undo (the nudge's button, the person sheet, the Splits row): takes back
@@ -726,7 +825,7 @@ final class Paybacks {
       about: titlesAbout([for (final id in ids) titles[id] ?? 'a split']),
       whole: false,
       leftMinor: applied.leftMinor,
-      appliedAt: now(),
+      appliedAt: _ms(now()),
       at: now(),
     );
     // The record first: a share is never paid without one (and its Undo).

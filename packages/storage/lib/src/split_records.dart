@@ -83,8 +83,11 @@ final class StoredSplit {
 /// taken off), and what is paid now. [changed] false: the share's paid amount
 /// was not the one expected, nothing was written.
 final class SharePaid {
-  const SharePaid({required this.appliedMinor, required this.paidMinor, this.changed = true});
+  const SharePaid({required this.appliedMinor, required this.paidMinor, this.changed = true, this.settledAt});
   final int appliedMinor;
   final int paidMinor;
   final bool changed;
+
+  /// When it was settled (paid in full), if it is.
+  final DateTime? settledAt;
 }

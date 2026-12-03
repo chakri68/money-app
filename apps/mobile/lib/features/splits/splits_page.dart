@@ -265,6 +265,9 @@ class _ShareRowState extends State<_ShareRow> {
 
   /// Marks the share paid in full ([settled]), or open again. Its Undo
   /// puts back what was paid before (a part payment stays).
+  /// Reopening a share settled by hand after a friend's payment paid part of
+  /// it goes back to that part (the payment stands; its own Undo is on the
+  /// person's sheet).
   Future<void> _settle(bool settled) async {
     final actions = widget.actions!;
     final messenger = ScaffoldMessenger.maybeOf(context);
@@ -272,9 +275,14 @@ class _ShareRowState extends State<_ShareRow> {
     final person = widget.person;
     final before = widget.share.paidMinor;
     final amount = widget.share.amountMinor;
+    final partPaid = widget.share.settledBy?.paidAfterMinor ?? 0;
     setState(() => _busy = true);
     try {
-      await actions.settleShare(txnId, person, settled: settled);
+      if (!settled && partPaid > 0 && partPaid < amount) {
+        await actions.payShare(txnId, person, partPaid - amount, expectedPaid: amount);
+      } else {
+        await actions.settleShare(txnId, person, settled: settled);
+      }
       messenger?.showSnackBar(
         SnackBar(
           content: Text(settled ? 'Settled with $person.' : 'Open again.'),
@@ -316,7 +324,7 @@ class _ShareRowState extends State<_ShareRow> {
       if (at != null) shortDate(at),
       if (s.partPaid)
         '${SplitReminder.rupees(s.paidMinor)} of ${SplitReminder.rupees(s.amountMinor)} paid back'
-      else if (s.settledBy case final by? when s.settled)
+      else if (s.settledBy case final by? when s.settledByPayment)
         'Paid back ${shortDate(by.at)}'
       else if (s.settled)
         'Settled',
@@ -360,8 +368,9 @@ class _ShareRowState extends State<_ShareRow> {
               ),
             ),
             const SizedBox(width: Space.sm),
+            // What is still owed: a part paid shows its rest.
             Amount(
-              s.amountMinor,
+              s.partPaid ? s.openMinor : s.amountMinor,
               credit: !quiet && !p.credit,
               style: t.bodyMedium?.copyWith(color: quiet ? c.muted : null),
             ),
@@ -373,7 +382,7 @@ class _ShareRowState extends State<_ShareRow> {
                     : TextButton(
                         onPressed: _busy
                             ? null
-                            : s.settled && s.settledBy != null
+                            : s.settledByPayment
                             ? () => _undoPayback(s.settledBy!.creditId)
                             : () => _settle(!s.settled),
                         child: Text(s.settled ? 'Undo' : 'Settle'),

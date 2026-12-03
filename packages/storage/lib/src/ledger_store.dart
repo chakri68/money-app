@@ -1643,17 +1643,19 @@ final class LedgerStore {
   /// amount; settled when it covers it. With [expectedPaid], only when what
   /// was paid is still that (else [SharePaid.changed] is false and nothing is
   /// written): a part payment applied once, however often it is retried.
-  /// Throws [StateError] when there is no such share.
-  Future<SharePaid> payShare(String txnId, int personId, int deltaMinor, {int? expectedPaid}) =>
+  /// When this settles it, its settle time is [at] (default now): a caller
+  /// can tell afterwards that its own write settled it. Throws
+  /// [StateError] when there is no such share.
+  Future<SharePaid> payShare(String txnId, int personId, int deltaMinor, {int? expectedPaid, DateTime? at}) =>
       _db.transaction(() async {
         await _writeLock();
         final row = await _share(txnId, personId);
         if (expectedPaid != null && row.paidMinor != expectedPaid) {
-          return SharePaid(appliedMinor: 0, paidMinor: row.paidMinor, changed: false);
+          return SharePaid(appliedMinor: 0, paidMinor: row.paidMinor, changed: false, settledAt: _time(row.settledAt));
         }
         final target = (row.paidMinor + deltaMinor).clamp(0, row.amountMinor);
-        await _writePaid(row, target);
-        return SharePaid(appliedMinor: target - row.paidMinor, paidMinor: target);
+        final settledAt = await _writePaid(row, target, at: at);
+        return SharePaid(appliedMinor: target - row.paidMinor, paidMinor: target, settledAt: _time(settledAt));
       });
 
   Future<SplitShareRow> _share(String txnId, int personId) async {
@@ -1666,15 +1668,17 @@ final class LedgerStore {
     return row ?? (throw StateError('no such share'));
   }
 
-  /// Writes [paid] on [row]: settled (keeping an earlier settle time) when it
-  /// covers the amount, open otherwise.
-  Future<void> _writePaid(SplitShareRow row, int paid) =>
-      (_db.update(_db.splitShares)..where((r) => r.splitId.equals(row.splitId) & r.personId.equals(row.personId))).write(
-        SplitSharesCompanion(
-          paidMinor: Value(paid),
-          settledAt: Value(paid >= row.amountMinor ? row.settledAt ?? _clock().millisecondsSinceEpoch : null),
-        ),
-      );
+  /// Writes [paid] on [row]: settled (keeping an earlier settle time, else
+  /// [at] or now) when it covers the amount, open otherwise. The settle
+  /// time written.
+  Future<int?> _writePaid(SplitShareRow row, int paid, {DateTime? at}) async {
+    final settledAt = paid >= row.amountMinor
+        ? row.settledAt ?? (at ?? _clock()).millisecondsSinceEpoch
+        : null;
+    await (_db.update(_db.splitShares)..where((r) => r.splitId.equals(row.splitId) & r.personId.equals(row.personId)))
+        .write(SplitSharesCompanion(paidMinor: Value(paid), settledAt: Value(settledAt)));
+    return settledAt;
+  }
 
   /// The split of [txnId], if it is split.
   Future<StoredSplit?> split(String txnId) async {

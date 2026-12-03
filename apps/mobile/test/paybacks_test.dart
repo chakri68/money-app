@@ -549,4 +549,193 @@ void main() {
       expect(await owes('Ravi'), start);
     });
   });
+
+  group('re-review minors: hand settles and edited splits keep what was paid', () {
+    Future<int> raviId() async => (await store.people()).firstWhere((p) => p.name == 'Ravi').id;
+    Future<int> owes() async => (await source().load()).people.firstWhere((p) => p.name == 'Ravi').amountMinor;
+    PaybackLog log() => PaybackLog(CaptureKeyValueStore(api));
+    const ravi = 'UPI-9876501234@ybl-RAVI';
+
+    /// Ravi's part of [txn] (a ₹3,000 payment) made [minor] through the app.
+    Future<void> split(String txn, int minor) => source().saveSplit(
+      txn,
+      TxnSplit(
+        totalMinor: 300000,
+        method: SplitMethod.amounts,
+        yourMinor: 300000 - minor,
+        shares: [SplitShare('Ravi', minor)],
+      ),
+    );
+
+    Future<String> dinnerForRavi() async {
+      await store.personWithPhone('98765 01234', name: 'Ravi');
+      final txn = await post(300000, DateTime(2026, 12, 1, 20), 'Dinner Place');
+      await split(txn, 100000);
+      return txn;
+    }
+
+    /// A suggestion from Ravi applied to [txn].
+    Future<String> paid(String txn, int minor, int hour) async {
+      final c = await post(minor, DateTime(2026, 12, 3, hour), ravi, credit: true);
+      await prefsOf(api).write(Prefs.autoSettle, false);
+      await insights();
+      now = now.add(const Duration(minutes: 1));
+      await source().paybacks.settleWith(c, txnIds: [txn]);
+      return c;
+    }
+
+    Future<StoredShare?> share(String txn) async =>
+        (await store.split(txn))?.shares.where((s) => s.person.name == 'Ravi').firstOrNull;
+
+    PaybackRecord settling(String credit, String txn, int id) => PaybackRecord(
+      creditId: credit,
+      state: PaybackState.settling,
+      personId: id,
+      person: 'Ravi',
+      amountMinor: 100000,
+      creditAt: DateTime(2026, 12, 3, 9),
+      parts: [PaybackPart(txn, appliedMinor: 100000)],
+      about: 'Dinner Place',
+      auto: true,
+      appliedAt: DateTime(2026, 12, 4, 11, 59),
+      at: now,
+    );
+
+    test('N2: a cut run never claims a share the owner settled by hand meanwhile', () async {
+      final txn = await dinnerForRavi();
+      final c = await post(100000, DateTime(2026, 12, 3, 9), ravi, credit: true);
+      await log().replace(null, settling(c, txn, await raviId()));
+      await store.settleShare(txn, await raviId(), settled: true); // by hand, its own time
+      await insights();
+      final r = (await log().read(c))!;
+      expect((r.state, r.appliedMinor), (PaybackState.suggested, 0), reason: 'the hand settle is not its payment');
+      expect(notifier.shown, isEmpty);
+      expect((await share(txn))!.settled, isTrue);
+    });
+
+    test('N2: a run cut after its own settle finishes it (its stamp is on the share)', () async {
+      final txn = await dinnerForRavi();
+      final c = await post(100000, DateTime(2026, 12, 3, 9), ravi, credit: true);
+      final r = settling(c, txn, await raviId());
+      await log().replace(null, r);
+      await store.payShare(txn, await raviId(), 100000, expectedPaid: 0, at: r.appliedAt);
+      await insights();
+      expect((await log().read(c))!.appliedMinor, 100000);
+      expect(notifier.shown, hasLength(1));
+    });
+
+    test('an edit making a share smaller keeps what fits; the rest is noted as more than owed', () async {
+      final txn = await dinnerForRavi();
+      final c = await paid(txn, 100000, 9);
+      await split(txn, 60000);
+      expect(((await share(txn))!.paidMinor, (await share(txn))!.settled), (60000, true));
+      var r = (await log().read(c))!;
+      expect((r.appliedMinor, r.leftMinor), (60000, 40000));
+      expect(await owes(), 0, reason: 'never a negative balance');
+      final s = await source().load();
+      expect(s.txns.firstWhere((t) => t.id == c).payback?.leftMinor, 40000);
+      // Edited again, bigger: what was paid stays, the rest is owed.
+      await split(txn, 150000);
+      expect((await share(txn))!.paidMinor, 60000);
+      r = (await log().read(c))!;
+      expect((r.appliedMinor, r.leftMinor), (60000, 40000), reason: 'a note is not taken back');
+      expect(await owes(), 90000);
+      expect(await source().paybacks.undo(c), 60000);
+      expect(await owes(), 150000);
+    });
+
+    test('two credits and a smaller share: the latest gives up first; each Undo takes back its own', () async {
+      final txn = await dinnerForRavi();
+      final c1 = await paid(txn, 30000, 9);
+      final c2 = await paid(txn, 30000, 10);
+      await split(txn, 40000);
+      final r1 = (await log().read(c1))!;
+      final r2 = (await log().read(c2))!;
+      expect([(r1.appliedMinor, r1.leftMinor), (r2.appliedMinor, r2.leftMinor)], [(30000, 0), (10000, 20000)]);
+      expect((await share(txn))!.paidMinor, 40000);
+      expect(await source().paybacks.undo(c2), 10000);
+      expect(await source().paybacks.undo(c1), 30000);
+      expect((await share(txn))!.paidMinor, 0);
+      expect(await owes(), 40000);
+    });
+
+    test('a split deleted and made again gets back what was paid; made smaller, the rest is noted', () async {
+      final txn = await dinnerForRavi();
+      final c = await paid(txn, 100000, 9);
+      await source().deleteSplit(txn);
+      expect(await share(txn), isNull);
+      await split(txn, 100000);
+      expect(((await share(txn))!.paidMinor, (await share(txn))!.settled), (100000, true));
+      expect(await owes(), 0);
+      await source().deleteSplit(txn);
+      await split(txn, 70000);
+      expect((await share(txn))!.paidMinor, 70000);
+      final r = (await log().read(c))!;
+      expect((r.appliedMinor, r.leftMinor), (70000, 30000));
+      expect(await source().paybacks.undo(c), 70000);
+      expect(await owes(), 70000);
+    });
+
+    test('a person left out of an edit and added back gets back what they paid', () async {
+      final txn = await dinnerForRavi();
+      await paid(txn, 50000, 9);
+      await source().saveSplit(
+        txn,
+        const TxnSplit(
+          totalMinor: 300000,
+          method: SplitMethod.amounts,
+          yourMinor: 200000,
+          shares: [SplitShare('Asha', 100000)],
+        ),
+      );
+      expect(await share(txn), isNull);
+      await split(txn, 100000);
+      expect((await share(txn))!.paidMinor, 50000);
+      expect(await owes(), 50000);
+    });
+
+    test('a hand settle on top of a part payment, then a smaller share: nothing of the payment is lost', () async {
+      final txn = await dinnerForRavi();
+      final c = await paid(txn, 50000, 9);
+      await store.settleShare(txn, await raviId(), settled: true);
+      await split(txn, 80000);
+      final r = (await log().read(c))!;
+      expect((r.appliedMinor, r.leftMinor), (50000, 0));
+      expect((await share(txn))!.paidMinor, 80000);
+    });
+
+    test('property: through edits, deletes, payments and Undo, no paisa of a payment is lost', () async {
+      final rnd = Random(21);
+      final txn = await dinnerForRavi();
+      var exists = true;
+      var hour = 0;
+      final credits = <String>[];
+      for (var step = 0; step < 60; step++) {
+        final open = exists ? (await share(txn))?.openMinor ?? 0 : 0;
+        switch (rnd.nextInt(5)) {
+          case 0 when open > 0 && hour < 20:
+            credits.add(await paid(txn, 1000 + rnd.nextInt(60000), ++hour));
+          case 1:
+            await split(txn, 1000 + rnd.nextInt(150000));
+            exists = true;
+          case 2 when exists && rnd.nextInt(3) == 0:
+            await source().deleteSplit(txn);
+            exists = false;
+          case 3 when credits.isNotEmpty:
+            await source().paybacks.undo(credits.removeAt(rnd.nextInt(credits.length)));
+          default:
+        }
+        final records = (await log().all()).values.where((r) => r.settles).toList();
+        for (final r in records) {
+          expect(r.appliedMinor + r.leftMinor, r.amountMinor, reason: 'step $step: a payment is applied or noted');
+        }
+        final x = await share(txn);
+        if (x != null) {
+          expect(x.paidMinor, records.fold(0, (a, r) => a + r.appliedMinor), reason: 'step $step');
+          expect(x.paidMinor, inInclusiveRange(0, x.amountMinor));
+          expect(await owes(), x.amountMinor - x.paidMinor);
+        }
+      }
+    });
+  });
 }

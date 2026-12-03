@@ -347,6 +347,11 @@ class PersonShare {
   /// Paid back in part: some paid, some still owed.
   bool get partPaid => paidMinor > 0 && paidMinor < amountMinor;
 
+  /// Settled by [settledBy]'s payment itself (not by the owner's hand
+  /// after it paid part).
+  bool get settledByPayment =>
+      settled && settledBy != null && (settledBy!.paidAfterMinor ?? amountMinor) >= amountMinor;
+
   /// The friend's payment that paid it (T13), the newest when several did:
   /// Undo takes back what that payment paid of it.
   final SettledBy? settledBy;
@@ -369,10 +374,14 @@ class TxnPayback {
 /// A share settled by a friend's payment (T13): the credit [creditId] of
 /// [amountMinor] that came on [at].
 class SettledBy {
-  const SettledBy({required this.creditId, required this.at, required this.amountMinor});
+  const SettledBy({required this.creditId, required this.at, required this.amountMinor, this.paidAfterMinor});
   final String creditId;
   final DateTime at;
   final int amountMinor;
+
+  /// What was paid of the share once this payment applied (null: it paid
+  /// the share whole, a first-build record).
+  final int? paidAfterMinor;
 }
 
 /// Money from someone who owes the owner that was not applied by itself

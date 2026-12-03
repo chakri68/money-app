@@ -97,7 +97,7 @@ class _PaybacksCardState extends State<PaybacksCard> {
   Widget _settled(BuildContext context, SettledBy by, List<PersonShare> shares) {
     final c = AppColors.of(context);
     final done = _done[by.creditId];
-    final part = shares.any((s) => !s.settled);
+    final part = shares.any((s) => !s.settledByPayment);
     return _PaybackRow(
       key: ValueKey('payback-${by.creditId}'),
       icon: Icons.handshake_outlined,

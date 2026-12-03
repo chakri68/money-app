@@ -561,6 +561,7 @@ final class Paybacks {
         method: p.split.method,
         yourMinor: p.split.yourMinor,
         yourWeight: p.split.yourWeight,
+        groupId: p.split.groupId,
         shares: [
           for (final x in p.split.shares)
             switch (paid[(p.txnId, x.personId ?? -1)]) {

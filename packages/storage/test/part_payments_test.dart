@@ -8,6 +8,7 @@ import 'package:money_domain/money_domain.dart';
 import 'package:money_storage/money_storage.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
+import 'groups_test.dart' show undoSchema9;
 
 import 'drift/ledger/generated/schema_v7.dart' show DatabaseAtV7;
 import 'ledger_store_test.dart' show fixedClock, reading, t0;
@@ -187,6 +188,7 @@ void main() {
       await s.close();
       final raw = sqlite3.open(path);
       setup(raw);
+      undoSchema9(raw);
       raw.execute('ALTER TABLE split_shares DROP COLUMN paid_minor');
       raw.execute('PRAGMA user_version = 7');
       raw.close();
@@ -251,7 +253,7 @@ void main() {
       final s = LedgerStore.open(NativeDatabase(File(path)), clock: () => fixedClock);
       await expectPaid(s, txn);
       await s.close();
-      expect(version(), 8);
+      expect(version(), 9);
       expect(rows(), before, reason: 'no other column of a share changed');
       final fresh = '${dir.path}/fresh.db';
       final f = LedgerStore.open(NativeDatabase(File(fresh)), clock: () => fixedClock);
@@ -271,7 +273,7 @@ void main() {
       final s = LedgerStore.open(NativeDatabase(File(path), setup: setup), clock: () => fixedClock);
       await expectPaid(s, txn);
       await s.close();
-      expect(version(key: key), 8);
+      expect(version(key: key), 9);
       expect(rows(key: key, sql: 'PRAGMA integrity_check').single, '[ok]');
       final plain = sqlite3.open(path);
       expect(() => plain.select('SELECT count(*) FROM split_shares'), throwsA(anything), reason: 'still encrypted');
@@ -292,7 +294,7 @@ void main() {
       expect((await s.split(txn))!.shares.last.paidMinor, 100);
       await s.close();
       expect(rows(sql: all), before);
-      expect(version(), 8);
+      expect(version(), 9);
     });
 
     for (final encrypted in [false, true]) {
@@ -321,7 +323,7 @@ void main() {
           for (final x in stores) {
             await x.close();
           }
-          expect(version(key: encrypted ? key : null), 8);
+          expect(version(key: encrypted ? key : null), 9);
           for (final f in dir.listSync()) {
             f.deleteSync();
           }

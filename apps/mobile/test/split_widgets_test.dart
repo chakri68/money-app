@@ -1,6 +1,7 @@
 // All payments and names in this file are synthetic test data.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:money_app/app/groups.dart' show Groups;
 import 'package:money_app/app/paybacks.dart';
 import 'package:money_app/app/snapshot.dart';
 import 'package:money_app/app/people.dart';
@@ -20,6 +21,9 @@ class FakeSplits implements SplitActions {
   @override
   Paybacks? get paybacks => null;
 
+  @override
+  Groups? get groups => null;
+
   final saved = <(String, TxnSplit)>[];
   final deleted = <String>[];
   final settled = <(String, String, bool)>[];
@@ -37,7 +41,14 @@ class FakeSplits implements SplitActions {
   final paid = <(String, String, int, int?)>[];
 
   @override
-  Future<ShareChange> payShare(String txnId, String person, int deltaMinor, {int? personId, int? expectedPaid, DateTime? at}) async {
+  Future<ShareChange> payShare(
+    String txnId,
+    String person,
+    int deltaMinor, {
+    int? personId,
+    int? expectedPaid,
+    DateTime? at,
+  }) async {
     paid.add((txnId, person, deltaMinor, expectedPaid));
     return ShareChange(appliedMinor: deltaMinor, paidMinor: 0, amountMinor: 30000);
   }
@@ -370,9 +381,10 @@ void main() {
     addTearDown(t.view.reset);
     await t.pumpWidget(const PreviewApp(state: SampleState.data));
     await t.pumpAndSettle();
-    // Sample: Asha 216 + Ravi 676; Meera's orphaned 900 is not counted.
+    // Sample: Asha 216 + Ravi 676, and Zoya 376.62 + Arjun 53.24 in the Goa
+    // trip's plan; Meera's orphaned 900 is not counted.
     expect(find.text(' owed to you, all time'), findsOneWidget);
-    expect(find.text('₹892'), findsOneWidget);
+    expect(find.text('₹1,321'), findsOneWidget, reason: '₹1,321.86');
     await t.tap(find.descendant(of: find.byType(FrostedNavBar), matching: find.text('Activity')));
     await t.pumpAndSettle();
     await t.longPress(find.widgetWithText(TxnRow, 'Rapido'));

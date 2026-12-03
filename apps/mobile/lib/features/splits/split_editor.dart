@@ -4,6 +4,7 @@ import 'package:money_domain/money_domain.dart'
     show AmountOutOfRange, InvalidSplit, Money, formatInr, splitByAmounts, splitByShares, splitEqually;
 
 import '../../app/amount.dart';
+import '../../app/groups.dart' show GroupMember, GroupProblem, GroupView;
 import '../../app/people.dart' show ContactPick, KnownPerson;
 import '../../app/person_sheet.dart' show PersonChange, showPersonSheet;
 import '../../app/person_chooser.dart';
@@ -101,6 +102,36 @@ class _SplitEditorState extends State<SplitEditor> {
   var _typed = false;
 
   int get _total => widget.txn.amountMinor;
+
+  /// The group the payment is in (T14): its settle-up counts it. Choosing
+  /// one adds its members to the split.
+  late int? _groupId = widget.txn.split?.groupId;
+  var _groups = const <GroupView>[];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadGroups();
+  }
+
+  Future<void> _loadGroups() async {
+    final groups = widget.actions.groups;
+    if (groups == null) return;
+    try {
+      final open = await groups.actions.openGroups();
+      if (mounted) setState(() => _groups = open);
+    } on Object catch (e) {
+      debugPrint('Groups not read: ${e.runtimeType}');
+    }
+  }
+
+  void _chooseGroup(GroupView? g) => setState(() {
+    _groupId = g?.id;
+    for (final m in g?.members ?? const <GroupMember>[]) {
+      if (_people.any((p) => p.personId == m.personId || p.name.toLowerCase() == m.name.toLowerCase())) continue;
+      _people.add(_Entry(m.name, personId: m.personId));
+    }
+  });
 
   @override
   void dispose() {
@@ -246,6 +277,7 @@ class _SplitEditorState extends State<SplitEditor> {
                 personId: p.personId,
               ),
           ],
+          groupId: _groupId,
         ),
       );
       if (mounted) Navigator.of(context).pop(SplitEdit.saved);
@@ -255,7 +287,7 @@ class _SplitEditorState extends State<SplitEditor> {
       if (mounted) {
         setState(() {
           _busy = false;
-          _error = "Couldn't save the split. Try again.";
+          _error = e is GroupProblem ? e.message : "Couldn't save the split. Try again.";
         });
       }
     }
@@ -346,6 +378,30 @@ class _SplitEditorState extends State<SplitEditor> {
                       onChosen: _add,
                       onChanged: _changed,
                     ),
+                    if (_groups.isNotEmpty || _groupId != null) ...[
+                      const SectionTitle('Group'),
+                      Wrap(
+                        spacing: Space.sm,
+                        runSpacing: Space.sm,
+                        children: [
+                          ChoiceChip(
+                            key: const ValueKey('split-group-none'),
+                            label: const Text('None'),
+                            selected: _groupId == null,
+                            onSelected: _busy ? null : (_) => _chooseGroup(null),
+                          ),
+                          for (final g in _groups)
+                            ChoiceChip(
+                              key: ValueKey('split-group-${g.id}'),
+                              label: Text(g.name),
+                              selected: _groupId == g.id,
+                              onSelected: _busy ? null : (_) => _chooseGroup(g),
+                            ),
+                          if (_groupId != null && !_groups.any((g) => g.id == _groupId))
+                            const ChoiceChip(label: Text('An archived group'), selected: true),
+                        ],
+                      ),
+                    ],
                     const SectionTitle('How'),
                     SegmentedButton<SplitMethod>(
                       showSelectedIcon: false,

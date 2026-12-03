@@ -48,6 +48,20 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   exact payback is only suggested. Record which UPI apps' credit SMS carry
   the payer's UPI id (GPay, PhonePe, Paytm, BHIM): without it nothing can
   match.
+- **Groups and trips on the phone** (T14): the first open after the update
+  upgrades the ledger to schema 9 (nothing else changes). Splits → New
+  group "Goa trip" with dates and two friends; open it, "Your payments":
+  the days' payments with checkboxes, add two (split equally, the rest
+  paisa yours); "Someone paid": a friend's hotel; check Overview's spent,
+  budgets and Activity are unchanged. Settle up: "X pays you" → Mark
+  received (their parts of your payments are paid first; Undo), "You pay
+  Y" → Pay opens a UPI app with the exact amount and the trip as note
+  (record GPay, PhonePe, Paytm, BHIM; nothing is paid by the app) → Mark
+  paid; "X pays Y" → Mark settled. A friend's exact UPI payback of a group
+  part still auto-settles it (T13). Share sends the summary. In a
+  payment's split editor pick the group (its members join). Merge two
+  people where one part is settled and one not: it works and adds them.
+  Archive a settled group. `am start -d money://splits/group/<id>` opens it.
 - **A UPI QR image with a reminder** (T12 review I2): send a QR of the same
   `upi://pay` link as an image with the text (`ACTION_SEND` image/png with
   `EXTRA_TEXT`, a `FileProvider` URI with a read grant), since GPay,

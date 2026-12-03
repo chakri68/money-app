@@ -80,9 +80,10 @@ abstract interface class PeopleActions {
   Future<KnownPerson> setPersonPhone(int id, String? rawPhone);
 
   /// Merges person [from] into [into]: their parts of splits (added up
-  /// exactly where both have one), UPI ids and phone move; [from] is
-  /// forgotten. Throws [PeopleConflict] naming the splits where one of the
-  /// two parts is settled and the other open (nothing changes).
+  /// exactly where both have one, what was paid of each too: settled when
+  /// that covers the sum), UPI ids, phone, what they paid in groups and
+  /// their groups move; [from] is forgotten (T14: a settled part and an
+  /// open one no longer block a merge).
   Future<KnownPerson> mergePeople(int from, {required int into});
 
   /// The person [vpa] belongs to, if any (reads only).

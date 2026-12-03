@@ -47,7 +47,9 @@ enum PersonConflictKind {
   /// Someone else has that number (phone).
   numberTaken,
 
-  /// A merge where one of two parts of a split is settled and the other open.
+  /// A merge where one of two parts of a split is settled and the other
+  /// open. No longer raised since schema 9 (T14: the parts are added up,
+  /// paid amounts too); kept so older callers still compile.
   splitsDiffer,
 }
 

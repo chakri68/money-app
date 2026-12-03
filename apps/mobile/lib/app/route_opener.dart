@@ -5,6 +5,7 @@ import '../features/activity/txn_sheet.dart';
 import '../features/budgets/budgets_page.dart';
 import '../features/entry/entry_sheet.dart';
 import '../features/overview/bill_sheet.dart';
+import '../features/splits/group_page.dart';
 import '../features/splits/remind.dart';
 import '../features/splits/split_editor.dart';
 import '../features/subscriptions/subscriptions_page.dart';
@@ -27,7 +28,8 @@ import 'txn_detail.dart';
 /// (add, a payment, its split), the Budgets or Subscriptions page or Settings. Shared by the device app and
 /// the preview, which pass their own sources (the ledger, sample data).
 /// Activity's day, week and filter go to its page through [activity].
-/// `money://splits/<person id>` opens that person's sheet (balance, Remind).
+/// `money://splits/<person id>` opens that person's sheet (balance, Remind);
+/// `money://splits/group/<id>` that group's page (T14).
 /// Routes that are a tab only (review, splits without a person, ask) need
 /// nothing here. A payment or person no longer there is ignored.
 class RouteOpener {
@@ -147,9 +149,34 @@ class RouteOpener {
         activity?.open(route);
       case SplitsRoute(:final personId?):
         await _person(context, personId);
+      case GroupRoute(:final groupId):
+        await openGroup(context, groupId);
       case ReviewRoute() || SplitsRoute() || AskRoute():
         break;
     }
+  }
+
+  /// Group [groupId]'s page (its payments open their sheets); nothing when
+  /// it is gone or groups are not offered.
+  Future<void> openGroup(BuildContext context, int groupId) async {
+    final groups = splits.groups;
+    var data = await _data();
+    // Just made: the reload may not be in yet.
+    if (data != null && data.group(groupId) == null) {
+      await money.refresh();
+      data = money.snapshot;
+    }
+    if (groups == null || data?.group(groupId) == null || !context.mounted) return;
+    await showGroup(
+      context,
+      money: money,
+      groups: groups,
+      groupId: groupId,
+      openPayment: (context, txn) async {
+        final data = await _data();
+        if (data != null && context.mounted) await _sheet(context, data, txn);
+      },
+    );
   }
 
   /// The sheet of the person with id [personId] (F7), with their balance

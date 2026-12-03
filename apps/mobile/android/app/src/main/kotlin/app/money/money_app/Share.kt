@@ -14,8 +14,10 @@ import java.net.URLEncoder
  * or WhatsApp's chat with one number (`https://wa.me/<digits>?text=…` in
  * WhatsApp or WhatsApp Business), falling back to the share sheet when
  * neither is installed. The app sends nothing itself: the user sends from
- * the app opened. No `<queries>` are needed (starting an activity is not
- * limited by package visibility); nothing is logged or stored here.
+ * the app opened. Also opens a UPI pay link in a UPI app the user picks
+ * (`openUpi`, T14), never paying anything itself. No `<queries>` are needed
+ * (starting an activity is not limited by package visibility); nothing is
+ * logged or stored here.
  */
 object Share {
     /** WhatsApp, then WhatsApp Business. */
@@ -46,9 +48,41 @@ object Share {
                     else -> result.error("NO_APP", "Nothing to share with", null)
                 }
             }
+            "openUpi" -> {
+                val link = upiLink(call.argument<String>("link"))
+                when {
+                    link == null -> result.error("BAD_ARGS", "Not a pay link", null)
+                    openUpi(activity, link) -> result.success("upi")
+                    else -> result.error("NO_APP", "No UPI app", null)
+                }
+            }
             else -> return false
         }
         return true
+    }
+
+    /** Longest pay link opened (a `UpiLink` is well under this). */
+    const val MAX_LINK = 512
+
+    /**
+     * [raw] when it is a UPI pay link (`upi://pay?…`, as `UpiLink` builds
+     * it, at most [MAX_LINK]); else null. Nothing else is opened.
+     */
+    fun upiLink(raw: String?): String? =
+        raw?.takeIf { it.length <= MAX_LINK && it.startsWith("upi://pay?") && it.none { c -> c.isWhitespace() } }
+
+    /**
+     * Opens [link] in a UPI app the user picks (T14: paying a friend back).
+     * The app pays nothing: the user checks and pays in that app.
+     */
+    private fun openUpi(activity: Activity, link: String): Boolean {
+        val view = Intent(Intent.ACTION_VIEW, Uri.parse(link))
+        return try {
+            activity.startActivity(Intent.createChooser(view, null))
+            true
+        } catch (e: ActivityNotFoundException) {
+            false
+        }
     }
 
     /** [raw] when it is text to share: not blank, at most [MAX_TEXT]. */

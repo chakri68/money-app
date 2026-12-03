@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
 import '../../app/entry_actions.dart';
+import '../../app/groups.dart';
 import '../../app/payee_memory.dart';
 import '../../app/paybacks.dart' show paybackUndone;
 import '../../app/money_view.dart';
@@ -14,6 +15,7 @@ import '../../app/theme.dart';
 import '../../app/txn_detail.dart';
 import '../activity/txn_sheet.dart';
 import '../overview/overview_page.dart' show shortDate, splitsEmptyText;
+import 'group_sheets.dart' show showGroupEditor;
 import 'remind.dart';
 
 /// Splits (spec §7): who owes whom. Each person's balance over their open
@@ -35,8 +37,16 @@ class SplitsPage extends StatelessWidget {
     this.accounts = const [],
     this.trackedFrom,
     this.reminders,
+    this.groups = const [],
+    this.openGroup,
   });
   final List<PersonBalance> people;
+
+  /// Groups and trips (T14), newest first; archived ones are listed last.
+  final List<GroupView> groups;
+
+  /// Opens a group's page (the route opener's); null: groups only show.
+  final Future<void> Function(BuildContext context, int groupId)? openGroup;
 
   /// Remind a person who owes you (T12) from their sheet; null: no Remind.
   final Reminders? reminders;
@@ -72,7 +82,7 @@ class SplitsPage extends StatelessWidget {
       children: [
         const PageHeader('Splits'),
         const SizedBox(height: Space.md),
-        if (people.isEmpty)
+        if (people.isEmpty && groups.isEmpty)
           const StateCard(
             icon: Icons.call_split,
             tone: StateTone.muted,
@@ -80,33 +90,45 @@ class SplitsPage extends StatelessWidget {
             detail: splitsEmptyText,
           )
         else ...[
-          Surface(
-            padding: const EdgeInsets.all(Space.xl),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('Owed to you', style: labelStyle(context)),
-                      const SizedBox(height: Space.xs),
-                      Amount(owed, credit: owed > 0, style: t.titleLarge),
-                    ],
+          if (people.isNotEmpty)
+            Surface(
+              padding: const EdgeInsets.all(Space.xl),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Owed to you', style: labelStyle(context)),
+                        const SizedBox(height: Space.xs),
+                        Amount(owed, credit: owed > 0, style: t.titleLarge),
+                      ],
+                    ),
                   ),
-                ),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('You owe', style: labelStyle(context)),
-                      const SizedBox(height: Space.xs),
-                      Amount(owe, style: t.titleLarge),
-                    ],
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('You owe', style: labelStyle(context)),
+                        const SizedBox(height: Space.xs),
+                        Amount(owe, style: t.titleLarge),
+                      ],
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
+          _Groups(
+            groups: groups,
+            onOpen: openGroup == null ? null : (id) => openGroup!(context, id),
+            onNew: actions?.groups == null || openGroup == null
+                ? null
+                : () async {
+                    final id = await showGroupEditor(context, groups: actions!.groups!, knownPeople: knownPeople);
+                    if (id != null && context.mounted) await openGroup!(context, id);
+                  },
           ),
+          if (people.isNotEmpty && groups.isNotEmpty) const SectionTitle('People'),
           for (final p in people) ...[
             const SizedBox(height: Space.md),
             Surface(
@@ -166,7 +188,9 @@ class SplitsPage extends StatelessWidget {
                   const Divider(height: 1),
                   RowGroup(
                     children: [
-                      for (final s in p.payments)
+                      for (final g in p.groups)
+                        _GroupLineRow(line: g, onOpen: openGroup == null ? null : () => openGroup!(context, g.groupId)),
+                      for (final s in p.loosePayments)
                         _ShareRow(person: p.name, share: s, actions: actions, onOpen: () => _open(context, s.payment)),
                     ],
                   ),
@@ -230,6 +254,215 @@ class SplitsPage extends StatelessWidget {
   }
 }
 
+/// The Groups section: each open group on its card (name, dates, where the
+/// owner stands), New group, and the archived ones in one quiet card.
+class _Groups extends StatelessWidget {
+  const _Groups({required this.groups, this.onOpen, this.onNew});
+  final List<GroupView> groups;
+  final void Function(int groupId)? onOpen;
+  final VoidCallback? onNew;
+
+  @override
+  Widget build(BuildContext context) {
+    final open = groups.where((g) => !g.archived).toList();
+    final archived = groups.where((g) => g.archived).toList();
+    if (groups.isEmpty && onNew == null) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SectionTitle(
+          'Groups',
+          action: onNew == null
+              ? null
+              : TextButton.icon(
+                  key: const ValueKey('new-group'),
+                  onPressed: onNew,
+                  icon: const Icon(Icons.add, size: 18),
+                  label: const Text('New group'),
+                ),
+        ),
+        if (groups.isEmpty)
+          Surface(
+            padding: const EdgeInsets.all(Space.lg),
+            child: Text(
+              'A trip, a flat or an event: put its payments in a group to see who pays whom at the end.',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: AppColors.of(context).muted),
+            ),
+          ),
+        for (final (i, g) in open.indexed) ...[
+          if (i > 0) const SizedBox(height: Space.md),
+          _GroupCard(group: g, onTap: onOpen == null ? null : () => onOpen!(g.id)),
+        ],
+        if (archived.isNotEmpty) ...[
+          if (open.isNotEmpty) const SizedBox(height: Space.md),
+          Surface(
+            padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.xs),
+            child: RowGroup(
+              children: [
+                for (final g in archived) _GroupRow(group: g, onTap: onOpen == null ? null : () => onOpen!(g.id)),
+              ],
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// An open group: name, dates and people, and the owner's net in it.
+class _GroupCard extends StatelessWidget {
+  const _GroupCard({required this.group, this.onTap});
+  final GroupView group;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = AppColors.of(context);
+    final f = group.figures;
+    final net = f.yourNetMinor;
+    final dates = groupDates(group);
+    return Surface(
+      key: ValueKey('group-card-${group.id}'),
+      padding: EdgeInsets.zero,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(Radii.card),
+        child: Padding(
+          padding: const EdgeInsets.all(Space.lg),
+          child: Row(
+            children: [
+              IconDisc(Icons.groups_2_outlined, color: c.accent, size: 40),
+              const SizedBox(width: Space.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(group.name, style: t.titleMedium, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    Text(
+                      [if (dates.isNotEmpty) dates, '${1 + group.members.length} people'].join(' · '),
+                      style: t.bodySmall?.copyWith(color: c.muted),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: Space.sm),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  if (net == 0)
+                    Text(
+                      f.settled && group.entries.isNotEmpty ? 'Settled' : '—',
+                      style: t.titleSmall?.copyWith(color: c.muted),
+                    )
+                  else
+                    Amount(net.abs(), credit: net > 0, style: t.titleMedium),
+                  Text(
+                    net > 0
+                        ? "you're owed"
+                        : net < 0
+                        ? 'you owe'
+                        : 'of ${SplitReminder.rupees(f.totalMinor)}',
+                    style: t.bodySmall?.copyWith(color: c.muted),
+                  ),
+                ],
+              ),
+              Icon(Icons.chevron_right, color: c.muted),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// An archived group: a quiet row.
+class _GroupRow extends StatelessWidget {
+  const _GroupRow({required this.group, this.onTap});
+  final GroupView group;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = AppColors.of(context);
+    return InkWell(
+      key: ValueKey('group-row-${group.id}'),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: Space.md),
+        child: Row(
+          children: [
+            Icon(Icons.inventory_2_outlined, size: 18, color: c.muted),
+            const SizedBox(width: Space.md),
+            Expanded(
+              child: Text(
+                group.name,
+                style: t.bodyMedium?.copyWith(color: c.muted),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            Text('Archived', style: t.bodySmall?.copyWith(color: c.muted)),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A person's line in a group's settle-up plan, under them: opens the group.
+class _GroupLineRow extends StatelessWidget {
+  const _GroupLineRow({required this.line, this.onOpen});
+  final PersonGroupLine line;
+  final VoidCallback? onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = AppColors.of(context);
+    final owes = line.amountMinor > 0;
+    return InkWell(
+      onTap: onOpen,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: Space.sm),
+        child: Row(
+          children: [
+            Icon(Icons.groups_2_outlined, size: 18, color: c.muted),
+            const SizedBox(width: Space.sm),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    line.name,
+                    style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w500),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  Text(
+                    owes ? 'Owes you in the group' : 'You owe them in the group',
+                    style: t.bodySmall?.copyWith(color: c.muted),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: Space.sm),
+            Amount(line.amountMinor.abs(), credit: owes, style: t.bodyMedium),
+            if (onOpen != null)
+              SizedBox(
+                width: 76,
+                child: TextButton(onPressed: onOpen, child: const Text('Open')),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// One payment under a person: what it was, their part, Settle or Undo.
 class _ShareRow extends StatefulWidget {
   const _ShareRow({required this.person, required this.share, required this.onOpen, this.actions});
@@ -289,9 +522,8 @@ class _ShareRowState extends State<_ShareRow> {
           action: settled
               ? SnackBarAction(
                   label: 'Undo',
-                  onPressed: () => actions
-                      .payShare(txnId, person, before - amount, expectedPaid: amount)
-                      .catchError((Object e) {
+                  onPressed: () =>
+                      actions.payShare(txnId, person, before - amount, expectedPaid: amount).catchError((Object e) {
                         debugPrint('Settle undo failed: ${e.runtimeType}');
                         return const ShareChange(appliedMinor: 0, paidMinor: 0, amountMinor: 0, changed: false);
                       }),

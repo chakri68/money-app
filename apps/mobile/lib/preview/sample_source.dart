@@ -1,12 +1,13 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:money_domain/money_domain.dart' show checkSplit;
+import 'package:money_domain/money_domain.dart' show checkSplit, splitEqually;
 
 import '../app/budgets.dart';
 import '../app/card_bills.dart';
 import '../app/categories.dart';
 import '../app/entry_actions.dart';
+import '../app/groups.dart';
 import '../app/insights.dart' show AnomalyReason, MonthlyBudget, monthToDate, paymentsOf, personKey;
 import '../app/money_source.dart';
 import '../app/nudges/nudge.dart';
@@ -44,7 +45,8 @@ class SampleMoneySource extends ChangeNotifier
         EntryActions,
         PayeeActions,
         BudgetActions,
-        CardBillActions {
+        CardBillActions,
+        GroupActions {
   /// Budgets live in [prefs] (the preview's in-memory settings, as on the
   /// phone); without it, in this source only.
   SampleMoneySource([this.state = SampleState.data, this.prefs]) {
@@ -68,7 +70,10 @@ class SampleMoneySource extends ChangeNotifier
       // Ravi owes and has a number (Remind offers WhatsApp); he was
       // reminded two days ago.
       _book.personWithPhone('98765 01234', name: 'Ravi').then((ravi) {
-        _reminded.write('${ReminderLog.prefix}${ravi.id}', '{"at":${DateTime(2026, 11, 22, 19).millisecondsSinceEpoch}}');
+        _reminded.write(
+          '${ReminderLog.prefix}${ravi.id}',
+          '{"at":${DateTime(2026, 11, 22, 19).millisecondsSinceEpoch}}',
+        );
       });
     }
   }
@@ -135,12 +140,15 @@ class SampleMoneySource extends ChangeNotifier
   /// When each person was last reminded (in memory).
   final _reminded = MemoryKeyValueStore();
 
+  /// What the preview shared or opened (nothing leaves it).
+  final sharer = MemoryTextSharer();
+
   /// Reminders in the preview: the owner's UPI id from [prefs] (made up),
   /// shared to nowhere ([MemoryTextSharer]).
   late final Reminders reminders = Reminders(
     prefs: prefs ?? Prefs(MemoryKeyValueStore()),
     log: ReminderLog(_reminded),
-    sharer: MemoryTextSharer(),
+    sharer: sharer,
     now: () => sampleSnapshot().asOf,
     onSent: notifyListeners,
   );
@@ -209,7 +217,14 @@ class SampleMoneySource extends ChangeNotifier
   Future<MoneySnapshot> load() => switch (state) {
     SampleState.data => _readBudgets().then((b) async {
       await (_paybacksSeeded ??= _seedPaybacks());
-      return _settled(sampleSnapshot(), b, await _people(), paybackMarks((await paybacks.log.all()).values));
+      await (_groupsSeeded ??= _seedGroups());
+      return _settled(
+        sampleSnapshot(),
+        b,
+        await _people(),
+        paybackMarks((await paybacks.log.all()).values),
+        await _book.allPeople(),
+      );
     }),
     SampleState.empty => Future.value(MoneySnapshot.empty(month: DateTime(2026, 11), trackedFrom: DateTime(2026, 11))),
     // Never loads: shows the loading card.
@@ -224,10 +239,8 @@ class SampleMoneySource extends ChangeNotifier
   };
 
   /// Everyone's id by name, and when each was last reminded.
-  Future<(Map<String, int>, Map<int, DateTime>)> _people() async => (
-    {for (final p in await _book.allPeople()) personKey(p.name): p.id},
-    await ReminderLog(_reminded).all(),
-  );
+  Future<(Map<String, int>, Map<int, DateTime>)> _people() async =>
+      ({for (final p in await _book.allPeople()) personKey(p.name): p.id}, await ReminderLog(_reminded).all());
 
   /// [s] with the user's decisions applied: settled items leave review; "It's
   /// a payment" adds a transaction; "Not a payment" is listed as settled.
@@ -236,6 +249,7 @@ class SampleMoneySource extends ChangeNotifier
     List<MonthlyBudget> budgets,
     (Map<String, int>, Map<int, DateTime>) people,
     PaybackMarks marks,
+    List<KnownPerson> everyone,
   ) {
     final items = {for (final i in s.review) i.id: i};
     final paid = [
@@ -248,9 +262,8 @@ class SampleMoneySource extends ChangeNotifier
     ];
     final txns = [
       for (final t in [...paid, ...entries, ...s.txns]..sort((a, b) => b.at.compareTo(a.at)))
-        _chosen(t.id != null && _splits.containsKey(t.id) ? t.withSplit(_splits[t.id]) : t).copyWith(
-          payback: t.id == null ? null : marks.paidBack[t.id],
-        ),
+        _chosen(t.id != null && _splits.containsKey(t.id) ? t.withSplit(_splits[t.id]) : t)
+            .copyWith(payback: t.id == null ? null : marks.paidBack[t.id]),
     ];
     // The sample month's figures plus what the preview added (payments
     // settled from review, entries by hand), by insights.
@@ -267,6 +280,9 @@ class SampleMoneySource extends ChangeNotifier
         else if (_splits[p.txnId] case final split?)
           SplitPayment(txnId: p.txnId, title: p.title, at: p.at, orphaned: true, split: split),
     ];
+    _txns = txns;
+    final splitPayments = [...txns.map((t) => t.splitPayment).nonNulls, ...orphans];
+    final groups = _groupViews(splitPayments, {for (final p in everyone) p.id: p.name});
     final names = {...s.knownPeople, ..._book.names};
     for (final split in _splits.values.nonNulls) {
       for (final x in split.shares) {
@@ -281,12 +297,8 @@ class SampleMoneySource extends ChangeNotifier
       dailySpendMinor: daily,
       upcoming: s.upcoming,
       coverage: s.coverage,
-      people: balancesOf(
-        [...txns.map((t) => t.splitPayment).nonNulls, ...orphans],
-        ids: people.$1,
-        remindedAt: people.$2,
-        paybacks: marks,
-      ),
+      people: balancesOf(splitPayments, ids: people.$1, remindedAt: people.$2, paybacks: marks, groups: groups),
+      groups: groups,
       knownPeople: names.toList(),
       txns: txns,
       review: [
@@ -553,15 +565,15 @@ class SampleMoneySource extends ChangeNotifier
   Future<void> saveSplit(String txnId, TxnSplit split) async {
     checkSplit(split.totalMinor, split.parts);
     final before = _current(txnId);
-    bool same(SplitShare a, SplitShare b) => a.personId != null && b.personId != null
-        ? a.personId == b.personId
-        : personKey(a.name) == personKey(b.name);
+    bool same(SplitShare a, SplitShare b) =>
+        a.personId != null && b.personId != null ? a.personId == b.personId : personKey(a.name) == personKey(b.name);
     final paidBefore = <int, int>{};
     _splits[txnId] = TxnSplit(
       totalMinor: split.totalMinor,
       method: split.method,
       yourMinor: split.yourMinor,
       yourWeight: split.yourWeight,
+      groupId: split.groupId,
       shares: [
         for (final x in split.shares)
           switch (before?.shares.where((b) => same(b, x)).firstOrNull) {
@@ -631,6 +643,293 @@ class SampleMoneySource extends ChangeNotifier
     );
   }
 
+  // --- Groups and trips (T14), in memory ----------------------------------
+
+  /// The groups feature in the preview: pay links and shared summaries go
+  /// to [sharer] (nowhere).
+  @override
+  late final Groups groups = Groups(
+    actions: this,
+    splits: this,
+    reminders: reminders,
+    payLinks: sharer,
+    sharer: sharer,
+    now: () => sampleSnapshot().asOf,
+  );
+
+  final _groups = <int, _SampleGroup>{};
+
+  /// Group entries outside the ledger by id (`entry:<n>`); their parts are
+  /// in [_splits] under the same id.
+  final _groupEntries = <String, _SampleEntry>{};
+  var _nextGroup = 1;
+  var _nextEntry = 1;
+  Future<void>? _groupsSeeded;
+
+  /// The transactions last loaded (what "Add payments" adds from).
+  var _txns = const <Txn>[];
+
+  /// A trip (made up), with people of its own so the other samples keep
+  /// their figures: the owner paid Blue Tokai and Zepto (Arjun paid ₹100
+  /// of his part back), split four ways; Neha paid the villa and Zoya the
+  /// scooters.
+  Future<void> _seedGroups() async {
+    final members = [
+      for (final n in ['Neha', 'Arjun', 'Zoya']) await _book.personNamed(n),
+    ];
+    final ids = [for (final m in members) m.id];
+    final names = {for (final m in members) m.id: m.name};
+    final trip = _nextGroup++;
+    _groups[trip] = _SampleGroup(
+      'Goa trip',
+      startsOn: DateTime(2026, 11, 20),
+      endsOn: DateTime(2026, 11, 24),
+      members: ids,
+    );
+    TxnSplit equal(int total, {Map<int, int> paid = const {}}) {
+      final parts = splitEqually(total, ids.length);
+      return TxnSplit(
+        totalMinor: total,
+        method: SplitMethod.equal,
+        yourMinor: parts.yourMinor,
+        shares: [
+          for (final (i, p) in ids.indexed)
+            SplitShare(names[p]!, parts.othersMinor[i], paidMinor: paid[p] ?? 0, personId: p),
+        ],
+        groupId: trip,
+      );
+    }
+
+    final txns = {for (final t in sampleSnapshot().txns) t.id: t};
+    _splits['sample-3'] = equal(txns['sample-3']!.amountMinor);
+    _splits['sample-4'] = equal(txns['sample-4']!.amountMinor, paid: {ids[1]: 10000});
+    void expense(String title, DateTime at, int total, int paidBy) {
+      final id = 'entry:${_nextEntry++}';
+      _groupEntries[id] = _SampleEntry(trip, GroupEntryKind.expense, title, at, paidBy);
+      _splits[id] = equal(total);
+    }
+
+    expense('Villa, two nights', DateTime(2026, 11, 21, 12), 180000, ids[0]);
+    expense('Scooter rental', DateTime(2026, 11, 22, 9, 30), 60000, ids[2]);
+  }
+
+  List<GroupView> _groupViews(List<SplitPayment> payments, Map<int, String> names) => [
+    for (final MapEntry(key: id, value: g) in _groups.entries.toList().reversed)
+      GroupView(
+        id: id,
+        name: g.name,
+        startsOn: g.startsOn,
+        endsOn: g.endsOn,
+        archived: g.archived,
+        members: [
+          for (final m in g.members)
+            if (names[m] case final n?) GroupMember(m, n),
+        ],
+        entries: [
+          for (final p in payments)
+            if (p.split.groupId == id)
+              GroupEntry(
+                id: p.txnId,
+                kind: GroupEntryKind.payment,
+                title: p.title,
+                at: p.at ?? DateTime(0),
+                split: p.split,
+                credit: p.credit,
+                orphaned: p.orphaned,
+              ),
+          for (final MapEntry(key: eid, value: e) in _groupEntries.entries)
+            if (e.groupId == id && _splits[eid] != null)
+              GroupEntry(
+                id: eid,
+                kind: e.kind,
+                title: e.title,
+                at: e.at,
+                split: _splits[eid]!,
+                paidBy: e.paidBy == null ? null : GroupMember(e.paidBy!, names[e.paidBy] ?? ''),
+              ),
+        ]..sort((a, b) => b.at.compareTo(a.at)),
+      ),
+  ];
+
+  _SampleGroup _group(int id) => _groups[id] ?? (throw StateError('no such group'));
+
+  _SampleGroup _open(int id) {
+    final g = _group(id);
+    if (g.archived) throw const GroupProblem(GroupProblemKind.archived);
+    return g;
+  }
+
+  @override
+  Future<List<GroupView>> openGroups() async {
+    final names = {for (final p in await _book.allPeople()) p.id: p.name};
+    return [
+      for (final MapEntry(key: id, value: g) in _groups.entries)
+        if (!g.archived)
+          GroupView(
+            id: id,
+            name: g.name,
+            members: [
+              for (final m in g.members)
+                if (names[m] case final n?) GroupMember(m, n),
+            ],
+          ),
+    ];
+  }
+
+  @override
+  Future<int> createGroup(GroupInput input) async {
+    final name = input.name.trim();
+    if (name.isEmpty) throw ArgumentError.value(input.name, 'name');
+    final id = _nextGroup++;
+    _groups[id] = _SampleGroup(name, startsOn: input.startsOn, endsOn: input.endsOn, members: [...input.memberIds]);
+    notifyListeners();
+    return id;
+  }
+
+  @override
+  Future<void> updateGroup(int id, GroupInput input) async {
+    _group(id)
+      ..name = input.name.trim()
+      ..startsOn = input.startsOn
+      ..endsOn = input.endsOn;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> addMember(int groupId, int personId) async {
+    final g = _group(groupId);
+    if (!g.members.contains(personId)) g.members.add(personId);
+    notifyListeners();
+  }
+
+  @override
+  Future<void> removeMember(int groupId, int personId) async {
+    final g = _group(groupId);
+    final busy = [
+      for (final MapEntry(key: id, value: split) in _splits.entries)
+        if (split != null &&
+            split.groupId == groupId &&
+            (split.shares.any((x) => x.personId == personId) || _groupEntries[id]?.paidBy == personId))
+          id,
+    ];
+    if (busy.isNotEmpty) throw const GroupProblem(GroupProblemKind.memberHasEntries);
+    g.members.remove(personId);
+    notifyListeners();
+  }
+
+  @override
+  Future<void> setArchived(int groupId, {required bool archived}) async {
+    _group(groupId).archived = archived;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> deleteGroup(int groupId) async {
+    _group(groupId);
+    if (_splits.values.any((x) => x?.groupId == groupId)) throw const GroupProblem(GroupProblemKind.notEmpty);
+    _groups.remove(groupId);
+    notifyListeners();
+  }
+
+  @override
+  Future<int> addPayments(int groupId, List<String> txnIds) async {
+    final g = _open(groupId);
+    final names = {for (final p in await _book.allPeople()) p.id: p.name};
+    var added = 0;
+    for (final id in {...txnIds}) {
+      final current = _current(id);
+      if (current?.groupId == groupId) continue;
+      if (current?.groupId != null) throw const GroupProblem(GroupProblemKind.inAnotherGroup);
+      if (current != null) {
+        _splits[id] = current.inGroup(groupId);
+      } else {
+        final t = _txns.where((t) => t.id == id).firstOrNull ?? (throw StateError('no such payment'));
+        if (g.members.isEmpty) throw const GroupProblem(GroupProblemKind.noMembers);
+        final parts = splitEqually(t.amountMinor, g.members.length);
+        _splits[id] = TxnSplit(
+          totalMinor: t.amountMinor,
+          method: SplitMethod.equal,
+          yourMinor: parts.yourMinor,
+          shares: [
+            for (final (i, m) in g.members.indexed) SplitShare(names[m] ?? '', parts.othersMinor[i], personId: m),
+          ],
+          groupId: groupId,
+        );
+      }
+      added++;
+    }
+    notifyListeners();
+    return added;
+  }
+
+  @override
+  Future<void> moveSplit(String txnId, int? groupId) async {
+    final current = _current(txnId) ?? (throw StateError('not split'));
+    if (groupId != null) _open(groupId);
+    _splits[txnId] = current.inGroup(groupId);
+    notifyListeners();
+  }
+
+  @override
+  Future<String> saveExpense(int groupId, ExpenseDraft draft, {String? entryId}) async {
+    _open(groupId);
+    checkSplit(draft.totalMinor, SplitParts(draft.yourMinor, [for (final x in draft.shares) x.amountMinor]));
+    final id = entryId ?? 'entry:${_nextEntry++}';
+    final before = _splits[id];
+    _groupEntries[id] = _SampleEntry(groupId, GroupEntryKind.expense, draft.title.trim(), draft.at, draft.paidBy);
+    _splits[id] = TxnSplit(
+      totalMinor: draft.totalMinor,
+      method: SplitMethod.amounts,
+      yourMinor: draft.yourMinor,
+      shares: [
+        for (final x in draft.shares)
+          switch (before?.shares.where((b) => b.personId == x.personId).firstOrNull) {
+            final b? => SplitShare(
+              x.name,
+              x.amountMinor,
+              paidMinor: b.paidMinor.clamp(0, x.amountMinor),
+              personId: x.personId,
+            ),
+            null => x,
+          },
+      ],
+      groupId: groupId,
+    );
+    notifyListeners();
+    return id;
+  }
+
+  @override
+  Future<String> recordSettlement(
+    int groupId, {
+    int? from,
+    int? to,
+    required int amountMinor,
+    required DateTime at,
+  }) async {
+    _open(groupId);
+    if (amountMinor <= 0 || from == to) throw ArgumentError('not a settle-up');
+    final names = {for (final p in await _book.allPeople()) p.id: p.name};
+    final id = 'entry:${_nextEntry++}';
+    _groupEntries[id] = _SampleEntry(groupId, GroupEntryKind.settlement, 'Settled up', at, from);
+    _splits[id] = TxnSplit(
+      totalMinor: amountMinor,
+      method: SplitMethod.amounts,
+      yourMinor: to == null ? amountMinor : 0,
+      shares: [if (to != null) SplitShare(names[to] ?? '', amountMinor, personId: to)],
+      groupId: groupId,
+    );
+    notifyListeners();
+    return id;
+  }
+
+  @override
+  Future<void> deleteGroupEntry(String entryId) async {
+    _groupEntries.remove(entryId);
+    _splits.remove(entryId);
+    notifyListeners();
+  }
+
   /// When each share was settled (as storage keeps `settled_at`), by
   /// [_stampKey].
   final _settledAt = <String, DateTime>{};
@@ -661,6 +960,7 @@ class SampleMoneySource extends ChangeNotifier
       method: current.method,
       yourMinor: current.yourMinor,
       yourWeight: current.yourWeight,
+      groupId: current.groupId,
       shares: [
         for (final x in current.shares)
           _isShare(x, person, personId)
@@ -692,3 +992,24 @@ Map<String, String> sampleDigest(String? variant) => switch (variant) {
   'off' => {Prefs.nudgeOn(NudgeKind.digest).key: Prefs.nudgeOn(NudgeKind.digest).encode(false)!},
   _ => const {},
 };
+
+/// A group in the preview (in memory).
+class _SampleGroup {
+  _SampleGroup(this.name, {this.startsOn, this.endsOn, required this.members});
+  String name;
+  DateTime? startsOn;
+  DateTime? endsOn;
+  final List<int> members;
+  bool archived = false;
+}
+
+/// A group entry outside the ledger in the preview: what it is, and who
+/// paid (null: the owner).
+class _SampleEntry {
+  const _SampleEntry(this.groupId, this.kind, this.title, this.at, this.paidBy);
+  final int groupId;
+  final GroupEntryKind kind;
+  final String title;
+  final DateTime at;
+  final int? paidBy;
+}

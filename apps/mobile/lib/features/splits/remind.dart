@@ -118,26 +118,32 @@ class _BalanceCardState extends State<BalanceCard> {
 /// Composes a reminder for [person] ([balance]'s) and hands it to WhatsApp or
 /// the share sheet. The first time, it asks for the owner's UPI id inline
 /// ([PayToForm]). Completes with when the reminder was shared (null: not).
+/// [choices], when given, are what it may ask for instead of [balance]'s
+/// ([reminderChoices]): a group's settle-up line (T14).
 Future<DateTime?> showRemindSheet(
   BuildContext context, {
   required Reminders reminders,
   required PersonBalance balance,
   required KnownPerson person,
+  List<ReminderFor>? choices,
 }) => showModalBottomSheet<DateTime>(
   context: context,
   routeSettings: keepOnLink,
   isScrollControlled: true,
   useSafeArea: true,
   elevation: 0,
-  builder: (_) => RemindSheet(reminders: reminders, balance: balance, person: person),
+  builder: (_) => RemindSheet(reminders: reminders, balance: balance, person: person, choices: choices),
 );
 
 /// The reminder sheet ([showRemindSheet]).
 class RemindSheet extends StatefulWidget {
-  const RemindSheet({super.key, required this.reminders, required this.balance, required this.person});
+  const RemindSheet({super.key, required this.reminders, required this.balance, required this.person, this.choices});
   final Reminders reminders;
   final PersonBalance balance;
   final KnownPerson person;
+
+  /// What it may ask for; null: [reminderChoices] of [balance].
+  final List<ReminderFor>? choices;
 
   @override
   State<RemindSheet> createState() => _RemindSheetState();
@@ -149,7 +155,7 @@ class _RemindSheetState extends State<RemindSheet> {
 
   /// Changing the UPI id ("Change"), or giving it the first time.
   var _editing = false;
-  late final List<ReminderFor> _choices = reminderChoices(widget.balance);
+  late final List<ReminderFor> _choices = widget.choices ?? reminderChoices(widget.balance);
   late ReminderFor? _chosen = _choices.firstOrNull;
   var _busy = false;
   String? _error;
@@ -211,12 +217,7 @@ class _RemindSheetState extends State<RemindSheet> {
     final first = widget.person.name.trim().split(RegExp(r'\s+')).first;
     return SheetFrame(
       child: SingleChildScrollView(
-        padding: EdgeInsets.fromLTRB(
-          Space.xl,
-          Space.md,
-          Space.xl,
-          Space.xl + MediaQuery.viewInsetsOf(context).bottom,
-        ),
+        padding: EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.xl + MediaQuery.viewInsetsOf(context).bottom),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -246,10 +247,7 @@ class _RemindSheetState extends State<RemindSheet> {
                   level: SurfaceLevel.raised,
                   radius: Radii.tile,
                   padding: const EdgeInsets.symmetric(vertical: Space.xs),
-                  child: RowGroup(
-                    indent: Space.lg,
-                    children: [for (final ch in _choices) _choice(context, ch)],
-                  ),
+                  child: RowGroup(indent: Space.lg, children: [for (final ch in _choices) _choice(context, ch)]),
                 ),
               ],
               const SectionTitle('Message'),
@@ -336,7 +334,11 @@ class _RemindSheetState extends State<RemindSheet> {
         padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.md),
         child: Row(
           children: [
-            Icon(on ? Icons.radio_button_checked : Icons.radio_button_unchecked, size: 20, color: on ? c.accent : c.muted),
+            Icon(
+              on ? Icons.radio_button_checked : Icons.radio_button_unchecked,
+              size: 20,
+              color: on ? c.accent : c.muted,
+            ),
             const SizedBox(width: Space.md),
             Expanded(
               child: Text(
@@ -624,12 +626,7 @@ class PayToSettingsSection extends StatelessWidget {
     elevation: 0,
     builder: (context) => SheetFrame(
       child: SingleChildScrollView(
-        padding: EdgeInsets.fromLTRB(
-          Space.xl,
-          Space.md,
-          Space.xl,
-          Space.xl + MediaQuery.viewInsetsOf(context).bottom,
-        ),
+        padding: EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.xl + MediaQuery.viewInsetsOf(context).bottom),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [

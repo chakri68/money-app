@@ -1,0 +1,586 @@
+/// Groups and trips (T14): people splitting payments together, a thin
+/// layer over the foundations. The figures (who paid, each share, nets, the
+/// settle-up plan) are insights' `groupSummary` (F1); members are F7's
+/// people; the owner's payments in a group are splits (`SplitActions`), and
+/// what members paid or settled outside the ledger are group entries, never
+/// the owner's spend, income or budget. A friend is paid through a UPI pay
+/// link opened in a UPI app (F7 `UpiLink`, [PayLinkOpener]); a friend who
+/// owes is reminded through T12's [Reminders]; the app never pays or sends
+/// anything itself. Screens open a group by `money://splits/group/<id>`
+/// (F4).
+///
+/// Written to the ledger on the phone (`LedgerMoneySource`) and kept in
+/// memory in the web preview (`SampleMoneySource`); shared code knows only
+/// [GroupActions], so it never imports storage.
+library;
+
+import 'package:money_domain/money_domain.dart' show UpiLink;
+
+import 'insights.dart';
+import 'people.dart';
+import 'reminders.dart';
+import 'share.dart';
+import 'snapshot.dart';
+import 'split_actions.dart';
+
+/// The owner's id in a group's figures: never a person's key (names are
+/// never blank).
+const youKey = '';
+
+/// A person in a group (besides the owner).
+final class GroupMember {
+  const GroupMember(this.personId, this.name);
+  final int personId;
+  final String name;
+
+  /// Their id in insights (the name's key, as for every split).
+  String get key => personKey(name);
+
+  @override
+  bool operator ==(Object other) => other is GroupMember && other.personId == personId && other.name == name;
+  @override
+  int get hashCode => Object.hash(personId, name);
+}
+
+/// What a group entry is.
+enum GroupEntryKind {
+  /// One of the owner's payments, split in the group (in the ledger).
+  payment,
+
+  /// Something a member paid for the group: not in the ledger, never the
+  /// owner's spend.
+  expense,
+
+  /// One person paid another back (settling up); not spending.
+  settlement,
+}
+
+/// One payment or entry in a group, newest first in [GroupView.entries].
+final class GroupEntry {
+  const GroupEntry({
+    required this.id,
+    required this.kind,
+    required this.title,
+    required this.at,
+    required this.split,
+    this.paidBy,
+    this.credit = false,
+    this.orphaned = false,
+  });
+
+  /// The payment's transaction id, or the entry's id (`entry:<n>`).
+  final String id;
+  final GroupEntryKind kind;
+  final String title;
+  final DateTime at;
+
+  /// The parts: the owner's ([TxnSplit.yourMinor]) and everyone else's,
+  /// the payer's own included; adding up to [TxnSplit.totalMinor].
+  final TxnSplit split;
+
+  /// Who paid, when not the owner.
+  final GroupMember? paidBy;
+
+  /// Money the owner received, split (a refund shared in the group).
+  final bool credit;
+
+  /// The payment is no longer recorded: listed, never counted.
+  final bool orphaned;
+
+  int get totalMinor => split.totalMinor;
+
+  /// A settle-up's receiver (null: the owner).
+  GroupMember? get paidTo => switch (split.shares) {
+    [final s, ...] when s.personId != null => GroupMember(s.personId!, s.name),
+    _ => null,
+  };
+}
+
+/// A group as the screens show it.
+final class GroupView {
+  const GroupView({
+    required this.id,
+    required this.name,
+    this.startsOn,
+    this.endsOn,
+    this.archived = false,
+    this.members = const [],
+    this.entries = const [],
+  });
+  final int id;
+  final String name;
+
+  /// Its first and last day, when it has dates (a trip).
+  final DateTime? startsOn;
+  final DateTime? endsOn;
+  final bool archived;
+
+  /// Everyone in it besides the owner, in the order they were added.
+  final List<GroupMember> members;
+
+  /// Newest first.
+  final List<GroupEntry> entries;
+
+  /// The figures (insights), computed once per view.
+  GroupFigures get figures => _figures[this] ??= _figuresOf(this);
+
+  /// The route that opens it.
+  String get link => 'money://splits/group/$id';
+}
+
+final _figures = Expando<GroupFigures>('groupFigures');
+
+/// One person's figures in a group ([member] null: the owner).
+final class MemberFigures {
+  const MemberFigures({this.member, required this.paidMinor, required this.shareMinor, required this.netMinor});
+  final GroupMember? member;
+
+  /// What they paid for the group.
+  final int paidMinor;
+
+  /// Their part of what the group spent.
+  final int shareMinor;
+
+  /// Positive: they are owed this much; negative: they owe it.
+  final int netMinor;
+}
+
+/// One transfer of the settle-up plan: [from] pays [to] ([null]: the owner).
+final class SettleLine {
+  const SettleLine({this.from, this.to, required this.amountMinor});
+  final GroupMember? from;
+  final GroupMember? to;
+  final int amountMinor;
+
+  /// The owner pays.
+  bool get youPay => from == null;
+
+  /// The owner is paid.
+  bool get youGet => to == null;
+
+  @override
+  bool operator ==(Object other) =>
+      other is SettleLine && other.from == from && other.to == to && other.amountMinor == amountMinor;
+  @override
+  int get hashCode => Object.hash(from, to, amountMinor);
+}
+
+/// A group in figures (insights' `groupSummary` over its entries).
+final class GroupFigures {
+  const GroupFigures({required this.totalMinor, required this.people, required this.lines, required this.yourNetMinor});
+
+  /// What the group spent (settle-ups are not spending).
+  final int totalMinor;
+
+  /// The owner first, then the members in order, then anyone else in its
+  /// payments.
+  final List<MemberFigures> people;
+
+  /// The fewest transfers that settle everyone (insights' plan, in its
+  /// order).
+  final List<SettleLine> lines;
+
+  /// What the owner is owed (positive) or owes (negative) in the group.
+  final int yourNetMinor;
+
+  /// Nobody owes anybody.
+  bool get settled => lines.isEmpty;
+}
+
+/// [g]'s entries as insights counts them: its payments and members'
+/// expenses (orphaned ones never), and its settle-ups as transfers already
+/// made.
+GroupPayments groupPaymentsOf(GroupView g) => GroupPayments(
+  [
+    for (final e in g.entries)
+      if (!e.orphaned && e.kind != GroupEntryKind.settlement)
+        Payment(
+          id: e.id,
+          at: e.at,
+          amountMinor: e.totalMinor,
+          flow: e.credit ? MoneyFlow.income : MoneyFlow.spend,
+          category: Category.other.name,
+          paidBy: e.paidBy?.key,
+          shares: [
+            for (final x in e.split.shares)
+              Share(personId: personKey(x.name), amountMinor: x.amountMinor, paidMinor: x.paidMinor),
+          ],
+        ),
+  ],
+  settled: [
+    for (final e in g.entries)
+      if (e.kind == GroupEntryKind.settlement && e.totalMinor > 0)
+        Transfer(e.paidBy?.key ?? youKey, e.paidTo?.key ?? youKey, e.totalMinor),
+  ],
+);
+
+GroupFigures _figuresOf(GroupView g) {
+  final s = groupSummary(groupPaymentsOf(g), me: youKey);
+  // Everyone by key: members first, then whoever else is in its entries.
+  final who = <String, GroupMember>{for (final m in g.members) m.key: m};
+  for (final e in g.entries) {
+    if (e.paidBy case final p?) who.putIfAbsent(p.key, () => p);
+    for (final x in e.split.shares) {
+      if (x.personId case final id?) who.putIfAbsent(personKey(x.name), () => GroupMember(id, x.name));
+    }
+  }
+  MemberFigures of(String key) => MemberFigures(
+    member: key == youKey ? null : who[key],
+    paidMinor: s.paidMinor[key] ?? 0,
+    shareMinor: s.shareMinor[key] ?? 0,
+    netMinor: s.net[key] ?? 0,
+  );
+  return GroupFigures(
+    totalMinor: s.totalMinor,
+    people: [of(youKey), for (final k in who.keys) of(k)],
+    lines: [
+      for (final t in s.transfers)
+        SettleLine(
+          from: t.from == youKey ? null : who[t.from],
+          to: t.to == youKey ? null : who[t.to],
+          amountMinor: t.amountMinor,
+        ),
+    ],
+    yourNetMinor: s.net[youKey] ?? 0,
+  );
+}
+
+/// The owner's balance with each person in [g] (positive: they pay the
+/// owner) from its plan, by person key.
+Map<String, int> yourLinesIn(GroupView g) => {
+  for (final l in g.figures.lines)
+    if (l.youPay && l.to != null)
+      l.to!.key: -l.amountMinor
+    else if (l.youGet && l.from != null)
+      l.from!.key: l.amountMinor,
+};
+
+/// One group's line in a person's balance on the Splits tab.
+final class PersonGroupLine {
+  const PersonGroupLine({required this.groupId, required this.name, required this.amountMinor});
+  final int groupId;
+
+  /// The group's name.
+  final String name;
+
+  /// Positive: they pay the owner this in the group; negative: the owner
+  /// pays them.
+  final int amountMinor;
+}
+
+/// "12–16 Dec", "28 Nov – 2 Dec", "From 12 Dec", "Until 16 Dec", "" (no
+/// dates); the year when it is not [now]'s.
+String groupDates(GroupView g, {DateTime? now}) {
+  final (a, b) = (g.startsOn, g.endsOn);
+  String day(DateTime d, {bool month = true}) =>
+      '${d.day}${month ? ' ${_months[d.month - 1]}' : ''}${now != null && d.year != now.year && month ? ' ${d.year}' : ''}';
+  return switch ((a, b)) {
+    (null, null) => '',
+    (final a?, null) => 'From ${day(a)}',
+    (null, final b?) => 'Until ${day(b)}',
+    (final a?, final b?) when a.year == b.year && a.month == b.month && a.day == b.day => day(a),
+    (final a?, final b?) when a.year == b.year && a.month == b.month => '${day(a, month: false)}–${day(b)}',
+    (final a?, final b?) => '${day(a)} – ${day(b)}',
+  };
+}
+
+const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/// A group's summary to share as text (no server): "Goa trip · 4 people ·
+/// ₹48,200 total", each person's paid and share, then the settle-up lines.
+/// The owner is [you] (their name, else "Me": the text is read by friends).
+String groupShareText(GroupView g, {String? you}) {
+  final f = g.figures;
+  final me = (you?.trim().isNotEmpty ?? false) ? you!.trim() : 'Me';
+  String name(GroupMember? m) => m?.name ?? me;
+  final people = 1 + g.members.length;
+  final dates = groupDates(g);
+  final lines = <String>[
+    [
+      g.name,
+      if (dates.isNotEmpty) dates,
+      '$people ${people == 1 ? 'person' : 'people'}',
+      '${_rupees(f.totalMinor)} total',
+    ].join(' · '),
+    '',
+    for (final p in f.people)
+      if (p.paidMinor != 0 || p.shareMinor != 0)
+        '${name(p.member)}: paid ${_rupees(p.paidMinor)} · share ${_rupees(p.shareMinor)}',
+    '',
+    if (f.settled)
+      'All settled up.'
+    else ...[
+      'To settle up:',
+      for (final l in f.lines) '${name(l.from)} pays ${name(l.to)} ${_rupees(l.amountMinor)}',
+    ],
+  ];
+  return lines.join('\n').replaceAll('\n\n\n', '\n\n').trim();
+}
+
+String _rupees(int minor) => (minor < 0 ? '−' : '') + SplitReminder.rupees(minor.abs());
+
+/// The owner's payments that can be added to [g] between [from] and [to]
+/// (local days, inclusive): money they paid (never a transfer), newest
+/// first. Each says whether it is in [g] already, in another group, or
+/// split already (it keeps its split).
+List<GroupCandidate> paymentsToAdd(List<Txn> txns, GroupView g, {required DateTime from, required DateTime to}) {
+  final start = DateTime(from.year, from.month, from.day);
+  final end = DateTime(to.year, to.month, to.day + 1);
+  return [
+    for (final t in txns)
+      if (t.id != null && !t.credit && !t.transfer && !t.at.isBefore(start) && t.at.isBefore(end))
+        GroupCandidate(
+          t,
+          inThis: t.split?.groupId == g.id,
+          inOther: t.split?.groupId != null && t.split?.groupId != g.id,
+        ),
+  ]..sort((a, b) => b.txn.at.compareTo(a.txn.at));
+}
+
+/// A payment offered by "Add payments".
+final class GroupCandidate {
+  const GroupCandidate(this.txn, {this.inThis = false, this.inOther = false});
+  final Txn txn;
+
+  /// In this group already (listed, checked, not changeable).
+  final bool inThis;
+
+  /// In another group (listed, not offered).
+  final bool inOther;
+
+  /// Split already, in no group: it keeps its split when added.
+  bool get keepsSplit => txn.split != null && txn.split!.groupId == null;
+}
+
+/// A group to make or change: its name, dates and (when made) members.
+final class GroupInput {
+  const GroupInput({required this.name, this.startsOn, this.endsOn, this.memberIds = const []});
+  final String name;
+  final DateTime? startsOn;
+  final DateTime? endsOn;
+
+  /// When made: its members (person ids).
+  final List<int> memberIds;
+}
+
+/// An expense a member paid for a group, to save: [paidBy] (a person id)
+/// paid [totalMinor] for [title] at [at]; [yourMinor] is the owner's part
+/// and [shares] everyone else's (the payer's own included), adding up
+/// exactly.
+final class ExpenseDraft {
+  const ExpenseDraft({
+    required this.title,
+    required this.at,
+    required this.totalMinor,
+    required this.paidBy,
+    required this.yourMinor,
+    required this.shares,
+  });
+  final String title;
+  final DateTime at;
+  final int totalMinor;
+  final int paidBy;
+  final int yourMinor;
+  final List<SplitShare> shares;
+}
+
+/// [totalMinor] split equally between [people] (person ids; [you]: the
+/// owner too), exact in paise: each gets the floor, and the remainder paise
+/// go to [payer] (who paid never asks anyone for a rounding paisa; the
+/// owner's rule for splits, `splitEqually`). Null when nobody is in it.
+({int yourMinor, Map<int, int> theirs})? equalParts(
+  int totalMinor, {
+  required bool you,
+  required List<int> people,
+  int? payer,
+}) {
+  final n = people.length + (you ? 1 : 0);
+  if (n == 0 || totalMinor < 0) return null;
+  final each = totalMinor ~/ n;
+  final rest = totalMinor - each * n;
+  final theirs = {for (final p in people) p: each};
+  var yours = you ? each : 0;
+  if (payer != null && theirs.containsKey(payer)) {
+    theirs[payer] = theirs[payer]! + rest;
+  } else if (you || people.isEmpty) {
+    yours += rest;
+  } else {
+    theirs[people.first] = theirs[people.first]! + rest;
+  }
+  return (yourMinor: yours, theirs: theirs);
+}
+
+/// A group write refused ([kind]); nothing was changed.
+class GroupProblem implements Exception {
+  const GroupProblem(this.kind);
+  final GroupProblemKind kind;
+
+  /// What the screens say.
+  String get message => switch (kind) {
+    GroupProblemKind.inAnotherGroup => 'That payment is in another group.',
+    GroupProblemKind.memberHasEntries => 'They have parts in this group. Remove those first.',
+    GroupProblemKind.notEmpty => 'Only a group with no payments can be deleted. Archive it instead.',
+    GroupProblemKind.archived => 'This group is archived. Bring it back to add to it.',
+    GroupProblemKind.noMembers => 'Add people to the group first.',
+  };
+
+  @override
+  String toString() => 'GroupProblem(${kind.name})';
+}
+
+enum GroupProblemKind { inAnotherGroup, memberHasEntries, notEmpty, archived, noMembers }
+
+/// The groups write side: one small saved-state write per call, on a tap
+/// (ADR-002); the source tells the screens to reload afterwards. Throws
+/// [GroupProblem] when a write would break what the ledger keeps true.
+abstract interface class GroupActions {
+  /// The groups a payment can be put in (not archived), with their members
+  /// (no entries): the split editor's choices.
+  Future<List<GroupView>> openGroups();
+
+  /// Makes a group; its id.
+  Future<int> createGroup(GroupInput input);
+
+  /// Renames group [id] and sets its dates.
+  Future<void> updateGroup(int id, GroupInput input);
+  Future<void> addMember(int groupId, int personId);
+  Future<void> removeMember(int groupId, int personId);
+
+  /// Archives a group (settled and put away) or brings it back.
+  Future<void> setArchived(int groupId, {required bool archived});
+
+  /// Deletes a group with no payments or entries.
+  Future<void> deleteGroup(int groupId);
+
+  /// Adds the owner's payments [txnIds]: one not split is split equally
+  /// between the owner and the members; one split already keeps its split.
+  /// How many were added.
+  Future<int> addPayments(int groupId, List<String> txnIds);
+
+  /// Puts payment [txnId]'s split in group [groupId] (null: out of its
+  /// group; it stays split).
+  Future<void> moveSplit(String txnId, int? groupId);
+
+  /// Saves an expense a member paid ([entryId]: edits it); its id.
+  Future<String> saveExpense(int groupId, ExpenseDraft draft, {String? entryId});
+
+  /// Records that [from] paid [to] back [amountMinor] (null: the owner);
+  /// its entry id.
+  Future<String> recordSettlement(int groupId, {int? from, int? to, required int amountMinor, required DateTime at});
+
+  /// Deletes an expense or a settle-up.
+  Future<void> deleteGroupEntry(String entryId);
+}
+
+/// What [Groups.settle] did, so it can be undone.
+final class SettledLine {
+  const SettledLine({this.parts = const [], this.entryId, required this.amountMinor});
+
+  /// Shares it paid (the payment, the person, what it applied, and what
+  /// was paid of the share after).
+  final List<({String txnId, int personId, String name, int appliedMinor, int paidAfter})> parts;
+
+  /// The settle-up entry for the rest, if any.
+  final String? entryId;
+  final int amountMinor;
+}
+
+/// The groups feature as a screen gets it.
+final class Groups {
+  Groups({
+    required this.actions,
+    required this.splits,
+    this.reminders,
+    this.payLinks,
+    this.sharer,
+    DateTime Function()? now,
+  }) : now = now ?? DateTime.now;
+  final GroupActions actions;
+
+  /// Shares a group's summary as text (T12's share path); null: no Share.
+  final TextSharer? sharer;
+
+  /// Part payments on shares (T13's API) and the people foundation.
+  final SplitActions splits;
+
+  /// Reminding a member who owes the owner (T12); null: no Remind.
+  final Reminders? reminders;
+
+  /// Opens a UPI app to pay a friend; null: no Pay.
+  final PayLinkOpener? payLinks;
+  final DateTime Function() now;
+
+  People? get people => splits.people;
+
+  /// Records [line] of [g] as paid. Money a member paid the owner goes to
+  /// their open parts of the owner's payments in the group first, oldest
+  /// first, through `SplitActions.payShare` (as a friend's payment does,
+  /// T13: what is paid of each part, exact, compare-and-set); the rest, and
+  /// every other line, is a settle-up entry the plan counts.
+  Future<SettledLine> settle(GroupView g, SettleLine line) async {
+    final at = now();
+    final parts = <({String txnId, int personId, String name, int appliedMinor, int paidAfter})>[];
+    var left = line.amountMinor;
+    if (line.to == null && line.from != null) {
+      final from = line.from!;
+      final open = [
+        for (final e in [...g.entries]..sort((a, b) => a.at.compareTo(b.at)))
+          if (e.kind == GroupEntryKind.payment && !e.orphaned && !e.credit)
+            for (final x in e.split.shares)
+              if ((x.personId == from.personId || personKey(x.name) == from.key) && x.openMinor > 0) (e.id, x),
+      ];
+      final applied = applyPayment([for (final (id, x) in open) (id, x.openMinor)], left).applied;
+      for (final (id, x) in open) {
+        final take = applied[id];
+        if (take == null) continue;
+        final c = await splits.payShare(id, x.name, take, personId: from.personId, expectedPaid: x.paidMinor);
+        if (!c.changed || c.appliedMinor <= 0) continue;
+        parts.add((
+          txnId: id,
+          personId: from.personId,
+          name: x.name,
+          appliedMinor: c.appliedMinor,
+          paidAfter: c.paidMinor,
+        ));
+        left -= c.appliedMinor;
+      }
+    }
+    final entry = left > 0
+        ? await actions.recordSettlement(
+            g.id,
+            from: line.from?.personId,
+            to: line.to?.personId,
+            amountMinor: left,
+            at: at,
+          )
+        : null;
+    return SettledLine(parts: parts, entryId: entry, amountMinor: line.amountMinor);
+  }
+
+  /// Takes back what [s] recorded (each part only while it is still what
+  /// [settle] left it at).
+  Future<void> undo(SettledLine s) async {
+    for (final p in s.parts) {
+      await splits.payShare(p.txnId, p.name, -p.appliedMinor, personId: p.personId, expectedPaid: p.paidAfter);
+    }
+    if (s.entryId case final id?) await actions.deleteGroupEntry(id);
+  }
+
+  /// The pay link for [line] (the owner pays [to]) to [to]'s UPI id: the
+  /// exact amount, the group's name as the note. Null when they have no
+  /// UPI id remembered.
+  static UpiLink? payLink(GroupView g, SettleLine line, KnownPerson to) {
+    if (!line.youPay || to.vpas.isEmpty) return null;
+    final vpa = ([...to.vpas]..sort()).first;
+    return UpiLink(
+      payee: vpa,
+      payeeName: to.name,
+      amountMinor: line.amountMinor,
+      note: SplitReminder.shortNote(g.name),
+    );
+  }
+
+  /// What a reminder asks for in [g]: the line's amount, for the group.
+  static ReminderFor reminderFor(GroupView g, SettleLine line) =>
+      ReminderFor(amountMinor: line.amountMinor, about: g.name, whole: true);
+}

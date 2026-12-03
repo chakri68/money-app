@@ -46,4 +46,15 @@ class ShareTest {
     fun whatsAppFirstThenBusiness() {
         assertEquals(listOf("com.whatsapp", "com.whatsapp.w4b"), Share.whatsAppPackages)
     }
+
+    @Test
+    fun onlyAUpiPayLinkIsOpened() {
+        val link = "upi://pay?pa=asha@okexample&pn=Asha&am=1200.00&tn=Goa%20trip&cu=INR"
+        assertEquals(link, Share.upiLink(link))
+        assertNull(Share.upiLink(null))
+        assertNull(Share.upiLink("https://example.com/pay"))
+        assertNull(Share.upiLink("upi://mandate?pa=asha@okexample"))
+        assertNull(Share.upiLink("upi://pay?pa=asha@okexample&pn=A sha"))
+        assertNull(Share.upiLink("upi://pay?" + "a".repeat(Share.MAX_LINK)))
+    }
 }

@@ -192,6 +192,8 @@ class _DeviceShellState extends State<DeviceShell> {
           accounts: data.accounts,
           trackedFrom: data.trackedFrom,
           reminders: _session.source.reminders,
+          groups: data.groups,
+          openGroup: _opener.openGroup,
         ),
       ),
       MoneyView(

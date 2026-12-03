@@ -8,6 +8,7 @@ import '../app/ask_once.dart' show askAnswered;
 import '../app/budgets.dart' show BudgetActions;
 import '../app/card_bills.dart';
 import '../app/entry_actions.dart';
+import '../app/groups.dart';
 import '../app/insights.dart' show AnomalyReason, MonthlyBudget, monthToDate, paymentsOf;
 import '../app/insights.dart' as app show personKey;
 import '../app/jobs/job_kind.dart';
@@ -74,10 +75,7 @@ Future<MoneySnapshot> snapshotFromLedger(
   // Card bills (T11): the bills messages gave, and the user's own cards (a
   // card the ledger has an account for, or one with a bill).
   final billRecords = await ledger.cardBills(since: trackFrom);
-  final ownCards = {
-    for (final a in known) ?a.mask,
-    for (final b in billRecords) b.bill.card,
-  };
+  final ownCards = {for (final a in known) ?a.mask, for (final b in billRecords) b.bill.card};
   final people = await ledger.people();
   final stored = {for (final x in await ledger.splits()) x.txnId: x};
   // Friends' payments that settled shares, and suggestions (T13).
@@ -265,6 +263,10 @@ Future<MoneySnapshot> snapshotFromLedger(
     );
   }
 
+  // Groups and trips (T14): their payments (splits in the group, from the
+  // list above, so the figures and the rows agree) and members' entries.
+  final groups = groupViewsOf(await ledger.groups(), await ledger.groupEntries(), splitPayments);
+
   return MoneySnapshot(
     month: figures.month.start,
     spentMinor: figures.spentMinor,
@@ -278,7 +280,9 @@ Future<MoneySnapshot> snapshotFromLedger(
       ids: {for (final p in people) app.personKey(p.name): p.id},
       remindedAt: remindedAt,
       paybacks: paid,
+      groups: groups,
     ),
+    groups: groups,
     knownPeople: [for (final p in people) p.name],
     txns: txns,
     review: review,
@@ -393,6 +397,47 @@ PayeeChoices payeeChoicesFrom(PayeeRecord p) => PayeeChoices(
   notSubscriptionAt: p.fine[notSubscriptionFlag]?.toLocal(),
 );
 
+/// Stored groups as the screens show them: each with its payments (the
+/// [splitPayments] in it) and its [entries] (what members paid, settle-ups),
+/// newest first.
+List<GroupView> groupViewsOf(List<StoredGroup> groups, List<StoredSplit> entries, List<SplitPayment> splitPayments) => [
+  for (final g in groups)
+    GroupView(
+      id: g.id,
+      name: g.name,
+      startsOn: g.startsOn,
+      endsOn: g.endsOn,
+      archived: g.archived,
+      members: [for (final m in g.members) GroupMember(m.id, m.name)],
+      entries: [
+        for (final p in splitPayments)
+          if (p.split.groupId == g.id)
+            GroupEntry(
+              id: p.txnId,
+              kind: GroupEntryKind.payment,
+              title: p.title,
+              at: p.at ?? DateTime(0),
+              split: p.split,
+              credit: p.credit,
+              orphaned: p.orphaned,
+            ),
+        for (final e in entries)
+          if (e.groupId == g.id && e.kind != null)
+            GroupEntry(
+              id: e.txnId,
+              kind: e.kind == EntryKind.settlement ? GroupEntryKind.settlement : GroupEntryKind.expense,
+              title: e.title ?? (e.kind == EntryKind.settlement ? 'Settled up' : 'Expense'),
+              at: (e.occurredAt ?? e.createdAt).toLocal(),
+              split: txnSplitOf(e)!,
+              paidBy: switch (e.paidBy) {
+                final p? => GroupMember(p.id, p.name),
+                null => null,
+              },
+            ),
+      ]..sort((a, b) => b.at.compareTo(a.at)),
+    ),
+];
+
 /// A stored split as the screens show it.
 TxnSplit? txnSplitOf(StoredSplit? s) => s == null
     ? null
@@ -401,14 +446,10 @@ TxnSplit? txnSplitOf(StoredSplit? s) => s == null
         method: s.method,
         yourMinor: s.yourMinor,
         yourWeight: s.yourWeight,
+        groupId: s.groupId,
         shares: [
-          for (final x in s.shares) SplitShare(
-            x.person.name,
-            x.amountMinor,
-            weight: x.weight,
-            paidMinor: x.paidMinor,
-            personId: x.person.id,
-          ),
+          for (final x in s.shares)
+            SplitShare(x.person.name, x.amountMinor, weight: x.weight, paidMinor: x.paidMinor, personId: x.person.id),
         ],
       );
 
@@ -623,7 +664,8 @@ class LedgerMoneySource extends ChangeNotifier
         EntryActions,
         PayeeActions,
         BudgetActions,
-        CardBillActions {
+        CardBillActions,
+        GroupActions {
   LedgerMoneySource(
     this.api, {
     this.now = DateTime.now,
@@ -943,13 +985,16 @@ class LedgerMoneySource extends ChangeNotifier
       for (final x in (await _read((store) => store.split(txnId)))?.shares ?? const <StoredShare>[])
         x.person.id: x.paidMinor,
     };
-    await _read(
+    await _group(
       (store) => store.saveSplit(
         txnId,
         method: split.method,
         yourMinor: split.yourMinor,
         yourWeight: split.yourWeight,
-        shares: [for (final x in split.shares) ShareInput(x.name, x.amountMinor, weight: x.weight, personId: x.personId)],
+        shares: [
+          for (final x in split.shares) ShareInput(x.name, x.amountMinor, weight: x.weight, personId: x.personId),
+        ],
+        groupId: split.groupId,
       ),
     );
     try {
@@ -1018,6 +1063,131 @@ class LedgerMoneySource extends ChangeNotifier
     return share?.person.id ?? (throw StateError('no such share'));
   }
 
+  // Groups and trips (T14, GroupActions): one small write each, then the
+  // screens reload; payments moving in or out of a group chain insights
+  // (as any split change).
+
+  /// The groups feature over this source: shares paid through [payShare],
+  /// friends reminded through [reminders], UPI apps opened through the
+  /// platform.
+  @override
+  late final Groups groups = Groups(
+    actions: this,
+    splits: this,
+    reminders: reminders,
+    payLinks: sharer is PayLinkOpener ? sharer as PayLinkOpener : null,
+    sharer: sharer,
+    now: now,
+  );
+
+  @override
+  Future<List<GroupView>> openGroups() async => [
+    for (final g in await _read((s) => s.groups()))
+      if (!g.archived)
+        GroupView(id: g.id, name: g.name, members: [for (final m in g.members) GroupMember(m.id, m.name)]),
+  ];
+
+  @override
+  Future<int> createGroup(GroupInput input) async {
+    final g = await _group(
+      (s) => s.createGroup(input.name, startsOn: input.startsOn, endsOn: input.endsOn, members: input.memberIds),
+    );
+    changed();
+    return g.id;
+  }
+
+  @override
+  Future<void> updateGroup(int id, GroupInput input) async {
+    await _group((s) => s.updateGroup(id, name: input.name, startsOn: input.startsOn, endsOn: input.endsOn));
+    changed();
+  }
+
+  @override
+  Future<void> addMember(int groupId, int personId) async {
+    await _group((s) => s.addGroupMember(groupId, personId));
+    changed();
+  }
+
+  @override
+  Future<void> removeMember(int groupId, int personId) async {
+    await _group((s) => s.removeGroupMember(groupId, personId));
+    changed();
+  }
+
+  @override
+  Future<void> setArchived(int groupId, {required bool archived}) async {
+    await _group((s) => s.setGroupArchived(groupId, archived: archived));
+    changed();
+  }
+
+  @override
+  Future<void> deleteGroup(int groupId) async {
+    await _group((s) => s.deleteGroup(groupId));
+    changed();
+  }
+
+  @override
+  Future<int> addPayments(int groupId, List<String> txnIds) async {
+    final n = await _group((s) => s.addToGroup(groupId, txnIds));
+    await _paymentsChanged();
+    return n;
+  }
+
+  @override
+  Future<void> moveSplit(String txnId, int? groupId) async {
+    await _group((s) => s.moveSplitToGroup(txnId, groupId));
+    await _paymentsChanged();
+  }
+
+  @override
+  Future<String> saveExpense(int groupId, ExpenseDraft draft, {String? entryId}) async {
+    final e = await _group(
+      (s) => s.saveExpense(
+        groupId,
+        ExpenseInput(
+          title: draft.title,
+          at: draft.at,
+          totalMinor: draft.totalMinor,
+          paidBy: draft.paidBy,
+          yourMinor: draft.yourMinor,
+          shares: [for (final x in draft.shares) ShareInput(x.name, x.amountMinor, personId: x.personId)],
+        ),
+        entryId: entryId,
+      ),
+    );
+    changed();
+    return e.txnId;
+  }
+
+  @override
+  Future<String> recordSettlement(
+    int groupId, {
+    int? from,
+    int? to,
+    required int amountMinor,
+    required DateTime at,
+  }) async {
+    final e = await _group((s) => s.recordSettlement(groupId, from: from, to: to, amountMinor: amountMinor, at: at));
+    changed();
+    return e.txnId;
+  }
+
+  @override
+  Future<void> deleteGroupEntry(String entryId) async {
+    await _group((s) => s.deleteGroupEntry(entryId));
+    changed();
+  }
+
+  /// A groups write; storage's conflict as the app's ([GroupProblem]:
+  /// screens never import storage).
+  Future<T> _group<T>(Future<T> Function(LedgerStore) write) async {
+    try {
+      return await _read(write);
+    } on GroupConflict catch (e) {
+      throw GroupProblem(GroupProblemKind.values.byName(e.kind.name));
+    }
+  }
+
   // People (F7, PeopleActions): one small write each, then the screens
   // reload (the people remembered are listed as known).
 
@@ -1035,7 +1205,8 @@ class LedgerMoneySource extends ChangeNotifier
       _person((s) => s.personWithPhone(rawPhone, name: name));
 
   @override
-  Future<KnownPerson> personWithVpa(String rawVpa, {String? name}) => _person((s) => s.personWithVpa(rawVpa, name: name));
+  Future<KnownPerson> personWithVpa(String rawVpa, {String? name}) =>
+      _person((s) => s.personWithVpa(rawVpa, name: name));
 
   @override
   Future<KnownPerson> addVpa(int id, String rawVpa) => _person((s) => s.addPersonVpa(id, rawVpa));

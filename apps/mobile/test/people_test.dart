@@ -4,6 +4,7 @@ import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:money_app/app/groups.dart' show Groups;
 import 'package:money_app/app/paybacks.dart';
 import 'package:money_app/app/people.dart';
 import 'package:money_app/app/person_chooser.dart';
@@ -42,6 +43,9 @@ class _Splits implements SplitActions {
   final People? people;
   @override
   Paybacks? get paybacks => null;
+
+  @override
+  Groups? get groups => null;
   final saved = <TxnSplit>[];
 
   @override
@@ -52,8 +56,14 @@ class _Splits implements SplitActions {
   Future<void> settleShare(String txnId, String person, {required bool settled, int? personId}) async {}
 
   @override
-  Future<ShareChange> payShare(String txnId, String person, int deltaMinor, {int? personId, int? expectedPaid, DateTime? at}) async =>
-      throw StateError('no such share');
+  Future<ShareChange> payShare(
+    String txnId,
+    String person,
+    int deltaMinor, {
+    int? personId,
+    int? expectedPaid,
+    DateTime? at,
+  }) async => throw StateError('no such share');
 }
 
 class _Api extends CaptureApi {
@@ -436,11 +446,12 @@ void main() {
       expect((await store.person(a.id))!.vpas, {'9876543210@ybl'});
     });
 
-    testWidgets('a refused merge names the payment to settle or reopen first', (t) async {
+    testWidgets('a merge where one part is settled and one open adds them up (T14)', (t) async {
+      late String txn;
       await t.runAsync(() async {
         final o = reading(amount: 1000, at: DateTime(2026, 12, 14, 20), payee: 'Dinner Place');
         await store.record(message('sms:1', o), o);
-        final txn = (await store.observation('sms:1'))!.txnId!;
+        txn = (await store.observation('sms:1'))!.txnId!;
         await store.saveSplit(
           txn,
           method: SplitMethod.amounts,
@@ -474,11 +485,9 @@ void main() {
       await t.tap(find.widgetWithText(TextButton, 'Merge'));
       await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
       await t.pumpAndSettle();
-      expect(
-        find.text('Both are in Dinner Place · 14 Dec · ₹10.00, one settled and one not. Settle or reopen one first.'),
-        findsOneWidget,
-      );
-      expect(await t.runAsync(() => store.people()), hasLength(2));
+      expect(await t.runAsync(() => store.people()), hasLength(1));
+      final share = (await t.runAsync(() => store.split(txn)))!.shares.single;
+      expect((share.amountMinor, share.paidMinor, share.settled), (400, 200, false));
     });
 
     group('split editor rows follow the person', () {

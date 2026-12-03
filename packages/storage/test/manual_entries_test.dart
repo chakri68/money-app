@@ -12,6 +12,7 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart' hide Skip;
 
 import 'drift/ledger/generated/schema.dart';
+import 'groups_test.dart' show undoSchema9, v8Splits;
 import 'ledger_store_test.dart' show fixedClock, message, reading, t0;
 
 const card = 'acct:hdfc:1234';
@@ -357,6 +358,7 @@ void main() {
       ]) {
         raw.execute('DROP TABLE $t');
       }
+      undoSchema9(raw);
       raw.execute('PRAGMA user_version = 3');
       const tables = [
         'observations',
@@ -370,7 +372,7 @@ void main() {
         'split_shares',
       ];
       final before = {
-        for (final t in tables) t: raw.select('SELECT * FROM "$t" ORDER BY 1').map((r) => r.values.toString()).toList(),
+        for (final t in tables) t: raw.select(_rows(t)).map((r) => r.values.toString()).toList(),
       };
       raw.close();
 
@@ -379,10 +381,10 @@ void main() {
       await s.chooseCategory('txn:txn:1', 'food');
       await s.close();
       final after = sqlite3.open(path);
-      expect(after.select('PRAGMA user_version').single.values.single, 8);
+      expect(after.select('PRAGMA user_version').single.values.single, 9);
       for (final t in tables) {
         expect(
-          after.select('SELECT * FROM "$t" ORDER BY 1').map((r) => r.values.toString()).toList(),
+          after.select(_rows(t)).map((r) => r.values.toString()).toList(),
           before[t],
           reason: t,
         );
@@ -429,6 +431,7 @@ void main() {
       ]) {
         raw.execute('DROP TABLE $t');
       }
+      undoSchema9(raw);
       raw.execute('PRAGMA user_version = 3');
       raw.close();
       final stores = await Future.wait([
@@ -476,3 +479,6 @@ void _plainForTests(Database db) {
   db.execute('PRAGMA busy_timeout = 5000');
   db.execute('PRAGMA journal_mode = WAL');
 }
+
+/// A table's rows, the columns it had before schema 9 for `splits`.
+String _rows(String table) => table == 'splits' ? '$v8Splits ORDER BY 1' : 'SELECT * FROM "$table" ORDER BY 1';

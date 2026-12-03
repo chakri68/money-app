@@ -1,3 +1,4 @@
+import 'groups.dart';
 import 'paybacks.dart';
 import 'people.dart';
 import 'snapshot.dart';
@@ -70,4 +71,8 @@ abstract interface class SplitActions {
   /// Friends' payments that settle their shares (T13): undo, and the
   /// suggestions' answers; null: none.
   Paybacks? get paybacks;
+
+  /// Groups and trips (T14): the split editor's "Add to group", the
+  /// groups' pages; null: none.
+  Groups? get groups;
 }

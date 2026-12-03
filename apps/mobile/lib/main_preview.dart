@@ -26,6 +26,7 @@ import 'features/entry/entry_sheet.dart';
 import 'features/overview/overview_page.dart';
 import 'features/review/review_page.dart';
 import 'features/setup/first_run_page.dart';
+import 'features/splits/group_sheets.dart';
 import 'features/splits/remind.dart';
 import 'features/splits/split_editor.dart';
 import 'features/splits/splits_page.dart';
@@ -110,9 +111,26 @@ class _PreviewAppState extends State<PreviewApp> {
   void initState() {
     super.initState();
     // ?open=settings|txn|message|split|splitask|person|payback|nudge|remind|add|entry|category|budget|budgetsheet|subscriptions|bill|billpaid
+    // |group|groupsettle|groupadd|groupexpense|newgroup
     // opens that page or sheet (screenshots).
     final open = Uri.base.queryParameters['open'];
     if (open != null) WidgetsBinding.instance.addPostFrameCallback((_) => _open(open));
+  }
+
+  /// The element under [root] with [key] (screenshots scroll to it).
+  static BuildContext? _find(BuildContext root, Key key) {
+    Element? found;
+    void visit(Element e) {
+      if (found != null) return;
+      if (e.widget.key == key) {
+        found = e;
+        return;
+      }
+      e.visitChildren(visit);
+    }
+
+    (root as Element).visitChildren(visit);
+    return found;
   }
 
   Future<void> _open(String what) async {
@@ -217,6 +235,27 @@ class _PreviewAppState extends State<PreviewApp> {
           await Future<void>.delayed(const Duration(milliseconds: 400));
           if (context.mounted) showCategoryPicker(context, txn);
         }
+      case 'group' || 'groupsettle' || 'groupadd' || 'groupexpense':
+        // The sample trip's page (money://splits/group/<id>); scrolled to
+        // its settle-up, or with "Add your payments" or "Someone else
+        // paid" open.
+        final trip = data.groups.firstWhere((g) => !g.archived);
+        unawaited(_opener(context, GroupRoute(trip.id)));
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+        final top = _nav.currentContext;
+        if (top == null || !top.mounted) return;
+        switch (what) {
+          case 'groupsettle':
+            if (_find(top, const ValueKey('group-settle')) case final settle?) {
+              await Scrollable.ensureVisible(settle, alignment: 0.05);
+            }
+          case 'groupadd':
+            await showAddPayments(top, groups: _source.groups, group: trip, txns: data.txns, now: _sampleNow);
+          case 'groupexpense':
+            await showExpenseSheet(top, groups: _source.groups, group: trip, now: _sampleNow);
+        }
+      case 'newgroup':
+        await showGroupEditor(context, groups: _source.groups, knownPeople: data.knownPeople);
       case 'budget':
         await _opener(context, const BudgetRoute());
       case 'subscriptions':
@@ -376,6 +415,8 @@ class _PreviewAppState extends State<PreviewApp> {
                     accounts: data.accounts,
                     trackedFrom: data.trackedFrom,
                     reminders: _source.reminders,
+                    groups: data.groups,
+                    openGroup: _opener.openGroup,
                   ),
                 ),
                 MoneyView(

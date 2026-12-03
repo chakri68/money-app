@@ -48,7 +48,22 @@ final class StoredShare {
   int get openMinor => paidMinor >= amountMinor ? 0 : amountMinor - paidMinor;
 }
 
-/// A stored split of transaction [txnId].
+/// What a group entry outside the ledger is (schema 9).
+enum EntryKind {
+  /// A payment a member made for the group ("Asha paid ₹6,000 for the
+  /// hotel"): never the owner's spend, income or budget.
+  expense,
+
+  /// A settle-up transfer: [StoredSplit.paidBy] (null: the owner) paid the
+  /// one share's person (no share: the owner) back.
+  settlement,
+}
+
+/// The prefix of a group entry's id ([StoredSplit.txnId] of an entry).
+const groupEntryPrefix = 'entry:';
+
+/// A stored split of transaction [txnId], or a group's entry outside the
+/// ledger ([kind] set; [txnId] is then its `entry:<n>` id).
 final class StoredSplit {
   const StoredSplit({
     required this.txnId,
@@ -60,8 +75,25 @@ final class StoredSplit {
     required this.shares,
     required this.createdAt,
     required this.updatedAt,
+    this.groupId,
+    this.paidBy,
+    this.kind,
+    this.title,
+    this.occurredAt,
   });
   final String txnId;
+
+  /// The group it belongs to, if any.
+  final int? groupId;
+
+  /// Who paid, when not the owner.
+  final Person? paidBy;
+
+  /// Null: the split of a ledger payment. Else a group entry outside the
+  /// ledger, with its own [title] and [occurredAt].
+  final EntryKind? kind;
+  final String? title;
+  final DateTime? occurredAt;
 
   /// The payment's amount and direction when it was split (the payment may
   /// change or be voided later; the split keeps these).

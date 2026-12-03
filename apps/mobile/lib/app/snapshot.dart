@@ -1,15 +1,18 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:money_domain/money_domain.dart' show SplitMethod, SplitParts;
 
-import 'package:money_insights/money_insights.dart' as insights show balancesOf, balanceTotals;
+import 'package:money_insights/money_insights.dart' as insights show balancesWithGroups, balanceTotals;
 
 import 'card_bills.dart';
+import 'groups.dart';
 import 'insights.dart';
 import 'jobs/saved_insights.dart';
 import 'payee_memory.dart';
 import 'theme.dart';
 
 export 'package:money_domain/money_domain.dart' show SplitMethod, SplitParts;
+
+export 'groups.dart' show GroupView, PersonGroupLine;
 
 /// What the screens show: built from the ledger on the phone
 /// (`lib/capture/ledger_snapshot.dart`, through a `MoneySource` in
@@ -256,7 +259,21 @@ class TxnSplit {
     required this.yourMinor,
     this.yourWeight,
     required this.shares,
+    this.groupId,
   });
+
+  /// The group (T14) the payment is in, if any.
+  final int? groupId;
+
+  /// This split in group [id] (null: in none).
+  TxnSplit inGroup(int? id) => TxnSplit(
+    totalMinor: totalMinor,
+    method: method,
+    yourMinor: yourMinor,
+    yourWeight: yourWeight,
+    shares: shares,
+    groupId: id,
+  );
 
   /// The payment's amount when it was split. When the payment's amount
   /// changes later (a re-read), the split keeps this and says so.
@@ -431,8 +448,21 @@ class PersonBalance {
     this.personId,
     this.remindedAt,
     this.suggestions = const [],
+    this.groups = const [],
   });
   final String name;
+
+  /// What they pay the owner (positive) or the owner pays them (negative)
+  /// in each group, from its settle-up plan (T14); their parts of the
+  /// group's payments are in [payments] too, but the group's lines are what
+  /// counts.
+  final List<PersonGroupLine> groups;
+
+  /// Their parts of payments in no group (the group's show as [groups]).
+  List<PersonShare> get loosePayments => [
+    for (final s in payments)
+      if (s.payment.split.groupId == null) s,
+  ];
 
   /// The remembered person's id (F7), when known.
   final int? personId;
@@ -441,7 +471,8 @@ class PersonBalance {
   final DateTime? remindedAt;
 
   /// Positive: they owe you. Negative: you owe them. Open shares of
-  /// recorded payments only (orphaned splits are not counted).
+  /// recorded payments in no group (orphaned splits are not counted), plus
+  /// their lines in each group's settle-up plan ([groups]).
   final int amountMinor;
 
   /// Their parts of split payments, newest first, settled ones included.
@@ -453,19 +484,22 @@ class PersonBalance {
 }
 
 /// Each person's balance over [payments] (their open shares: owed to you for
-/// a payment you made, owed by you for money you received; computed by
-/// insights' `balancesOf`), people with a balance first (largest first),
-/// then by name. Shares of orphaned splits are listed under the person but
-/// not counted. A person whose shares are all settled (or orphaned) is
-/// listed with 0. [ids] gives each remembered person's id by [personKey]
-/// of their name; [remindedAt], by id, when they were last reminded (T12);
-/// [paybacks], the shares friends' payments settled and the suggestions
-/// (T13).
+/// a payment you made, owed by you for money you received) and [groups]
+/// (each counts through its settle-up plan: insights' `balancesWithGroups`,
+/// so a debt the plan routes through someone else is what the person pays,
+/// T14), people with a balance first (largest first), then by name. A
+/// payment in one of [groups] counts there, not on its own. Shares of
+/// orphaned splits are listed under the person but not counted. A person
+/// whose shares are all settled (or orphaned) is listed with 0. [ids] gives
+/// each remembered person's id by [personKey] of their name; [remindedAt],
+/// by id, when they were last reminded (T12); [paybacks], the shares
+/// friends' payments settled and the suggestions (T13).
 List<PersonBalance> balancesOf(
   List<SplitPayment> payments, {
   Map<String, int> ids = const {},
   Map<int, DateTime> remindedAt = const {},
   PaybackMarks paybacks = PaybackMarks.none,
+  List<GroupView> groups = const [],
 }) {
   final byKey = <String, (String, List<PersonShare>)>{};
   final ordered = [...payments]..sort((a, b) => (b.at ?? DateTime(0)).compareTo(a.at ?? DateTime(0)));
@@ -484,25 +518,48 @@ List<PersonBalance> balancesOf(
       byKey[personKey(x.name)] = (name, list);
     }
   }
+  // The owner's lines in each group's plan (one who only paid for the
+  // group is listed by theirs).
+  final lines = <String, List<PersonGroupLine>>{};
+  final names = <String, String>{};
+  for (final g in groups) {
+    for (final m in g.members) {
+      names[m.key] = m.name;
+    }
+    for (final MapEntry(:key, :value) in yourLinesIn(g).entries) {
+      (lines[key] ??= []).add(PersonGroupLine(groupId: g.id, name: g.name, amountMinor: value));
+      byKey.putIfAbsent(key, () => (names[key] ?? key, <PersonShare>[]));
+    }
+  }
+  final grouped = {for (final g in groups) g.id};
   // An orphaned split is listed, never counted: its payment is no longer
   // recorded (not a payment after all, or re-read as another one).
-  final amounts = insights.balancesOf([
-    for (final p in payments)
-      if (!p.orphaned) splitPaymentOf(p),
-  ]);
-  final out = [
-    for (final MapEntry(:key, value: (name, list)) in byKey.entries)
-      PersonBalance(
-        name,
-        amounts[key] ?? 0,
-        payments: list,
-        personId: ids[key],
-        remindedAt: ids[key] == null ? null : remindedAt[ids[key]],
-        suggestions: (amounts[key] ?? 0) > 0 && ids[key] != null
-            ? paybacks.suggestions[ids[key]] ?? const []
-            : const [],
-      ),
-  ];
+  final amounts = insights.balancesWithGroups(
+    [
+      for (final p in payments)
+        if (!p.orphaned && !grouped.contains(p.split.groupId)) splitPaymentOf(p),
+    ],
+    [for (final g in groups) groupPaymentsOf(g)],
+    me: youKey,
+  );
+  final out =
+      [
+          for (final MapEntry(:key, value: (name, list)) in byKey.entries)
+            PersonBalance(
+              name,
+              amounts[key] ?? 0,
+              payments: list,
+              personId: ids[key],
+              remindedAt: ids[key] == null ? null : remindedAt[ids[key]],
+              suggestions: (amounts[key] ?? 0) > 0 && ids[key] != null
+                  ? paybacks.suggestions[ids[key]] ?? const []
+                  : const [],
+              groups: lines[key] ?? const [],
+            ),
+        ]
+        // Someone only in groups, with nothing between them and the owner there:
+        // their groups' pages show them.
+        ..removeWhere((p) => p.amountMinor == 0 && p.groups.isEmpty && p.loosePayments.isEmpty);
   out.sort((a, b) {
     final c = b.amountMinor.abs().compareTo(a.amountMinor.abs());
     return c != 0 ? c : a.name.toLowerCase().compareTo(b.name.toLowerCase());
@@ -646,6 +703,7 @@ class MoneySnapshot {
     this.recurrences = const [],
     this.recurrencesSaved = true,
     this.cardBills = const [],
+    this.groups = const [],
     DateTime? asOf,
   }) : _asOf = asOf; // ignore: prefer_initializing_formals
 
@@ -669,6 +727,7 @@ class MoneySnapshot {
       recurrences = const [],
       recurrencesSaved = true,
       cardBills = const [],
+      groups = const [],
       _asOf = null;
 
   final DateTime month;
@@ -725,6 +784,12 @@ class MoneySnapshot {
   /// what was paid; newest due date first. Upcoming shows the unpaid ones.
   final List<CardBillView> cardBills;
 
+  /// Groups and trips (T14), newest first, archived ones included.
+  final List<GroupView> groups;
+
+  /// The group with [id], if there is one.
+  GroupView? group(int id) => groups.where((g) => g.id == id).firstOrNull;
+
   /// When this snapshot was loaded ("now" for its figures: days left in a
   /// budget). Without one, the evening of the last day in
   /// [dailySpendMinor].
@@ -745,7 +810,7 @@ class MoneySnapshot {
   /// Payee memory over this snapshot (computed once per snapshot).
   PayeeMemory get payees => _payees[this] ??= PayeeMemory(payeeChoices, paymentsOf(txns));
 
-  bool get isEmpty => txns.isEmpty && upcoming.isEmpty && review.isEmpty && people.isEmpty;
+  bool get isEmpty => txns.isEmpty && upcoming.isEmpty && review.isEmpty && people.isEmpty && groups.isEmpty;
 
   /// Spend by category in [month] (insights over [txns]; computed once per
   /// snapshot).

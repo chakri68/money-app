@@ -11,6 +11,7 @@ import 'package:money_ingestion/money_ingestion.dart';
 import 'package:money_reconciliation/money_reconciliation.dart';
 
 import 'database.dart';
+import 'group_records.dart';
 import 'manual_records.dart';
 import 'payee_records.dart';
 import 'people_records.dart';
@@ -1388,31 +1389,22 @@ final class LedgerStore {
   });
 
   /// Merges person [from] into [into] (one person entered twice): [from]'s
-  /// parts of splits, UPI ids and phone (when [into] has none) move to
-  /// [into], and [from] is forgotten. Where both have a part of one split,
-  /// the parts are added up exactly (paise and shares; an equal split
-  /// becomes a split by amounts, since the parts are no longer equal), so
-  /// every split still adds up to its payment. Throws [StateError] when
-  /// either is missing or they are the same, and [PersonConflict] when one
-  /// of two such parts is settled and the other open (settle or reopen one
-  /// first); nothing is changed then.
+  /// parts of splits, UPI ids, phone (when [into] has none), the entries
+  /// they paid and their groups move to [into], and [from] is forgotten.
+  /// Where both have a part of one split, the parts are added up exactly
+  /// (paise, what was paid of each, and shares; an equal split becomes a
+  /// split by amounts, since the parts are no longer equal), so every split
+  /// still adds up to its payment; the sum is settled when what was paid
+  /// covers it (T14: a settled part and an open one merge into a part paid
+  /// in part, so nothing paid is hidden or reopened). Throws [StateError]
+  /// when either is missing or they are the same.
   Future<Person> mergePeople(int from, {required int into}) => _db.transaction(() async {
     await _writeLock();
     if (from == into) throw StateError('a person cannot be merged into themselves');
     final a = await _existing(from);
     final b = await _existing(into);
+    final now = _clock().millisecondsSinceEpoch;
     final theirs = await (_db.select(_db.splitShares)..where((r) => r.personId.equals(from))).get();
-    final blocked = <int>[];
-    for (final x in theirs) {
-      final mine = await (_db.select(
-        _db.splitShares,
-      )..where((r) => r.splitId.equals(x.splitId) & r.personId.equals(into))).getSingleOrNull();
-      if (mine != null && (x.settledAt == null) != (mine.settledAt == null)) blocked.add(x.splitId);
-    }
-    if (blocked.isNotEmpty) {
-      final rows = await (_db.select(_db.splits)..where((r) => r.id.isIn(blocked))).get();
-      throw PersonConflict(PersonConflictKind.splitsDiffer, txnIds: [for (final r in rows) r.txnId]..sort());
-    }
     for (final x in theirs) {
       final mine = await (_db.select(
         _db.splitShares,
@@ -1423,19 +1415,30 @@ final class LedgerStore {
         );
         continue;
       }
-      final settledAt = x.settledAt == null ? null : (x.settledAt! > mine.settledAt! ? x.settledAt : mine.settledAt);
+      final amount = mine.amountMinor + x.amountMinor;
+      final paid = mine.paidMinor + x.paidMinor;
+      final stamps = [?x.settledAt, ?mine.settledAt]..sort();
       await (_db.update(_db.splitShares)..where((r) => r.splitId.equals(x.splitId) & r.personId.equals(into))).write(
         SplitSharesCompanion(
-          amountMinor: Value(mine.amountMinor + x.amountMinor),
-          paidMinor: Value(mine.paidMinor + x.paidMinor),
+          amountMinor: Value(amount),
+          paidMinor: Value(paid),
           weight: Value(mine.weight == null || x.weight == null ? null : mine.weight! + x.weight!),
-          settledAt: Value(settledAt),
+          // Settled when what was paid covers the sum: at the later of the
+          // two settle times, or now when neither part was settled alone.
+          settledAt: Value(paid >= amount ? (stamps.lastOrNull ?? now) : null),
         ),
       );
       await (_db.delete(_db.splitShares)..where((r) => r.splitId.equals(x.splitId) & r.personId.equals(from))).go();
       await (_db.update(_db.splits)..where((r) => r.id.equals(x.splitId) & r.method.equals(SplitMethod.equal.name)))
           .write(SplitsCompanion(method: Value(SplitMethod.amounts.name)));
     }
+    await (_db.update(_db.splits)..where((r) => r.paidBy.equals(from))).write(SplitsCompanion(paidBy: Value(into)));
+    await _db.customStatement(
+      'INSERT OR IGNORE INTO group_members (group_id, person_id, added_at) '
+      'SELECT group_id, ?, added_at FROM group_members WHERE person_id = ?',
+      [into, from],
+    );
+    await (_db.delete(_db.groupMembers)..where((r) => r.personId.equals(from))).go();
     await (_db.update(
       _db.personVpas,
     )..where((r) => r.personId.equals(from))).write(PersonVpasCompanion(personId: Value(into)));
@@ -1542,20 +1545,51 @@ final class LedgerStore {
   /// [SplitMethod.shares]). One database transaction: new names are
   /// remembered as people, and an existing split of the transaction is
   /// replaced; a share keeps what was paid of it (capped at its new amount),
-  /// settled when that covers it. Throws [StateError] when the transaction is not posted, and
-  /// [InvalidSplit] when the parts do not add up to its amount exactly, a
-  /// part is negative, or a name is blank or given twice.
+  /// settled when that covers it. [groupId] is the group it is in (null:
+  /// none). Throws [StateError] when the transaction is not posted or the
+  /// group does not exist, [GroupConflict] when the group is archived (and
+  /// the split was not in it already), and [InvalidSplit] when the parts do
+  /// not add up to its amount exactly, a part is negative, or a name is
+  /// blank or given twice.
   Future<StoredSplit> saveSplit(
     String txnId, {
     required SplitMethod method,
     required int yourMinor,
     int? yourWeight,
     required List<ShareInput> shares,
+    int? groupId,
   }) => _db.transaction(() async {
     await _writeLock();
     final t = await txn(txnId);
     if (t == null || t.state != TxnState.posted) throw StateError('only a posted payment can be split');
-    // Each share's person: by id when remembered, else by name.
+    final old = await (_db.select(_db.splits)..where((r) => r.txnId.equals(txnId))).getSingleOrNull();
+    if (groupId != null && groupId != old?.groupId) await _openGroup(groupId);
+    final now = _clock().millisecondsSinceEpoch;
+    final personIds = await _sharePeople(shares, now);
+    checkSplit(t.amountMinor, SplitParts(yourMinor, [for (final s in shares) s.amountMinor]));
+    await _writeSplit(
+      old,
+      SplitsCompanion(
+        txnId: Value(txnId),
+        totalMinor: Value(t.amountMinor),
+        direction: Value(t.direction.name),
+        method: Value(method.name),
+        yourMinor: Value(yourMinor),
+        yourWeight: Value(method == SplitMethod.shares ? yourWeight : null),
+        groupId: Value(groupId),
+        updatedAt: Value(now),
+      ),
+      method,
+      shares,
+      personIds,
+    );
+    return (await split(txnId))!;
+  });
+
+  /// Each share's person: by id when remembered, else by name (remembered
+  /// now when new). Throws [InvalidSplit] when a name is blank or someone
+  /// is given twice.
+  Future<List<int>> _sharePeople(List<ShareInput> shares, int now) async {
     final byId = <int?>[
       for (final s in shares) s.personId != null && await person(s.personId!) != null ? s.personId : null,
     ];
@@ -1566,26 +1600,25 @@ final class LedgerStore {
       if (k.isEmpty) throw const InvalidSplit('a name is blank');
       if (!keys.add(k)) throw const InvalidSplit('a person is named twice');
     }
-    checkSplit(t.amountMinor, SplitParts(yourMinor, [for (final s in shares) s.amountMinor]));
-    final now = _clock().millisecondsSinceEpoch;
+    final ids = [for (final (i, s) in shares.indexed) byId[i] ?? (await _named(s.name, now)).id];
+    if (ids.toSet().length != ids.length) throw const InvalidSplit('a person is named twice');
+    return ids;
+  }
 
-    final personIds = [for (final (i, s) in shares.indexed) byId[i] ?? (await _named(s.name, now)).id];
-    if (personIds.toSet().length != personIds.length) throw const InvalidSplit('a person is named twice');
-
-    final old = await (_db.select(_db.splits)..where((r) => r.txnId.equals(txnId))).getSingleOrNull();
+  /// Writes split [row] (a new one when [old] is null, else over it) and
+  /// its shares; a share keeps what was paid of it, capped at its new
+  /// amount, settled when that covers it. The split's row id.
+  Future<int> _writeSplit(
+    SplitRow? old,
+    SplitsCompanion row,
+    SplitMethod method,
+    List<ShareInput> shares,
+    List<int> personIds,
+  ) async {
     final int splitId;
     var kept = <int, SplitShareRow>{};
-    final row = SplitsCompanion(
-      txnId: Value(txnId),
-      totalMinor: Value(t.amountMinor),
-      direction: Value(t.direction.name),
-      method: Value(method.name),
-      yourMinor: Value(yourMinor),
-      yourWeight: Value(method == SplitMethod.shares ? yourWeight : null),
-      updatedAt: Value(now),
-    );
     if (old == null) {
-      splitId = await _db.into(_db.splits).insert(row.copyWith(createdAt: Value(now)));
+      splitId = await _db.into(_db.splits).insert(row.copyWith(createdAt: row.updatedAt));
     } else {
       splitId = old.id;
       kept = {
@@ -1606,7 +1639,9 @@ final class LedgerStore {
               position: i,
               amountMinor: s.amountMinor,
               weight: Value(method == SplitMethod.shares ? s.weight : null),
-              paidMinor: Value(before == null ? 0 : (before.paidMinor > s.amountMinor ? s.amountMinor : before.paidMinor)),
+              paidMinor: Value(
+                before == null ? 0 : (before.paidMinor > s.amountMinor ? s.amountMinor : before.paidMinor),
+              ),
               settledAt: Value(
                 before != null && before.paidMinor >= s.amountMinor
                     ? before.settledAt ?? _clock().millisecondsSinceEpoch
@@ -1615,8 +1650,8 @@ final class LedgerStore {
             ),
           );
     }
-    return (await split(txnId))!;
-  });
+    return splitId;
+  }
 
   /// Removes the split of [txnId] (its people stay remembered). False when
   /// there was none.
@@ -1672,9 +1707,7 @@ final class LedgerStore {
   /// [at] or now) when it covers the amount, open otherwise. The settle
   /// time written.
   Future<int?> _writePaid(SplitShareRow row, int paid, {DateTime? at}) async {
-    final settledAt = paid >= row.amountMinor
-        ? row.settledAt ?? (at ?? _clock()).millisecondsSinceEpoch
-        : null;
+    final settledAt = paid >= row.amountMinor ? row.settledAt ?? (at ?? _clock()).millisecondsSinceEpoch : null;
     await (_db.update(_db.splitShares)..where((r) => r.splitId.equals(row.splitId) & r.personId.equals(row.personId)))
         .write(SplitSharesCompanion(paidMinor: Value(paid), settledAt: Value(settledAt)));
     return settledAt;
@@ -1687,12 +1720,15 @@ final class LedgerStore {
     return (await _splitsOf([r])).single;
   }
 
-  /// Every stored split, newest first (whatever its transaction's state:
-  /// a voided or missing one is the caller's to show, never dropped here).
+  /// Every stored split of a ledger payment, newest first (whatever its
+  /// transaction's state: a voided or missing one is the caller's to show,
+  /// never dropped here). Group entries outside the ledger are
+  /// [groupEntries].
   Future<List<StoredSplit>> splits() async => _splitsOf(
-    await (_db.select(
-      _db.splits,
-    )..orderBy([(s) => OrderingTerm.desc(s.createdAt), (s) => OrderingTerm.desc(s.id)])).get(),
+    await (_db.select(_db.splits)
+          ..where((s) => s.kind.isNull())
+          ..orderBy([(s) => OrderingTerm.desc(s.createdAt), (s) => OrderingTerm.desc(s.id)]))
+        .get(),
   );
 
   Future<List<StoredSplit>> _splitsOf(List<SplitRow> rows) async {
@@ -1703,7 +1739,12 @@ final class LedgerStore {
           ..where(_db.splitShares.splitId.isIn(ids))
           ..orderBy([OrderingTerm.asc(_db.splitShares.position)]);
     final joined = await q.get();
-    final vpas = await _vpasOf({for (final j in joined) j.readTable(_db.people).id});
+    final payers = {for (final r in rows) ?r.paidBy};
+    final vpas = await _vpasOf({for (final j in joined) j.readTable(_db.people).id, ...payers});
+    final paidBy = {
+      for (final p in await (_db.select(_db.people)..where((p) => p.id.isIn(payers))).get())
+        p.id: _person(p, vpas[p.id]),
+    };
     final shares = <int, List<StoredShare>>{};
     for (final j in joined) {
       final s = j.readTable(_db.splitShares);
@@ -1730,8 +1771,382 @@ final class LedgerStore {
           shares: shares[r.id] ?? const [],
           createdAt: DateTime.fromMillisecondsSinceEpoch(r.createdAt, isUtc: true),
           updatedAt: DateTime.fromMillisecondsSinceEpoch(r.updatedAt, isUtc: true),
+          groupId: r.groupId,
+          paidBy: paidBy[r.paidBy],
+          kind: r.kind == null ? null : EntryKind.values.asNameMap()[r.kind],
+          title: r.title,
+          occurredAt: _time(r.occurredAt),
         ),
     ];
+  }
+
+  // --- Groups and trips (T14; the owner is in every group) ----------------
+
+  /// Every group with its members, newest first.
+  Future<List<StoredGroup>> groups() async => _groupsOf(
+    await (_db.select(
+      _db.splitGroups,
+    )..orderBy([(g) => OrderingTerm.desc(g.createdAt), (g) => OrderingTerm.desc(g.id)])).get(),
+  );
+
+  /// Group [id], if there is one.
+  Future<StoredGroup?> group(int id) async {
+    final r = await (_db.select(_db.splitGroups)..where((g) => g.id.equals(id))).getSingleOrNull();
+    return r == null ? null : (await _groupsOf([r])).single;
+  }
+
+  /// Makes a group named [name] (trimmed; 1 to 60 characters) with
+  /// [members] (person ids), from [startsOn] to [endsOn] when given (local
+  /// days). Throws [ArgumentError] for a bad name or dates (the end before
+  /// the start), [StateError] when a member does not exist.
+  Future<StoredGroup> createGroup(
+    String name, {
+    DateTime? startsOn,
+    DateTime? endsOn,
+    Iterable<int> members = const [],
+  }) => _db.transaction(() async {
+    await _writeLock();
+    final now = _clock().millisecondsSinceEpoch;
+    final id = await _db
+        .into(_db.splitGroups)
+        .insert(
+          SplitGroupsCompanion.insert(
+            name: _groupName(name),
+            startsOn: Value(_day(startsOn)),
+            endsOn: Value(_day(endsOn, after: startsOn)),
+            createdAt: now,
+            updatedAt: now,
+          ),
+        );
+    for (final m in members) {
+      await _addMember(id, m, now);
+    }
+    return (await group(id))!;
+  });
+
+  /// Renames group [id] and sets its dates (null: none). Throws as
+  /// [createGroup], and [StateError] when there is no such group.
+  Future<StoredGroup> updateGroup(int id, {required String name, DateTime? startsOn, DateTime? endsOn}) =>
+      _db.transaction(() async {
+        await _writeLock();
+        await _groupRow(id);
+        await (_db.update(_db.splitGroups)..where((g) => g.id.equals(id))).write(
+          SplitGroupsCompanion(
+            name: Value(_groupName(name)),
+            startsOn: Value(_day(startsOn)),
+            endsOn: Value(_day(endsOn, after: startsOn)),
+            updatedAt: Value(_clock().millisecondsSinceEpoch),
+          ),
+        );
+        return (await group(id))!;
+      });
+
+  /// Adds person [personId] to group [id] (nothing when they are in it).
+  Future<StoredGroup> addGroupMember(int id, int personId) => _db.transaction(() async {
+    await _writeLock();
+    await _groupRow(id);
+    await _addMember(id, personId, _clock().millisecondsSinceEpoch);
+    return (await group(id))!;
+  });
+
+  /// Takes person [personId] out of group [id]. Throws [GroupConflict]
+  /// ([GroupConflictKind.memberHasEntries]) when they have a part of, or
+  /// paid, one of its payments or entries: those stay theirs.
+  Future<StoredGroup> removeGroupMember(int id, int personId) => _db.transaction(() async {
+    await _writeLock();
+    await _groupRow(id);
+    final rows = await (_db.select(_db.splits)..where((r) => r.groupId.equals(id))).get();
+    final ids = [for (final r in rows) r.id];
+    final hasPart =
+        ids.isNotEmpty &&
+        (await (_db.select(_db.splitShares)
+                  ..where((r) => r.splitId.isIn(ids) & r.personId.equals(personId))
+                  ..limit(1))
+                .get())
+            .isNotEmpty;
+    if (hasPart || rows.any((r) => r.paidBy == personId)) {
+      throw const GroupConflict(GroupConflictKind.memberHasEntries);
+    }
+    await (_db.delete(_db.groupMembers)..where((r) => r.groupId.equals(id) & r.personId.equals(personId))).go();
+    return (await group(id))!;
+  });
+
+  /// Archives group [id] ([archived]; settled and put away) or brings it
+  /// back. Its payments and entries stay, counted as before.
+  Future<StoredGroup> setGroupArchived(int id, {required bool archived}) => _db.transaction(() async {
+    await _writeLock();
+    final g = await _groupRow(id);
+    final now = _clock().millisecondsSinceEpoch;
+    await (_db.update(_db.splitGroups)..where((r) => r.id.equals(id))).write(
+      SplitGroupsCompanion(archivedAt: Value(archived ? g.archivedAt ?? now : null), updatedAt: Value(now)),
+    );
+    return (await group(id))!;
+  });
+
+  /// Deletes group [id] and its members. Throws [GroupConflict]
+  /// ([GroupConflictKind.notEmpty]) unless it has no payments or entries:
+  /// what was split or settled is never dropped with a group.
+  Future<void> deleteGroup(int id) => _db.transaction(() async {
+    await _writeLock();
+    await _groupRow(id);
+    final any =
+        await (_db.select(_db.splits)
+              ..where((r) => r.groupId.equals(id))
+              ..limit(1))
+            .get();
+    if (any.isNotEmpty) throw const GroupConflict(GroupConflictKind.notEmpty);
+    await (_db.delete(_db.groupMembers)..where((r) => r.groupId.equals(id))).go();
+    await (_db.delete(_db.splitGroups)..where((r) => r.id.equals(id))).go();
+  });
+
+  /// Adds the owner's posted payments [txnIds] to group [groupId] in one
+  /// database transaction: a payment already split keeps its split (and
+  /// joins the group); one not split is split equally between the owner and
+  /// the group's members (the remainder paise are the owner's, `splitEqually`).
+  /// A payment in the group already is left as it is. How many were added.
+  /// Throws [StateError] for a payment not posted or no such group, and
+  /// [GroupConflict] when one is in another group (nothing is added then),
+  /// the group is archived, or it has no members to split with.
+  Future<int> addToGroup(int groupId, Iterable<String> txnIds) => _db.transaction(() async {
+    await _writeLock();
+    await _openGroup(groupId);
+    final members = [
+      for (final m in await _membersOf({groupId})) m.personId,
+    ];
+    final now = _clock().millisecondsSinceEpoch;
+    var added = 0;
+    for (final id in {...txnIds}) {
+      final t = await txn(id);
+      if (t == null || t.state != TxnState.posted) throw StateError('only a posted payment can be added');
+      final old = await (_db.select(_db.splits)..where((r) => r.txnId.equals(id))).getSingleOrNull();
+      if (old?.groupId == groupId) continue;
+      if (old != null) {
+        if (old.groupId != null) throw const GroupConflict(GroupConflictKind.inAnotherGroup);
+        await (_db.update(
+          _db.splits,
+        )..where((r) => r.id.equals(old.id))).write(SplitsCompanion(groupId: Value(groupId), updatedAt: Value(now)));
+      } else {
+        if (members.isEmpty) throw const GroupConflict(GroupConflictKind.noMembers);
+        final parts = splitEqually(t.amountMinor, members.length);
+        await _writeSplit(
+          null,
+          SplitsCompanion(
+            txnId: Value(id),
+            totalMinor: Value(t.amountMinor),
+            direction: Value(t.direction.name),
+            method: Value(SplitMethod.equal.name),
+            yourMinor: Value(parts.yourMinor),
+            groupId: Value(groupId),
+            updatedAt: Value(now),
+          ),
+          SplitMethod.equal,
+          [for (final (i, m) in members.indexed) ShareInput('', parts.othersMinor[i], personId: m)],
+          members,
+        );
+      }
+      added++;
+    }
+    return added;
+  });
+
+  /// Puts the split of [txnId] in group [groupId] (null: takes it out of
+  /// its group; its split stays). Throws [StateError] when it is not split
+  /// or there is no such group, [GroupConflict] when the group is archived.
+  Future<void> moveSplitToGroup(String txnId, int? groupId) => _db.transaction(() async {
+    await _writeLock();
+    final old = await (_db.select(_db.splits)..where((r) => r.txnId.equals(txnId))).getSingleOrNull();
+    if (old == null || old.kind != null) throw StateError('not the split of a payment');
+    if (old.groupId == groupId) return;
+    if (groupId != null) await _openGroup(groupId);
+    await (_db.update(_db.splits)..where((r) => r.id.equals(old.id))).write(
+      SplitsCompanion(groupId: Value(groupId), updatedAt: Value(_clock().millisecondsSinceEpoch)),
+    );
+  });
+
+  /// Saves an expense a member paid for group [groupId] ([entryId]: edits
+  /// that entry; else a new one). Never in the ledger, so never the owner's
+  /// spend. What was paid of each share is kept (capped), as for a split.
+  /// Throws [StateError] for no such group, entry or payer, [GroupConflict]
+  /// when the group is archived, [ArgumentError] for a blank title, and
+  /// [InvalidSplit] when the parts do not add up exactly.
+  Future<StoredSplit> saveExpense(int groupId, ExpenseInput input, {String? entryId}) => _db.transaction(() async {
+    await _writeLock();
+    final old = entryId == null ? null : await _entryRow(entryId, EntryKind.expense);
+    if (old?.groupId != groupId) await _openGroup(groupId);
+    if (await person(input.paidBy) == null) throw StateError('no such payer');
+    final title = input.title.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (title.isEmpty || title.length > 80)
+      throw ArgumentError.value(input.title, 'title', 'must be 1 to 80 characters');
+    final now = _clock().millisecondsSinceEpoch;
+    final personIds = await _sharePeople(input.shares, now);
+    checkSplit(input.totalMinor, SplitParts(input.yourMinor, [for (final s in input.shares) s.amountMinor]));
+    final id = await _writeSplit(
+      old,
+      SplitsCompanion(
+        txnId: Value(old?.txnId ?? '$groupEntryPrefix-new-$now'),
+        totalMinor: Value(input.totalMinor),
+        direction: Value(Direction.debit.name),
+        method: Value(input.method.name),
+        yourMinor: Value(input.yourMinor),
+        yourWeight: Value(input.method == SplitMethod.shares ? input.yourWeight : null),
+        groupId: Value(groupId),
+        paidBy: Value(input.paidBy),
+        kind: Value(EntryKind.expense.name),
+        title: Value(title),
+        occurredAt: Value(input.at.millisecondsSinceEpoch),
+        updatedAt: Value(now),
+      ),
+      input.method,
+      input.shares,
+      personIds,
+    );
+    return _entryNamed(id);
+  });
+
+  /// Records that [from] paid [to] back [amountMinor] at [at] in group
+  /// [groupId] (null: the owner), settling up outside the ledger ("Ravi
+  /// paid Asha ₹300", "you paid Asha"); the plan counts it. Throws
+  /// [ArgumentError] when the amount is not above 0 or both are the same,
+  /// [StateError] for no such group or person, [GroupConflict] when the
+  /// group is archived.
+  Future<StoredSplit> recordSettlement(
+    int groupId, {
+    required int? from,
+    required int? to,
+    required int amountMinor,
+    required DateTime at,
+  }) => _db.transaction(() async {
+    await _writeLock();
+    if (amountMinor <= 0) throw ArgumentError.value(amountMinor, 'amountMinor', 'must be above 0');
+    if (from == to) throw ArgumentError('a person cannot pay themselves');
+    await _openGroup(groupId);
+    for (final p in [?from, ?to]) {
+      if (await person(p) == null) throw StateError('no such person');
+    }
+    final now = _clock().millisecondsSinceEpoch;
+    final id = await _writeSplit(
+      null,
+      SplitsCompanion(
+        txnId: Value('$groupEntryPrefix-new-$now'),
+        totalMinor: Value(amountMinor),
+        direction: Value(Direction.debit.name),
+        method: Value(SplitMethod.amounts.name),
+        yourMinor: Value(to == null ? amountMinor : 0),
+        groupId: Value(groupId),
+        paidBy: Value(from),
+        kind: Value(EntryKind.settlement.name),
+        occurredAt: Value(at.millisecondsSinceEpoch),
+        updatedAt: Value(now),
+      ),
+      SplitMethod.amounts,
+      [if (to != null) ShareInput('', amountMinor, personId: to)],
+      [?to],
+    );
+    return _entryNamed(id);
+  });
+
+  /// Deletes group entry [entryId] (an expense or a settle-up). False when
+  /// there was none.
+  Future<bool> deleteGroupEntry(String entryId) => _db.transaction(() async {
+    await _writeLock();
+    final old = await (_db.select(_db.splits)..where((r) => r.txnId.equals(entryId))).getSingleOrNull();
+    if (old == null || old.kind == null) return false;
+    await (_db.delete(_db.splitShares)..where((r) => r.splitId.equals(old.id))).go();
+    await (_db.delete(_db.splits)..where((r) => r.id.equals(old.id))).go();
+    return true;
+  });
+
+  /// Every group entry outside the ledger (expenses members paid,
+  /// settle-ups), newest first.
+  Future<List<StoredSplit>> groupEntries() async => _splitsOf(
+    await (_db.select(_db.splits)
+          ..where((s) => s.kind.isNotNull())
+          ..orderBy([(s) => OrderingTerm.desc(s.occurredAt), (s) => OrderingTerm.desc(s.id)]))
+        .get(),
+  );
+
+  /// A new entry's row [id] gets its id `entry:<id>`; the entry.
+  Future<StoredSplit> _entryNamed(int id) async {
+    final r = await (_db.select(_db.splits)..where((s) => s.id.equals(id))).getSingle();
+    if (!r.txnId.startsWith('$groupEntryPrefix-new-')) return (await _splitsOf([r])).single;
+    await (_db.update(
+      _db.splits,
+    )..where((s) => s.id.equals(id))).write(SplitsCompanion(txnId: Value('$groupEntryPrefix$id')));
+    return (await split('$groupEntryPrefix$id'))!;
+  }
+
+  Future<SplitRow> _entryRow(String entryId, EntryKind kind) async {
+    final r = await (_db.select(_db.splits)..where((s) => s.txnId.equals(entryId))).getSingleOrNull();
+    return r != null && r.kind == kind.name ? r : throw StateError('no such entry');
+  }
+
+  Future<GroupRow> _groupRow(int id) async =>
+      await (_db.select(_db.splitGroups)..where((g) => g.id.equals(id))).getSingleOrNull() ??
+      (throw StateError('no such group'));
+
+  /// Group [id], which must exist and not be archived.
+  Future<GroupRow> _openGroup(int id) async {
+    final g = await _groupRow(id);
+    if (g.archivedAt != null) throw const GroupConflict(GroupConflictKind.archived);
+    return g;
+  }
+
+  Future<void> _addMember(int groupId, int personId, int now) async {
+    if (await person(personId) == null) throw StateError('no such person');
+    await _db
+        .into(_db.groupMembers)
+        .insert(
+          GroupMembersCompanion.insert(groupId: groupId, personId: personId, addedAt: now),
+          mode: InsertMode.insertOrIgnore,
+        );
+  }
+
+  Future<List<GroupMemberRow>> _membersOf(Set<int> groupIds) =>
+      (_db.select(_db.groupMembers)
+            ..where((m) => m.groupId.isIn(groupIds))
+            ..orderBy([(m) => OrderingTerm.asc(m.addedAt), (m) => OrderingTerm.asc(m.personId)]))
+          .get();
+
+  Future<List<StoredGroup>> _groupsOf(List<GroupRow> rows) async {
+    if (rows.isEmpty) return const [];
+    final members = await _membersOf({for (final r in rows) r.id});
+    final ids = {for (final m in members) m.personId};
+    final vpas = await _vpasOf(ids);
+    final people = {
+      for (final p in await (_db.select(_db.people)..where((p) => p.id.isIn(ids))).get()) p.id: _person(p, vpas[p.id]),
+    };
+    return [
+      for (final r in rows)
+        StoredGroup(
+          id: r.id,
+          name: r.name,
+          startsOn: r.startsOn == null ? null : DateTime.fromMillisecondsSinceEpoch(r.startsOn!),
+          endsOn: r.endsOn == null ? null : DateTime.fromMillisecondsSinceEpoch(r.endsOn!),
+          archivedAt: _time(r.archivedAt),
+          members: [
+            for (final m in members)
+              if (m.groupId == r.id && people[m.personId] != null) people[m.personId]!,
+          ],
+          createdAt: DateTime.fromMillisecondsSinceEpoch(r.createdAt, isUtc: true),
+        ),
+    ];
+  }
+
+  static String _groupName(String name) {
+    final n = cleanPersonName(name);
+    if (n.isEmpty || n.length > 60) throw ArgumentError.value(name, 'name', 'must be 1 to 60 characters');
+    return n;
+  }
+
+  /// [d]'s local day (midnight) in epoch millis; [after]: the day it may
+  /// not be before.
+  static int? _day(DateTime? d, {DateTime? after}) {
+    if (d == null) return null;
+    final day = DateTime(d.year, d.month, d.day);
+    if (after != null && day.isBefore(DateTime(after.year, after.month, after.day))) {
+      throw ArgumentError.value(d, 'endsOn', 'must not be before the start');
+    }
+    return day.millisecondsSinceEpoch;
   }
 
   /// Takes the write lock before anything is read in this transaction (as

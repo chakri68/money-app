@@ -31,8 +31,16 @@ class ShareUnavailable implements Exception {
   const ShareUnavailable();
 }
 
-/// The phone's share sheet and WhatsApp, through `Share.kt`.
-class PlatformTextSharer implements TextSharer {
+/// Opens a UPI pay link (`upi://pay?…`, F7's `UpiLink`) in a UPI app the
+/// user picks (T14: paying a friend back). The app pays nothing itself: the
+/// user checks and pays in the UPI app. Throws [ShareUnavailable] when no
+/// app takes it.
+abstract interface class PayLinkOpener {
+  Future<void> openPayLink(String link);
+}
+
+/// The phone's share sheet, WhatsApp and UPI apps, through `Share.kt`.
+class PlatformTextSharer implements TextSharer, PayLinkOpener {
   const PlatformTextSharer();
   static const _ch = MethodChannel('money/people');
 
@@ -44,6 +52,11 @@ class PlatformTextSharer implements TextSharer {
   @override
   Future<SharedVia> whatsApp(String phone, String text) async =>
       await _call('whatsApp', {'phone': phone, 'text': text}) == 'whatsapp' ? SharedVia.whatsApp : SharedVia.shareSheet;
+
+  @override
+  Future<void> openPayLink(String link) async {
+    await _call('openUpi', {'link': link});
+  }
 
   Future<String?> _call(String method, Map<String, String> args) async {
     try {
@@ -60,7 +73,7 @@ class PlatformTextSharer implements TextSharer {
 
 /// Records what would be shared (the preview, tests); [whatsAppInstalled]
 /// false: [whatsApp] falls back to the share sheet, as on a phone without it.
-class MemoryTextSharer implements TextSharer {
+class MemoryTextSharer implements TextSharer, PayLinkOpener {
   MemoryTextSharer({this.whatsAppInstalled = true});
   final bool whatsAppInstalled;
 
@@ -69,6 +82,12 @@ class MemoryTextSharer implements TextSharer {
 
   @override
   Future<void> share(String text) async => shared.add((SharedVia.shareSheet, null, text));
+
+  /// Pay links opened, in order.
+  final opened = <String>[];
+
+  @override
+  Future<void> openPayLink(String link) async => opened.add(link);
 
   @override
   Future<SharedVia> whatsApp(String phone, String text) async {

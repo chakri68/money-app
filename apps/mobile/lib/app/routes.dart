@@ -10,6 +10,7 @@
 /// - `money://review`, `money://review/<id>`
 /// - `money://split/<txnId>`
 /// - `money://splits`, `money://splits/<personId>`
+/// - `money://splits/group/<groupId>` (a group or trip, T14)
 /// - `money://budget`, `money://ask`, `money://subscriptions`
 /// - `money://bill/<card last 4>?due=YYYY-MM-DD` (a card bill's sheet, T11)
 /// - `money://activity?day=YYYY-MM-DD&filter=<filter>`,
@@ -53,6 +54,10 @@ sealed class AppRoute {
   static AppRoute? _parse(Uri uri) {
     if (uri.scheme != appScheme) return null;
     final segs = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+    // One two-segment form: a group on the Splits tab.
+    if (uri.host == 'splits' && segs.length == 2 && segs.first == 'group') {
+      return _groupId.hasMatch(segs.last) ? GroupRoute(int.parse(segs.last)) : null;
+    }
     if (segs.length > 1) return null;
     final arg = segs.firstOrNull;
     if (arg != null && arg.length > _maxId) return null;
@@ -127,6 +132,7 @@ sealed class AppRoute {
   }
 
   static final _card = RegExp(r'^\d{4}$');
+  static final _groupId = RegExp(r'^[1-9]\d{0,11}$');
 
   /// A `YYYY-MM-DD` that is a real day (2026-02-31 is not), else null.
   static DateTime? _dayOf(String text) {
@@ -223,6 +229,21 @@ final class SplitRoute extends AppRoute {
   bool operator ==(Object other) => other is SplitRoute && other.txnId == txnId;
   @override
   int get hashCode => Object.hash('split', txnId);
+}
+
+/// A group or trip on the Splits tab (T14): its page (members, balances,
+/// settle up).
+final class GroupRoute extends AppRoute {
+  const GroupRoute(this.groupId);
+  final int groupId;
+
+  @override
+  Uri _link() => Uri(scheme: appScheme, host: 'splits', pathSegments: ['group', '$groupId']);
+
+  @override
+  bool operator ==(Object other) => other is GroupRoute && other.groupId == groupId;
+  @override
+  int get hashCode => Object.hash('group', groupId);
 }
 
 /// The Splits tab, optionally at one person: their sheet (balance, Remind).

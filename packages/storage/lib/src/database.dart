@@ -167,8 +167,12 @@ class PersonVpas extends Table {
 /// A payment split with people (spec §5, manual splits): one per
 /// transaction, hanging off its id. Kept apart from the ledger's own tables,
 /// so no re-read or reconcile pass touches it; when the transaction is voided
-/// the split stays (shown as orphaned).
+/// the split stays (shown as orphaned). Since schema 9 a row may also be a
+/// group's entry outside the ledger ([kind] set; [txnId] is then
+/// `entry:<id>`, never a transaction): an expense a member paid, or a
+/// settle-up transfer between members.
 @DataClassName('SplitRow')
+@TableIndex(name: 'splits_group', columns: {#groupId})
 class Splits extends Table {
   IntColumn get id => integer().autoIncrement()();
   TextColumn get txnId => text().unique()();
@@ -185,6 +189,23 @@ class Splits extends Table {
   IntColumn get yourWeight => integer().nullable()();
   IntColumn get createdAt => integer()();
   IntColumn get updatedAt => integer()();
+
+  /// The group it belongs to ([SplitGroups]), if any. Since schema 9.
+  IntColumn get groupId => integer().nullable()();
+
+  /// Who paid, when not the owner (a person id): an entry a member paid,
+  /// or the payer of a settle-up transfer. Since schema 9.
+  IntColumn get paidBy => integer().nullable()();
+
+  /// A group entry outside the ledger (schema 9): `expense` (a member paid
+  /// it) or `settlement` (one member paid another back); null for the
+  /// split of a ledger payment.
+  TextColumn get kind => text().nullable()();
+
+  /// A group entry's own title and time (no transaction holds them).
+  /// Since schema 9.
+  TextColumn get title => text().nullable()();
+  IntColumn get occurredAt => integer().nullable()();
 }
 
 /// One other person's part of a split.
@@ -313,6 +334,39 @@ class PersonVpaRefusals extends Table {
   Set<Column> get primaryKey => {vpa, personId};
 }
 
+/// A group of people splitting payments: a trip, a flat, an event (T14).
+/// The owner is a member of every group without a row. Since schema 9.
+@DataClassName('GroupRow')
+class SplitGroups extends Table {
+  @override
+  String get tableName => 'split_groups';
+
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get name => text()();
+
+  /// Its first and last day (local midnight, epoch millis), when it has
+  /// dates (a trip).
+  IntColumn get startsOn => integer().nullable()();
+  IntColumn get endsOn => integer().nullable()();
+
+  /// When it was archived (settled and put away); null while active.
+  IntColumn get archivedAt => integer().nullable()();
+  IntColumn get createdAt => integer()();
+  IntColumn get updatedAt => integer()();
+}
+
+/// The people in a group besides the owner. Since schema 9.
+@DataClassName('GroupMemberRow')
+@TableIndex(name: 'group_members_person', columns: {#personId})
+class GroupMembers extends Table {
+  IntColumn get groupId => integer()();
+  IntColumn get personId => integer()();
+  IntColumn get addedAt => integer()();
+
+  @override
+  Set<Column> get primaryKey => {groupId, personId};
+}
+
 @DriftDatabase(
   tables: [
     Observations,
@@ -330,6 +384,8 @@ class PersonVpaRefusals extends Table {
     PayeeRawKeys,
     PersonVpas,
     PersonVpaRefusals,
+    SplitGroups,
+    GroupMembers,
   ],
 )
 class LedgerDatabase extends _$LedgerDatabase {
@@ -340,9 +396,12 @@ class LedgerDatabase extends _$LedgerDatabase {
   /// `payee_profiles` (the payee keys of `category_choices` moved in) and
   /// `payee_raw_keys`. 6: `people.phone` (unique index `people_phone`) and
   /// `person_vpas`. 7: `person_vpa_refusals`. 8: `split_shares.paid_minor`
-  /// (part payments; a settled share counts as paid in full).
+  /// (part payments; a settled share counts as paid in full). 9:
+  /// `split_groups`, `group_members`, and `splits.group_id`, `paid_by`,
+  /// `kind`, `title`, `occurred_at` (index `splits_group`): groups and
+  /// trips.
   @override
-  int get schemaVersion => 8;
+  int get schemaVersion => 9;
 
   /// Creating the schema is idempotent (`IF NOT EXISTS` for tables and
   /// indexes): another engine may be creating it in the same file right now.
@@ -390,6 +449,21 @@ class LedgerDatabase extends _$LedgerDatabase {
       from7To8: (m, schema) async {
         await addColumnOnce(m, schema.splitShares, schema.splitShares.paidMinor);
         await markSettledPaid(m.database);
+      },
+      from8To9: (m, schema) async {
+        await m.create(schema.splitGroups);
+        await m.create(schema.groupMembers);
+        await m.createIndex(_ifNotExists(schema.groupMembersPerson));
+        for (final c in [
+          schema.splits.groupId,
+          schema.splits.paidBy,
+          schema.splits.kind,
+          schema.splits.title,
+          schema.splits.occurredAt,
+        ]) {
+          await addColumnOnce(m, schema.splits, c);
+        }
+        await m.createIndex(_ifNotExists(schema.splitsGroup));
       },
     ),
   );

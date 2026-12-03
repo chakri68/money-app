@@ -8,9 +8,18 @@ import 'theme.dart';
 /// preview's sample Settings page. Other pushed pages of sections (Budgets)
 /// use the frame too, with their [title].
 class SettingsFrame extends StatefulWidget {
-  const SettingsFrame({super.key, required this.children, this.onRefresh, this.title = 'Settings'});
+  const SettingsFrame({
+    super.key,
+    required this.children,
+    this.onRefresh,
+    this.title = 'Settings',
+    this.actions = const [],
+  });
   final List<Widget> children;
   final String title;
+
+  /// The top bar's buttons at the end.
+  final List<Widget> actions;
   final Future<void> Function()? onRefresh;
 
   @override
@@ -39,6 +48,7 @@ class _SettingsFrameState extends State<SettingsFrame> {
           alwaysTitle: true,
           height: kToolbarHeight,
           leading: Navigator.canPop(context) ? const BackButton() : null,
+          actions: widget.actions,
         ),
       ),
       body: Builder(

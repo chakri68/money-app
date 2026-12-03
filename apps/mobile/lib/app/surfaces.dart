@@ -92,12 +92,23 @@ class Frosted extends StatelessWidget {
 /// [title] fades in once the page's own header has scrolled away, unless
 /// [alwaysTitle]. [height] is below the status bar.
 class TopBar extends StatelessWidget {
-  const TopBar({super.key, required this.offset, this.title, this.leading, this.height = 48, this.alwaysTitle = false});
+  const TopBar({
+    super.key,
+    required this.offset,
+    this.title,
+    this.leading,
+    this.height = 48,
+    this.alwaysTitle = false,
+    this.actions = const [],
+  });
   final double offset;
   final String? title;
   final bool alwaysTitle;
   final Widget? leading;
   final double height;
+
+  /// Buttons at the end (a page's share or menu).
+  final List<Widget> actions;
 
   @override
   Widget build(BuildContext context) {
@@ -127,7 +138,9 @@ class TopBar extends StatelessWidget {
                 ),
               ),
             ),
-            SizedBox(width: leading == null ? Space.page : 56),
+            if (actions.isNotEmpty) ...[...actions, const SizedBox(width: Space.xs)]
+            else
+              SizedBox(width: leading == null ? Space.page : 56),
           ],
         ),
       ),

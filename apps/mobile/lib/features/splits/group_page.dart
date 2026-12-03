@@ -1,0 +1,862 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../app/amount.dart';
+import '../../app/groups.dart';
+import '../../app/money_source.dart';
+import '../../app/money_view.dart' show StateCard, StateTone;
+import '../../app/people.dart';
+import '../../app/reminders.dart';
+import '../../app/settings_frame.dart';
+import '../../app/share.dart' show ShareUnavailable;
+import '../../app/snapshot.dart';
+import '../../app/surfaces.dart';
+import '../../app/theme.dart';
+import '../overview/overview_page.dart' show shortDate;
+import 'group_sheets.dart';
+import 'remind.dart';
+
+/// Opens a payment's sheet (the device's and the preview's own sources).
+typedef OpenGroupPayment = Future<void> Function(BuildContext context, Txn txn);
+
+/// Pushes group [groupId]'s page (T14); it follows [money].
+Future<void> showGroup(
+  BuildContext context, {
+  required MoneyModel money,
+  required Groups groups,
+  required int groupId,
+  OpenGroupPayment? openPayment,
+}) => Navigator.of(context).push(
+  MaterialPageRoute<void>(
+    builder: (_) => GroupPage(money: money, groups: groups, groupId: groupId, openPayment: openPayment),
+  ),
+);
+
+/// A group's page: what was spent together, the settle-up plan, everyone's
+/// figures and its payments. Reads the snapshot only (figures from insights,
+/// `GroupView.figures`); each button is one small write through [groups].
+class GroupPage extends StatelessWidget {
+  const GroupPage({super.key, required this.money, required this.groups, required this.groupId, this.openPayment});
+  final MoneyModel money;
+  final Groups groups;
+  final int groupId;
+  final OpenGroupPayment? openPayment;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: money,
+    builder: (context, _) => switch (money.snapshot) {
+      final data? => switch (data.group(groupId)) {
+        final g? => GroupScreen(data: data, group: g, groups: groups, openPayment: openPayment),
+        null => const SettingsFrame(
+          title: 'Group',
+          children: [
+            SizedBox(height: Space.lg),
+            StateCard(
+              icon: Icons.group_outlined,
+              tone: StateTone.muted,
+              title: 'This group is gone',
+              detail: 'It was deleted.',
+            ),
+          ],
+        ),
+      },
+      null => const SettingsFrame(title: 'Group', children: []),
+    },
+  );
+}
+
+/// A group's page over one snapshot.
+class GroupScreen extends StatefulWidget {
+  const GroupScreen({super.key, required this.data, required this.group, required this.groups, this.openPayment});
+  final MoneySnapshot data;
+  final GroupView group;
+  final Groups groups;
+  final OpenGroupPayment? openPayment;
+
+  @override
+  State<GroupScreen> createState() => _GroupScreenState();
+}
+
+class _GroupScreenState extends State<GroupScreen> {
+  /// Remembered people by id (UPI ids for Pay, phones for Remind).
+  var _people = const <int, KnownPerson>{};
+  var _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadPeople();
+  }
+
+  @override
+  void didUpdateWidget(GroupScreen old) {
+    super.didUpdateWidget(old);
+    if (old.data != widget.data) _loadPeople();
+  }
+
+  Future<void> _loadPeople() async {
+    final people = widget.groups.people;
+    if (people == null) return;
+    try {
+      final all = await people.actions.allPeople();
+      if (mounted) setState(() => _people = {for (final p in all) p.id: p});
+    } on Object catch (e) {
+      debugPrint('People not read: ${e.runtimeType}');
+    }
+  }
+
+  GroupView get _g => widget.group;
+
+  void _say(String text, {SnackBarAction? action}) => ScaffoldMessenger.maybeOf(context)
+    ?..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(text), action: action));
+
+  /// Runs one write; a refusal says why, anything else asks to try again.
+  Future<T?> _write<T>(Future<T> Function() write) async {
+    setState(() => _busy = true);
+    try {
+      return await write();
+    } on GroupProblem catch (e) {
+      _say(e.message);
+    } on Object catch (e) {
+      // No content in logs: the type only.
+      debugPrint('Group write failed: ${e.runtimeType}');
+      _say("Couldn't save that. Try again.");
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    return null;
+  }
+
+  Future<void> _share() async {
+    final sharer = widget.groups.sharer;
+    if (sharer == null) return;
+    String? you;
+    try {
+      you = (await widget.groups.reminders?.payTo())?.name;
+    } on Object catch (e) {
+      debugPrint('Owner name not read: ${e.runtimeType}');
+    }
+    try {
+      await sharer.share(groupShareText(_g, you: you));
+    } on ShareUnavailable {
+      _say("Couldn't open an app to share with.");
+    }
+  }
+
+  Future<void> _settle(SettleLine line) async {
+    final done = await _write(() => widget.groups.settle(_g, line));
+    if (done == null || !mounted) return;
+    final who = line.youGet
+        ? 'Got ${SplitReminder.rupees(line.amountMinor)} from ${line.from!.name}.'
+        : line.youPay
+        ? 'Paid ${line.to!.name} ${SplitReminder.rupees(line.amountMinor)}.'
+        : '${line.from!.name} paid ${line.to!.name} ${SplitReminder.rupees(line.amountMinor)}.';
+    _say(
+      who,
+      action: SnackBarAction(
+        label: 'Undo',
+        onPressed: () => widget.groups.undo(done).catchError((Object e) {
+          debugPrint('Settle undo failed: ${e.runtimeType}');
+        }),
+      ),
+    );
+  }
+
+  Future<void> _pay(SettleLine line) async {
+    final opener = widget.groups.payLinks;
+    final to = _people[line.to?.personId];
+    final link = to == null ? null : Groups.payLink(_g, line, to);
+    if (opener == null || link == null) return;
+    try {
+      await opener.openPayLink(link.toString());
+    } on ShareUnavailable {
+      _say('No UPI app to pay with.');
+    }
+  }
+
+  Future<void> _remind(SettleLine line) async {
+    final reminders = widget.groups.reminders;
+    final from = line.from;
+    final person = from == null ? null : _people[from.personId];
+    if (reminders == null || person == null) return;
+    await showRemindSheet(
+      context,
+      reminders: reminders,
+      balance: PersonBalance(person.name, line.amountMinor, personId: person.id),
+      person: person,
+      choices: [Groups.reminderFor(_g, line)],
+    );
+  }
+
+  Future<void> _menu(String what) async {
+    switch (what) {
+      case 'edit':
+        await showGroupEditor(context, groups: widget.groups, group: _g, knownPeople: widget.data.knownPeople);
+      case 'archive':
+        await _write(() => widget.groups.actions.setArchived(_g.id, archived: !_g.archived));
+      case 'delete':
+        final sure = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text('Delete ${_g.name}?'),
+            content: const Text('It has no payments, so nothing else changes.'),
+            actions: [
+              TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
+              TextButton(onPressed: () => Navigator.of(context).pop(true), child: const Text('Delete')),
+            ],
+          ),
+        );
+        if (sure != true || !mounted) return;
+        final navigator = Navigator.of(context);
+        final done = await _write(() async {
+          await widget.groups.actions.deleteGroup(_g.id);
+          return true;
+        });
+        if (done == true) navigator.maybePop();
+    }
+  }
+
+  Future<void> _openEntry(GroupEntry e) async {
+    switch (e.kind) {
+      case GroupEntryKind.payment:
+        final txn = widget.data.txns.where((t) => t.id == e.id).firstOrNull;
+        if (txn != null) await widget.openPayment?.call(context, txn);
+      case GroupEntryKind.expense:
+        if (_g.archived) return;
+        await showExpenseSheet(context, groups: widget.groups, group: _g, entry: e, now: widget.data.asOf);
+      case GroupEntryKind.settlement:
+        await _entryMenu(e);
+    }
+  }
+
+  Future<void> _entryMenu(GroupEntry e) async {
+    if (_g.archived) return;
+    final payment = e.kind == GroupEntryKind.payment;
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(payment ? 'Take ${e.title} out of ${_g.name}?' : 'Delete this?'),
+        content: Text(
+          payment
+              ? 'It stays split with the same people, just not in this group.'
+              : e.kind == GroupEntryKind.settlement
+              ? 'The group counts it as not paid back.'
+              : 'Nobody owes anything for it any more.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.of(context).pop(true), child: Text(payment ? 'Take out' : 'Delete')),
+        ],
+      ),
+    );
+    if (sure != true || !mounted) return;
+    await _write(
+      () => payment ? widget.groups.actions.moveSplit(e.id, null) : widget.groups.actions.deleteGroupEntry(e.id),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final g = _g;
+    final f = g.figures;
+    final open = !g.archived;
+    return SettingsFrame(
+      title: g.name,
+      actions: [
+        if (widget.groups.sharer != null)
+          IconButton(
+            key: const ValueKey('group-share'),
+            tooltip: 'Share summary',
+            icon: const Icon(Icons.ios_share),
+            onPressed: _share,
+          ),
+        PopupMenuButton<String>(
+          key: const ValueKey('group-menu'),
+          tooltip: 'More',
+          onSelected: _menu,
+          itemBuilder: (_) => [
+            if (open) const PopupMenuItem(value: 'edit', child: Text('Rename or change dates')),
+            PopupMenuItem(value: 'archive', child: Text(g.archived ? 'Bring back' : 'Archive')),
+            if (g.entries.isEmpty) const PopupMenuItem(value: 'delete', child: Text('Delete group')),
+          ],
+        ),
+      ],
+      children: [
+        const SizedBox(height: Space.lg),
+        _Header(group: g, figures: f, now: widget.data.asOf),
+        const SizedBox(height: Space.md),
+        _Members(
+          group: g,
+          busy: _busy,
+          onAdd: open
+              ? () => showAddMember(context, groups: widget.groups, group: g, knownPeople: widget.data.knownPeople)
+              : null,
+          onRemove: open ? (m) => _write(() => widget.groups.actions.removeMember(g.id, m.personId)) : null,
+        ),
+        SectionTitle(f.settled ? 'Settled' : 'Settle up'),
+        _SettleCard(
+          group: g,
+          busy: _busy,
+          people: _people,
+          canPay: widget.groups.payLinks != null,
+          canRemind: widget.groups.reminders != null,
+          onSettle: open ? _settle : null,
+          onPay: _pay,
+          onRemind: _remind,
+          onArchive: open && f.settled && g.entries.isNotEmpty
+              ? () => _write(() => widget.groups.actions.setArchived(g.id, archived: true))
+              : null,
+        ),
+        if (f.people.any((p) => p.paidMinor != 0 || p.shareMinor != 0)) ...[
+          const SectionTitle('Who paid what'),
+          _Balances(figures: f),
+        ],
+        SectionTitle('Payments', action: Text('${g.entries.length}', style: labelStyle(context))),
+        if (open) ...[
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton.tonalIcon(
+                  key: const ValueKey('group-add-payments'),
+                  onPressed: _busy
+                      ? null
+                      : () => showAddPayments(
+                          context,
+                          groups: widget.groups,
+                          group: g,
+                          txns: widget.data.txns,
+                          now: widget.data.asOf,
+                        ),
+                  icon: const Icon(Icons.playlist_add, size: 18),
+                  label: const Text('Your payments'),
+                ),
+              ),
+              const SizedBox(width: Space.sm),
+              Expanded(
+                child: FilledButton.tonalIcon(
+                  key: const ValueKey('group-add-expense'),
+                  onPressed: _busy || g.members.isEmpty
+                      ? null
+                      : () => showExpenseSheet(context, groups: widget.groups, group: g, now: widget.data.asOf),
+                  icon: const Icon(Icons.person_add_alt, size: 18),
+                  label: const Text('Someone paid'),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: Space.md),
+        ],
+        _Entries(group: g, onOpen: _openEntry, onMore: open ? _entryMenu : null),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(Space.xs, Space.lg, Space.xs, 0),
+          child: Text(
+            'What others paid is never counted as your spending. Pay and Remind open another app; '
+            'nothing is paid or sent from here.',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(color: AppColors.of(context).muted),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// What was spent, by how many, and where the owner stands.
+class _Header extends StatelessWidget {
+  const _Header({required this.group, required this.figures, required this.now});
+  final GroupView group;
+  final GroupFigures figures;
+  final DateTime now;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = AppColors.of(context);
+    final net = figures.yourNetMinor;
+    final dates = groupDates(group, now: now);
+    final people = 1 + group.members.length;
+    return Surface(
+      key: const ValueKey('group-header'),
+      padding: const EdgeInsets.all(Space.xl),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            [if (dates.isNotEmpty) dates, '$people people', if (group.archived) 'Archived'].join(' · '),
+            style: labelStyle(context),
+          ),
+          const SizedBox(height: Space.xs),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Amount(
+                    figures.totalMinor,
+                    paiseIfAny: true,
+                    style: t.headlineMedium?.copyWith(fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ),
+              const SizedBox(width: Space.xs),
+              Text('spent together', style: t.titleSmall?.copyWith(color: c.muted)),
+            ],
+          ),
+          const SizedBox(height: Space.md),
+          _Pill(
+            icon: net > 0
+                ? Icons.south_west
+                : net < 0
+                ? Icons.north_east
+                : Icons.check,
+            color: net > 0
+                ? c.accent
+                : net < 0
+                ? c.negative
+                : c.muted,
+            child: net == 0
+                ? Text('You are settled up', style: t.labelLarge?.copyWith(color: c.muted))
+                : Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(net > 0 ? "You're owed " : 'You owe ', style: t.labelLarge),
+                      Amount(net.abs(), paiseIfAny: true, style: t.labelLarge),
+                    ],
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A rounded tint with an icon: where the owner stands.
+class _Pill extends StatelessWidget {
+  const _Pill({required this.icon, required this.color, required this.child});
+  final IconData icon;
+  final Color color;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.xs + Space.xxs),
+    decoration: BoxDecoration(
+      color: AppColors.of(context).tint(color),
+      borderRadius: BorderRadius.circular(Radii.pill),
+    ),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 16, color: color),
+        const SizedBox(width: Space.xs + Space.xxs),
+        child,
+      ],
+    ),
+  );
+}
+
+/// The members as chips, and Add.
+class _Members extends StatelessWidget {
+  const _Members({required this.group, required this.busy, this.onAdd, this.onRemove});
+  final GroupView group;
+  final bool busy;
+  final VoidCallback? onAdd;
+  final Future<void> Function(GroupMember member)? onRemove;
+
+  bool _inEntries(GroupMember m) =>
+      group.entries.any((e) => e.paidBy?.personId == m.personId || e.split.shares.any((x) => x.personId == m.personId));
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AppColors.of(context);
+    return Wrap(
+      key: const ValueKey('group-members'),
+      spacing: Space.sm,
+      runSpacing: Space.sm,
+      children: [
+        Chip(
+          avatar: _Initial('You', color: c.accent, size: 24),
+          label: const Text('You'),
+        ),
+        for (final m in group.members)
+          Chip(
+            key: ValueKey('group-member-${m.personId}'),
+            avatar: _Initial(m.name, color: c.muted, size: 24),
+            label: Text(m.name),
+            // Only someone with nothing in the group can go.
+            onDeleted: onRemove == null || busy || _inEntries(m) ? null : () => onRemove!(m),
+            deleteButtonTooltipMessage: 'Remove ${m.name}',
+          ),
+        if (onAdd != null)
+          ActionChip(
+            key: const ValueKey('group-add-member'),
+            avatar: Icon(Icons.add, size: 18, color: c.accent),
+            label: const Text('Add'),
+            onPressed: busy ? null : onAdd,
+          ),
+      ],
+    );
+  }
+}
+
+/// The settle-up plan: each transfer with what can be done about it.
+class _SettleCard extends StatelessWidget {
+  const _SettleCard({
+    required this.group,
+    required this.busy,
+    required this.people,
+    required this.canPay,
+    required this.canRemind,
+    required this.onSettle,
+    required this.onPay,
+    required this.onRemind,
+    this.onArchive,
+  });
+  final GroupView group;
+  final bool busy;
+  final Map<int, KnownPerson> people;
+  final bool canPay;
+  final bool canRemind;
+  final Future<void> Function(SettleLine line)? onSettle;
+  final Future<void> Function(SettleLine line) onPay;
+  final Future<void> Function(SettleLine line) onRemind;
+  final VoidCallback? onArchive;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = AppColors.of(context);
+    final f = group.figures;
+    if (f.settled) {
+      return Surface(
+        key: const ValueKey('group-settled'),
+        padding: const EdgeInsets.fromLTRB(Space.lg, Space.md, Space.md, Space.md),
+        child: Row(
+          children: [
+            IconDisc(Icons.check, color: c.accent, size: 36),
+            const SizedBox(width: Space.md),
+            Expanded(
+              child: Text(
+                group.entries.isEmpty ? 'Nothing to settle yet' : 'Everyone is settled up',
+                style: t.bodyMedium,
+              ),
+            ),
+            if (onArchive != null) TextButton(onPressed: busy ? null : onArchive, child: const Text('Archive')),
+          ],
+        ),
+      );
+    }
+    return Surface(
+      key: const ValueKey('group-settle'),
+      padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.xs),
+      child: RowGroup(
+        children: [
+          for (final (i, l) in f.lines.indexed)
+            _LineRow(
+              key: ValueKey('group-line-$i'),
+              line: l,
+              busy: busy,
+              canPay: canPay && l.youPay && (people[l.to?.personId]?.vpas.isNotEmpty ?? false),
+              canRemind: canRemind && l.youGet && people[l.from?.personId] != null,
+              onSettle: onSettle,
+              onPay: onPay,
+              onRemind: onRemind,
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _LineRow extends StatelessWidget {
+  const _LineRow({
+    super.key,
+    required this.line,
+    required this.busy,
+    required this.canPay,
+    required this.canRemind,
+    required this.onSettle,
+    required this.onPay,
+    required this.onRemind,
+  });
+  final SettleLine line;
+  final bool busy;
+  final bool canPay;
+  final bool canRemind;
+  final Future<void> Function(SettleLine line)? onSettle;
+  final Future<void> Function(SettleLine line) onPay;
+  final Future<void> Function(SettleLine line) onRemind;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = AppColors.of(context);
+    final l = line;
+    final (text, color, settleLabel) = l.youPay
+        ? ('You pay ${l.to!.name}', c.negative, 'Mark paid')
+        : l.youGet
+        ? ('${l.from!.name} pays you', c.accent, 'Mark received')
+        : ('${l.from!.name} pays ${l.to!.name}', c.muted, 'Mark settled');
+    final mine = l.youPay || l.youGet;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: Space.md),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(
+                l.youPay
+                    ? Icons.north_east
+                    : l.youGet
+                    ? Icons.south_west
+                    : Icons.swap_horiz,
+                size: 18,
+                color: color,
+              ),
+              const SizedBox(width: Space.sm),
+              Expanded(
+                child: Text(
+                  text,
+                  style: t.bodyMedium?.copyWith(fontWeight: mine ? FontWeight.w600 : null),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              Amount(l.amountMinor, paiseIfAny: true, credit: l.youGet, style: rowAmountStyle(context)),
+            ],
+          ),
+          if (onSettle != null) ...[
+            const SizedBox(height: Space.xs),
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: Space.xs,
+              children: [
+                if (canPay)
+                  TextButton.icon(
+                    key: const ValueKey('group-pay'),
+                    onPressed: busy ? null : () => onPay(l),
+                    icon: const Icon(Icons.open_in_new, size: 16),
+                    label: const Text('Pay'),
+                  ),
+                if (canRemind)
+                  TextButton.icon(
+                    key: const ValueKey('group-remind'),
+                    onPressed: busy ? null : () => onRemind(l),
+                    icon: const Icon(Icons.notifications_none, size: 16),
+                    label: const Text('Remind'),
+                  ),
+                TextButton(onPressed: busy ? null : () => onSettle!(l), child: Text(settleLabel)),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Everyone's paid, share and net.
+class _Balances extends StatelessWidget {
+  const _Balances({required this.figures});
+  final GroupFigures figures;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = AppColors.of(context);
+    return Surface(
+      key: const ValueKey('group-balances'),
+      padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.xs),
+      child: RowGroup(
+        indent: 40,
+        children: [
+          for (final p in figures.people)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: Space.md),
+              child: Row(
+                children: [
+                  _Initial(p.member?.name ?? 'You', color: p.member == null ? c.accent : c.muted, size: 28),
+                  const SizedBox(width: Space.md),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(p.member?.name ?? 'You', style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w500)),
+                        Text.rich(
+                          TextSpan(
+                            children: [
+                              const TextSpan(text: 'Paid '),
+                              WidgetSpan(
+                                alignment: PlaceholderAlignment.baseline,
+                                baseline: TextBaseline.alphabetic,
+                                child: Amount(
+                                  p.paidMinor,
+                                  paiseIfAny: true,
+                                  style: t.bodySmall?.copyWith(color: c.muted),
+                                ),
+                              ),
+                              const TextSpan(text: ' · share '),
+                              WidgetSpan(
+                                alignment: PlaceholderAlignment.baseline,
+                                baseline: TextBaseline.alphabetic,
+                                child: Amount(
+                                  p.shareMinor,
+                                  paiseIfAny: true,
+                                  style: t.bodySmall?.copyWith(color: c.muted),
+                                ),
+                              ),
+                            ],
+                          ),
+                          style: t.bodySmall?.copyWith(color: c.muted),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (p.netMinor == 0)
+                    Text('Settled', style: t.bodySmall?.copyWith(color: c.muted))
+                  else
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        Amount(p.netMinor.abs(), paiseIfAny: true, credit: p.netMinor > 0, style: t.bodyMedium),
+                        Text(p.netMinor > 0 ? 'is owed' : 'owes', style: t.bodySmall?.copyWith(color: c.muted)),
+                      ],
+                    ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The group's payments and entries, newest first.
+class _Entries extends StatelessWidget {
+  const _Entries({required this.group, required this.onOpen, this.onMore});
+  final GroupView group;
+  final Future<void> Function(GroupEntry e) onOpen;
+  final Future<void> Function(GroupEntry e)? onMore;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = AppColors.of(context);
+    if (group.entries.isEmpty) {
+      return Surface(
+        padding: const EdgeInsets.all(Space.xl),
+        child: Text(
+          group.members.isEmpty
+              ? 'Add people, then the payments you made for the group, or what someone else paid.'
+              : 'Add the payments you made for the group, or what someone else paid. They are split equally; '
+                    'change any split from its payment.',
+          style: t.bodyMedium?.copyWith(color: c.muted, height: 1.4),
+        ),
+      );
+    }
+    return Surface(
+      key: const ValueKey('group-entries'),
+      padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.xs),
+      child: RowGroup(
+        indent: 52,
+        children: [
+          for (final e in group.entries)
+            InkWell(
+              key: ValueKey('group-entry-${e.id}'),
+              onTap: () => onOpen(e),
+              onLongPress: onMore == null ? null : () => onMore!(e),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: Space.md),
+                child: Row(
+                  children: [
+                    IconDisc(
+                      switch (e.kind) {
+                        GroupEntryKind.payment => Icons.receipt_long_outlined,
+                        GroupEntryKind.expense => Icons.person_outline,
+                        GroupEntryKind.settlement => Icons.swap_horiz,
+                      },
+                      color: e.kind == GroupEntryKind.payment ? c.accent : c.muted,
+                      size: 36,
+                    ),
+                    const SizedBox(width: Space.md),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            e.kind == GroupEntryKind.settlement
+                                ? '${e.paidBy?.name ?? 'You'} paid ${e.paidTo?.name ?? 'you'}'
+                                : e.title,
+                            style: t.bodyMedium?.copyWith(
+                              fontWeight: FontWeight.w500,
+                              color: e.orphaned || e.kind == GroupEntryKind.settlement ? c.muted : null,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          Text(
+                            [
+                              if (e.orphaned) 'No longer recorded, not counted',
+                              switch (e.kind) {
+                                GroupEntryKind.payment => e.credit ? 'You received' : 'You paid',
+                                GroupEntryKind.expense => '${e.paidBy?.name ?? 'Someone'} paid',
+                                GroupEntryKind.settlement => 'Settled up',
+                              },
+                              shortDate(e.at),
+                            ].join(' · '),
+                            style: t.bodySmall?.copyWith(color: e.orphaned ? c.attention : c.muted),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: Space.sm),
+                    Amount(
+                      e.totalMinor,
+                      paiseIfAny: true,
+                      style: rowAmountStyle(context)
+                          .copyWith(color: e.orphaned || e.kind == GroupEntryKind.settlement ? c.muted : null),
+                    ),
+                    if (onMore != null)
+                      IconButton(
+                        tooltip: e.kind == GroupEntryKind.payment ? 'Take out of the group' : 'Delete',
+                        visualDensity: VisualDensity.compact,
+                        icon: Icon(Icons.more_vert, size: 18, color: c.muted),
+                        onPressed: () => onMore!(e),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// A person's initial on a round tint.
+class _Initial extends StatelessWidget {
+  const _Initial(this.name, {required this.color, this.size = 40});
+  final String name;
+  final Color color;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: size,
+    height: size,
+    alignment: Alignment.center,
+    decoration: BoxDecoration(shape: BoxShape.circle, color: AppColors.of(context).tint(color)),
+    child: Text(
+      name.isEmpty ? '?' : name.characters.first.toUpperCase(),
+      style: (size < 32 ? Theme.of(context).textTheme.labelMedium : Theme.of(context).textTheme.titleSmall)?.copyWith(
+        color: color,
+      ),
+    ),
+  );
+}

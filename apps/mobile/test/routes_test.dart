@@ -34,6 +34,7 @@ void main() {
         reason: 'a range of one day is that day',
       );
       expect(const SettingsRoute(section: 'notifications').toUri().toString(), 'money://settings/notifications');
+      expect(const GroupRoute(7).toUri().toString(), 'money://splits/group/7');
     });
 
     test('parse reads them back', () {
@@ -52,6 +53,16 @@ void main() {
       expect(AppRoute.parseString('money://add?cash=1'), const AddRoute(cash: true));
       expect(AppRoute.parseString('money://review/m1'), const ReviewRoute(id: 'm1'));
       expect(AppRoute.parseString('money://splits'), const SplitsRoute());
+      expect(AppRoute.parseString('money://splits/group/12'), const GroupRoute(12));
+      // Not a group id: refused (a person's link is one segment).
+      for (final bad in [
+        'money://splits/group/0',
+        'money://splits/group/x',
+        'money://splits/group',
+        'money://splits/group/1/2',
+      ]) {
+        expect(AppRoute.parseString(bad), isNot(isA<GroupRoute>()), reason: bad);
+      }
       expect(
         AppRoute.parseString('money://activity?day=2026-02-28&filter=digest'),
         ActivityRoute(day: DateTime(2026, 2, 28), filter: 'digest'),
@@ -109,7 +120,7 @@ void main() {
       DateTime day() => DateTime(1990 + rnd.nextInt(80), 1 + rnd.nextInt(12), 1 + rnd.nextInt(31));
       const filters = ['digest', 'out', 'cat:food', 'a-b_c'];
       const sections = ['notifications', 'budgets', 'lock'];
-      AppRoute route() => switch (rnd.nextInt(10)) {
+      AppRoute route() => switch (rnd.nextInt(11)) {
         0 => AddRoute(direction: rnd.nextBool() ? null : AddDirection.values[rnd.nextInt(2)], cash: rnd.nextBool()),
         1 => TxnRoute(id(), section: rnd.nextBool() ? TxnSection.category : null),
         2 => ReviewRoute(id: maybe(id)),
@@ -118,6 +129,7 @@ void main() {
         5 => const BudgetRoute(),
         6 => const AskRoute(),
         8 => const SubscriptionsRoute(),
+        9 when rnd.nextBool() => GroupRoute(1 + rnd.nextInt(1 << 31)),
         7 when rnd.nextBool() => ActivityRoute(
           day: rnd.nextBool() ? day() : null,
           filter: rnd.nextBool() ? filters[rnd.nextInt(filters.length)] : null,
@@ -168,6 +180,7 @@ void main() {
       expect(tabOf(const TxnRoute('a')), 1);
       expect(tabOf(ActivityRoute()), 1);
       expect(tabOf(const SplitsRoute()), 2);
+      expect(tabOf(const GroupRoute(3)), 2);
       expect(tabOf(const ReviewRoute()), 3);
       expect(tabOf(const AddRoute()), isNull);
       expect(tabOf(const SettingsRoute()), isNull);

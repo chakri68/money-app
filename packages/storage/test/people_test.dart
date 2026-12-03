@@ -13,6 +13,7 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
 import 'drift/ledger/generated/schema.dart';
+import 'groups_test.dart' show undoSchema9, v8Splits;
 import 'drift/ledger/generated/schema_v5.dart' show DatabaseAtV5;
 import 'drift/ledger/generated/schema_v6.dart' show DatabaseAtV6;
 import 'ledger_store_test.dart' show fixedClock, reading;
@@ -215,25 +216,21 @@ void main() {
         expect([for (final x in s.shares) (x.amountMinor, x.settled)], [(600, true)]);
       });
 
-      test('one part settled and the other open: a conflict, nothing changed', () async {
+      test('one part settled and the other open: added up, paid in part, nothing hidden or reopened', () async {
         final txn = await splitWith('sms:1', 1000, [('Asha', 300, null), ('A. Rao', 300, null)], SplitMethod.amounts);
         final people = await store.people();
         final d = people.firstWhere((p) => p.name == 'A. Rao');
         final a = people.firstWhere((p) => p.name == 'Asha');
         await store.addPersonVpa(d.id, 'arao@ybl');
         await store.settleShare(txn, d.id, settled: true);
-        final before = await store.split(txn);
-        final everyone = await store.people();
-        await expectLater(
-          store.mergePeople(d.id, into: a.id),
-          throwsA(isA<PersonConflict>().having((e) => e.kind, 'kind', PersonConflictKind.splitsDiffer)),
-        );
-        expect(await store.people(), everyone);
+        await store.mergePeople(d.id, into: a.id);
         expect(
-          [for (final x in (await store.split(txn))!.shares) (x.person.id, x.amountMinor, x.settled)],
-          [for (final x in before!.shares) (x.person.id, x.amountMinor, x.settled)],
+          [for (final x in (await store.split(txn))!.shares) (x.person.id, x.amountMinor, x.paidMinor, x.settled)],
+          [(a.id, 600, 300, false)],
         );
-        expect((await store.person(d.id))!.vpas, {'arao@ybl'});
+        expect((await store.person(a.id))!.vpas, {'arao@ybl'});
+        await store.payShare(txn, a.id, 300);
+        expect((await store.split(txn))!.shares.single.settled, isTrue, reason: 'settled once what was paid covers it');
       });
 
       test('refuses itself or someone missing', () async {
@@ -298,33 +295,7 @@ void main() {
       expect(other.name, 'Asha Rao (…3211)');
     });
 
-    test('a merge conflict names every blocking split', () async {
-      Future<String> split(String id, int total) async {
-        final txn = await post(store, id, reading(amount: total, reference: id));
-        await store.saveSplit(
-          txn,
-          method: SplitMethod.amounts,
-          yourMinor: total - 200,
-          shares: const [ShareInput('Asha', 100), ShareInput('A. Rao', 100)],
-        );
-        return txn;
-      }
-
-      final t1 = await split('sms:1', 1000);
-      final t2 = await split('sms:2', 2000);
-      await split('sms:3', 3000);
-      final people = await store.people();
-      final a = people.firstWhere((p) => p.name == 'Asha');
-      final d = people.firstWhere((p) => p.name == 'A. Rao');
-      await store.settleShare(t1, d.id, settled: true);
-      await store.settleShare(t2, a.id, settled: true);
-      final conflict = await store
-          .mergePeople(d.id, into: a.id)
-          .then<PersonConflict?>((_) => null, onError: (Object e) => e as PersonConflict);
-      expect(conflict!.txnIds, [t1, t2]..sort());
-    });
-
-    test('property: a merge keeps every split exact and each total of the two people, or changes nothing', () async {
+    test('property: a merge keeps every split exact and what each of the two paid and owes', () async {
       final rnd = Random(20261204);
       var merged = 0, refused = 0;
       for (var round = 0; round < 40; round++) {
@@ -368,8 +339,9 @@ void main() {
           final out = <int, (int, int)>{};
           for (final split in await s.splits()) {
             for (final x in split.shares) {
-              final (settled, open) = out[x.person.id] ?? (0, 0);
-              out[x.person.id] = x.settled ? (settled + x.amountMinor, open) : (settled, open + x.amountMinor);
+              final (paid, open) = out[x.person.id] ?? (0, 0);
+              out[x.person.id] = (paid + x.paidMinor, open + x.openMinor);
+              expect(x.settled, x.paidMinor >= x.amountMinor);
             }
           }
           return out;
@@ -401,7 +373,7 @@ void main() {
         await s.close();
       }
       expect(merged, greaterThan(5));
-      expect(refused, greaterThan(0));
+      expect(refused, 0, reason: 'a merge is never refused for settled and open parts');
     });
   });
 
@@ -432,6 +404,7 @@ void main() {
       await s.close();
       final raw = sqlite3.open(path);
       setup(raw);
+      undoSchema9(raw);
       raw.execute('ALTER TABLE split_shares DROP COLUMN paid_minor');
       raw.execute('DROP TABLE person_vpa_refusals');
       raw.execute('DROP TABLE person_vpas');
@@ -491,6 +464,7 @@ void main() {
                   'people' when withoutPhone => 'SELECT id, name, name_key, created_at FROM people ORDER BY 1',
                   // Schema 8 adds paid_minor (checked on its own).
                   'split_shares' => '$v7Shares ORDER BY 1',
+                  'splits' => '$v8Splits ORDER BY 1',
                   _ => 'SELECT * FROM "$t" ORDER BY 1',
                 })
                 .map((r) => r.values.toString())
@@ -541,7 +515,7 @@ void main() {
       final s = LedgerStore.open(NativeDatabase(File(path)), clock: () => fixedClock);
       expect([for (final p in await s.people()) p.phone], [null, null]);
       await s.close();
-      expect(version(), 8);
+      expect(version(), 9);
       expect(dump(path, withoutPhone: true), before, reason: 'no row of the v5 tables changed');
       final again = LedgerStore.open(NativeDatabase(File(path)), clock: () => fixedClock);
       await expectUpgraded(again, txn);
@@ -556,7 +530,7 @@ void main() {
       final s = LedgerStore.open(NativeDatabase(File(path)), clock: () => fixedClock);
       await expectUpgraded(s, txn);
       await s.close();
-      expect(version(), 8);
+      expect(version(), 9);
       final reference = '${dir.path}/fresh.db';
       final fresh = LedgerStore.open(NativeDatabase(File(reference)), clock: () => fixedClock);
       await fresh.people();
@@ -577,7 +551,7 @@ void main() {
       expect((await s.people()).first.vpas, {'asha@okaxis'});
       await s.close();
       expect(dump(path), before);
-      expect(version(), 8);
+      expect(version(), 9);
     });
 
     test('two engines opening an encrypted v5 ledger at once both upgrade it, rows kept', () async {
@@ -599,7 +573,7 @@ void main() {
         }
         final raw = sqlite3.open(path);
         setup(raw);
-        expect(raw.select('PRAGMA user_version').single.values.single, 8);
+        expect(raw.select('PRAGMA user_version').single.values.single, 9);
         expect(raw.select('PRAGMA integrity_check').single.values.single, 'ok');
         raw.close();
         final plain = sqlite3.open(path);
@@ -623,6 +597,7 @@ void main() {
       await s.close();
       final raw = sqlite3.open(path);
       setup(raw);
+      undoSchema9(raw);
       raw.execute('ALTER TABLE split_shares DROP COLUMN paid_minor');
       raw.execute('DROP TABLE person_vpa_refusals');
       raw.execute('PRAGMA user_version = 6');
@@ -660,7 +635,7 @@ void main() {
       await s.close();
       raw = sqlite3.open(path);
       setup(raw);
-      expect(raw.select('PRAGMA user_version').single.values.single, 8);
+      expect(raw.select('PRAGMA user_version').single.values.single, 9);
       expect(raw.select('PRAGMA integrity_check').single.values.single, 'ok');
       raw.close();
     });
@@ -678,7 +653,7 @@ void main() {
         for (final x in stores) {
           await x.close();
         }
-        expect(version(), 8);
+        expect(version(), 9);
         final after = dump(path);
         for (final t in tables) {
           if (t != 'people') expect(after[t], before[t], reason: '$t, round $round');
@@ -696,6 +671,7 @@ void main() {
       await s.addPersonVpa(a.id, 'asha@okaxis');
       await s.close();
       var raw = sqlite3.open(path);
+      undoSchema9(raw);
       raw.execute('ALTER TABLE split_shares DROP COLUMN paid_minor');
       raw.execute('DROP TABLE person_vpa_refusals');
       raw.execute('PRAGMA user_version = 6');
@@ -708,7 +684,7 @@ void main() {
       expect((await s.split(txn))!.shares, hasLength(2));
       await s.close();
       expect(dump(path), before);
-      expect(version(), 8);
+      expect(version(), 9);
     });
 
     test('two engines opening a v5 ledger at once both upgrade it', () async {
@@ -729,12 +705,12 @@ void main() {
     });
   });
 
-  test('migrations from every version (1 to 7) give exactly the version-8 schema', () async {
+  test('migrations from every version (1 to 8) give exactly the version-9 schema', () async {
     final verifier = SchemaVerifier(GeneratedHelper());
-    for (final from in [1, 2, 3, 4, 5, 6, 7]) {
+    for (final from in [1, 2, 3, 4, 5, 6, 7, 8]) {
       final schema = await verifier.schemaAt(from);
       final db = LedgerDatabase(schema.newConnection());
-      await verifier.migrateAndValidate(db, 8);
+      await verifier.migrateAndValidate(db, 9);
       await db.close();
     }
   });

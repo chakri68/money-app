@@ -35,7 +35,7 @@ const keepOnLink = RouteSettings(name: 'keep-on-link');
 int? tabOf(AppRoute route) => switch (route) {
   BudgetRoute() || SubscriptionsRoute() || BillRoute() || AskRoute() => 0,
   TxnRoute() || SplitRoute() || ActivityRoute() => 1,
-  SplitsRoute() => 2,
+  SplitsRoute() || GroupRoute() => 2,
   ReviewRoute() => 3,
   AddRoute() || SettingsRoute() => null,
 };

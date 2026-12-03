@@ -1,6 +1,7 @@
 // All payments, payees and notes in this file are synthetic test data.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:money_app/app/groups.dart' show Groups;
 import 'package:money_app/app/paybacks.dart';
 import 'package:money_app/app/entry_actions.dart';
 import 'package:money_app/app/review_actions.dart';
@@ -527,6 +528,9 @@ class _NoSplits implements SplitActions {
   People? get people => null;
   @override
   Paybacks? get paybacks => null;
+
+  @override
+  Groups? get groups => null;
 
   @override
   Future<void> saveSplit(String txnId, TxnSplit split) async {}

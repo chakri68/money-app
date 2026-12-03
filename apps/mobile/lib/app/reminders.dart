@@ -58,21 +58,28 @@ final class ReminderFor {
 
 /// What can be asked of [balance]'s person, when they owe the owner: the
 /// whole balance (insights' net) first, then each open part of a payment the
-/// owner made (what is still owed of it; newest first), when there is more
-/// than one. When the owner also owes them an open part (money received and
-/// split), only the net is offered, described as such: a single part could
-/// ask for more than they owe. None when they owe nothing.
+/// owner made in no group (what is still owed of it; newest first), when
+/// there is more than one. A group counts by its settle-up line (T14),
+/// named by the group. When the owner also owes them (an open part of money
+/// received and split, or a group line the owner pays), only the net is
+/// offered, described as such: a single part could ask for more than they
+/// owe. None when they owe nothing.
 List<ReminderFor> reminderChoices(PersonBalance balance) {
   if (balance.amountMinor <= 0) return const [];
   bool open(PersonShare s) => !s.payment.orphaned && s.openMinor > 0;
+  final loose = balance.loosePayments;
   final theirs = [
-    for (final s in balance.payments)
+    for (final s in loose)
       if (open(s) && !s.payment.credit) s,
   ];
-  if (balance.payments.any((s) => open(s) && s.payment.credit)) {
+  if (loose.any((s) => open(s) && s.payment.credit) || balance.groups.any((g) => g.amountMinor < 0)) {
     return [ReminderFor(amountMinor: balance.amountMinor, about: netAbout, whole: true)];
   }
-  final titles = [for (final s in theirs) s.payment.title];
+  final titles = [
+    for (final s in theirs) s.payment.title,
+    for (final g in balance.groups)
+      if (g.amountMinor > 0) g.name,
+  ];
   final about = switch (titles) {
     [] => 'our splits',
     [final a] => a,
@@ -81,7 +88,7 @@ List<ReminderFor> reminderChoices(PersonBalance balance) {
   };
   return [
     ReminderFor(amountMinor: balance.amountMinor, about: about, whole: true),
-    if (theirs.length > 1)
+    if (titles.length > 1)
       for (final s in theirs)
         ReminderFor(amountMinor: s.openMinor, about: s.payment.title, txnId: s.payment.txnId, whole: false),
   ];

@@ -17,7 +17,11 @@ The stored reading of a message is `resolveReading(body, rules, modelReading)`:
    (`parser: ai:<model>`), unless a confirmed format reads the same message
    differently (amount, direction, or a field both have): then review.
 4. Model reading that fails validation: the confirmed format if any, else
-   review with the validator's reason.
+   review with the validator's reason. Exception (2026-12-03): an answer with
+   no usable amount (unparseable, or an amount not in the message), or the
+   basic parser's amount with no direction, that does not call the message
+   a non-transaction is no reading at all, so the basic parser's reading
+   also stands (provisional, unverified); see decisions.md.
 
 Validation is unchanged: values must be verbatim in the message, the amount
 must be one of its amounts, the direction needs a verb, and "will be

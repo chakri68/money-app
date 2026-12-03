@@ -69,6 +69,85 @@ void main() {
     expect(o.status, ObservationStatus.parsed);
   });
 
+  group('a model reading with no usable amount never withdraws a reading that had one', () {
+    // Unparseable model text reaches resolveReading as an empty proposal.
+    final cases = {
+      'bad JSON': FieldProposal.fromJson(parseModelJson('```json\n{"amount": "299.00", "direction": "deb') ?? const {}),
+      'amount not in the message': const FieldProposal(amount: '2990000', direction: 'debit', kind: 'transaction'),
+      'amount disagrees with the text': const FieldProposal(amount: '4455', direction: 'debit', kind: 'transaction'),
+      // Digits doubled past any real amount: must not throw.
+      '20-digit number': FieldProposal.fromJson(
+          parseModelJson('{"amount": 99999999999999999999, "direction": "debit", "kind": "transaction"}')!),
+      '20-digit string': const FieldProposal(amount: '99999999999999999999', direction: 'debit', kind: 'transaction'),
+      '16-digit string': const FieldProposal(amount: '9999999999999999', direction: 'debit', kind: 'transaction'),
+      // Same amount, no direction: nothing against the basic reading.
+      'no direction': const FieldProposal(amount: '299.00', kind: 'transaction'),
+      'direction neither debit nor credit': const FieldProposal(amount: '299.00', direction: 'sent', kind: 'transaction'),
+      // The validator overrules "upcoming" when the text has no future wording.
+      'upcoming without future wording': const FieldProposal(amount: '9999.0.0', direction: 'debit', kind: 'upcoming'),
+    };
+    for (final MapEntry(key: name, value: p) in cases.entries) {
+      test('$name: the basic parser\'s reading stands, unverified', () {
+        final before = resolveReading(sent, RuleBook());
+        expect(before.status, ObservationStatus.parsed);
+        final o = resolveReading(sent, RuleBook(), ai: p, model: 'g');
+        expect(o.status, ObservationStatus.parsed);
+        expect(o.parser, genericParserId);
+        expect(o.amountMinor, before.amountMinor);
+        expect(o.direction, before.direction);
+      });
+      test('$name: a confirmed rule\'s reading stands', () {
+        final o = resolveReading(sent, RuleBook([ruleFor(sent)]), ai: p, model: 'g');
+        expect(o.parser, 'rule:r');
+        expect(o.status, ObservationStatus.parsed);
+      });
+    }
+
+    test('the model saying "not a payment" still holds it for a person, with or without an amount', () {
+      expect(resolveReading(sent, RuleBook(), ai: ai(kind: 'other')).status, ObservationStatus.needsReview);
+      for (final k in ['other', 'balance', 'failed', 'reversal']) {
+        final o = resolveReading(sent, RuleBook(), ai: FieldProposal(kind: k), model: 'g');
+        expect(o.status, ObservationStatus.needsReview, reason: k);
+        expect(o.parser, 'ai:g', reason: k);
+      }
+    });
+
+    test('a direction the text does not back is a disagreement: review', () {
+      final o = resolveReading(sent, RuleBook(),
+          ai: const FieldProposal(amount: '299.00', direction: 'credit', kind: 'transaction'), model: 'g');
+      expect(o.status, ObservationStatus.needsReview);
+      expect(o.parser, 'ai:g');
+    });
+
+    test('"upcoming" with future wording and a garbled amount stays out of the total', () {
+      const later = 'Rs.299.00 will be debited from A/c 4455 on 05-12-26 towards Streamly Media';
+      final o = resolveReading(later, RuleBook(),
+          ai: const FieldProposal(amount: '99999999999999999999', direction: 'debit', kind: 'upcoming'), model: 'g');
+      expect(o.movesMoney, isFalse);
+      expect(o.parser, 'ai:g');
+    });
+
+    test('a long amount in the message itself never throws', () {
+      const long = 'Rs.299.00 debited from A/c 4455 to Streamly Media. Ref Rs.99999999999999999999';
+      expect(() => validateProposal(long, const FieldProposal(amount: '299.00', direction: 'debit'), parserId: 'x'),
+          returnsNormally);
+      for (final n in ['9999999999999999', '99999999999999999999']) {
+        final huge = 'Rs.$n debited from A/c 4455 to Streamly Media';
+        expect(parseGenericSms(huge).status, ObservationStatus.needsReview, reason: n);
+        expect(() => resolveReading(huge, RuleBook([ruleFor(sent)]), ai: FieldProposal(amount: n, direction: 'debit')),
+            returnsNormally, reason: n);
+      }
+    });
+
+    test('with no reading to keep, the validator\'s reason stays', () {
+      const two = 'Rs.299.00 and Rs.100.00 debited from A/c 4455';
+      expect(resolveReading(two, RuleBook()).status, ObservationStatus.needsReview);
+      final o = resolveReading(two, RuleBook(), ai: const FieldProposal(), model: 'g');
+      expect(o.status, ObservationStatus.needsReview);
+      expect(o.parser, 'ai:g');
+    });
+  });
+
   test('a confirmed rule never makes the model\'s upcoming a transaction', () {
     const later = 'Rs.299.00 will be deducted from HDFC Bank A/c 4455 for Streamly Media';
     final o = resolveReading(later, RuleBook([ruleFor(later)]), ai: ai());

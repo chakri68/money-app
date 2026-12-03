@@ -6,11 +6,15 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
 
 ## Next
 
+- **Refunds read as "reversal"**: with the short prompt (2026-12-03) the
+  self-test's one miss is "Rs.199.00 refunded to your ... Card" called a
+  reversal (held for review, safe). Try a refund example within the prompt
+  length cap (`smsExtractPromptMaxChars`).
 - **Re-read old messages so they get the model's names and categories**:
   messages read before the prompt asked for `merchant_name` for every business
   and a `category` keep the old reading (e.g. a store payment shown as
   "UPI ••5678"). The prompt hash changed, so the read job re-reads the tracked
-  range on the charger with the screen off (~6.5 s a message with the old prompt; the prompt is ~40% longer now, so measure it and check the model's context still fits); check on the
+  range on the charger with the screen off (~6.5 s a message; the prompt is capped at 5,300 characters, see decisions.md); check on the
   phone that it finishes and the names and categories appear. If it is too
   slow, add a re-read that refreshes only the display fields, or a "Read
   again" on one transaction (no mass re-read job was added in the 2026-12-03
@@ -252,6 +256,17 @@ Then:
 - Open questions: see `spec.md` §10.
 
 ## Done
+
+Branch `model-json`:
+- A bad model answer no longer withdraws a counted payment; tolerant model
+  JSON (`e3874d0`)
+- Prompt cut to 5.2k characters, capped by a test (at 7.1k the phone model
+  garbled its answers; self-test 1/23 → 22/23, 0 bad JSON) (`ada495c`)
+- Review fixes: over-long amounts are no usable amount (never throw;
+  `Money.parse` caps 13 whole digits), no-direction answers keep the basic
+  reading, a throwing model reading never stalls the read or apply job,
+  "N readings unusable" in Settings, self-test counts tolerated answers,
+  prompt example values apart from the self-test's (`34200ba`)
 
 Branch `everyday` ([ADR-005](architecture/adr-005-shared-foundations.md)):
 - T1 Insights (F1): `packages/insights`, pure Dart: `Period` (local midnight, like for like), `SpendQuery`/`evaluate` (totals, daily, by category, top payees, filters by category/payee/account/person), `monthToDate`, budget state (left, pace, thresholds), recurrences, anomaly reasons, digests, settlement; property tests. Overview figures switched to it (golden test against the old code); ADR-005 (`cd17565`)

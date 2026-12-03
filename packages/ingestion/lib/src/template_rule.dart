@@ -195,6 +195,8 @@ final class TemplateRule {
       amount = Money.parse(g(Field.amount)!, india.currency).minor;
     } on FormatException {
       return null;
+    } on AmountOutOfRange {
+      return null;
     }
     final acc = g(Field.account);
     return Observation(

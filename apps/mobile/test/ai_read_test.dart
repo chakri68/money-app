@@ -44,13 +44,37 @@ void main() {
     expect(again.proposeCalls, 2);
   });
 
-  test('a reading that fails checks goes to review and to the formats list', () async {
+  test('a model amount that is not in the message keeps the basic reading, unverified, on the formats list',
+      () async {
     final api = JobApi([stored(1, upiA), stored(2, upiB)], wrongOn: {upiA});
     await runReadJob(api);
     final obs = await observations(api);
-    expect(obs[0].status, ObservationStatus.needsReview);
+    // A wrong model answer never withdraws the payment the basic parser read.
+    expect(obs[0].status, ObservationStatus.parsed);
+    expect(obs[0].parser, genericParserId);
     expect(obs[1].status, ObservationStatus.parsed);
+    expect(obs[1].parser, startsWith('ai:'));
     expect(unconfirmedFormats(await api.events(), await loadRuleBook(api)).single.events.single.id, 1);
+  });
+
+  test('unusable answers (unparseable, absurd amount) never stall the jobs and are counted', () async {
+    final api = JobApi([stored(1, upiA), stored(2, upiB), stored(3, otherFormat)])
+      ..rawOn = {
+        upiA: '{"amount": 99999999999999999999, "direction": "debit", "kind": "transaction"}',
+        upiB: '```json\n{"amount": "1,299.50", "direction": "deb',
+      };
+    await runReadJob(api);
+    await runApplyJob(api);
+    final obs = await observations(api);
+    // The basic parser's readings stand; the clean answer is the model's.
+    expect([for (final o in obs) (o.status, o.parser.startsWith('ai:'))], [
+      (ObservationStatus.parsed, false),
+      (ObservationStatus.parsed, false),
+      (ObservationStatus.parsed, true),
+    ]);
+    final s = readStats(await api.events(), await loadReads(api), await loadRuleBook(api), (await activeModelName(api))!,
+        from: DateTime.fromMillisecondsSinceEpoch(0), countUnusable: true);
+    expect((s.read, s.total, s.unusable), (3, 3, 2));
   });
 
   test('the startup job keeps model readings instead of re-parsing them', () async {

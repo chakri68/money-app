@@ -54,6 +54,15 @@ void main() {
     jobs.dispose();
   });
 
+  testWidgets('unusable readings are counted on the card, only when there are some', (tester) async {
+    final jobs = await pump(tester, CardApi([]), const ReadStats(50, 50, unusable: 7));
+    expect(find.textContaining('50 of 50 money messages read · 7 readings unusable'), findsOneWidget);
+    jobs.dispose();
+    final clean = await pump(tester, CardApi([]), const ReadStats(50, 50));
+    expect(find.textContaining('unusable'), findsNothing);
+    clean.dispose();
+  });
+
   testWidgets('a backlog offers reading while charging, or Read now', (tester) async {
     final api = CardApi([]);
     final jobs = await pump(tester, api, const ReadStats(10, 50));

@@ -20,7 +20,14 @@ bool needsAiReading(String body) => tokenize(body).any((t) => t.kind == TokenKin
 ///   both have): then it goes to review, keeping the model's kind (a rule
 ///   never makes a non-transaction a transaction).
 /// * A model reading that fails validation falls back to a confirmed rule,
-///   else stays in review with the validator's reason.
+///   else stays in review with the validator's reason. A reading with no
+///   usable amount (unparseable output, or an amount that is not in the
+///   message: [ValidatedProposal.amountRejected]) is no reading at all: the
+///   generic parser's reading stands too, still provisional (never verified),
+///   so a bad model answer never withdraws a payment already counted. So is
+///   an answer with the basic parser's amount but no direction
+///   ([ValidatedProposal.directionMissing]); a direction the text does not
+///   back stays a disagreement (review).
 /// * A confirmed rule's reading is never posted when the text says the
 ///   message is not a completed transaction (checked in [RuleBook.match]).
 Observation resolveReading(String body, RuleBook book, {FieldProposal? ai, String model = 'model'}) {
@@ -28,7 +35,8 @@ Observation resolveReading(String body, RuleBook book, {FieldProposal? ai, Strin
   if (m != null && m.$1.kind == RuleKind.ignore) return m.$2;
   if (ai == null) return m?.$2 ?? parseGenericSms(body);
 
-  final v = validateProposal(body, ai, parserId: 'ai:$model').observation;
+  final checked = validateProposal(body, ai, parserId: 'ai:$model');
+  final v = checked.observation;
   // The rule's reading before the text check (see [RuleBook.match]): a rule
   // that reads a not-completed message as a payment still disagrees with
   // the model's non-transaction kind.
@@ -55,7 +63,20 @@ Observation resolveReading(String body, RuleBook book, {FieldProposal? ai, Strin
     }
     return v;
   }
-  return ruleParsed ? m!.$2 : v;
+  if (ruleParsed) return m!.$2;
+  if (checked.amountRejected) {
+    // The rule's own hold (text says not completed) beats no reading.
+    if (m != null) return m.$2;
+    final g = parseGenericSms(body);
+    if (g.status == ObservationStatus.parsed) return g;
+  }
+  if (checked.directionMissing && m == null) {
+    // Same amount, no direction from the model: nothing against the basic
+    // parser's reading.
+    final g = parseGenericSms(body);
+    if (g.status == ObservationStatus.parsed && g.amountMinor == v.amountMinor) return g;
+  }
+  return v;
 }
 
 

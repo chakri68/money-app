@@ -40,10 +40,19 @@ final class Money implements Comparable<Money> {
 
   /// Parses a decimal string like "1,23,456.7" or "250" into minor units
   /// (2 decimals). Rejects more than 2 fractional digits rather than rounding.
+  /// Longest whole part [Money.parse] reads; longer is [AmountOutOfRange]
+  /// (any 13-digit amount is within [maxAbsMinor]).
+  static const maxWholeDigits = 13;
+
   factory Money.parse(String text, String currency) {
     final cleaned = text.replaceAll(',', '').trim();
     final m = RegExp(r'^(-)?(\d+)(?:\.(\d{1,2}))?$').firstMatch(cleaned);
     if (m == null) throw FormatException('Not a money amount', text);
+    // More digits than any amount allowed (and than paise fit in an int
+    // without wrapping): out of range, like [maxAbsMinor].
+    if (m.group(2)!.replaceFirst(RegExp('^0+(?=.)'), '').length > maxWholeDigits) {
+      throw const AmountOutOfRange(maxAbsMinor + 1);
+    }
     final whole = int.parse(m.group(2)!);
     final frac = (m.group(3) ?? '').padRight(2, '0');
     final minor = whole * 100 + int.parse(frac);

@@ -75,6 +75,18 @@ class WiringApi extends JobApi {
       (cancelAfterCompletes != null && completes >= cancelAfterCompletes!) || await super.jobCancelled();
 }
 
+/// A model that answers every message with [raw] (synthetic).
+class GarbleApi extends WiringApi {
+  GarbleApi(this.raw);
+  final String raw;
+
+  @override
+  Future<({String raw, int ms})> llmPropose(String system, String message) async {
+    proposeCalls++;
+    return (raw: raw, ms: 5);
+  }
+}
+
 /// Everything the ledger holds, as one comparable text.
 Future<String> stateOf(LedgerStore s) async => [
   for (final t in await s.txns()) '${t.id}|${t.amountMinor}|${t.state.name}|${t.verified}|${t.reference}',
@@ -114,6 +126,26 @@ void main() {
     expect(txn.id, id);
     expect(txn.verified, isTrue);
     expect((await ledger.observation('sms:1'))!.reader, startsWith('ai:'));
+  });
+
+  test('an unreadable or wrong model answer never withdraws the payment already counted', () async {
+    for (final raw in [
+      '```json\n{"amount": "40.0", "direction": "debit", "  "kind": "transaction"}\n```',
+      '{"amount":"4500000","direction":"debit","kind":"transaction"}',
+    ]) {
+      final store = LedgerStore.open(NativeDatabase.memory(), clock: () => now);
+      final api = GarbleApi(raw)..arrive(1, upiA, now);
+      await processPendingQueue(api, now: () => now, ledger: store);
+      final id = (await store.posted()).single.id;
+      await runReadJob(api, ledger: store);
+      expect(api.proposeCalls, 1);
+      final txn = (await store.posted()).single;
+      expect(txn.id, id, reason: raw);
+      expect(txn.amountMinor, 45000, reason: raw);
+      expect(txn.verified, isFalse, reason: 'still only the basic parser: $raw');
+      expect(await store.reviews(), isEmpty, reason: raw);
+      await store.close();
+    }
   });
 
   test('a confirmed rule never posts a live message whose text says not completed', () async {

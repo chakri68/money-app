@@ -127,5 +127,7 @@ bool _parses(String s) {
     return Money.parse(s, india.currency).minor > 0;
   } on FormatException {
     return false;
+  } on AmountOutOfRange {
+    return false;
   }
 }

@@ -101,6 +101,8 @@ Observation parseGenericSms(String body) {
     amount = Money.parse(amounts.first.group(1)!, india.currency).minor;
   } on FormatException {
     return review('amount not parseable', dir: dir);
+  } on AmountOutOfRange {
+    return review('amount not parseable', dir: dir);
   }
   if (amount <= 0) return review('non-positive amount', dir: dir);
 

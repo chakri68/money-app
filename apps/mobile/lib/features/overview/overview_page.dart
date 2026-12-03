@@ -77,6 +77,7 @@ class OverviewPage extends StatelessWidget {
           const SizedBox(height: Space.lg),
           StateCard(
             icon: Icons.receipt_long_outlined,
+            tone: StateTone.muted,
             title: 'No payments yet',
             detail:
                 'Payments ${from == null ? '' : 'since ${shortDate(from)} '}show up here once your bank\'s '
@@ -118,14 +119,21 @@ class OverviewPage extends StatelessWidget {
         if (data.upcoming.isEmpty)
           Surface(child: Text('Nothing coming up that we know of.', style: t.bodyMedium?.copyWith(color: c.muted)))
         else
-          SizedBox(
-            height: 144,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              clipBehavior: Clip.none,
-              itemCount: data.upcoming.length,
-              separatorBuilder: (_, _) => const SizedBox(width: Space.md),
-              itemBuilder: (context, i) => _UpcomingTile(data.upcoming[i]),
+          // Sized from the tiles' content (any font scale); tiles in a row
+          // share the tallest one's height.
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            clipBehavior: Clip.none,
+            child: IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final (i, u) in data.upcoming.indexed) ...[
+                    if (i > 0) const SizedBox(width: Space.md),
+                    _UpcomingTile(u),
+                  ],
+                ],
+              ),
             ),
           ),
         const SizedBox(height: Space.md),
@@ -405,12 +413,13 @@ class _UpcomingTile extends StatelessWidget {
         padding: const EdgeInsets.all(Space.lg),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
           children: [
             Text(
               c.due != null ? shortDate(c.due!) : 'Seen ${shortDate(c.noticed!)}',
               style: t.labelMedium?.copyWith(color: colors.muted, fontWeight: FontWeight.w600),
             ),
-            const Spacer(),
+            const SizedBox(height: Space.md),
             Text(c.title, style: t.bodyMedium, maxLines: 1, overflow: TextOverflow.ellipsis),
             const SizedBox(height: 2),
             Amount(c.amountMinor, compact: true, style: t.titleLarge?.copyWith(fontWeight: FontWeight.w700)),

@@ -95,7 +95,7 @@ class _TxnSheetState extends State<TxnSheet> {
       builder: (context, scroll) => SheetFrame(
         child: ListView(
           controller: scroll,
-          padding: EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.xxl + MediaQuery.paddingOf(context).bottom),
+          padding: const EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.xxl),
           children: [
             const SheetHandle(),
             Row(
@@ -257,7 +257,7 @@ class _MessageSheetState extends State<_MessageSheet> {
     final t = Theme.of(context).textTheme;
     return SheetFrame(
       child: Padding(
-        padding: EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.xxl + MediaQuery.paddingOf(context).bottom),
+        padding: const EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.xxl),
         child: FutureBuilder<LinkedMessage?>(
           future: _message,
           builder: (context, snap) {

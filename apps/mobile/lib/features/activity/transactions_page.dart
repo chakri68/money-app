@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
-import '../../app/money_view.dart' show PageHeader, StateCard;
+import '../../app/money_view.dart' show PageHeader, StateCard, StateTone;
 import '../../app/review_actions.dart';
 import '../../app/snapshot.dart';
 import '../../app/surfaces.dart';
@@ -128,7 +128,6 @@ class _TransactionsPageState extends State<TransactionsPage> {
                           label: Text(label),
                           selected: _filter == f,
                           onSelected: (_) => setState(() => _filter = f),
-                          labelStyle: chipLabelStyle(context, selected: _filter == f),
                         ),
                       ),
                   ],
@@ -144,6 +143,7 @@ class _TransactionsPageState extends State<TransactionsPage> {
               child: widget.txns.isEmpty
                   ? const StateCard(
                       icon: Icons.receipt_long_outlined,
+                      tone: StateTone.muted,
                       title: 'No payments yet',
                       detail: "Payments appear here once your bank's messages are read.",
                     )

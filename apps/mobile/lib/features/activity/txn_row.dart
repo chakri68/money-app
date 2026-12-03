@@ -72,7 +72,7 @@ class TxnRow extends StatelessWidget {
                   txn.amountMinor,
                   credit: txn.credit,
                   signed: txn.credit,
-                  style: t.titleSmall?.copyWith(fontSize: 15),
+                  style: rowAmountStyle(context),
                 ),
                 if (txn.source != TxnSource.rule) ...[
                   const SizedBox(height: 2),

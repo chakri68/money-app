@@ -41,7 +41,8 @@ class _SettingsFrameState extends State<SettingsFrame> {
       ),
       body: Builder(
         builder: (context) {
-          Widget list = ListView(padding: pagePadding(context), children: widget.children);
+          // The first section's own title gap is enough under the top bar.
+          Widget list = ListView(padding: pagePadding(context, top: 0), children: widget.children);
           if (widget.onRefresh != null) {
             list = RefreshIndicator(
               onRefresh: widget.onRefresh!,
@@ -117,7 +118,6 @@ class TrackFromRow extends StatelessWidget {
               ChoiceChip(
                 label: Text(label),
                 selected: i == selected,
-                labelStyle: chipLabelStyle(context, selected: i == selected),
                 // The chosen one stays enabled (so it looks chosen) but does nothing.
                 onSelected: enabled
                     ? (_) {

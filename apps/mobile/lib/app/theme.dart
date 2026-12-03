@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:material_ui/material_ui.dart';
 
 /// Design tokens (2026-12-03 restyle): solid surfaces with hairline borders,
@@ -9,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 @immutable
 class AppColors extends ThemeExtension<AppColors> {
   const AppColors({
+    required this.brightness,
     required this.background,
     required this.card,
     required this.raised,
@@ -24,7 +26,11 @@ class AppColors extends ThemeExtension<AppColors> {
     required this.attention,
     required this.chart,
     required this.chrome,
+    required this.sheet,
+    required this.shadow,
   });
+
+  final Brightness brightness;
 
   /// The page behind everything.
   final Color background;
@@ -45,7 +51,8 @@ class AppColors extends ThemeExtension<AppColors> {
   /// Placeholders, future days on a chart.
   final Color faint;
 
-  /// Emerald: selected tab, primary buttons, income, chart highlight.
+  /// Emerald: selected tab, primary buttons, income, chart highlight. Dark
+  /// enough in light mode for small text and white button labels (WCAG AA).
   final Color accent;
   final Color onAccent;
 
@@ -62,10 +69,17 @@ class AppColors extends ThemeExtension<AppColors> {
   /// Chart bars that are not highlighted.
   final Color chart;
 
-  /// Fill of frosted chrome (tab bar, scrolled top bar, sheets): mostly opaque.
+  /// Fill of frosted chrome (tab bar, scrolled top bar): mostly opaque.
   final Color chrome;
 
+  /// Fill of a bottom sheet: near opaque, so the page does not show through.
+  final Color sheet;
+
+  /// The soft shadow under floating chrome (the tab bar).
+  final Color shadow;
+
   static const dark = AppColors(
+    brightness: Brightness.dark,
     background: Color(0xFF0B0C0E),
     card: Color(0xFF17191C),
     raised: Color(0xFF202327),
@@ -81,9 +95,12 @@ class AppColors extends ThemeExtension<AppColors> {
     attention: Color(0xFFE3AE57),
     chart: Color(0xFF41464D),
     chrome: Color(0xD91A1C20),
+    sheet: Color(0xF21A1C20),
+    shadow: Color(0x2E000000),
   );
 
   static const light = AppColors(
+    brightness: Brightness.light,
     background: Color(0xFFF4F5F7),
     card: Color(0xFFFFFFFF),
     raised: Color(0xFFF4F5F7),
@@ -91,14 +108,16 @@ class AppColors extends ThemeExtension<AppColors> {
     text: Color(0xFF111315),
     muted: Color(0xFF656B73),
     faint: Color(0xFFC3C7CD),
-    accent: Color(0xFF0E9F5A),
+    accent: Color(0xFF09804A),
     onAccent: Color(0xFFFFFFFF),
-    accentSoft: Color(0x1F0E9F5A),
+    accentSoft: Color(0x1F09804A),
     negative: Color(0xFFC4473D),
     negativeSoft: Color(0x1FC4473D),
     attention: Color(0xFFB7791F),
     chart: Color(0xFFD9DCE1),
     chrome: Color(0xE0FFFFFF),
+    sheet: Color(0xF7FFFFFF),
+    shadow: Color(0x2E000000),
   );
 
   static AppColors of(BuildContext context) {
@@ -107,25 +126,64 @@ class AppColors extends ThemeExtension<AppColors> {
   }
 
   /// [color] as a soft tint (behind a category icon).
-  Color tint(Color color) => color.withValues(alpha: identical(this, dark) ? 0.18 : 0.14);
+  Color tint(Color color) => color.withValues(alpha: brightness == Brightness.dark ? 0.18 : 0.14);
+
+  /// [color] as a text highlight: stronger than [tint], so the span stands
+  /// out on a card.
+  Color highlight(Color color) => color.withValues(alpha: brightness == Brightness.dark ? 0.34 : 0.26);
+
+  /// Status and navigation bar icons readable on [background].
+  SystemUiOverlayStyle get systemBars => brightness == Brightness.dark
+      ? SystemUiOverlayStyle.light.copyWith(
+          statusBarColor: const Color(0x00000000),
+          systemNavigationBarColor: const Color(0x00000000),
+        )
+      : SystemUiOverlayStyle.dark.copyWith(
+          statusBarColor: const Color(0x00000000),
+          systemNavigationBarColor: const Color(0x00000000),
+        );
 
   @override
   AppColors copyWith() => this;
 
   @override
-  AppColors lerp(AppColors? other, double t) => t < 0.5 || other == null ? this : other;
+  AppColors lerp(AppColors? other, double t) {
+    if (other == null) return this;
+    Color l(Color a, Color b) => Color.lerp(a, b, t)!;
+    return AppColors(
+      brightness: t < 0.5 ? brightness : other.brightness,
+      background: l(background, other.background),
+      card: l(card, other.card),
+      raised: l(raised, other.raised),
+      border: l(border, other.border),
+      text: l(text, other.text),
+      muted: l(muted, other.muted),
+      faint: l(faint, other.faint),
+      accent: l(accent, other.accent),
+      onAccent: l(onAccent, other.onAccent),
+      accentSoft: l(accentSoft, other.accentSoft),
+      negative: l(negative, other.negative),
+      negativeSoft: l(negativeSoft, other.negativeSoft),
+      attention: l(attention, other.attention),
+      chart: l(chart, other.chart),
+      chrome: l(chrome, other.chrome),
+      sheet: l(sheet, other.sheet),
+      shadow: l(shadow, other.shadow),
+    );
+  }
 }
 
 /// Category colours: a small muted set, readable on both themes. Used for
 /// category dots, bar segments and icon tints only.
 abstract final class CategoryColors {
   static const food = Color(0xFFD9975B);
-  static const groceries = Color(0xFF6FB07A);
+  // Olive and plum: away from the emerald accent and income.
+  static const groceries = Color(0xFF9AA64F);
   static const transport = Color(0xFF6E95C9);
   static const shopping = Color(0xFFC57F9E);
   static const bills = Color(0xFF5FA4B5);
   static const subscriptions = Color(0xFF9585C6);
-  static const investments = Color(0xFF4FAF94);
+  static const investments = Color(0xFFB07AC0);
   static const transfers = Color(0xFF8D949C);
   static const income = Color(0xFF3DBA78);
   static const other = Color(0xFF8D949C);
@@ -160,6 +218,9 @@ EdgeInsets pagePadding(BuildContext context, {double top = Space.sm}) {
   return EdgeInsets.fromLTRB(Space.page, insets.top + top, Space.page, insets.bottom + Space.xxl);
 }
 
+/// A list row's amount (Activity, Review): one size everywhere.
+TextStyle rowAmountStyle(BuildContext context) => Theme.of(context).textTheme.titleSmall!.copyWith(fontSize: 15);
+
 /// Tabular figures so amounts line up.
 const tabularFigures = [FontFeature.tabularFigures()];
 
@@ -172,14 +233,6 @@ TextStyle heroAmountStyle(BuildContext context, {double size = 44}) => Theme.of(
       height: 1.05,
       fontFeatures: tabularFigures,
     );
-
-/// A filter chip's label: selected chips are an inverted pill (the text
-/// colour), so the accent stays for the tab bar, buttons and income.
-TextStyle chipLabelStyle(BuildContext context, {required bool selected}) {
-  final c = AppColors.of(context);
-  return Theme.of(context).textTheme.labelLarge!
-      .copyWith(color: selected ? c.background : c.text, fontWeight: selected ? FontWeight.w600 : FontWeight.w500);
-}
 
 /// A small muted label over a figure ("Spent this month").
 TextStyle labelStyle(BuildContext context) =>
@@ -210,7 +263,8 @@ ThemeData buildTheme(Brightness brightness) {
     surfaceContainerHigh: c.raised,
     surfaceContainerHighest: c.raised,
     surfaceTint: Colors.transparent,
-    outline: c.faint,
+    // Text and icons use outline (Settings badges): readable, not faint.
+    outline: c.muted,
     outlineVariant: c.border,
   );
   final base = Typography.material2021(platform: TargetPlatform.android).englishLike;
@@ -282,8 +336,11 @@ ThemeData buildTheme(Brightness brightness) {
       ),
       backgroundColor: c.card,
       selectedColor: c.text,
-      labelStyle: text.labelLarge?.copyWith(color: c.text, fontWeight: FontWeight.w500),
-      secondaryLabelStyle: text.labelLarge?.copyWith(color: c.background),
+      // Material 3 chips resolve the label colour by state.
+      labelStyle: text.labelLarge?.copyWith(
+        color: WidgetStateColor.resolveWith((s) => s.contains(WidgetState.selected) ? c.background : c.text),
+        fontWeight: FontWeight.w500,
+      ),
       showCheckmark: false,
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
     ),

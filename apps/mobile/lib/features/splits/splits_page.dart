@@ -26,6 +26,7 @@ class SplitsPage extends StatelessWidget {
         if (people.isEmpty)
           const StateCard(
             icon: Icons.call_split,
+            tone: StateTone.muted,
             title: 'No splits yet',
             detail: '$splitsEmptyText Food and ride orders will be split from them.',
           )

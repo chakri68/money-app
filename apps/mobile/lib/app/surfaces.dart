@@ -18,7 +18,8 @@ enum SurfaceLevel {
   raised,
 }
 
-/// A solid card: [AppColors.card] with a hairline border, or a raised tile.
+/// A solid card: [AppColors.card] with a hairline border, or a raised tile
+/// (a hairline too, so it separates from a white card or sheet).
 class Surface extends StatelessWidget {
   const Surface({
     super.key,
@@ -39,7 +40,7 @@ class Surface extends StatelessWidget {
     final c = AppColors.of(context);
     final shape = RoundedRectangleBorder(
       borderRadius: BorderRadius.circular(radius),
-      side: level == SurfaceLevel.card ? BorderSide(color: c.border) : BorderSide.none,
+      side: BorderSide(color: c.border),
     );
     return Material(
       color: level == SurfaceLevel.card ? c.card : c.raised,
@@ -56,9 +57,12 @@ class Surface extends StatelessWidget {
 /// Frosted glass for floating chrome only: a mostly opaque fill over a soft
 /// blur. Never for cards or lists (blur is costly and hurts legibility).
 class Frosted extends StatelessWidget {
-  const Frosted({super.key, required this.child, this.borderRadius = BorderRadius.zero, this.border});
+  const Frosted({super.key, required this.child, this.borderRadius = BorderRadius.zero, this.border, this.color});
   final Widget child;
   final BorderRadius borderRadius;
+
+  /// The fill; defaults to [AppColors.chrome].
+  final Color? color;
 
   /// Hairline edges; defaults to all round.
   final Border? border;
@@ -72,7 +76,7 @@ class Frosted extends StatelessWidget {
         filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
         child: DecoratedBox(
           decoration: BoxDecoration(
-            color: c.chrome,
+            color: color ?? c.chrome,
             borderRadius: borderRadius,
             border: border ?? Border.all(color: c.border),
           ),
@@ -172,7 +176,7 @@ class FrostedNavBar extends StatelessWidget {
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(Radii.pill),
           boxShadow: [
-            BoxShadow(color: Colors.black.withValues(alpha: 0.18), blurRadius: 24, offset: const Offset(0, 8)),
+            BoxShadow(color: c.shadow, blurRadius: 24, offset: const Offset(0, 8)),
           ],
         ),
         child: Frosted(
@@ -287,8 +291,9 @@ class RowGroup extends StatelessWidget {
   );
 }
 
-/// The frame of a bottom sheet: frosted chrome with rounded top corners and
-/// a drag handle above [child].
+/// The frame of a bottom sheet: near-opaque chrome ([AppColors.sheet]) with
+/// rounded top corners. The fill runs behind the system navigation bar, but
+/// [child] stops above it, so content never scrolls under the bar.
 class SheetFrame extends StatelessWidget {
   const SheetFrame({super.key, required this.child});
   final Widget child;
@@ -299,7 +304,15 @@ class SheetFrame extends StatelessWidget {
     return Frosted(
       borderRadius: const BorderRadius.vertical(top: Radius.circular(Radii.sheet)),
       border: Border(top: BorderSide(color: c.border)),
-      child: child,
+      color: c.sheet,
+      child: Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.viewPaddingOf(context).bottom),
+        child: MediaQuery.removeViewPadding(
+          context: context,
+          removeBottom: true,
+          child: MediaQuery.removePadding(context: context, removeBottom: true, child: child),
+        ),
+      ),
     );
   }
 }

@@ -200,34 +200,46 @@ class _ReviewCardState extends State<_ReviewCard> {
                 const SizedBox(width: Space.sm),
                 Padding(
                   padding: const EdgeInsets.only(top: 2),
-                  child: Amount(item.amountMinor!, style: t.titleSmall?.copyWith(fontSize: 15)),
+                  child: Amount(item.amountMinor!, style: rowAmountStyle(context)),
                 ),
               ],
             ],
           ),
           if (messages != null)
             Padding(
-              padding: const EdgeInsets.only(left: 48),
+              padding: const EdgeInsets.only(left: _indent),
+              // Neutral: emerald is for the primary action.
               child: TextButton.icon(
-                style: TextButton.styleFrom(padding: EdgeInsets.zero, visualDensity: VisualDensity.compact),
+                style: TextButton.styleFrom(
+                  padding: EdgeInsets.zero,
+                  visualDensity: VisualDensity.compact,
+                  foregroundColor: c.muted,
+                ),
                 onPressed: () => showMessageSheet(context, () => messages.message(item.id!)),
                 icon: const Icon(Icons.sms_outlined, size: 18),
                 label: const Text('Show message'),
               ),
             ),
           if (actions != null) ...[
-            if (item.candidates.isNotEmpty) ...[
-              const SizedBox(height: Space.md),
-              Text('Same as one of these?', style: labelStyle(context)),
-              const SizedBox(height: Space.sm),
-              for (final c in item.candidates)
-                _CandidateRow(
-                  c,
-                  onSame: _busy
-                      ? null
-                      : () => _settle(Settlement.sameAs(c.txnId), 'Matched to ${c.title}. Counted once.'),
+            if (item.candidates.isNotEmpty)
+              // Under the title, like the detail and "Show message".
+              Padding(
+                padding: const EdgeInsets.only(left: _indent, top: Space.md),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text('Same as one of these?', style: labelStyle(context)),
+                    const SizedBox(height: Space.sm),
+                    for (final c in item.candidates)
+                      _CandidateRow(
+                        c,
+                        onSame: _busy
+                            ? null
+                            : () => _settle(Settlement.sameAs(c.txnId), 'Matched to ${c.title}. Counted once.'),
+                      ),
+                  ],
                 ),
-            ],
+              ),
             const SizedBox(height: Space.md),
             Align(
               alignment: Alignment.centerRight,
@@ -264,6 +276,9 @@ class _ReviewCardState extends State<_ReviewCard> {
     );
   }
 }
+
+/// Where a review card's text starts: past its icon disc (36) and the gap.
+const _indent = 36 + Space.md;
 
 /// A candidate payment: payee, time and account, amount, and "Same".
 class _CandidateRow extends StatelessWidget {

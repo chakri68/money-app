@@ -173,15 +173,15 @@ void main() {
     );
     await settle(find.text('Spent this month'));
     await tab('Review');
-    expect(find.text('2 to check · about 20 s in all'), findsOneWidget);
+    expect(find.text('2 to check · about 20 s in all', skipOffstage: false), findsOneWidget);
 
     // Not a payment: the Cafe conflict moves to the settled list.
     final notPayment = find.descendant(of: card('Same reference, different amount'), matching: find.text('Not a payment'));
     await t.ensureVisible(notPayment);
     await t.pumpAndSettle();
     await t.tap(notPayment);
-    await settle(find.text('1 to check · about 10 s in all'));
-    expect(find.text('1 to check · about 10 s in all'), findsOneWidget);
+    await settle(find.text('1 to check · about 10 s in all', skipOffstage: false));
+    expect(find.text('1 to check · about 10 s in all', skipOffstage: false), findsOneWidget);
     expect(find.text('Not payments (settled by you)'), findsOneWidget);
     expect((await t.runAsync(() => store!.userDecision('sms:4'))), const NotPayment());
 
@@ -190,8 +190,8 @@ void main() {
     await t.ensureVisible(settledUndo);
     await t.pumpAndSettle();
     await t.tap(settledUndo);
-    await settle(find.text('2 to check · about 20 s in all'));
-    expect(find.text('2 to check · about 20 s in all'), findsOneWidget);
+    await settle(find.text('2 to check · about 20 s in all', skipOffstage: false));
+    expect(find.text('2 to check · about 20 s in all', skipOffstage: false), findsOneWidget);
     expect(find.text('Not payments (settled by you)'), findsNothing);
 
     // Same as Uber: the email joins it, the review clears, still two ₹300 payments.
@@ -199,7 +199,7 @@ void main() {
     await t.ensureVisible(same);
     await t.pumpAndSettle();
     await t.tap(same);
-    await settle(find.text('1 to check · about 10 s in all'));
+    await settle(find.text('1 to check · about 10 s in all', skipOffstage: false));
     expect(find.text('Possible duplicate'), findsNothing);
     expect((await t.runAsync(() => store!.posted()))!.where((p) => p.amountMinor == 30000), hasLength(2));
 
@@ -216,6 +216,6 @@ void main() {
     expect(find.byType(TxnSheet), findsNothing);
     await tab('Review', find.text('Possible duplicate'));
     expect(find.text('Possible duplicate'), findsOneWidget);
-    expect(find.text('2 to check · about 20 s in all'), findsOneWidget);
+    expect(find.text('2 to check · about 20 s in all', skipOffstage: false), findsOneWidget);
   });
 }

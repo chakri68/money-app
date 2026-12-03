@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:money_app/main.dart';
 
 void main() {
@@ -14,6 +15,12 @@ void main() {
     addTearDown(tester.view.reset);
     await tester.pumpWidget(const MoneyApp());
     await tester.pumpAndSettle();
+
+    // Status bar icons readable on the light page (no app bar sets them).
+    final bars = tester.widget<AnnotatedRegion<SystemUiOverlayStyle>>(
+      find.byWidgetPredicate((w) => w is AnnotatedRegion<SystemUiOverlayStyle>).first,
+    );
+    expect(bars.value.statusBarIconBrightness, Brightness.dark);
 
     expect(find.text('Overview'), findsWidgets);
     expect(find.text('Activity'), findsWidgets);

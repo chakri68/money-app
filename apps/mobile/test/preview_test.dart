@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:money_app/app/amount.dart';
 import 'package:money_app/app/surfaces.dart';
+import 'package:money_app/app/theme.dart';
 import 'package:money_app/main_preview.dart';
 
 void main() {
@@ -69,5 +70,55 @@ void main() {
     expect(title(), 1);
     // Cards are solid: the only frosted surfaces are the top bar and the tab bar.
     expect(find.byType(Frosted), findsNWidgets(2));
+    // And nothing else blurs the backdrop (a card using BackdropFilter directly).
+    expect(find.byType(BackdropFilter), findsNWidgets(2));
+
+    // Each tab keeps its own scroll: an unscrolled tab shows a clear bar.
+    await t.tap(find.descendant(of: find.byType(FrostedNavBar), matching: find.text('Splits')));
+    await t.pumpAndSettle();
+    expect(frost(), 0);
+    await t.tap(find.descendant(of: find.byType(FrostedNavBar), matching: find.text('Overview')));
+    await t.pumpAndSettle();
+    expect(frost(), 1);
+  });
+
+  testWidgets('the Settings top bar frosts once its list scrolls', (t) async {
+    await open(t);
+    await t.tap(find.byTooltip('Settings'));
+    await t.pumpAndSettle();
+    double frost() => t
+        .widget<AnimatedOpacity>(
+          find
+              .ancestor(
+                of: find.descendant(of: find.byType(TopBar), matching: find.byType(Frosted)),
+                matching: find.byType(AnimatedOpacity),
+              )
+              .first,
+        )
+        .opacity;
+    expect(frost(), 0);
+    await t.drag(find.byType(Scrollable).last, const Offset(0, -300));
+    await t.pumpAndSettle();
+    expect(frost(), 1);
+  });
+
+  testWidgets('Upcoming tiles are sized from their text, also at a 1.3x font scale', (t) async {
+    t.view.physicalSize = const Size(412 * 2, 915 * 2);
+    t.view.devicePixelRatio = 2;
+    t.platformDispatcher.textScaleFactorTestValue = 1.3;
+    addTearDown(t.view.reset);
+    addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+    await t.pumpWidget(const PreviewApp());
+    await t.pumpAndSettle();
+    expect(find.text('Upcoming'), findsOneWidget);
+    expect(t.takeException(), isNull);
+    // Sized from content: a fixed gap under the date, not a stretched one.
+    await t.ensureVisible(find.text('Video streaming', skipOffstage: false));
+    await t.pumpAndSettle();
+    final tile = find.ancestor(of: find.text('Video streaming'), matching: find.byType(Surface)).first;
+    final texts = find.descendant(of: tile, matching: find.byType(RichText)).evaluate().toList();
+    final date = t.getRect(find.byWidget(texts[0].widget));
+    final title = t.getRect(find.byWidget(texts[1].widget));
+    expect(title.top - date.bottom, moreOrLessEquals(Space.md, epsilon: 0.5));
   });
 }

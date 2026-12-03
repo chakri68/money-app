@@ -230,6 +230,9 @@ void main() {
       expect(find.text('No ledger in this build'), findsOneWidget);
       expect(find.text('Try again'), findsNothing);
       expect(find.byTooltip('Settings'), findsOneWidget);
+      // Not good news: a muted icon, not the accent.
+      final c = AppColors.of(t.element(find.byIcon(Icons.cloud_off_outlined)));
+      expect(t.widget<Icon>(find.byIcon(Icons.cloud_off_outlined)).color, c.muted);
     });
 
     testWidgets('loading', (t) async {
@@ -252,6 +255,7 @@ void main() {
       addTearDown(model.dispose);
       await show(t, MoneyView(model: model, title: 'Overview', builder: (_, d) => Text('spent ${d.spentMinor}')));
       expect(find.text("Couldn't read your payments"), findsOneWidget);
+      expect(t.widget<Icon>(find.byIcon(Icons.error_outline)).color, AppColors.dark.negative);
       await t.tap(find.text('Try again'));
       await t.pumpAndSettle();
       expect(find.text('spent 1'), findsOneWidget);

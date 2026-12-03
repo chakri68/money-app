@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:money_app/app/amount.dart';
 import 'package:money_app/app/snapshot.dart';
+import 'package:money_app/app/surfaces.dart';
 import 'package:money_app/app/theme.dart';
 import 'package:money_app/app/txn_detail.dart';
 import 'package:money_app/features/activity/transactions_page.dart';
@@ -133,6 +134,22 @@ void main() {
     // No last 4 digits: the linked message names a card.
     expect(inSheet(find.text('Test Bank card')), findsOneWidget);
     expect(inSheet(find.text('Not named')), findsNothing);
+  });
+
+  testWidgets('the sheet stops above the system navigation bar', (t) async {
+    t.view.padding = const FakeViewPadding(bottom: 96);
+    t.view.viewPadding = const FakeViewPadding(bottom: 96);
+    addTearDown(t.view.resetPadding);
+    addTearDown(t.view.resetViewPadding);
+    await show(t, TransactionsPage(txns: [swiggy], details: FakeDetails(), now: DateTime(2026, 12, 3, 22)));
+    await t.tap(find.text('Swiggy'));
+    await t.pumpAndSettle();
+    final sheet = find.byType(TxnSheet);
+    final list = t.getRect(find.descendant(of: sheet, matching: find.byType(Scrollable)).first);
+    // 915 logical px tall, a 48 px navigation bar (96 physical at 2x).
+    expect(list.bottom, lessThanOrEqualTo(915 - 48));
+    // The sheet's fill still runs behind the bar.
+    expect(t.getRect(find.descendant(of: sheet, matching: find.byType(SheetFrame))).bottom, 915);
   });
 
   test('an account named only by kind, from the messages', () {

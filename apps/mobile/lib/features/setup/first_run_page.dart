@@ -153,7 +153,7 @@ class _FirstRunPageState extends State<FirstRunPage> {
       child: Scaffold(
         body: SafeArea(
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(Space.page + Space.xs, Space.xl, Space.page + Space.xs, Space.lg),
+            padding: const EdgeInsets.fromLTRB(Space.page, Space.xl, Space.page, Space.lg),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -187,14 +187,25 @@ class _FirstRunPageState extends State<FirstRunPage> {
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
-                    if (_step != _Step.sms) TextButton(onPressed: _busy ? null : _back, child: const Text('Back')),
+                    if (_step != _Step.sms)
+                      TextButton(
+                        style: TextButton.styleFrom(foregroundColor: c.text),
+                        onPressed: _busy ? null : _back,
+                        child: const Text('Back'),
+                      ),
                     Expanded(
                       child: Wrap(
                         alignment: WrapAlignment.end,
                         spacing: 8,
                         runSpacing: 4,
                         children: [
-                          if (skip != null) TextButton(onPressed: _busy ? null : skip.$2, child: Text(skip.$1)),
+                          // Neutral: emerald is for the main button.
+                          if (skip != null)
+                            TextButton(
+                              style: TextButton.styleFrom(foregroundColor: c.text),
+                              onPressed: _busy ? null : skip.$2,
+                              child: Text(skip.$1),
+                            ),
                           FilledButton(
                             onPressed: _busy ? null : primary.$2,
                             child: _busy
@@ -400,7 +411,7 @@ class _Dots extends StatelessWidget {
             child: Container(
               height: 4,
               margin: EdgeInsets.only(right: i == count - 1 ? 0 : 6),
-              decoration: BoxDecoration(borderRadius: BorderRadius.circular(2), color: i <= at ? c.accent : c.border),
+              decoration: BoxDecoration(borderRadius: BorderRadius.circular(2), color: i <= at ? c.accent : c.chart),
             ),
           ),
       ],

@@ -19,7 +19,7 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   adb hook that runs the self-test with a prompt file from the app's external
   files dir is not committed, it was used on branch `model-json`), then
   shorten or fix the prompt keeping `merchant_name` and `category`. Until
-  then, garbled answers no longer withdraw payments (`model-json`), but they
+  then, garbled answers no longer withdraw payments (`e3874d0`), but they
   leave payments unverified and unnamed.
 - **Re-read old messages so they get the model's names and categories**:
   messages read before the prompt asked for `merchant_name` for every business

@@ -1,0 +1,12 @@
+name: money_insights
+description: Pure Dart money computations over posted payments (periods, spend queries, budgets, recurrences, anomalies, digests, settlement). No Flutter, no IO.
+version: 0.1.0
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: ^3.14.0
+
+dev_dependencies:
+  test: any
+  lints: any

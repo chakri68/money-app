@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
 import '../../app/entry_actions.dart';
+import '../../app/insights.dart' show percentChange;
 import '../../app/money_view.dart';
 import '../../app/review_actions.dart';
 import '../../app/snapshot.dart';
@@ -235,7 +236,7 @@ class _SpendCard extends StatelessWidget {
     final t = Theme.of(context).textTheme;
     final c = AppColors.of(context);
     final last = data.spentLastMonthMinor;
-    final pct = last == null || last == 0 ? null : ((data.spentMinor - last) * 100 / last).round();
+    final pct = last == null ? null : percentChange(data.spentMinor, last);
     final byCat = data.spendByCategory;
     final catTotal = byCat.values.fold(0, (a, b) => a + b);
     return Surface(

@@ -375,11 +375,7 @@ void main() {
       expect(snap.spentLastMonthMinor, isNull);
     });
 
-    test('the window end clamps to the month: 31 Mar against February', () {
-      expect(sameTimeLastMonth(DateTime(2027, 3, 31, 8)), DateTime(2027, 3));
-      expect(sameTimeLastMonth(DateTime(2027, 3, 28, 8)), DateTime(2027, 2, 28, 8));
-      expect(sameTimeLastMonth(DateTime(2027, 1, 15)), DateTime(2026, 12, 15));
-    });
+    // The window's clamping is tested in packages/insights (period_test.dart).
   });
 
   group('LedgerMoneySource', () {

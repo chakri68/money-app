@@ -6,6 +6,7 @@ import 'package:money_storage/money_storage.dart';
 
 import '../app/categories.dart';
 import '../app/entry_actions.dart';
+import '../app/insights.dart' show monthToDate, paymentsOf;
 import '../app/money_source.dart';
 import '../app/payee.dart';
 import '../app/review_actions.dart';
@@ -28,10 +29,9 @@ const heldCandidateWindow = Duration(days: 3);
 
 /// The screens' snapshot from saved ledger state (reads only, ADR-002).
 /// Only what happened at or after [trackFrom] counts (the Track-from date);
-/// months and days are local to [now]. Amounts are summed in paise from
-/// posted transactions only, each once: debits are spend, credits income.
-/// "Last month" is like for like: last month up to the same day and time
-/// (all of it when this month's day is past its end), and null unless it was
+/// months and days are local to [now]. The figures are insights'
+/// [monthToDate] over posted transactions only, each once: debits are spend,
+/// credits income; "last month" is like for like and null unless it was
 /// tracked from its 1st.
 ///
 /// Review lists the ledger's review decisions, then held readings
@@ -47,18 +47,11 @@ Future<MoneySnapshot> snapshotFromLedger(
   bool modelInstalled = false,
   Future<Map<String, String>> Function(List<String> messageIds)? textsOf,
 }) async {
-  final month = DateTime(now.year, now.month);
-  final lastMonth = DateTime(now.year, now.month - 1);
-  final lastEnd = sameTimeLastMonth(now);
   final today = DateTime(now.year, now.month, now.day);
   final posted = await ledger.postedBetween(since: trackFrom);
   final stored = {for (final x in await ledger.splits()) x.txnId: x};
   final choices = await ledger.categoryChoices();
 
-  var spent = 0;
-  var income = 0;
-  var spentLast = 0;
-  final daily = List<int>.filled(now.day, 0);
   final txns = <Txn>[];
   for (final p in posted) {
     final t = p.txn;
@@ -95,17 +88,10 @@ Future<MoneySnapshot> snapshotFromLedger(
             : TxnEntry(id: entry.messageId, payee: entry.payee, accountId: entry.accountId, note: entry.note),
       ),
     );
-    if (!at.isBefore(month)) {
-      if (credit) {
-        income += t.amountMinor;
-      } else {
-        spent += t.amountMinor;
-        if (at.day <= now.day && at.month == now.month && at.year == now.year) daily[at.day - 1] += t.amountMinor;
-      }
-    } else if (!at.isBefore(lastMonth) && at.isBefore(lastEnd) && !credit) {
-      spentLast += t.amountMinor;
-    }
   }
+  // The figures come from insights (ADR-005), over the same transactions
+  // the screens list.
+  final figures = monthToDate(paymentsOf(txns), now: now, trackedFrom: trackFrom);
 
   final upcomingFrom = _later(trackFrom, today.subtract(upcomingWindow));
   final upcomingItems = await ledger.upcoming(since: upcomingFrom);
@@ -201,12 +187,11 @@ Future<MoneySnapshot> snapshotFromLedger(
   }
 
   return MoneySnapshot(
-    month: month,
-    spentMinor: spent,
-    // A partly tracked month would make the comparison look like a drop.
-    spentLastMonthMinor: trackFrom.isAfter(lastMonth) ? null : spentLast,
-    incomeMinor: income,
-    dailySpendMinor: daily,
+    month: figures.month.start,
+    spentMinor: figures.spentMinor,
+    spentLastMonthMinor: figures.spentBeforeMinor,
+    incomeMinor: figures.incomeMinor,
+    dailySpendMinor: figures.daily,
     upcoming: upcoming,
     coverage: null,
     people: balancesOf(splitPayments),
@@ -244,15 +229,6 @@ TxnSplit? txnSplitOf(StoredSplit? s) => s == null
           for (final x in s.shares) SplitShare(x.person.name, x.amountMinor, weight: x.weight, settled: x.settled),
         ],
       );
-
-/// The end (exclusive) of the like-for-like window in last month: the same
-/// day of month and time as [now], clamped to last month's end.
-DateTime sameTimeLastMonth(DateTime now) {
-  final start = DateTime(now.year, now.month - 1);
-  final days = DateTime(now.year, now.month, 0).day;
-  if (now.day > days) return DateTime(now.year, now.month);
-  return DateTime(start.year, start.month, now.day, now.hour, now.minute, now.second, now.millisecond, now.microsecond);
-}
 
 DateTime _later(DateTime a, DateTime b) => a.isAfter(b) ? a : b;
 

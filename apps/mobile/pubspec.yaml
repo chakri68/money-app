@@ -40,6 +40,8 @@ dependencies:
     path: ../../packages/domain
   money_ingestion:
     path: ../../packages/ingestion
+  money_insights:
+    path: ../../packages/insights
   money_reconciliation:
     path: ../../packages/reconciliation
   money_storage:

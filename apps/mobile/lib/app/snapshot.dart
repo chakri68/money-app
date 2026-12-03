@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:money_domain/money_domain.dart' show SplitMethod, SplitParts;
 
+import 'insights.dart';
 import 'theme.dart';
 
 export 'package:money_domain/money_domain.dart' show SplitMethod, SplitParts;
@@ -486,12 +487,10 @@ class MoneySnapshot {
 
   bool get isEmpty => txns.isEmpty && upcoming.isEmpty && review.isEmpty && people.isEmpty;
 
-  Map<Category, int> get spendByCategory {
-    final out = <Category, int>{};
-    for (final t in txns) {
-      if (t.credit || t.at.month != month.month || t.at.year != month.year) continue;
-      out[t.category] = (out[t.category] ?? 0) + t.amountMinor;
-    }
-    return Map.fromEntries(out.entries.toList()..sort((a, b) => b.value.compareTo(a.value)));
-  }
+  /// Spend by category in [month], largest first (ties by name): from
+  /// insights over [txns].
+  Map<Category, int> get spendByCategory => {
+    for (final t in evaluate(SpendQuery(period: Period.month(month)), paymentsOf(txns)).byCategory)
+      categoryOfKey(t.key): t.totalMinor,
+  };
 }

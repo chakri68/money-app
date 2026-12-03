@@ -3118,8 +3118,17 @@ class $PeopleTable extends People with TableInfo<$PeopleTable, PersonRow> {
     type: DriftSqlType.int,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _phoneMeta = const VerificationMeta('phone');
   @override
-  List<GeneratedColumn> get $columns => [id, name, nameKey, createdAt];
+  late final GeneratedColumn<String> phone = GeneratedColumn<String>(
+    'phone',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [id, name, nameKey, createdAt, phone];
   @override
   String get aliasedName => _alias ?? actualTableName;
   @override
@@ -3159,6 +3168,12 @@ class $PeopleTable extends People with TableInfo<$PeopleTable, PersonRow> {
     } else if (isInserting) {
       context.missing(_createdAtMeta);
     }
+    if (data.containsKey('phone')) {
+      context.handle(
+        _phoneMeta,
+        phone.isAcceptableOrUnknown(data['phone']!, _phoneMeta),
+      );
+    }
     return context;
   }
 
@@ -3184,6 +3199,10 @@ class $PeopleTable extends People with TableInfo<$PeopleTable, PersonRow> {
         DriftSqlType.int,
         data['${effectivePrefix}created_at'],
       )!,
+      phone: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}phone'],
+      ),
     );
   }
 
@@ -3200,11 +3219,16 @@ class PersonRow extends DataClass implements Insertable<PersonRow> {
   /// `personKey(name)`: trimmed, spaces collapsed, lower case.
   final String nameKey;
   final int createdAt;
+
+  /// E.164 (`normalisePhone`), at most one person per number. Since schema 6
+  /// (added to the table, so it is the last column).
+  final String? phone;
   const PersonRow({
     required this.id,
     required this.name,
     required this.nameKey,
     required this.createdAt,
+    this.phone,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -3213,6 +3237,9 @@ class PersonRow extends DataClass implements Insertable<PersonRow> {
     map['name'] = Variable<String>(name);
     map['name_key'] = Variable<String>(nameKey);
     map['created_at'] = Variable<int>(createdAt);
+    if (!nullToAbsent || phone != null) {
+      map['phone'] = Variable<String>(phone);
+    }
     return map;
   }
 
@@ -3222,6 +3249,9 @@ class PersonRow extends DataClass implements Insertable<PersonRow> {
       name: Value(name),
       nameKey: Value(nameKey),
       createdAt: Value(createdAt),
+      phone: phone == null && nullToAbsent
+          ? const Value.absent()
+          : Value(phone),
     );
   }
 
@@ -3235,6 +3265,7 @@ class PersonRow extends DataClass implements Insertable<PersonRow> {
       name: serializer.fromJson<String>(json['name']),
       nameKey: serializer.fromJson<String>(json['nameKey']),
       createdAt: serializer.fromJson<int>(json['createdAt']),
+      phone: serializer.fromJson<String?>(json['phone']),
     );
   }
   @override
@@ -3245,6 +3276,7 @@ class PersonRow extends DataClass implements Insertable<PersonRow> {
       'name': serializer.toJson<String>(name),
       'nameKey': serializer.toJson<String>(nameKey),
       'createdAt': serializer.toJson<int>(createdAt),
+      'phone': serializer.toJson<String?>(phone),
     };
   }
 
@@ -3253,11 +3285,13 @@ class PersonRow extends DataClass implements Insertable<PersonRow> {
     String? name,
     String? nameKey,
     int? createdAt,
+    Value<String?> phone = const Value.absent(),
   }) => PersonRow(
     id: id ?? this.id,
     name: name ?? this.name,
     nameKey: nameKey ?? this.nameKey,
     createdAt: createdAt ?? this.createdAt,
+    phone: phone.present ? phone.value : this.phone,
   );
   PersonRow copyWithCompanion(PeopleCompanion data) {
     return PersonRow(
@@ -3265,6 +3299,7 @@ class PersonRow extends DataClass implements Insertable<PersonRow> {
       name: data.name.present ? data.name.value : this.name,
       nameKey: data.nameKey.present ? data.nameKey.value : this.nameKey,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+      phone: data.phone.present ? data.phone.value : this.phone,
     );
   }
 
@@ -3274,13 +3309,14 @@ class PersonRow extends DataClass implements Insertable<PersonRow> {
           ..write('id: $id, ')
           ..write('name: $name, ')
           ..write('nameKey: $nameKey, ')
-          ..write('createdAt: $createdAt')
+          ..write('createdAt: $createdAt, ')
+          ..write('phone: $phone')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode => Object.hash(id, name, nameKey, createdAt);
+  int get hashCode => Object.hash(id, name, nameKey, createdAt, phone);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -3288,7 +3324,8 @@ class PersonRow extends DataClass implements Insertable<PersonRow> {
           other.id == this.id &&
           other.name == this.name &&
           other.nameKey == this.nameKey &&
-          other.createdAt == this.createdAt);
+          other.createdAt == this.createdAt &&
+          other.phone == this.phone);
 }
 
 class PeopleCompanion extends UpdateCompanion<PersonRow> {
@@ -3296,17 +3333,20 @@ class PeopleCompanion extends UpdateCompanion<PersonRow> {
   final Value<String> name;
   final Value<String> nameKey;
   final Value<int> createdAt;
+  final Value<String?> phone;
   const PeopleCompanion({
     this.id = const Value.absent(),
     this.name = const Value.absent(),
     this.nameKey = const Value.absent(),
     this.createdAt = const Value.absent(),
+    this.phone = const Value.absent(),
   });
   PeopleCompanion.insert({
     this.id = const Value.absent(),
     required String name,
     required String nameKey,
     required int createdAt,
+    this.phone = const Value.absent(),
   }) : name = Value(name),
        nameKey = Value(nameKey),
        createdAt = Value(createdAt);
@@ -3315,12 +3355,14 @@ class PeopleCompanion extends UpdateCompanion<PersonRow> {
     Expression<String>? name,
     Expression<String>? nameKey,
     Expression<int>? createdAt,
+    Expression<String>? phone,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
       if (name != null) 'name': name,
       if (nameKey != null) 'name_key': nameKey,
       if (createdAt != null) 'created_at': createdAt,
+      if (phone != null) 'phone': phone,
     });
   }
 
@@ -3329,12 +3371,14 @@ class PeopleCompanion extends UpdateCompanion<PersonRow> {
     Value<String>? name,
     Value<String>? nameKey,
     Value<int>? createdAt,
+    Value<String?>? phone,
   }) {
     return PeopleCompanion(
       id: id ?? this.id,
       name: name ?? this.name,
       nameKey: nameKey ?? this.nameKey,
       createdAt: createdAt ?? this.createdAt,
+      phone: phone ?? this.phone,
     );
   }
 
@@ -3353,6 +3397,9 @@ class PeopleCompanion extends UpdateCompanion<PersonRow> {
     if (createdAt.present) {
       map['created_at'] = Variable<int>(createdAt.value);
     }
+    if (phone.present) {
+      map['phone'] = Variable<String>(phone.value);
+    }
     return map;
   }
 
@@ -3362,7 +3409,8 @@ class PeopleCompanion extends UpdateCompanion<PersonRow> {
           ..write('id: $id, ')
           ..write('name: $name, ')
           ..write('nameKey: $nameKey, ')
-          ..write('createdAt: $createdAt')
+          ..write('createdAt: $createdAt, ')
+          ..write('phone: $phone')
           ..write(')'))
         .toString();
   }
@@ -6224,6 +6272,270 @@ class PayeeRawKeysCompanion extends UpdateCompanion<PayeeRawKeyRow> {
   }
 }
 
+class $PersonVpasTable extends PersonVpas
+    with TableInfo<$PersonVpasTable, PersonVpaRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $PersonVpasTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _vpaMeta = const VerificationMeta('vpa');
+  @override
+  late final GeneratedColumn<String> vpa = GeneratedColumn<String>(
+    'vpa',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _personIdMeta = const VerificationMeta(
+    'personId',
+  );
+  @override
+  late final GeneratedColumn<int> personId = GeneratedColumn<int>(
+    'person_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _addedAtMeta = const VerificationMeta(
+    'addedAt',
+  );
+  @override
+  late final GeneratedColumn<int> addedAt = GeneratedColumn<int>(
+    'added_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [vpa, personId, addedAt];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'person_vpas';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<PersonVpaRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('vpa')) {
+      context.handle(
+        _vpaMeta,
+        vpa.isAcceptableOrUnknown(data['vpa']!, _vpaMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_vpaMeta);
+    }
+    if (data.containsKey('person_id')) {
+      context.handle(
+        _personIdMeta,
+        personId.isAcceptableOrUnknown(data['person_id']!, _personIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_personIdMeta);
+    }
+    if (data.containsKey('added_at')) {
+      context.handle(
+        _addedAtMeta,
+        addedAt.isAcceptableOrUnknown(data['added_at']!, _addedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_addedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {vpa};
+  @override
+  PersonVpaRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return PersonVpaRow(
+      vpa: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}vpa'],
+      )!,
+      personId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}person_id'],
+      )!,
+      addedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}added_at'],
+      )!,
+    );
+  }
+
+  @override
+  $PersonVpasTable createAlias(String alias) {
+    return $PersonVpasTable(attachedDatabase, alias);
+  }
+}
+
+class PersonVpaRow extends DataClass implements Insertable<PersonVpaRow> {
+  final String vpa;
+  final int personId;
+  final int addedAt;
+  const PersonVpaRow({
+    required this.vpa,
+    required this.personId,
+    required this.addedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['vpa'] = Variable<String>(vpa);
+    map['person_id'] = Variable<int>(personId);
+    map['added_at'] = Variable<int>(addedAt);
+    return map;
+  }
+
+  PersonVpasCompanion toCompanion(bool nullToAbsent) {
+    return PersonVpasCompanion(
+      vpa: Value(vpa),
+      personId: Value(personId),
+      addedAt: Value(addedAt),
+    );
+  }
+
+  factory PersonVpaRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return PersonVpaRow(
+      vpa: serializer.fromJson<String>(json['vpa']),
+      personId: serializer.fromJson<int>(json['personId']),
+      addedAt: serializer.fromJson<int>(json['addedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'vpa': serializer.toJson<String>(vpa),
+      'personId': serializer.toJson<int>(personId),
+      'addedAt': serializer.toJson<int>(addedAt),
+    };
+  }
+
+  PersonVpaRow copyWith({String? vpa, int? personId, int? addedAt}) =>
+      PersonVpaRow(
+        vpa: vpa ?? this.vpa,
+        personId: personId ?? this.personId,
+        addedAt: addedAt ?? this.addedAt,
+      );
+  PersonVpaRow copyWithCompanion(PersonVpasCompanion data) {
+    return PersonVpaRow(
+      vpa: data.vpa.present ? data.vpa.value : this.vpa,
+      personId: data.personId.present ? data.personId.value : this.personId,
+      addedAt: data.addedAt.present ? data.addedAt.value : this.addedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PersonVpaRow(')
+          ..write('vpa: $vpa, ')
+          ..write('personId: $personId, ')
+          ..write('addedAt: $addedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(vpa, personId, addedAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is PersonVpaRow &&
+          other.vpa == this.vpa &&
+          other.personId == this.personId &&
+          other.addedAt == this.addedAt);
+}
+
+class PersonVpasCompanion extends UpdateCompanion<PersonVpaRow> {
+  final Value<String> vpa;
+  final Value<int> personId;
+  final Value<int> addedAt;
+  final Value<int> rowid;
+  const PersonVpasCompanion({
+    this.vpa = const Value.absent(),
+    this.personId = const Value.absent(),
+    this.addedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  PersonVpasCompanion.insert({
+    required String vpa,
+    required int personId,
+    required int addedAt,
+    this.rowid = const Value.absent(),
+  }) : vpa = Value(vpa),
+       personId = Value(personId),
+       addedAt = Value(addedAt);
+  static Insertable<PersonVpaRow> custom({
+    Expression<String>? vpa,
+    Expression<int>? personId,
+    Expression<int>? addedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (vpa != null) 'vpa': vpa,
+      if (personId != null) 'person_id': personId,
+      if (addedAt != null) 'added_at': addedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  PersonVpasCompanion copyWith({
+    Value<String>? vpa,
+    Value<int>? personId,
+    Value<int>? addedAt,
+    Value<int>? rowid,
+  }) {
+    return PersonVpasCompanion(
+      vpa: vpa ?? this.vpa,
+      personId: personId ?? this.personId,
+      addedAt: addedAt ?? this.addedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (vpa.present) {
+      map['vpa'] = Variable<String>(vpa.value);
+    }
+    if (personId.present) {
+      map['person_id'] = Variable<int>(personId.value);
+    }
+    if (addedAt.present) {
+      map['added_at'] = Variable<int>(addedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PersonVpasCompanion(')
+          ..write('vpa: $vpa, ')
+          ..write('personId: $personId, ')
+          ..write('addedAt: $addedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$LedgerDatabase extends GeneratedDatabase {
   _$LedgerDatabase(QueryExecutor e) : super(e);
   $LedgerDatabaseManager get managers => $LedgerDatabaseManager(this);
@@ -6242,6 +6554,7 @@ abstract class _$LedgerDatabase extends GeneratedDatabase {
   );
   late final $PayeeProfilesTable payeeProfiles = $PayeeProfilesTable(this);
   late final $PayeeRawKeysTable payeeRawKeys = $PayeeRawKeysTable(this);
+  late final $PersonVpasTable personVpas = $PersonVpasTable(this);
   late final Index evidenceMessage = Index(
     'evidence_message',
     'CREATE INDEX evidence_message ON evidence (message_id)',
@@ -6258,9 +6571,17 @@ abstract class _$LedgerDatabase extends GeneratedDatabase {
     'evidence_time',
     'CREATE INDEX evidence_time ON evidence (occurred_at)',
   );
+  late final Index peoplePhone = Index(
+    'people_phone',
+    'CREATE UNIQUE INDEX people_phone ON people (phone)',
+  );
   late final Index splitSharesPerson = Index(
     'split_shares_person',
     'CREATE INDEX split_shares_person ON split_shares (person_id)',
+  );
+  late final Index personVpasPerson = Index(
+    'person_vpas_person',
+    'CREATE INDEX person_vpas_person ON person_vpas (person_id)',
   );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
@@ -6280,11 +6601,14 @@ abstract class _$LedgerDatabase extends GeneratedDatabase {
     categoryChoices,
     payeeProfiles,
     payeeRawKeys,
+    personVpas,
     evidenceMessage,
     evidenceTxn,
     evidenceReference,
     evidenceTime,
+    peoplePhone,
     splitSharesPerson,
+    personVpasPerson,
   ];
 }
 
@@ -7887,12 +8211,14 @@ typedef $$PeopleTableCreateCompanionBuilder = PeopleCompanion Function({
   required String name,
   required String nameKey,
   required int createdAt,
+  Value<String?> phone,
 });
 typedef $$PeopleTableUpdateCompanionBuilder = PeopleCompanion Function({
   Value<int> id,
   Value<String> name,
   Value<String> nameKey,
   Value<int> createdAt,
+  Value<String?> phone,
 });
 
 class $$PeopleTableFilterComposer
@@ -7921,6 +8247,11 @@ class $$PeopleTableFilterComposer
 
   ColumnFilters<int> get createdAt => $composableBuilder(
     column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get phone => $composableBuilder(
+    column: $table.phone,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -7953,6 +8284,11 @@ class $$PeopleTableOrderingComposer
     column: $table.createdAt,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get phone => $composableBuilder(
+    column: $table.phone,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$PeopleTableAnnotationComposer
@@ -7975,6 +8311,9 @@ class $$PeopleTableAnnotationComposer
 
   GeneratedColumn<int> get createdAt =>
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
+
+  GeneratedColumn<String> get phone =>
+      $composableBuilder(column: $table.phone, builder: (column) => column);
 }
 
 class $$PeopleTableTableManager
@@ -8012,11 +8351,13 @@ class $$PeopleTableTableManager
                 Value<String> name = const Value.absent(),
                 Value<String> nameKey = const Value.absent(),
                 Value<int> createdAt = const Value.absent(),
+                Value<String?> phone = const Value.absent(),
               }) => PeopleCompanion(
                 id: id,
                 name: name,
                 nameKey: nameKey,
                 createdAt: createdAt,
+                phone: phone,
               ),
           createCompanionCallback:
               ({
@@ -8024,11 +8365,13 @@ class $$PeopleTableTableManager
                 required String name,
                 required String nameKey,
                 required int createdAt,
+                Value<String?> phone = const Value.absent(),
               }) => PeopleCompanion.insert(
                 id: id,
                 name: name,
                 nameKey: nameKey,
                 createdAt: createdAt,
+                phone: phone,
               ),
           withReferenceMapper: (p0) => p0
               .map(
@@ -9586,6 +9929,175 @@ typedef $$PayeeRawKeysTableProcessedTableManager =
       PayeeRawKeyRow,
       PrefetchHooks Function()
     >;
+typedef $$PersonVpasTableCreateCompanionBuilder = PersonVpasCompanion Function({
+  required String vpa,
+  required int personId,
+  required int addedAt,
+  Value<int> rowid,
+});
+typedef $$PersonVpasTableUpdateCompanionBuilder = PersonVpasCompanion Function({
+  Value<String> vpa,
+  Value<int> personId,
+  Value<int> addedAt,
+  Value<int> rowid,
+});
+
+class $$PersonVpasTableFilterComposer
+    extends Composer<_$LedgerDatabase, $PersonVpasTable> {
+  $$PersonVpasTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get vpa => $composableBuilder(
+    column: $table.vpa,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get personId => $composableBuilder(
+    column: $table.personId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get addedAt => $composableBuilder(
+    column: $table.addedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$PersonVpasTableOrderingComposer
+    extends Composer<_$LedgerDatabase, $PersonVpasTable> {
+  $$PersonVpasTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get vpa => $composableBuilder(
+    column: $table.vpa,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get personId => $composableBuilder(
+    column: $table.personId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get addedAt => $composableBuilder(
+    column: $table.addedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$PersonVpasTableAnnotationComposer
+    extends Composer<_$LedgerDatabase, $PersonVpasTable> {
+  $$PersonVpasTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get vpa =>
+      $composableBuilder(column: $table.vpa, builder: (column) => column);
+
+  GeneratedColumn<int> get personId =>
+      $composableBuilder(column: $table.personId, builder: (column) => column);
+
+  GeneratedColumn<int> get addedAt =>
+      $composableBuilder(column: $table.addedAt, builder: (column) => column);
+}
+
+class $$PersonVpasTableTableManager
+    extends
+        RootTableManager<
+          _$LedgerDatabase,
+          $PersonVpasTable,
+          PersonVpaRow,
+          $$PersonVpasTableFilterComposer,
+          $$PersonVpasTableOrderingComposer,
+          $$PersonVpasTableAnnotationComposer,
+          $$PersonVpasTableCreateCompanionBuilder,
+          $$PersonVpasTableUpdateCompanionBuilder,
+          (
+            PersonVpaRow,
+            BaseReferences<_$LedgerDatabase, $PersonVpasTable, PersonVpaRow>,
+          ),
+          PersonVpaRow,
+          PrefetchHooks Function()
+        > {
+  $$PersonVpasTableTableManager(_$LedgerDatabase db, $PersonVpasTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$PersonVpasTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$PersonVpasTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$PersonVpasTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> vpa = const Value.absent(),
+                Value<int> personId = const Value.absent(),
+                Value<int> addedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => PersonVpasCompanion(
+                vpa: vpa,
+                personId: personId,
+                addedAt: addedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String vpa,
+                required int personId,
+                required int addedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => PersonVpasCompanion.insert(
+                vpa: vpa,
+                personId: personId,
+                addedAt: addedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$PersonVpasTable, PersonVpaRow>(table),
+                  BaseReferences<
+                    _$LedgerDatabase,
+                    $PersonVpasTable,
+                    PersonVpaRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$PersonVpasTableProcessedTableManager =
+    ProcessedTableManager<
+      _$LedgerDatabase,
+      $PersonVpasTable,
+      PersonVpaRow,
+      $$PersonVpasTableFilterComposer,
+      $$PersonVpasTableOrderingComposer,
+      $$PersonVpasTableAnnotationComposer,
+      $$PersonVpasTableCreateCompanionBuilder,
+      $$PersonVpasTableUpdateCompanionBuilder,
+      (
+        PersonVpaRow,
+        BaseReferences<_$LedgerDatabase, $PersonVpasTable, PersonVpaRow>,
+      ),
+      PersonVpaRow,
+      PrefetchHooks Function()
+    >;
 
 class $LedgerDatabaseManager {
   final _$LedgerDatabase _db;
@@ -9615,4 +10127,6 @@ class $LedgerDatabaseManager {
       $$PayeeProfilesTableTableManager(_db, _db.payeeProfiles);
   $$PayeeRawKeysTableTableManager get payeeRawKeys =>
       $$PayeeRawKeysTableTableManager(_db, _db.payeeRawKeys);
+  $$PersonVpasTableTableManager get personVpas =>
+      $$PersonVpasTableTableManager(_db, _db.personVpas);
 }

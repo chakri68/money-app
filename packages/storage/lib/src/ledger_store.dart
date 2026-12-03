@@ -13,6 +13,7 @@ import 'package:money_reconciliation/money_reconciliation.dart';
 import 'database.dart';
 import 'manual_records.dart';
 import 'payee_records.dart';
+import 'people_records.dart';
 import 'split_records.dart';
 
 /// Counts for the home screen.
@@ -1231,14 +1232,255 @@ final class LedgerStore {
     return byRaw;
   }
 
+  // --- People (foundation F7: the one way to read and write people; no
+  // record or reconcile pass touches them) -----------------------------------
+
+  /// Everyone the user has split a payment with or added, by name, with
+  /// their phone and UPI ids.
+  Future<List<Person>> people() async {
+    final rows = await (_db.select(_db.people)..orderBy([(p) => OrderingTerm.asc(p.nameKey)])).get();
+    final vpas = await _vpasOf(null);
+    return [for (final r in rows) _person(r, vpas[r.id])];
+  }
+
+  /// The person with id [id], if any.
+  Future<Person?> person(int id) async {
+    final r = await (_db.select(_db.people)..where((p) => p.id.equals(id))).getSingleOrNull();
+    return r == null ? null : _person(r, (await _vpasOf({id}))[id]);
+  }
+
+  /// The person named [name] (compared by `personKey`), remembered now if
+  /// new. Throws [ArgumentError] when [name] is blank.
+  Future<Person> personNamed(String name) => _db.transaction(() async {
+    await _writeLock();
+    return _named(name, _clock().millisecondsSinceEpoch);
+  });
+
+  /// The person with phone [rawPhone] (any way it is written:
+  /// `normalisePhone`): the one already known by that number, else the one
+  /// named [name] if they have no number yet (it is added), else someone new
+  /// (named [name], or the number when it is blank). When [name] belongs to
+  /// someone with another number, the new person's name is told apart by the
+  /// number's last four digits ("Asha (…3210)"). A [rawPhone] that is not a
+  /// phone number is dropped: the person named [name]. Throws
+  /// [ArgumentError] when there is neither a number nor a name.
+  Future<Person> personWithPhone(String rawPhone, {String? name}) => _db.transaction(() async {
+    await _writeLock();
+    final now = _clock().millisecondsSinceEpoch;
+    final phone = normalisePhone(rawPhone);
+    final given = cleanPersonName(name ?? '');
+    if (phone == null) return _named(given, now);
+    final known = await (_db.select(_db.people)..where((p) => p.phone.equals(phone))).getSingleOrNull();
+    if (known != null) return (await person(known.id))!;
+    final base = given.isEmpty ? phone : given;
+    final named = await _rowNamed(base);
+    if (named != null && named.phone == null) {
+      await (_db.update(_db.people)..where((p) => p.id.equals(named.id))).write(PeopleCompanion(phone: Value(phone)));
+      return (await person(named.id))!;
+    }
+    var candidate = base;
+    final last4 = phone.substring(phone.length - 4);
+    for (var n = 1; await _rowNamed(candidate) != null; n++) {
+      candidate = n == 1 ? '$base (…$last4)' : '$base (…$last4) $n';
+    }
+    final id = await _db
+        .into(_db.people)
+        .insert(
+          PeopleCompanion.insert(name: candidate, nameKey: personKey(candidate), createdAt: now, phone: Value(phone)),
+        );
+    return (await person(id))!;
+  });
+
+  /// The person UPI id [rawVpa] belongs to (`personForVpa`: the one it is
+  /// on, else the one whose phone it is named after; it is added to them),
+  /// else the person named [name] (or the UPI id's name part when blank),
+  /// remembered if new, with it added. Throws [ArgumentError] when [rawVpa]
+  /// is not a UPI id.
+  Future<Person> personWithVpa(String rawVpa, {String? name}) => _db.transaction(() async {
+    await _writeLock();
+    final vpa = _checkedVpa(rawVpa);
+    final now = _clock().millisecondsSinceEpoch;
+    final owner = personForVpa(vpa, await _handles());
+    final id = owner ?? (await _named(cleanPersonName(name ?? '').isEmpty ? vpa.split('@').first : name!, now)).id;
+    await _db
+        .into(_db.personVpas)
+        .insert(
+          PersonVpasCompanion.insert(vpa: vpa, personId: id, addedAt: now),
+          mode: InsertMode.insertOrIgnore,
+        );
+    return (await person(id))!;
+  });
+
+  /// Adds UPI id [rawVpa] to person [id] (moved from whoever had it: the
+  /// user said whose it is). Throws [ArgumentError] when it is not a UPI id,
+  /// [StateError] when there is no such person.
+  Future<Person> addPersonVpa(int id, String rawVpa) => _db.transaction(() async {
+    await _writeLock();
+    final vpa = _checkedVpa(rawVpa);
+    await _existing(id);
+    await _db
+        .into(_db.personVpas)
+        .insertOnConflictUpdate(
+          PersonVpasCompanion.insert(vpa: vpa, personId: id, addedAt: _clock().millisecondsSinceEpoch),
+        );
+    return (await person(id))!;
+  });
+
+  /// Removes UPI id [vpa] from person [id] (nothing when it is not theirs).
+  Future<Person> removePersonVpa(int id, String vpa) => _db.transaction(() async {
+    await _writeLock();
+    await _existing(id);
+    final v = normaliseVpa(vpa) ?? vpa;
+    await (_db.delete(_db.personVpas)..where((r) => r.vpa.equals(v) & r.personId.equals(id))).go();
+    return (await person(id))!;
+  });
+
+  /// Renames person [id] (their splits follow: they hang off the id).
+  /// Throws [ArgumentError] when [name] is blank, [StateError] when there is
+  /// no such person, and [PersonConflict] when someone else has that name
+  /// (merge them instead).
+  Future<Person> renamePerson(int id, String name) => _db.transaction(() async {
+    await _writeLock();
+    await _existing(id);
+    final clean = _checkedName(name);
+    final other = await _rowNamed(clean);
+    if (other != null && other.id != id) throw const PersonConflict('someone else has that name');
+    await (_db.update(
+      _db.people,
+    )..where((p) => p.id.equals(id))).write(PeopleCompanion(name: Value(clean), nameKey: Value(personKey(clean))));
+    return (await person(id))!;
+  });
+
+  /// Merges person [from] into [into] (one person entered twice): [from]'s
+  /// parts of splits, UPI ids and phone (when [into] has none) move to
+  /// [into], and [from] is forgotten. Where both have a part of one split,
+  /// the parts are added up exactly (paise and shares; an equal split
+  /// becomes a split by amounts, since the parts are no longer equal), so
+  /// every split still adds up to its payment. Throws [StateError] when
+  /// either is missing or they are the same, and [PersonConflict] when one
+  /// of two such parts is settled and the other open (settle or reopen one
+  /// first); nothing is changed then.
+  Future<Person> mergePeople(int from, {required int into}) => _db.transaction(() async {
+    await _writeLock();
+    if (from == into) throw StateError('a person cannot be merged into themselves');
+    final a = await _existing(from);
+    final b = await _existing(into);
+    final theirs = await (_db.select(_db.splitShares)..where((r) => r.personId.equals(from))).get();
+    for (final x in theirs) {
+      final mine = await (_db.select(
+        _db.splitShares,
+      )..where((r) => r.splitId.equals(x.splitId) & r.personId.equals(into))).getSingleOrNull();
+      if (mine == null) {
+        await (_db.update(_db.splitShares)..where((r) => r.splitId.equals(x.splitId) & r.personId.equals(from))).write(
+          SplitSharesCompanion(personId: Value(into)),
+        );
+        continue;
+      }
+      if ((x.settledAt == null) != (mine.settledAt == null)) {
+        throw const PersonConflict('one part of a split is settled and the other open');
+      }
+      final settledAt = x.settledAt == null ? null : (x.settledAt! > mine.settledAt! ? x.settledAt : mine.settledAt);
+      await (_db.update(_db.splitShares)..where((r) => r.splitId.equals(x.splitId) & r.personId.equals(into))).write(
+        SplitSharesCompanion(
+          amountMinor: Value(mine.amountMinor + x.amountMinor),
+          weight: Value(mine.weight == null || x.weight == null ? null : mine.weight! + x.weight!),
+          settledAt: Value(settledAt),
+        ),
+      );
+      await (_db.delete(_db.splitShares)..where((r) => r.splitId.equals(x.splitId) & r.personId.equals(from))).go();
+      await (_db.update(_db.splits)..where((r) => r.id.equals(x.splitId) & r.method.equals(SplitMethod.equal.name)))
+          .write(SplitsCompanion(method: Value(SplitMethod.amounts.name)));
+    }
+    await (_db.update(
+      _db.personVpas,
+    )..where((r) => r.personId.equals(from))).write(PersonVpasCompanion(personId: Value(into)));
+    await (_db.delete(_db.people)..where((p) => p.id.equals(from))).go();
+    if (b.phone == null && a.phone != null) {
+      await (_db.update(_db.people)..where((p) => p.id.equals(into))).write(PeopleCompanion(phone: Value(a.phone)));
+    }
+    return (await person(into))!;
+  });
+
+  /// The person UPI id [vpa] belongs to (`personForVpa`), if any. Reads
+  /// only: VPA memory ([rememberVpas]) adds it to them.
+  Future<Person?> personOfVpa(String vpa) async => switch (personForVpa(vpa, await _handles())) {
+    final id? => person(id),
+    null => null,
+  };
+
+  /// VPA memory: adds each UPI id in [counterparties] (payments'
+  /// counterparty texts) that belongs to a person by phone
+  /// (`vpasToRemember`) to them. Writes only what is missing (none: no
+  /// write); returns how many were added.
+  Future<int> rememberVpas(Iterable<String> counterparties) async {
+    final texts = counterparties.toList();
+    if (vpasToRemember(texts, await _handles()).isEmpty) return 0;
+    return _db.transaction(() async {
+      await _writeLock();
+      final add = vpasToRemember(texts, await _handles());
+      final now = _clock().millisecondsSinceEpoch;
+      for (final MapEntry(key: vpa, value: id) in add.entries) {
+        await _db
+            .into(_db.personVpas)
+            .insert(
+              PersonVpasCompanion.insert(vpa: vpa, personId: id, addedAt: now),
+              mode: InsertMode.insertOrIgnore,
+            );
+      }
+      return add.length;
+    });
+  }
+
+  /// Finds or remembers the person named [name] (in a write transaction).
+  Future<Person> _named(String name, int now) async {
+    final clean = _checkedName(name);
+    final found = await _rowNamed(clean);
+    if (found != null) return (await person(found.id))!;
+    final id = await _db
+        .into(_db.people)
+        .insert(PeopleCompanion.insert(name: clean, nameKey: personKey(clean), createdAt: now));
+    return (await person(id))!;
+  }
+
+  Future<PersonRow?> _rowNamed(String name) =>
+      (_db.select(_db.people)..where((p) => p.nameKey.equals(personKey(name)))).getSingleOrNull();
+
+  Future<PersonRow> _existing(int id) async =>
+      await (_db.select(_db.people)..where((p) => p.id.equals(id))).getSingleOrNull() ??
+      (throw StateError('no such person'));
+
+  static String _checkedName(String name) {
+    final clean = cleanPersonName(name);
+    if (clean.isEmpty) throw ArgumentError.value(name, 'name', 'blank');
+    return clean;
+  }
+
+  static String _checkedVpa(String raw) => normaliseVpa(raw) ?? (throw ArgumentError.value(raw, 'vpa', 'not a UPI id'));
+
+  /// UPI ids by person, of [ids] (null: everyone).
+  Future<Map<int, Set<String>>> _vpasOf(Set<int>? ids) async {
+    final q = _db.select(_db.personVpas);
+    if (ids != null) q.where((r) => r.personId.isIn(ids));
+    final out = <int, Set<String>>{};
+    for (final r in await q.get()) {
+      (out[r.personId] ??= {}).add(r.vpa);
+    }
+    return out;
+  }
+
+  Future<List<PersonHandles>> _handles() async {
+    final vpas = await _vpasOf(null);
+    return [
+      for (final r in await (_db.select(_db.people)..orderBy([(p) => OrderingTerm.asc(p.id)])).get())
+        PersonHandles(r.id, phone: r.phone, vpas: vpas[r.id] ?? const {}),
+    ];
+  }
+
+  static Person _person(PersonRow r, Set<String>? vpas) =>
+      Person(id: r.id, name: r.name, phone: r.phone, vpas: vpas ?? const {});
+
   // --- Splits (the user's own records; no record or reconcile pass touches
   // them) ------------------------------------------------------------------
-
-  /// Everyone the user has split a payment with, by name.
-  Future<List<Person>> people() async => [
-    for (final r in await (_db.select(_db.people)..orderBy([(p) => OrderingTerm.asc(p.nameKey)])).get())
-      Person(id: r.id, name: r.name),
-  ];
 
   /// Splits the posted transaction [txnId]: [yourMinor] is yours, [shares]
   /// the others' parts ([yourWeight] and the shares' weights for
@@ -1267,23 +1509,7 @@ final class LedgerStore {
     checkSplit(t.amountMinor, SplitParts(yourMinor, [for (final s in shares) s.amountMinor]));
     final now = _clock().millisecondsSinceEpoch;
 
-    final personIds = <int>[];
-    for (final s in shares) {
-      final k = personKey(s.name);
-      final found = await (_db.select(_db.people)..where((p) => p.nameKey.equals(k))).getSingleOrNull();
-      personIds.add(
-        found?.id ??
-            await _db
-                .into(_db.people)
-                .insert(
-                  PeopleCompanion.insert(
-                    name: s.name.trim().replaceAll(RegExp(r'\s+'), ' '),
-                    nameKey: k,
-                    createdAt: now,
-                  ),
-                ),
-      );
-    }
+    final personIds = [for (final s in shares) (await _named(s.name, now)).id];
 
     final old = await (_db.select(_db.splits)..where((r) => r.txnId.equals(txnId))).getSingleOrNull();
     final int splitId;
@@ -1372,13 +1598,15 @@ final class LedgerStore {
         _db.select(_db.splitShares).join([innerJoin(_db.people, _db.people.id.equalsExp(_db.splitShares.personId))])
           ..where(_db.splitShares.splitId.isIn(ids))
           ..orderBy([OrderingTerm.asc(_db.splitShares.position)]);
+    final joined = await q.get();
+    final vpas = await _vpasOf({for (final j in joined) j.readTable(_db.people).id});
     final shares = <int, List<StoredShare>>{};
-    for (final j in await q.get()) {
+    for (final j in joined) {
       final s = j.readTable(_db.splitShares);
       final p = j.readTable(_db.people);
       (shares[s.splitId] ??= []).add(
         StoredShare(
-          person: Person(id: p.id, name: p.name),
+          person: _person(p, vpas[p.id]),
           amountMinor: s.amountMinor,
           weight: s.weight,
           settledAt: _time(s.settledAt),

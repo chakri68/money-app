@@ -2,6 +2,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:money_app/app/snapshot.dart';
+import 'package:money_app/app/people.dart';
 import 'package:money_app/app/split_actions.dart';
 import 'package:money_app/app/surfaces.dart';
 import 'package:money_app/app/theme.dart';
@@ -13,6 +14,9 @@ import 'package:money_app/main_preview.dart';
 import 'package:money_app/preview/sample_source.dart';
 
 class FakeSplits implements SplitActions {
+  @override
+  People? get people => null;
+
   final saved = <(String, TxnSplit)>[];
   final deleted = <String>[];
   final settled = <(String, String, bool)>[];

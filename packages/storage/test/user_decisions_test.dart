@@ -243,6 +243,7 @@ void main() {
         'category_choices',
         'payee_profiles',
         'payee_raw_keys',
+        'person_vpas',
       ]) {
         raw.execute('DROP TABLE $t');
       }
@@ -273,7 +274,7 @@ void main() {
 
       final after = sqlite3.open(path);
       // Upgraded to the current version (2 → 3 adds the split tables).
-      expect(after.select('PRAGMA user_version').single.values.single, 5);
+      expect(after.select('PRAGMA user_version').single.values.single, 6);
       for (final t in ['accounts', 'txns', 'evidence', 'upcoming']) {
         expect(after.select('SELECT * FROM "$t" ORDER BY 1').map((r) => r.values.toString()).toList(), before[t]);
       }

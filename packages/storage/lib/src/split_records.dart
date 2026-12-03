@@ -5,25 +5,7 @@ library;
 import 'package:money_domain/money_domain.dart';
 import 'package:money_ingestion/money_ingestion.dart' show Direction;
 
-/// How a name is compared: trimmed, inner spaces collapsed, lower case.
-/// "Asha", " asha " and "ASHA" are one person.
-String personKey(String name) => name.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
-
-/// Someone the user splits payments with.
-final class Person {
-  const Person({required this.id, required this.name});
-  final int id;
-
-  /// As first entered (trimmed).
-  final String name;
-
-  @override
-  bool operator ==(Object o) => o is Person && o.id == id && o.name == name;
-  @override
-  int get hashCode => Object.hash(id, name);
-  @override
-  String toString() => 'Person($id, $name)';
-}
+import 'people_records.dart';
 
 /// One other person's part of a split, to store.
 final class ShareInput {

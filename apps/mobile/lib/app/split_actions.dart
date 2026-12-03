@@ -1,3 +1,4 @@
+import 'people.dart';
 import 'snapshot.dart';
 
 /// Splitting payments with people: written to the ledger on the phone
@@ -17,4 +18,8 @@ abstract interface class SplitActions {
   /// Marks [person]'s share of the split of [txnId] paid back, or open again
   /// ([settled] false: undo).
   Future<void> settleShare(String txnId, String person, {required bool settled});
+
+  /// The people foundation (F7) the split editor chooses people through
+  /// (from contacts too); null: by name only.
+  People? get people;
 }

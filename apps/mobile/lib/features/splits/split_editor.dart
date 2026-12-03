@@ -4,6 +4,7 @@ import 'package:money_domain/money_domain.dart'
     show AmountOutOfRange, InvalidSplit, Money, formatInr, splitByAmounts, splitByShares, splitEqually;
 
 import '../../app/amount.dart';
+import '../../app/person_chooser.dart';
 import '../../app/snapshot.dart';
 import '../../app/split_actions.dart';
 import '../../app/shell.dart' show keepOnLink;
@@ -14,8 +15,10 @@ import '../../app/theme.dart';
 enum SplitEdit { saved, deleted }
 
 /// Opens the split editor for [txn] (its current split, if any, to edit).
-/// [knownPeople] are offered as suggestions. Completes with what was saved,
-/// or null when the editor was closed without a change.
+/// [knownPeople] are offered as suggestions; people come from contacts too
+/// when [actions] has the people foundation (`SplitActions.people`).
+/// Completes with what was saved, or null when the editor was closed
+/// without a change.
 Future<SplitEdit?> showSplitEditor(
   BuildContext context,
   Txn txn, {
@@ -51,8 +54,8 @@ class _Entry {
 
 String _rupees(int minor) => formatInr(minor, symbol: false).replaceAll(',', '').replaceFirst(RegExp(r'\.00$'), '');
 
-/// Split a payment between you and people: pick people (add by name;
-/// remembered), equal by default, or by amounts or shares. The parts always
+/// Split a payment between you and people: pick people (add by name or from
+/// contacts, [PersonChooser]; remembered), equal by default, or by amounts or shares. The parts always
 /// add up to the payment exactly (the remainder paise are yours); Save is
 /// off until they do. Edit and delete an existing split.
 class SplitEditor extends StatefulWidget {
@@ -72,7 +75,6 @@ class _SplitEditorState extends State<SplitEditor> {
     for (final x in widget.txn.split?.shares ?? const <SplitShare>[])
       _Entry(x.name, amountMinor: x.amountMinor, weight: x.weight ?? 1),
   ];
-  final _name = TextEditingController();
   var _busy = false;
   String? _error;
 
@@ -84,18 +86,14 @@ class _SplitEditorState extends State<SplitEditor> {
 
   @override
   void dispose() {
-    _name.dispose();
     for (final p in _people) {
       p.amount.dispose();
     }
     super.dispose();
   }
 
-  void _add(String raw) {
-    final name = raw.trim().replaceAll(RegExp(r'\s+'), ' ');
-    if (name.isEmpty) return;
+  void _add(String name) {
     setState(() {
-      _name.clear();
       if (_people.any((p) => p.name.toLowerCase() == name.toLowerCase())) return;
       // In amounts mode a newcomer starts at 0: yours absorbs it.
       _people.add(_Entry(name));
@@ -245,13 +243,6 @@ class _SplitEditorState extends State<SplitEditor> {
     final c = AppColors.of(context);
     final txn = widget.txn;
     final (parts, problem) = _compute();
-    final typed = _name.text.trim().toLowerCase();
-    final suggestions = [
-      for (final n in widget.knownPeople)
-        if (!_people.any((p) => p.name.toLowerCase() == n.toLowerCase()) &&
-            (typed.isEmpty || n.toLowerCase().contains(typed)))
-          n,
-    ].take(8).toList();
     final theirs = parts == null ? 0 : parts.totalMinor - parts.yourMinor;
 
     return DraggableScrollableSheet(
@@ -293,39 +284,12 @@ class _SplitEditorState extends State<SplitEditor> {
                       ),
                     ],
                     const SectionTitle('With'),
-                    TextField(
-                      controller: _name,
-                      textCapitalization: TextCapitalization.words,
-                      textInputAction: TextInputAction.done,
-                      onChanged: (_) => setState(() {}),
-                      onSubmitted: _add,
-                      decoration: InputDecoration(
-                        hintText: 'Add a person by name',
-                        prefixIcon: Icon(Icons.person_add_alt, color: c.muted),
-                        suffixIcon: _name.text.trim().isEmpty
-                            ? null
-                            : IconButton(
-                                tooltip: 'Add',
-                                icon: const Icon(Icons.add),
-                                onPressed: () => _add(_name.text),
-                              ),
-                      ),
+                    PersonChooser(
+                      known: widget.knownPeople,
+                      chosen: [for (final p in _people) p.name],
+                      people: widget.actions.people,
+                      onChosen: _add,
                     ),
-                    if (suggestions.isNotEmpty) ...[
-                      const SizedBox(height: Space.sm),
-                      Wrap(
-                        spacing: Space.sm,
-                        runSpacing: Space.sm,
-                        children: [
-                          for (final n in suggestions)
-                            ActionChip(
-                              avatar: const Icon(Icons.add, size: 16),
-                              label: Text(n),
-                              onPressed: () => _add(n),
-                            ),
-                        ],
-                      ),
-                    ],
                     const SectionTitle('How'),
                     SegmentedButton<SplitMethod>(
                       showSelectedIcon: false,

@@ -12,11 +12,13 @@ import '../app/money_source.dart';
 import '../app/nudges/nudge.dart';
 import '../app/payee.dart';
 import '../app/payee_memory.dart';
+import '../app/people.dart';
 import '../app/prefs.dart';
 import '../app/review_actions.dart';
 import '../app/split_actions.dart';
 import '../app/snapshot.dart';
 import '../app/txn_detail.dart';
+import 'sample_people.dart';
 import 'sample_snapshot.dart';
 
 /// Which state the preview shows (`?state=` in the preview URL).
@@ -113,6 +115,14 @@ class SampleMoneySource extends ChangeNotifier
   /// Splits saved or deleted (null) in the preview, by transaction id.
   final _splits = <String, TxnSplit?>{};
 
+  /// People (F7) in memory: the sample's remembered names, and anyone added
+  /// (from the sample contact too).
+  late final _book = SamplePeople(sampleSnapshot().knownPeople, onChanged: notifyListeners);
+
+  /// People from the preview's contact picker: always [sampleContact].
+  @override
+  late final People people = People(_book, const FixedContactPicker(sampleContact));
+
   @override
   Future<MoneySnapshot> load() => switch (state) {
     SampleState.data => _readBudgets().then((b) => _settled(sampleSnapshot(), b)),
@@ -159,7 +169,7 @@ class SampleMoneySource extends ChangeNotifier
         else if (_splits[p.txnId] case final split?)
           SplitPayment(txnId: p.txnId, title: p.title, at: p.at, orphaned: true, split: split),
     ];
-    final names = {...s.knownPeople};
+    final names = {...s.knownPeople, ..._book.names};
     for (final split in _splits.values.nonNulls) {
       for (final x in split.shares) {
         if (!names.any((n) => n.toLowerCase() == x.name.toLowerCase())) names.add(x.name);

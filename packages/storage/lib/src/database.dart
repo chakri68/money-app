@@ -133,9 +133,11 @@ class UserDecisions extends Table {
   Set<Column> get primaryKey => {messageId};
 }
 
-/// People the user splits payments with, remembered by name (one row per
-/// name, compared by [nameKey]). Kept when their splits are deleted.
+/// People the user splits payments with (foundation F7), remembered by name
+/// (one row per name, compared by [nameKey]) and, since schema 6, by phone.
+/// Kept when their splits are deleted.
 @DataClassName('PersonRow')
+@TableIndex(name: 'people_phone', columns: {#phone}, unique: true)
 class People extends Table {
   IntColumn get id => integer().autoIncrement()();
   TextColumn get name => text()();
@@ -143,6 +145,23 @@ class People extends Table {
   /// `personKey(name)`: trimmed, spaces collapsed, lower case.
   TextColumn get nameKey => text().unique()();
   IntColumn get createdAt => integer()();
+
+  /// E.164 (`normalisePhone`), at most one person per number. Since schema 6
+  /// (added to the table, so it is the last column).
+  TextColumn get phone => text().nullable()();
+}
+
+/// A person's UPI ids (`normaliseVpa`; foundation F7): each belongs to one
+/// person. Since schema 6.
+@DataClassName('PersonVpaRow')
+@TableIndex(name: 'person_vpas_person', columns: {#personId})
+class PersonVpas extends Table {
+  TextColumn get vpa => text()();
+  IntColumn get personId => integer()();
+  IntColumn get addedAt => integer()();
+
+  @override
+  Set<Column> get primaryKey => {vpa};
 }
 
 /// A payment split with people (spec §5, manual splits): one per
@@ -291,6 +310,7 @@ class PayeeRawKeys extends Table {
     CategoryChoices,
     PayeeProfiles,
     PayeeRawKeys,
+    PersonVpas,
   ],
 )
 class LedgerDatabase extends _$LedgerDatabase {
@@ -299,9 +319,10 @@ class LedgerDatabase extends _$LedgerDatabase {
   /// 1: the first ledger. 2: `user_decisions`. 3: `people`, `splits`,
   /// `split_shares`. 4: `manual_entries`, `category_choices`. 5:
   /// `payee_profiles` (the payee keys of `category_choices` moved in) and
-  /// `payee_raw_keys`.
+  /// `payee_raw_keys`. 6: `people.phone` (unique index `people_phone`) and
+  /// `person_vpas`.
   @override
-  int get schemaVersion => 5;
+  int get schemaVersion => 6;
 
   /// Creating the schema is idempotent (`IF NOT EXISTS` for tables and
   /// indexes): another engine may be creating it in the same file right now.
@@ -337,6 +358,12 @@ class LedgerDatabase extends _$LedgerDatabase {
         await m.create(schema.payeeRawKeys);
         await movePayeeChoices(m.database);
       },
+      from5To6: (m, schema) async {
+        await addColumnOnce(m, schema.people, schema.people.phone);
+        await m.createIndex(_ifNotExists(schema.peoplePhone));
+        await m.create(schema.personVpas);
+        await m.createIndex(_ifNotExists(schema.personVpasPerson));
+      },
     ),
   );
 }
@@ -363,8 +390,33 @@ Future<void> movePayeeChoices(DatabaseConnectionUser db) async {
   await copy('credit', 'payee:', where: legacy);
 }
 
+/// Adds [column] to [table] unless it is there: SQLite has no `ADD COLUMN
+/// IF NOT EXISTS`, so an upgrade cut short after the column was added, or a
+/// second engine upgrading the same file at the same moment, would fail on
+/// it. The check and the add are not atomic: an add that loses that race
+/// fails with "duplicate column name", which is the outcome wanted.
+Future<void> addColumnOnce(Migrator m, TableInfo<Table, dynamic> table, GeneratedColumn<Object> column) async {
+  Future<bool> has() async =>
+      (await m.database
+              .customSelect(
+                'SELECT 1 FROM pragma_table_info(?) WHERE name = ?',
+                variables: [Variable.withString(table.actualTableName), Variable.withString(column.name)],
+              )
+              .get())
+          .isNotEmpty;
+  if (await has()) return;
+  try {
+    await m.addColumn(table, column);
+  } on Object {
+    if (!await has()) rethrow;
+  }
+}
+
 /// [e] created with `IF NOT EXISTS` (tables are already: drift's `create`).
 Index _ifNotExists(Index e) {
   final sql = e.createStatementsByDialect[SqlDialect.sqlite]!;
-  return Index(e.entityName, sql.replaceFirst('CREATE INDEX ', 'CREATE INDEX IF NOT EXISTS '));
+  return Index(
+    e.entityName,
+    sql.replaceFirstMapped(RegExp(r'^CREATE (UNIQUE )?INDEX '), (m) => 'CREATE ${m[1] ?? ''}INDEX IF NOT EXISTS '),
+  );
 }

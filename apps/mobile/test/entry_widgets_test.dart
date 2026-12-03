@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:money_app/app/entry_actions.dart';
 import 'package:money_app/app/review_actions.dart';
 import 'package:money_app/app/snapshot.dart';
+import 'package:money_app/app/people.dart';
 import 'package:money_app/app/split_actions.dart';
 import 'package:money_app/app/surfaces.dart';
 import 'package:money_app/app/theme.dart';
@@ -521,6 +522,9 @@ void main() {
 }
 
 class _NoSplits implements SplitActions {
+  @override
+  People? get people => null;
+
   @override
   Future<void> saveSplit(String txnId, TxnSplit split) async {}
   @override

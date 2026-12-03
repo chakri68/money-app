@@ -198,6 +198,10 @@ void main() {
       final raw = sqlite3.open(path);
       raw.execute('DROP TABLE payee_profiles');
       raw.execute('DROP TABLE payee_raw_keys');
+      // Schema 6's people additions.
+      raw.execute('DROP TABLE person_vpas');
+      raw.execute('DROP INDEX people_phone');
+      raw.execute('ALTER TABLE people DROP COLUMN phone');
       raw.execute('PRAGMA user_version = 4');
       final rows = {
         'payee:debit:corner shop': ('groceries', 1),
@@ -269,7 +273,15 @@ void main() {
       try {
         return {
           for (final t in tables)
-            t: db.select('SELECT * FROM "$t" ORDER BY 1').map((r) => r.values.toString()).toList(),
+            // Schema 6 adds people.phone (null until given).
+            t: db
+                .select(
+                  t == 'people'
+                      ? 'SELECT id, name, name_key, created_at FROM people ORDER BY 1'
+                      : 'SELECT * FROM "$t" ORDER BY 1',
+                )
+                .map((r) => r.values.toString())
+                .toList(),
         };
       } finally {
         db.close();
@@ -299,7 +311,7 @@ void main() {
       await expectMoved(s);
       await s.close();
       final raw = sqlite3.open(path);
-      expect(raw.select('PRAGMA user_version').single.values.single, 5);
+      expect(raw.select('PRAGMA user_version').single.values.single, 6);
       raw.close();
       expect(dump(path), before, reason: 'no row of the v4 tables changed, category_choices included');
       s = LedgerStore.open(NativeDatabase(File(path)), clock: () => fixedClock);

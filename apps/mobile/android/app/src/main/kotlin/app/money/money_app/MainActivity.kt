@@ -26,6 +26,8 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         // Flavor-specific: core answers "unsupported", capture wires SMS capture.
         CaptureBridge.attach(this, flutterEngine.dartExecutor.binaryMessenger)
+        // People from contacts, both flavors (no contacts permission).
+        ContactPicker.attach(this, flutterEngine.dartExecutor.binaryMessenger)
         // money:// links, both flavors: Dart parses them (AppRoute).
         links = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, Links.CHANNEL).apply {
             setMethodCallHandler { call, result ->
@@ -50,6 +52,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         CaptureBridge.onDestroy()
+        ContactPicker.onDestroy()
         super.onDestroy()
     }
 
@@ -62,9 +65,10 @@ class MainActivity : FlutterActivity() {
         CaptureBridge.onPermissionsResult(requestCode, grantResults)
     }
 
-    @Deprecated("Activity result API; fine for a single document picker")
+    @Deprecated("Activity result API; fine for a single document or contact picker")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (ContactPicker.onActivityResult(this, requestCode, resultCode, data)) return
         CaptureBridge.onActivityResult(this, requestCode, resultCode, data)
     }
 }

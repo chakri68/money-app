@@ -347,7 +347,7 @@ void main() {
       await s.saveSplit(id, method: SplitMethod.equal, yourMinor: 500, shares: const [ShareInput('Asha', 500)]);
       await s.close();
       final raw = sqlite3.open(path);
-      for (final t in ['manual_entries', 'category_choices', 'payee_profiles', 'payee_raw_keys']) {
+      for (final t in ['manual_entries', 'category_choices', 'payee_profiles', 'payee_raw_keys', 'person_vpas']) {
         raw.execute('DROP TABLE $t');
       }
       raw.execute('PRAGMA user_version = 3');
@@ -372,7 +372,7 @@ void main() {
       await s.chooseCategory('txn:txn:1', 'food');
       await s.close();
       final after = sqlite3.open(path);
-      expect(after.select('PRAGMA user_version').single.values.single, 5);
+      expect(after.select('PRAGMA user_version').single.values.single, 6);
       for (final t in tables) {
         expect(
           after.select('SELECT * FROM "$t" ORDER BY 1').map((r) => r.values.toString()).toList(),
@@ -412,7 +412,7 @@ void main() {
       await s.record(message('sms:1', o), o);
       await s.close();
       final raw = sqlite3.open(path);
-      for (final t in ['manual_entries', 'category_choices', 'payee_profiles', 'payee_raw_keys']) {
+      for (final t in ['manual_entries', 'category_choices', 'payee_profiles', 'payee_raw_keys', 'person_vpas']) {
         raw.execute('DROP TABLE $t');
       }
       raw.execute('PRAGMA user_version = 3');

@@ -17,6 +17,7 @@ import '../app/nudges/nudge_actions.dart';
 import '../app/nudges/nudge_center.dart';
 import '../app/payee.dart';
 import '../app/payee_memory.dart';
+import '../app/people.dart';
 import '../app/prefs.dart';
 import '../app/review_actions.dart';
 import '../app/snapshot.dart';
@@ -597,14 +598,25 @@ class LedgerMoneySource extends ChangeNotifier
         ReviewActions,
         MessageReader,
         SplitActions,
+        PeopleActions,
         EntryActions,
         PayeeActions,
         BudgetActions,
         CardBillActions {
-  LedgerMoneySource(this.api, {this.now = DateTime.now, this.ledger, JobScheduler? jobs, this.nudges, this.taps})
-    : jobs = jobs ?? CaptureJobScheduler(api);
+  LedgerMoneySource(
+    this.api, {
+    this.now = DateTime.now,
+    this.ledger,
+    JobScheduler? jobs,
+    this.nudges,
+    this.taps,
+    this.contacts = const PlatformContactPicker(),
+  }) : jobs = jobs ?? CaptureJobScheduler(api);
   final CaptureApi api;
   final DateTime Function() now;
+
+  /// The phone's contact picker (people from contacts, F7).
+  final ContactPicker contacts;
 
   /// Takes back a question about a payee's category once the user chose
   /// one (ask once, T7); null: none to take back (tests).
@@ -689,6 +701,14 @@ class LedgerMoneySource extends ChangeNotifier
         ]);
       } on Object catch (e) {
         debugPrint('Payee raw keys not noted: ${e.runtimeType}');
+      }
+      // VPA memory (F7), upkeep likewise: a UPI id named after a person's
+      // phone number (`<number>@<handle>`) in a payment listed is added to
+      // them. Writes only what is missing.
+      try {
+        await store.rememberVpas([for (final t in s.txns) ?t.payee]);
+      } on Object catch (e) {
+        debugPrint('UPI ids not remembered: ${e.runtimeType}');
       }
       return s;
     });
@@ -871,6 +891,51 @@ class LedgerMoneySource extends ChangeNotifier
     });
     changed();
   }
+
+  // People (F7, PeopleActions): one small write each, then the screens
+  // reload (the people remembered are listed as known).
+
+  @override
+  People get people => People(this, contacts);
+
+  @override
+  Future<List<KnownPerson>> allPeople() async => [for (final p in await _read((s) => s.people())) _known(p)];
+
+  @override
+  Future<KnownPerson> personNamed(String name) => _person((s) => s.personNamed(name));
+
+  @override
+  Future<KnownPerson> personWithPhone(String rawPhone, {String? name}) =>
+      _person((s) => s.personWithPhone(rawPhone, name: name));
+
+  @override
+  Future<KnownPerson> personWithVpa(String rawVpa, {String? name}) => _person((s) => s.personWithVpa(rawVpa, name: name));
+
+  @override
+  Future<KnownPerson> addVpa(int id, String rawVpa) => _person((s) => s.addPersonVpa(id, rawVpa));
+
+  @override
+  Future<KnownPerson> removeVpa(int id, String vpa) => _person((s) => s.removePersonVpa(id, vpa));
+
+  @override
+  Future<KnownPerson> renamePerson(int id, String name) => _person((s) => s.renamePerson(id, name));
+
+  @override
+  Future<KnownPerson> mergePeople(int from, {required int into}) => _person((s) => s.mergePeople(from, into: into));
+
+  @override
+  Future<KnownPerson?> personOfVpa(String vpa) async => switch (await _read((s) => s.personOfVpa(vpa))) {
+    final p? => _known(p),
+    null => null,
+  };
+
+  Future<KnownPerson> _person(Future<Person> Function(LedgerStore) write) async {
+    final p = await _read(write);
+    changed();
+    return _known(p);
+  }
+
+  static KnownPerson _known(Person p) => KnownPerson(id: p.id, name: p.name, phone: p.phone, vpas: p.vpas);
 
   /// Records a payment the user entered (one small write, on a tap), with
   /// the category they picked remembered, and reloads the screens.

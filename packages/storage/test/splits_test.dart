@@ -177,7 +177,7 @@ void main() {
       await s.settle('sms:2', const NotPayment());
       await s.close();
       final raw = sqlite3.open(path);
-      for (final t in ['split_shares', 'splits', 'people', 'manual_entries', 'category_choices', 'payee_profiles', 'payee_raw_keys']) {
+      for (final t in ['split_shares', 'splits', 'people', 'manual_entries', 'category_choices', 'payee_profiles', 'payee_raw_keys', 'person_vpas']) {
         raw.execute('DROP TABLE $t');
       }
       raw.execute('PRAGMA user_version = 2');
@@ -196,7 +196,7 @@ void main() {
       await s.close();
 
       final after = sqlite3.open(path);
-      expect(after.select('PRAGMA user_version').single.values.single, 5);
+      expect(after.select('PRAGMA user_version').single.values.single, 6);
       for (final t in tables) {
         expect(
           after.select('SELECT * FROM "$t" ORDER BY 1').map((r) => r.values.toString()).toList(),
@@ -212,7 +212,7 @@ void main() {
       final id = await post(s, 'sms:1', reading(amount: 1000));
       await s.close();
       final raw = sqlite3.open(path);
-      for (final t in ['split_shares', 'splits', 'manual_entries', 'category_choices', 'payee_profiles', 'payee_raw_keys']) {
+      for (final t in ['split_shares', 'splits', 'manual_entries', 'category_choices', 'payee_profiles', 'payee_raw_keys', 'person_vpas']) {
         raw.execute('DROP TABLE $t');
       }
       raw.execute("INSERT INTO people (name, name_key, created_at) VALUES ('Asha', 'asha', 1)");
@@ -230,7 +230,7 @@ void main() {
       expect(split.shares.single.person.name, 'Asha');
       await s.close();
       final after = sqlite3.open(path);
-      expect(after.select('PRAGMA user_version').single.values.single, 5);
+      expect(after.select('PRAGMA user_version').single.values.single, 6);
       after.close();
     });
 
@@ -240,7 +240,7 @@ void main() {
         final id = await post(s, 'sms:1', reading(amount: 1000));
         await s.close();
         final raw = sqlite3.open(path);
-        for (final t in ['split_shares', 'splits', 'people', 'manual_entries', 'category_choices', 'payee_profiles', 'payee_raw_keys']) {
+        for (final t in ['split_shares', 'splits', 'people', 'manual_entries', 'category_choices', 'payee_profiles', 'payee_raw_keys', 'person_vpas']) {
           raw.execute('DROP TABLE $t');
         }
         raw.execute('PRAGMA user_version = 2');

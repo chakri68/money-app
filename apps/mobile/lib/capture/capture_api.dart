@@ -47,6 +47,9 @@ class CaptureApi {
   /// Shows one notification (`ShownNudge.toMap`). Capture flavor only.
   Future<void> nudgePost(Map<String, Object?> nudge) => _ch.invokeMethod('nudgePost', nudge);
 
+  /// Removes a notification (`NudgeCenter.cancel`). Capture flavor only.
+  Future<void> nudgeCancel(int id) => _ch.invokeMethod('nudgeCancel', {'id': id});
+
   /// The notification permission dialog (UI engine only); true when allowed after it.
   Future<bool> requestNotifications() async => await _ch.invokeMethod<bool>('requestNotifications') ?? false;
 

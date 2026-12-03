@@ -82,6 +82,13 @@ data class NudgeRequest(
  * redacted lock-screen version and a tap that opens its `money://` link.
  */
 object Notifier {
+    const val TAP_FLAGS =
+        Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+
+    fun cancel(context: Context, id: Int) {
+        NotificationManagerCompat.from(context).cancel(id)
+    }
+
     private fun ensureChannel(context: Context, c: NudgeChannel) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = context.getSystemService(NotificationManager::class.java)
@@ -104,7 +111,9 @@ object Notifier {
             Intent(Intent.ACTION_VIEW, Uri.parse(r.route)).setClass(context, MainActivity::class.java)
         } else {
             context.packageManager.getLaunchIntentForPackage(context.packageName)
-        }?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        // CLEAR_TOP too: with another activity over the app (a file picker),
+        // the running MainActivity still gets onNewIntent, not a second copy.
+        }?.addFlags(TAP_FLAGS)
         // One request code per notification, so each keeps its own link.
         val tap = open?.let {
             PendingIntent.getActivity(

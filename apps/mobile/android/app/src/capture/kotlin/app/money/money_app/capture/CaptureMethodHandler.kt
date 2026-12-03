@@ -147,6 +147,15 @@ class CaptureMethodHandler(
                 result.success(null)
             }
 
+            "nudgeCancel" -> {
+                val id = (call.argument<Number>("id") ?: run {
+                    result.error("BAD_ARGS", "id", null)
+                    return
+                }).toInt()
+                Notifier.cancel(context, id)
+                result.success(null)
+            }
+
             // Asked in context (a Settings toggle, a nudge from a screen), never at start.
             "requestNotifications" -> {
                 val act = activity
@@ -155,7 +164,11 @@ class CaptureMethodHandler(
                     return
                 }
                 if (Build.VERSION.SDK_INT < 33 || granted(Manifest.permission.POST_NOTIFICATIONS)) {
-                    result.success(Notifier.canNotify(context))
+                    // No dialog to show: allowed, but turned off in system
+                    // settings (or below Android 13). Open them right away.
+                    val on = Notifier.canNotify(context)
+                    if (!on) act.startActivity(notificationSettings())
+                    result.success(on)
                     return
                 }
                 CaptureBridge.pendingNotifyResult?.success(false)
@@ -169,16 +182,7 @@ class CaptureMethodHandler(
                     result.error("NO_ACTIVITY", "UI only", null)
                     return
                 }
-                val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                        .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
-                } else {
-                    android.content.Intent(
-                        android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                        android.net.Uri.fromParts("package", context.packageName, null),
-                    )
-                }
-                act.startActivity(intent)
+                act.startActivity(notificationSettings())
                 result.success(null)
             }
 
@@ -306,6 +310,18 @@ class CaptureMethodHandler(
             else -> result.notImplemented()
         }
     }
+
+    /** The app's notification settings (app details below Android 8). */
+    private fun notificationSettings(): android.content.Intent =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+        } else {
+            android.content.Intent(
+                android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                android.net.Uri.fromParts("package", context.packageName, null),
+            )
+        }
 
     private fun importHistory(queue: CaptureQueue, since: Long): Map<String, Int> {
         var scanned = 0

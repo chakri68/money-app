@@ -252,7 +252,11 @@ class _FirstRunPageState extends State<FirstRunPage> {
             'Allow it later in Settings.',
           )
         else
-          Text('Android asks you to allow reading and receiving SMS.', style: _muted(t)),
+          Text(
+            'Android asks you to allow reading and receiving SMS, and notifications so Money can '
+            'tell you when a payment comes in.',
+            style: _muted(t),
+          ),
       ],
       granted || _denied ? ('Continue', _next) : ('Allow SMS access', _allowSms),
       granted ? null : (_denied ? ('Ask again', _allowSms) : ('Not now', _next)),

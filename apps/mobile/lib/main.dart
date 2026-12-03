@@ -2,6 +2,7 @@ import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:material_ui/material_ui.dart';
 
 import 'app/device_pages.dart';
+import 'app/links.dart';
 import 'app/theme.dart';
 import 'capture/ai_read.dart';
 import 'capture/capture_api.dart';
@@ -62,11 +63,19 @@ Future<void> aiJobMain(List<String> args) async {
 }
 
 class MoneyApp extends StatelessWidget {
-  const MoneyApp({super.key});
+  const MoneyApp({super.key, this.home = const DeviceShell()});
+
+  /// The app's one screen stack (tests pass another).
+  final Widget home;
 
   @override
   Widget build(BuildContext context) {
+    // money:// links never reach the Navigator (see NavigatorLinkGuard).
+    NavigatorLinkGuard.install();
     return MaterialApp(
+      // Never the platform's initial route (a launching link): links go
+      // through LinkSource.
+      initialRoute: Navigator.defaultRouteName,
       title: 'Money',
       debugShowCheckedModeBanner: false,
       theme: buildTheme(Brightness.light),
@@ -76,7 +85,7 @@ class MoneyApp extends StatelessWidget {
       // the main screens sets them).
       builder: (context, child) =>
           AnnotatedRegion<SystemUiOverlayStyle>(value: AppColors.of(context).systemBars, child: child!),
-      home: const DeviceShell(),
+      home: home,
     );
   }
 }

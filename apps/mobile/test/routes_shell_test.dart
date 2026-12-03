@@ -112,17 +112,22 @@ void main() {
     final received = t.widget<SegmentedButton<bool>>(find.byType(SegmentedButton<bool>));
     expect(received.selected, {true});
 
-    // A new link closes the sheet first.
+    // A sheet with input stays: the payment opens over it.
     links.open(const TxnRoute('sample-1'));
     await t.pumpAndSettle();
-    expect(find.byType(EntrySheet), findsNothing);
-    expect(showing('T1'), isFalse, reason: 'covered by the sheet');
+    expect(find.byType(EntrySheet, skipOffstage: false), findsOneWidget);
     expect(find.text('Swiggy'), findsWidgets);
 
+    // A view-only sheet (the payment) closes for the next link.
     links.open(const SplitRoute('sample-1'));
     await t.pumpAndSettle();
     expect(find.byType(SplitEditor), findsOneWidget);
+    expect(find.byType(EntrySheet, skipOffstage: false), findsOneWidget, reason: 'still under it');
 
+    // Back to the tabs: close both by hand, then a missing payment opens nothing.
+    final nav = Navigator.of(t.element(find.byType(SplitEditor)));
+    nav.popUntil((r) => r.isFirst);
+    await t.pumpAndSettle();
     links.open(const TxnRoute('no-such-payment'));
     await t.pumpAndSettle();
     expect(find.byType(SplitEditor), findsNothing);

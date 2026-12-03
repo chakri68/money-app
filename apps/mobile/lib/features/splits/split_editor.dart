@@ -6,6 +6,7 @@ import 'package:money_domain/money_domain.dart'
 import '../../app/amount.dart';
 import '../../app/snapshot.dart';
 import '../../app/split_actions.dart';
+import '../../app/shell.dart' show keepOnLink;
 import '../../app/surfaces.dart';
 import '../../app/theme.dart';
 
@@ -24,6 +25,8 @@ Future<SplitEdit?> showSplitEditor(
   final privacy = PrivacyMode.of(context);
   return showModalBottomSheet<SplitEdit>(
     context: context,
+    // A link (notification tap) does not throw away what is typed.
+    routeSettings: keepOnLink,
     isScrollControlled: true,
     useSafeArea: true,
     elevation: 0,

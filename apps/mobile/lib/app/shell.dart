@@ -25,6 +25,11 @@ typedef RouteOpen = Future<void> Function(BuildContext context, AppRoute route);
 /// app unlocks first, or the link is dropped.
 typedef RouteGate = Future<bool> Function(AppRoute route);
 
+/// Settings of a sheet with input in it (the add/edit sheet, the split
+/// editor): a link does not close it. The route's tab switches beneath it
+/// and a route's own sheet or page opens over it, so nothing typed is lost.
+const keepOnLink = RouteSettings(name: 'keep-on-link');
+
 /// The tab a route opens on; null keeps the current one (Settings and the
 /// add sheet open over whatever is showing).
 int? tabOf(AppRoute route) => switch (route) {
@@ -84,14 +89,15 @@ class _AppShellState extends State<AppShell> {
     super.dispose();
   }
 
-  /// Opens [route]: the gate first (app lock), then the tab, then
+  /// Opens [route]: the gate first (app lock), then closes what is open over
+  /// the tabs down to a sheet with input ([keepOnLink]), then the tab, then
   /// [AppShell.onRoute] for a sheet or page.
   Future<void> open(AppRoute route) async {
     final gate = widget.gate;
     if (gate != null && !await gate(route)) return;
     final context = _body.currentContext;
     if (!mounted || context == null || !context.mounted) return;
-    Navigator.of(context).popUntil((r) => r.isFirst);
+    Navigator.of(context).popUntil((r) => r.isFirst || r.settings.name == keepOnLink.name);
     final tab = tabOf(route);
     if (tab != null && tab != _index) setState(() => _index = tab);
     await widget.onRoute?.call(context, route);

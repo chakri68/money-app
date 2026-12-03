@@ -22,6 +22,20 @@ class NudgeChannelsTest {
     }
 
     @Test
+    fun aTapReachesTheRunningActivity() {
+        // CLEAR_TOP + SINGLE_TOP: onNewIntent on the running MainActivity
+        // even with a picker over it, never a second copy.
+        val f = Notifier.TAP_FLAGS
+        for (flag in listOf(
+            android.content.Intent.FLAG_ACTIVITY_NEW_TASK,
+            android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP,
+            android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP,
+        )) {
+            assertTrue(f and flag != 0)
+        }
+    }
+
+    @Test
     fun newPaymentsKeepTheirOldChannel() {
         assertEquals("transactions", NudgeChannels.forKind("newPayment")!!.id)
     }

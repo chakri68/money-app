@@ -65,7 +65,7 @@ class DeviceSetup implements SetupActions {
 
   @override
   Future<bool> requestSms() async {
-    await api.requestPermissions();
+    await requestSmsAndNotifications(api);
     // Notifications may be refused while SMS is allowed: ask what holds now.
     return smsGranted();
   }
@@ -111,4 +111,13 @@ class DeviceSetup implements SetupActions {
 
   @override
   Future<void> finish() => prefsOf(api).write(Prefs.setupDone, true);
+}
+
+/// The SMS permission dialog, which also asks for notifications (new
+/// payments are part of capture). Notifications count as asked from then on
+/// (`Prefs.notificationsAsked`), so a refusal here is not asked again.
+Future<bool> requestSmsAndNotifications(CaptureApi api) async {
+  final ok = await api.requestPermissions();
+  await prefsOf(api).write(Prefs.notificationsAsked, true);
+  return ok;
 }

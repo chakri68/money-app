@@ -6,6 +6,7 @@ import '../../app/categories.dart';
 import '../../app/entry_actions.dart';
 import '../../app/payee_memory.dart';
 import '../../app/snapshot.dart';
+import '../../app/shell.dart' show keepOnLink;
 import '../../app/surfaces.dart';
 import '../../app/theme.dart';
 import '../activity/txn_row.dart' show CategoryBadge, hhmm;
@@ -47,6 +48,8 @@ Future<EntryEdit?> showEntrySheet(
   final messenger = ScaffoldMessenger.maybeOf(context);
   final done = await showModalBottomSheet<(EntryEdit, String?)>(
     context: context,
+    // A link (notification tap) does not throw away what is typed.
+    routeSettings: keepOnLink,
     isScrollControlled: true,
     useSafeArea: true,
     elevation: 0,

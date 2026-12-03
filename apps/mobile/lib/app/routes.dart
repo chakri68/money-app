@@ -102,8 +102,16 @@ sealed class AppRoute {
     return ActivityRoute(day: day, filter: f);
   }
 
-  /// This route's link.
-  Uri toUri();
+  /// This route's link. Debug builds check it reads back as this route: a
+  /// route built in code with an id or name a link cannot carry (empty, `.`
+  /// or `..`, too long once encoded, a bad section or filter) fails here.
+  Uri toUri() {
+    final link = _link();
+    assert(AppRoute.parseString(link.toString()) == this, 'not a valid link: $runtimeType');
+    return link;
+  }
+
+  Uri _link();
 
   static Uri _uri(String host, {String? arg, Map<String, String>? query}) => Uri(
     scheme: appScheme,
@@ -122,7 +130,7 @@ final class AddRoute extends AppRoute {
   final AddDirection? direction;
 
   @override
-  Uri toUri() => AppRoute._uri('add', query: {'dir': ?direction?.param});
+  Uri _link() => AppRoute._uri('add', query: {'dir': ?direction?.param});
 
   @override
   bool operator ==(Object other) => other is AddRoute && other.direction == direction;
@@ -136,7 +144,7 @@ final class TxnRoute extends AppRoute {
   final String id;
 
   @override
-  Uri toUri() => AppRoute._uri('txn', arg: id);
+  Uri _link() => AppRoute._uri('txn', arg: id);
 
   @override
   bool operator ==(Object other) => other is TxnRoute && other.id == id;
@@ -150,7 +158,7 @@ final class ReviewRoute extends AppRoute {
   final String? id;
 
   @override
-  Uri toUri() => AppRoute._uri('review', arg: id);
+  Uri _link() => AppRoute._uri('review', arg: id);
 
   @override
   bool operator ==(Object other) => other is ReviewRoute && other.id == id;
@@ -164,7 +172,7 @@ final class SplitRoute extends AppRoute {
   final String txnId;
 
   @override
-  Uri toUri() => AppRoute._uri('split', arg: txnId);
+  Uri _link() => AppRoute._uri('split', arg: txnId);
 
   @override
   bool operator ==(Object other) => other is SplitRoute && other.txnId == txnId;
@@ -178,7 +186,7 @@ final class SplitsRoute extends AppRoute {
   final String? personId;
 
   @override
-  Uri toUri() => AppRoute._uri('splits', arg: personId);
+  Uri _link() => AppRoute._uri('splits', arg: personId);
 
   @override
   bool operator ==(Object other) => other is SplitsRoute && other.personId == personId;
@@ -191,7 +199,7 @@ final class BudgetRoute extends AppRoute {
   const BudgetRoute();
 
   @override
-  Uri toUri() => AppRoute._uri('budget');
+  Uri _link() => AppRoute._uri('budget');
 
   @override
   bool operator ==(Object other) => other is BudgetRoute;
@@ -204,7 +212,7 @@ final class AskRoute extends AppRoute {
   const AskRoute();
 
   @override
-  Uri toUri() => AppRoute._uri('ask');
+  Uri _link() => AppRoute._uri('ask');
 
   @override
   bool operator ==(Object other) => other is AskRoute;
@@ -221,7 +229,7 @@ final class ActivityRoute extends AppRoute {
   static String _two(int n) => n.toString().padLeft(2, '0');
 
   @override
-  Uri toUri() => AppRoute._uri(
+  Uri _link() => AppRoute._uri(
     'activity',
     query: {
       if (day != null) 'day': '${day!.year.toString().padLeft(4, '0')}-${_two(day!.month)}-${_two(day!.day)}',
@@ -243,7 +251,7 @@ final class SettingsRoute extends AppRoute {
   static const notifications = 'notifications';
 
   @override
-  Uri toUri() => AppRoute._uri('settings', arg: section);
+  Uri _link() => AppRoute._uri('settings', arg: section);
 
   @override
   bool operator ==(Object other) => other is SettingsRoute && other.section == section;

@@ -16,8 +16,10 @@ import 'nudges/nudge.dart';
 /// the setup flag keep the exact keys and JSON they had before Prefs
 /// (`{"at": millis}`, `{"done": bool}`), so existing installs read the same.
 ///
-/// [version] is the schema's version, saved by [migrate]; a later schema
-/// that changes how a setting is stored moves the old values there.
+/// [version] is the schema's version, saved by [migrate] (UI start only).
+/// Headless engines never migrate: a later schema that changes how a
+/// setting is stored must keep decoding the old format too (or migrate in
+/// every engine).
 class Prefs extends ChangeNotifier {
   Prefs(this._store);
   final KeyValueStore _store;

@@ -17,6 +17,7 @@ import '../../capture/formats.dart';
 import '../../capture/ledger.dart';
 import '../../capture/process_queue.dart';
 import '../../capture/session.dart';
+import '../../capture/setup.dart' show requestSmsAndNotifications;
 import '../../capture/track_from.dart';
 import 'ai_read_card.dart';
 import 'formats_card.dart';
@@ -185,7 +186,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   onPressed: _busy
                       ? null
                       : () => _run(() async {
-                            final ok = await _api.requestPermissions();
+                            final ok = await requestSmsAndNotifications(_api);
                             return ok ? null : 'SMS permission was not granted';
                           }),
                   child: const Text('Allow SMS access'),

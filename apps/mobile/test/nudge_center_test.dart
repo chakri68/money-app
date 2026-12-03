@@ -162,6 +162,21 @@ void main() {
       expect(r.notifier.requests, 1);
     });
 
+    test('flush never asks (it runs at app start), and nothing is held without permission', () async {
+      final r = Rig(interactive: true, at: DateTime(2026, 12, 3, 23));
+      expect(await r.center.post(r.nudge('held')), NudgeOutcome.deferred);
+      r.notifier.state = NotifyPermission.denied;
+      r.now = DateTime(2026, 12, 4, 9);
+      expect(await r.center.flush(), 0);
+      expect(r.notifier.requests, 0);
+      expect(await r.prefs.read(Prefs.notificationsAsked), isFalse);
+
+      // A job in quiet hours with notifications off: dropped, not held.
+      final night = Rig(state: NotifyPermission.denied, at: DateTime(2026, 12, 3, 23));
+      expect(await night.center.post(night.nudge('n')), NudgeOutcome.noPermission);
+      expect(night.kv.entries['nudge:budget'] ?? '', isNot(contains('"waiting":[{')));
+    });
+
     test('a build without notifications drops them and never asks', () async {
       final r = Rig(state: NotifyPermission.unsupported, interactive: true);
       expect(await r.center.post(r.nudge('a')), NudgeOutcome.noPermission);
@@ -185,6 +200,26 @@ void main() {
       await night.center.post(night.nudge('n$i', title: 'y' * 80));
     }
     expect(night.kv.entries['nudge:budget']!.length, lessThan(20000));
+  });
+
+  test('cancel takes a nudge back from the screen and from the waiting list', () async {
+    final r = Rig();
+    await r.center.post(r.nudge('shown'));
+    await r.center.cancel(NudgeKind.budget, 'shown');
+    expect(r.notifier.cancelled, [NudgeCenter.notificationId(NudgeKind.budget, 'shown')]);
+    expect(await r.center.post(r.nudge('shown')), NudgeOutcome.duplicate, reason: 'it was shown once');
+
+    r.now = DateTime(2026, 12, 3, 23);
+    expect(await r.center.post(r.nudge('held')), NudgeOutcome.deferred);
+    await r.center.cancel(NudgeKind.budget, 'held');
+    r.now = DateTime(2026, 12, 4, 9);
+    expect(await r.center.flush(), 0);
+  });
+
+  test('title and body are cut when the nudge is built (so waiting ones stay small)', () {
+    final n = Rig().nudge('k', title: 'x' * 500);
+    expect(n.title.length, Nudge.maxTitle);
+    expect(n.title, endsWith('…'));
   });
 
   test('notification ids are stable and positive', () {

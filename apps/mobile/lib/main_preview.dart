@@ -165,6 +165,7 @@ class _PreviewAppState extends State<PreviewApp> {
 
   @override
   Widget build(BuildContext context) {
+    NavigatorLinkGuard.install();
     return MaterialApp(
       title: 'Money (preview)',
       navigatorKey: _nav,

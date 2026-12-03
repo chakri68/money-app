@@ -101,6 +101,8 @@ enum NudgeKind {
     rateWindow: Duration(days: 1),
   );
 
+  // Never rename a value: the name is a storage and platform key
+  // (`settings:nudge.<name>`, `nudge:<name>`, Kotlin `NudgeChannels`).
   const NudgeKind({
     required this.label,
     required this.detail,
@@ -147,14 +149,23 @@ enum NudgePriority { low, normal, high }
 class Nudge {
   Nudge({
     required this.kind,
-    required this.title,
-    required this.body,
+    required String title,
+    required String body,
     required this.dedupeKey,
     required this.createdAt,
     this.route,
     this.priority = NudgePriority.normal,
     String? tag,
-  }) : tag = tag ?? dedupeKey;
+  }) : title = _cut(title, maxTitle),
+       body = _cut(body, maxBody),
+       tag = tag ?? dedupeKey;
+
+  /// Longest title and body kept (stored while waiting, shown, and what
+  /// Kotlin accepts).
+  static const maxTitle = 80;
+  static const maxBody = 200;
+
+  static String _cut(String s, int max) => s.length <= max ? s : '${s.substring(0, max - 1)}…';
 
   final NudgeKind kind;
   final String title;

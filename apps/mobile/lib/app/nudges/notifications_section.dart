@@ -147,7 +147,7 @@ class _NotificationsSectionState extends State<NotificationsSection> {
           contentPadding: EdgeInsets.zero,
           title: const Text('Quiet hours'),
           subtitle: Text(
-            'Others wait until morning; payments and unusual charges still show.',
+            'Other alerts are held until after quiet hours. Payments and unusual charges still show.',
             style: t.bodySmall?.copyWith(color: muted),
           ),
           value: quiet.on,
@@ -173,7 +173,7 @@ class _NotificationsSectionState extends State<NotificationsSection> {
           contentPadding: EdgeInsets.zero,
           title: const Text('Details on the lock screen'),
           subtitle: Text(
-            'Off: the lock screen shows no amounts or payees.',
+            'Off: on a phone locked with a PIN, pattern or fingerprint, notifications hide amounts and payees.',
             style: t.bodySmall?.copyWith(color: muted),
           ),
           value: values.get(Prefs.lockScreenDetails),

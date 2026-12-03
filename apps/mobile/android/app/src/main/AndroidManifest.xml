@@ -26,6 +26,14 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- Flutter's own deep linking stays off: money:// links reach
+                 Dart only through the money/links channel (AppRoute), never
+                 the Navigator (it would push a second home or throw).
+                 Guarded by test/manifest_test.dart. -->
+            <meta-data
+              android:name="flutter_deeplinking_enabled"
+              android:value="false"
+              />
             <!-- money:// links (routes, F4): notifications, widget, tile,
                  shortcuts. Not BROWSABLE: web pages cannot open them. -->
             <intent-filter>

@@ -21,8 +21,11 @@ class CaptureKeyValueStore implements KeyValueStore {
   Future<void> delete(String key) => api.aiDelete(key);
 }
 
-/// The phone's settings (F5) over [api]'s store.
-Prefs prefsOf(CaptureApi api) => Prefs(CaptureKeyValueStore(api));
+/// The phone's settings (F5) over [api]'s store: one [Prefs] per api in an
+/// engine, so a screen listening to it hears every write (UI code uses
+/// `DeviceSession.prefs`, the same instance).
+Prefs prefsOf(CaptureApi api) => _prefs[api] ??= Prefs(CaptureKeyValueStore(api));
+final _prefs = Expando<Prefs>('prefs');
 
 /// The phone's [NudgeCenter] (F3): the UI engine's is [interactive] (it may
 /// ask for the permission); a headless job's is not.
@@ -61,4 +64,7 @@ class CaptureNotifier implements NudgeNotifier {
 
   @override
   Future<void> show(ShownNudge n) => api.nudgePost(n.toMap());
+
+  @override
+  Future<void> cancel(int id) => api.nudgeCancel(id);
 }

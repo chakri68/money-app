@@ -48,6 +48,11 @@ class MainActivity : FlutterActivity() {
         if (dartReady) links?.invokeMethod("open", link) else pendingLink = link
     }
 
+    override fun onDestroy() {
+        CaptureBridge.onDestroy()
+        super.onDestroy()
+    }
+
     override fun onRequestPermissionsResult(
         requestCode: Int,
         permissions: Array<out String>,

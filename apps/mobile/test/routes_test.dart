@@ -58,7 +58,7 @@ void main() {
       const chars = 'abcXYZ019-_.~ /?#&=%:@!é₹';
       String id() => String.fromCharCodes(
         List.generate(1 + rnd.nextInt(40), (_) => chars.codeUnitAt(rnd.nextInt(chars.length))),
-      ).replaceAll(RegExp(r'^\s+|\s+$'), 'x');
+      ).replaceAll(RegExp(r'^\s+|\s+$'), 'x').replaceAll(RegExp(r'^\.{1,2}$'), 'dot');
       String? maybe(String Function() f) => rnd.nextBool() ? f() : null;
       DateTime day() => DateTime(1990 + rnd.nextInt(80), 1 + rnd.nextInt(12), 1 + rnd.nextInt(31));
       const filters = ['digest', 'out', 'cat:food', 'a-b_c'];
@@ -86,6 +86,20 @@ void main() {
       for (var i = 0; i < 3000; i++) {
         final s = 'money://${id()}${rnd.nextBool() ? '/${id()}' : ''}${rnd.nextBool() ? '?${id()}' : ''}';
         expect(() => AppRoute.parseString(s), returnsNormally, reason: s);
+      }
+    });
+
+    test('a route built in code that no link can carry fails in debug', () {
+      for (final bad in <AppRoute>[
+        const TxnRoute(''),
+        const TxnRoute('.'),
+        const SplitRoute('..'),
+        TxnRoute('x' * 129),
+        TxnRoute('₹' * 60),
+        const SettingsRoute(section: 'Bad Section'),
+        ActivityRoute(filter: 'Has Space'),
+      ]) {
+        expect(bad.toUri, throwsA(isA<AssertionError>()), reason: bad.runtimeType.toString());
       }
     });
 

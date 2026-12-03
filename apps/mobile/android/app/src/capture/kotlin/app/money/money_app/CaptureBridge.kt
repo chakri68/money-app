@@ -29,6 +29,14 @@ object CaptureBridge {
         }.start()
     }
 
+    /** The activity went away with a dialog open: answer what waits for it. */
+    fun onDestroy() {
+        pendingPermissionResult?.success(false)
+        pendingPermissionResult = null
+        pendingNotifyResult?.success(false)
+        pendingNotifyResult = null
+    }
+
     fun onPermissionsResult(requestCode: Int, grantResults: IntArray) {
         if (requestCode == CaptureMethodHandler.NOTIFY_REQUEST) {
             val r = pendingNotifyResult ?: return

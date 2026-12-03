@@ -146,6 +146,8 @@ void main() {
     await t.tap(find.text('Allow SMS access'));
     await t.pumpAndSettle();
     expect(api.calls, ['requestPermissions']);
+    // That dialog asked for notifications too: not asked again later.
+    expect(api.kv[Prefs.notificationsAsked.key], '{"v":true}');
     expect(find.text('Track from'), findsOneWidget);
 
     // Track from: the default is the start of this month; choose 3 months.

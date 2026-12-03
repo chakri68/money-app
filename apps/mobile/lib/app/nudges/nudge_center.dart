@@ -34,6 +34,9 @@ abstract interface class NudgeNotifier {
   Future<void> openSystemSettings();
 
   Future<void> show(ShownNudge n);
+
+  /// Removes the notification with [id] (shown or not).
+  Future<void> cancel(int id);
 }
 
 /// What the platform shows: the nudge's text, the redacted lock-screen line,
@@ -104,13 +107,20 @@ enum NudgeOutcome {
 ///
 /// 1. its kind's toggle (`Prefs.nudgeOn`) is on;
 /// 2. its dedupe key was not shown, nor is waiting, within the kind's window;
-/// 3. quiet hours (`Prefs.quietHours`, for kinds they apply to): low
+/// 3. the kind's rate limit;
+/// 4. permission: a [post] from the UI engine ([interactive]) shows the
+///    system dialog the first time a nudge would show (asked in context,
+///    once); [flush] (app start or resume) and headless engines never ask.
+///    Without it the nudge is dropped quietly, never held;
+/// 5. quiet hours (`Prefs.quietHours`, for kinds they apply to): low
 ///    priority is dropped, the rest wait until they end and show at the next
-///    [flush] (app start or resume, a job's end);
-/// 4. the kind's rate limit;
-/// 5. permission: in the UI engine ([interactive]) the system dialog is
-///    shown the first time a nudge would show (asked in context, never at
-///    start, once); elsewhere, or after a refusal, the nudge is dropped.
+///    [flush] (app start or resume, a job's end; a scheduled flush at the
+///    end of quiet hours is T4's).
+///
+/// [cancel] takes a nudge back (shown or waiting), e.g. a question answered
+/// in the app. Actions on a notification (T7, T11, T13) never travel as
+/// `money://` links (any app can send one): they will come through the
+/// app's own non-exported receiver (decisions.md).
 ///
 /// The lock screen shows the kind's redacted line unless the user chose
 /// `Prefs.lockScreenDetails`. What was shown, and what waits, is kept per
@@ -158,7 +168,22 @@ class NudgeCenter {
   }
 
   /// Decides and, when it may, shows [n].
-  Future<NudgeOutcome> post(Nudge n) => _locked(() => _post(n));
+  Future<NudgeOutcome> post(Nudge n) => _locked(() => _post(n, mayAsk: interactive));
+
+  /// Removes the nudge of [kind] with [tag]: from the screen, and from what
+  /// waits for quiet hours to end. Its dedupe entry stays (it was shown).
+  Future<void> cancel(NudgeKind kind, String tag) => _locked(() async {
+    final log = await _load(kind);
+    final before = log.waiting.length;
+    log.waiting.removeWhere((w) => w.nudge.tag == tag);
+    if (log.waiting.length != before) await _save(kind, log);
+    try {
+      await notifier.cancel(notificationId(kind, tag));
+    } on Object catch (e) {
+      // Nothing shown, or no notifications in this build.
+      debugPrint('Nudge cancel failed: ${e.runtimeType}');
+    }
+  });
 
   /// Shows the nudges whose quiet hours have ended (each decided again: a
   /// kind turned off meanwhile stays quiet). Returns how many were shown.
@@ -172,7 +197,8 @@ class NudgeCenter {
       log.waiting.removeWhere(due.contains);
       await _save(kind, log);
       for (final w in due) {
-        if (await _post(w.nudge) == NudgeOutcome.shown) shown++;
+        // Never asks: a flush runs at app start and in jobs.
+        if (await _post(w.nudge, mayAsk: false) == NudgeOutcome.shown) shown++;
       }
     }
     return shown;
@@ -204,14 +230,16 @@ class NudgeCenter {
       return _permission();
     }
     try {
-      return await notifier.request();
+      // A dialog that never answers (the activity went away) must not hold
+      // every later call.
+      return await notifier.request().timeout(_requestTimeout, onTimeout: _permission);
     } on Object catch (e) {
       debugPrint('Nudge permission request failed: ${e.runtimeType}');
       return _permission();
     }
   }
 
-  Future<NudgeOutcome> _post(Nudge n) async {
+  Future<NudgeOutcome> _post(Nudge n, {required bool mayAsk}) async {
     final now = _now();
     if (!await prefs.read(Prefs.nudgeOn(n.kind))) return NudgeOutcome.off;
     final log = await _load(n.kind);
@@ -221,6 +249,11 @@ class NudgeCenter {
         log.waiting.any((w) => w.nudge.dedupeKey == n.dedupeKey)) {
       return NudgeOutcome.duplicate;
     }
+    if (log.shown.length >= n.kind.rateLimit) return NudgeOutcome.rateLimited;
+    var p = await _permission();
+    if (p == NotifyPermission.denied && mayAsk) p = await askPermission();
+    // Not held for later either: it could never show.
+    if (p != NotifyPermission.granted) return NudgeOutcome.noPermission;
     final quiet = await prefs.read(Prefs.quietHours);
     if (n.kind.quietHours && quiet.contains(now)) {
       if (n.priority == NudgePriority.low) return NudgeOutcome.droppedQuiet;
@@ -229,16 +262,12 @@ class NudgeCenter {
       await _save(n.kind, log);
       return NudgeOutcome.deferred;
     }
-    if (log.shown.length >= n.kind.rateLimit) return NudgeOutcome.rateLimited;
-    var p = await _permission();
-    if (p == NotifyPermission.denied && interactive) p = await askPermission();
-    if (p != NotifyPermission.granted) return NudgeOutcome.noPermission;
     await notifier.show(
       ShownNudge(
         id: notificationId(n.kind, n.tag),
         kind: n.kind,
-        title: _cut(n.title, 80),
-        body: _cut(n.body, 200),
+        title: n.title,
+        body: n.body,
         lockScreen: n.kind.lockScreen,
         showDetails: await prefs.read(Prefs.lockScreenDetails),
         priority: n.priority,
@@ -251,7 +280,7 @@ class NudgeCenter {
     return NudgeOutcome.shown;
   }
 
-  static String _cut(String s, int max) => s.length <= max ? s : '${s.substring(0, max - 1)}…';
+  static const _requestTimeout = Duration(minutes: 2);
 
   /// A stable notification id for [tag] of [kind]: FNV-1a, 31 bits (Dart's
   /// own string hash may change between runs).
@@ -341,6 +370,7 @@ class MemoryNudgeNotifier implements NudgeNotifier {
   /// What the permission dialog answers.
   bool grantOnRequest;
   final shown = <ShownNudge>[];
+  final cancelled = <int>[];
   var requests = 0;
   var settingsOpened = 0;
 
@@ -359,4 +389,7 @@ class MemoryNudgeNotifier implements NudgeNotifier {
 
   @override
   Future<void> show(ShownNudge n) async => shown.add(n);
+
+  @override
+  Future<void> cancel(int id) async => cancelled.add(id);
 }

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../budgets.dart';
 import '../insights.dart';
 import '../nudges/nudge.dart';
 import '../prefs.dart';
@@ -50,10 +51,25 @@ final class InsightsEntry extends JobEntry<SavedInsights> {
     return JobStep(next, nudges: [...budgetNudges(c, next), ...unusualNudges(c, next)]);
   }
 
-  /// T8: budget state from `Prefs.budgets` and an alert per threshold
-  /// crossed this month, keyed `budget:<month>:<budget>:<threshold>` (the
-  /// kind's 40-day dedupe makes it once a month). Stateless. Empty until then.
-  List<Nudge> budgetNudges(JobContext c, SavedInsights now) => const [];
+  /// Budget alerts (T8): each budget in `Prefs.budgets` against this
+  /// month's spend (insights' `monthToDate` over the same payments the
+  /// Overview totals, then `monthlyBudgets`), one nudge for the highest
+  /// threshold of `Prefs.alertThresholds` reached ([budgetNudge], keyed
+  /// `budget:<yyyy-mm>:<budget id>:<threshold>`). Stateless: from the
+  /// absolute state only, so a run cut before posting posts it when it
+  /// resumes, a new month starts again from nothing, and NudgeCenter's
+  /// dedupe (40 days) makes each one once a month.
+  List<Nudge> budgetNudges(JobContext c, SavedInsights now) {
+    final budgets = c.prefs.get(Prefs.budgets);
+    if (budgets.isEmpty) return const [];
+    final lines = monthlyBudgets(
+      monthToDate(c.payments, now: c.now),
+      budgets,
+      now: c.now,
+      thresholds: c.prefs.get(Prefs.alertThresholds),
+    );
+    return [for (final l in lines) ?budgetNudge(l, now: c.now)];
+  }
 
   /// T17: anomaly reasons for new payments and alerts for high scores,
   /// keyed by payment. Stateless. Empty until then.
@@ -70,7 +86,7 @@ final class InsightsEntry extends JobEntry<SavedInsights> {
   static String fingerprint(JobContext c) {
     final ps = [...c.payments]..sort((a, b) => a.id.compareTo(b.id));
     final text = StringBuffer()
-      ..write(c.prefs.get(Prefs.budgets).map((b) => b.toJson()).toList())
+      ..write([for (final b in c.prefs.get(Prefs.budgets)) '${b.category}=${b.limitMinor}'])
       ..write(c.prefs.get(Prefs.alertThresholds));
     for (final p in ps) {
       text.write(

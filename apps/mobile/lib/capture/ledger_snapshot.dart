@@ -5,8 +5,9 @@ import 'package:money_reconciliation/money_reconciliation.dart';
 import 'package:money_storage/money_storage.dart';
 
 import '../app/ask_once.dart' show askAnswered;
+import '../app/budgets.dart' show BudgetActions;
 import '../app/entry_actions.dart';
-import '../app/insights.dart' show AnomalyReason, monthToDate, paymentsOf;
+import '../app/insights.dart' show AnomalyReason, MonthlyBudget, monthToDate, paymentsOf;
 import '../app/jobs/job_kind.dart';
 import '../app/money_source.dart';
 import '../app/nudges/nudge_actions.dart';
@@ -53,6 +54,7 @@ Future<MoneySnapshot> snapshotFromLedger(
   bool modelInstalled = false,
   Future<Map<String, String>> Function(List<String> messageIds)? textsOf,
   String? lastEntryAccount,
+  List<MonthlyBudget> budgets = const [],
 }) async {
   final today = DateTime(now.year, now.month, now.day);
   final posted = await ledger.postedBetween(since: trackFrom);
@@ -217,6 +219,8 @@ Future<MoneySnapshot> snapshotFromLedger(
     trackedFrom: trackFrom,
     payeeChoices: payeeChoices,
     lastEntryAccount: lastEntryAccount,
+    budgets: budgets,
+    asOf: now,
     accounts: [
       const AccountChoice(cashAccountId, 'Cash'),
       for (final a in known)
@@ -503,7 +507,15 @@ SettleKind settleKindOf(UserDecision d) => switch (d) {
 /// reads it and closes it, so the headless jobs' writes are always seen.
 /// [changed] tells the screens to load again.
 class LedgerMoneySource extends ChangeNotifier
-    implements MoneySource, TxnDetailSource, ReviewActions, MessageReader, SplitActions, EntryActions, PayeeActions {
+    implements
+        MoneySource,
+        TxnDetailSource,
+        ReviewActions,
+        MessageReader,
+        SplitActions,
+        EntryActions,
+        PayeeActions,
+        BudgetActions {
   LedgerMoneySource(this.api, {this.now = DateTime.now, this.ledger, JobScheduler? jobs, this.nudges, this.taps})
     : jobs = jobs ?? CaptureJobScheduler(api);
   final CaptureApi api;
@@ -562,6 +574,7 @@ class LedgerMoneySource extends ChangeNotifier
     final trackFrom = await loadTrackFrom(api, now: now);
     final model = await modelInstalled(api);
     final lastAccount = await _lastEntryAccount();
+    final budgets = await _budgets();
     return _read((store) async {
       final s = await snapshotFromLedger(
         store,
@@ -570,6 +583,7 @@ class LedgerMoneySource extends ChangeNotifier
         modelInstalled: model,
         textsOf: _texts,
         lastEntryAccount: lastAccount,
+        budgets: budgets,
       );
       // Upkeep, not long work: notes each listed payee's raw counterparty on
       // its profile, so a later change of display name still finds it
@@ -585,6 +599,28 @@ class LedgerMoneySource extends ChangeNotifier
       }
       return s;
     });
+  }
+
+  /// The monthly budgets (Prefs); none when they cannot be read (the
+  /// Overview then shows no budget rather than failing).
+  Future<List<MonthlyBudget>> _budgets() async {
+    try {
+      return await prefsOf(api).read(Prefs.budgets);
+    } on Object catch (e) {
+      debugPrint('Budgets not read: ${e.runtimeType}');
+      return const [];
+    }
+  }
+
+  /// Sets or removes a monthly budget (Prefs, one small write) and reloads
+  /// the screens. The insights job picks it up at its next run (its period
+  /// includes the budgets), so an alert for a threshold already reached
+  /// comes with the next payment or app start, not while the user is
+  /// looking at the figure.
+  @override
+  Future<void> setBudget(Category? category, int? limitMinor) async {
+    await prefsOf(api).setBudget(category?.name, limitMinor);
+    changed();
   }
 
   /// The add sheet's default account (Prefs); null when it cannot be read
@@ -778,7 +814,8 @@ class LedgerMoneySource extends ChangeNotifier
   @override
   Future<void> choosePaymentCategory(String txnId, Category? category) async {
     await _read((store) => store.chooseCategory(txnCategoryKey(txnId), category?.name));
-    changed();
+    // Category budgets (T8) and saved insights follow.
+    await _paymentsChanged();
   }
 
   // Payee memory (PayeeActions): one small write each, then the screens reload.
@@ -790,7 +827,7 @@ class LedgerMoneySource extends ChangeNotifier
       (store) => store.setPayeeCategory(payeeKeyOf(payee), category?.name, payments: payments),
     );
     if (nudges case final center?) await askAnswered(center, payee, taps: taps);
-    changed();
+    await _paymentsChanged();
     return () => _payeeWrite((store) => store.undoPayeeCategory(change));
   }
 
@@ -819,7 +856,9 @@ class LedgerMoneySource extends ChangeNotifier
 
   Future<void> _payeeWrite(Future<void> Function(LedgerStore) write) async {
     await _read(write);
-    changed();
+    // A category undone moves spend between categories (budgets, T8);
+    // an insights run with nothing changed is a no-op.
+    await _paymentsChanged();
   }
 
   static int _entryId(String messageId) => manualEntryId(messageId) ?? (throw ArgumentError.value(messageId));

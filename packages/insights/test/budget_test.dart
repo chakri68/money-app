@@ -3,6 +3,8 @@ import 'dart:math';
 import 'package:money_insights/money_insights.dart';
 import 'package:test/test.dart';
 
+import 'synthetic.dart';
+
 void main() {
   final dec = Period.month(DateTime(2026, 12));
 
@@ -73,5 +75,120 @@ void main() {
       expect(b.perDayMinor * b.daysLeft, lessThanOrEqualTo(max(b.leftMinor, 0)));
       expect(b.leftMinor + b.spentMinor, limit);
     }
+  });
+
+  group('pace marker', () {
+    test('today included: the 1st is one day of the month, the 22nd twenty-two', () {
+      expect(budgetState(period: dec, limitMinor: 31000, spentMinor: 0, now: DateTime(2026, 12, 1, 9)).onPaceMinor, 1000);
+      expect(budgetState(period: dec, limitMinor: 31000, spentMinor: 0, now: DateTime(2026, 12, 22)).onPaceMinor, 22000);
+      expect(budgetState(period: dec, limitMinor: 31000, spentMinor: 0, now: DateTime(2026, 12, 31, 23)).onPaceMinor, 31000);
+    });
+
+    test('before and after the period', () {
+      expect(budgetState(period: dec, limitMinor: 31000, spentMinor: 0, now: DateTime(2026, 11, 30)).onPaceMinor, 0);
+      expect(budgetState(period: dec, limitMinor: 31000, spentMinor: 0, now: DateTime(2027, 1, 2)).onPaceMinor, 31000);
+    });
+
+    test('a short month (February) and a leap year', () {
+      final feb = Period.month(DateTime(2027, 2));
+      expect(budgetState(period: feb, limitMinor: 28000, spentMinor: 0, now: DateTime(2027, 2, 14)).onPaceMinor, 14000);
+      expect(budgetState(period: feb, limitMinor: 1, spentMinor: 0, now: DateTime(2027, 2, 28)).daysLeft, 1);
+      final leap = Period.month(DateTime(2028, 2));
+      expect(budgetState(period: leap, limitMinor: 29000, spentMinor: 0, now: DateTime(2028, 2, 28)).daysLeft, 2);
+    });
+
+    test('ahead of pace and the highest threshold', () {
+      final b = budgetState(period: dec, limitMinor: 31000, spentMinor: 25000, now: DateTime(2026, 12, 10));
+      expect(b.aheadOfPace, isTrue);
+      expect(b.highestCrossed, 80);
+      final calm = budgetState(period: dec, limitMinor: 31000, spentMinor: 5000, now: DateTime(2026, 12, 10));
+      expect(calm.aheadOfPace, isFalse);
+      expect(calm.highestCrossed, isNull);
+    });
+  });
+
+  group('monthlyBudgets', () {
+    final ps = [
+      pay('a', DateTime(2026, 12, 2), 40000, category: 'food'),
+      pay('b', DateTime(2026, 12, 3), 60000, category: 'shopping'),
+      pay('c', DateTime(2026, 12, 3), 900000, flow: MoneyFlow.income, category: 'income'),
+      pay('d', DateTime(2026, 11, 20), 70000, category: 'food'),
+    ];
+    final now = DateTime(2026, 12, 4, 10);
+    final month = monthToDate(ps, now: now);
+
+    test('the total uses the month figure, a category its group', () {
+      final lines = monthlyBudgets(month, const [
+        MonthlyBudget(category: 'food', limitMinor: 50000),
+        MonthlyBudget(limitMinor: 200000),
+        MonthlyBudget(category: 'travel', limitMinor: 10000),
+      ], now: now);
+      expect([for (final l in lines) l.budget.id], ['total', 'cat:food', 'cat:travel']);
+      expect([for (final l in lines) l.state.spentMinor], [100000, 40000, 0]);
+      expect(lines[0].state.spentMinor, month.spentMinor);
+      expect(lines[1].state.crossed, [80]);
+      expect(lines[0].state.daysLeft, 28);
+      expect(lines[0].state.perDayMinor, 100000 ~/ 28);
+    });
+
+    test('drops non-positive limits and repeats', () {
+      final lines = monthlyBudgets(month, const [
+        MonthlyBudget(limitMinor: 0),
+        MonthlyBudget(category: 'food', limitMinor: 50000),
+        MonthlyBudget(category: 'food', limitMinor: 90000),
+      ], now: now);
+      expect(lines, hasLength(1));
+      expect(lines.single.budget.limitMinor, 50000);
+    });
+
+    test('over: left is negative, nothing per day', () {
+      final line = monthlyBudgets(month, const [MonthlyBudget(limitMinor: 90000)], now: now).single;
+      expect(line.state.over, isTrue);
+      expect(line.state.leftMinor, -10000);
+      expect(line.state.perDayMinor, 0);
+      expect(line.state.crossed, [80, 100]);
+    });
+
+    test('a new month starts from nothing', () {
+      final jan = DateTime(2027, 1, 1, 8);
+      final line = monthlyBudgets(monthToDate(ps, now: jan), const [MonthlyBudget(limitMinor: 90000)], now: jan).single;
+      expect(line.state.spentMinor, 0);
+      expect(line.state.crossed, isEmpty);
+      expect(line.state.daysLeft, 31);
+    });
+  });
+
+  group('suggestedBudget', () {
+    final ps = [
+      pay('a', DateTime(2026, 11, 2), 1234500, category: 'food'),
+      pay('b', DateTime(2026, 11, 30, 23, 59), 50000, category: 'shopping'),
+      pay('c', DateTime(2026, 11, 5), 999999, flow: MoneyFlow.income, category: 'income'),
+      pay('d', DateTime(2026, 11, 6), 777700, flow: MoneyFlow.transfer, category: 'transfers'),
+      pay('e', DateTime(2026, 12, 1), 99999900, category: 'food'),
+      pay('f', DateTime(2026, 10, 31, 23, 59), 99999900, category: 'food'),
+    ];
+    final now = DateTime(2026, 12, 15);
+
+    test("last full month's spend rounded up to ₹500", () {
+      expect(suggestedBudget(ps, now: now), 1300000, reason: '₹12,845 → ₹13,000');
+      expect(suggestedBudget(ps, now: now, category: 'food'), 1250000);
+      expect(suggestedBudget(ps, now: now, category: 'shopping'), 50000, reason: 'an exact step stays');
+      expect(suggestedBudget(ps, now: now, category: 'bills'), isNull);
+    });
+
+    test('rounds exactly in paise', () {
+      expect(suggestedBudget([pay('x', DateTime(2026, 11, 3), 50001)], now: now), 100000);
+      expect(suggestedBudget([pay('x', DateTime(2026, 11, 3), 1)], now: now), 50000);
+    });
+
+    test('none when last month was only partly tracked', () {
+      expect(suggestedBudget(ps, now: now, trackedFrom: DateTime(2026, 11, 2)), isNull);
+      expect(suggestedBudget(ps, now: now, trackedFrom: DateTime(2026, 11)), 1300000);
+    });
+
+    test('in January, December of the year before', () {
+      final jan = [pay('x', DateTime(2026, 12, 31, 22), 120000)];
+      expect(suggestedBudget(jan, now: DateTime(2027, 1, 3)), 150000);
+    });
   });
 }

@@ -10,6 +10,7 @@ import '../app/nudges/nudge_center.dart';
 import '../app/prefs.dart';
 import '../app/routes.dart';
 import '../app/settings_frame.dart';
+import '../features/budgets/budgets_page.dart' show BudgetsSettingsSection;
 
 /// The Settings page with made-up state, from the capture-free pieces (the
 /// device page, `lib/features/settings/`, reaches capture and the ledger).
@@ -21,7 +22,11 @@ class SampleSettingsPage extends StatefulWidget {
     required this.nudges,
     this.jobs,
     this.section,
+    this.onBudgets,
   });
+
+  /// Opens the Budgets page (the Budgets section).
+  final VoidCallback? onBudgets;
 
   /// The preview's theme, switched here at phone width (preview only).
   final ValueNotifier<ThemeMode>? themeMode;
@@ -96,6 +101,7 @@ class _SampleSettingsPageState extends State<SampleSettingsPage> {
             ),
           ],
         ),
+        if (widget.onBudgets case final open?) BudgetsSettingsSection(prefs: widget.prefs, onOpen: open),
         NotificationsSection(key: _notifications, prefs: widget.prefs, nudges: widget.nudges, jobs: widget.jobs),
         SettingsSection(
           'Reading',

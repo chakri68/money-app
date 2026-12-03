@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import 'insights.dart' show MonthlyBudget;
 import 'kv.dart';
 import 'nudges/nudge.dart';
 
@@ -90,16 +91,34 @@ class Prefs extends ChangeNotifier {
     },
   );
 
-  /// Monthly budgets (T8): none until the user sets one.
-  static final budgets = Pref<List<BudgetPref>>(
+  /// Monthly budgets (T8): none until the user sets one; at most one total
+  /// (no category) and one per category key. Stored as
+  /// `{"v": [{"category": null|key, "limit": paise}]}`; an entry that cannot
+  /// be read (no positive whole limit) is skipped.
+  static final budgets = Pref<List<MonthlyBudget>>(
     'budgets',
     const [],
-    (v) => {'v': [for (final b in v) b.toJson()]},
+    (v) => {
+      'v': [
+        for (final b in v) {'category': b.category, 'limit': b.limitMinor},
+      ],
+    },
     (j) => switch (j) {
-      {'v': final List l} => [for (final b in l) ?BudgetPref.fromJson(b)],
+      {'v': final List l} => [for (final b in l) ?_budgetOf(b)],
       _ => const [],
     },
   );
+
+  static MonthlyBudget? _budgetOf(Object? j) => switch (j) {
+    {'limit': final int limit} when limit > 0 => MonthlyBudget(
+      category: switch ((j as Map)['category']) {
+        final String c when c.isNotEmpty => c,
+        _ => null,
+      },
+      limitMinor: limit,
+    ),
+    _ => null,
+  };
 
   /// Budget alert thresholds in whole percents, ascending (T8).
   static final alertThresholds = Pref<List<int>>(
@@ -171,6 +190,18 @@ class Prefs extends ChangeNotifier {
       await _store.write(pref.key, json);
     }
     notifyListeners();
+  }
+
+  /// Sets the monthly budget for [category] (null: the total) to
+  /// [limitMinor] paise, or removes it when [limitMinor] is null. The other
+  /// budgets stay. Only the UI writes budgets (one small write on a tap).
+  Future<void> setBudget(String? category, int? limitMinor) async {
+    if (limitMinor != null && limitMinor <= 0) throw ArgumentError.value(limitMinor, 'limitMinor', 'must be positive');
+    final kept = [
+      for (final b in await read(budgets))
+        if (b.category != category) b,
+    ];
+    await write(budgets, [...kept, if (limitMinor != null) MonthlyBudget(category: category, limitMinor: limitMinor)]);
   }
 
   /// Saves the schema [version] (a new install, or one from before Prefs).
@@ -284,33 +315,6 @@ class DigestSchedule {
       other is DigestSchedule && other.cadence == cadence && other.minute == minute && other.weekday == weekday;
   @override
   int get hashCode => Object.hash(cadence, minute, weekday);
-}
-
-/// A monthly budget: [limitMinor] paise for one [category] key, or the
-/// month's total spend when it is null.
-@immutable
-class BudgetPref {
-  const BudgetPref({this.category, required this.limitMinor});
-  final String? category;
-  final int limitMinor;
-
-  Map<String, Object?> toJson() => {'category': category, 'limit': limitMinor};
-
-  static BudgetPref? fromJson(Object? j) => switch (j) {
-    {'limit': final int limit} when limit > 0 => BudgetPref(
-      category: switch ((j as Map)['category']) {
-        final String c => c,
-        _ => null,
-      },
-      limitMinor: limit,
-    ),
-    _ => null,
-  };
-
-  @override
-  bool operator ==(Object other) => other is BudgetPref && other.category == category && other.limitMinor == limitMinor;
-  @override
-  int get hashCode => Object.hash(category, limitMinor);
 }
 
 /// App lock (T15): [on], and how long the app may be in the background

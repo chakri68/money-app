@@ -1,5 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:money_app/app/insights.dart' show MonthlyBudget;
+import 'package:money_app/app/kv.dart';
 import 'package:money_app/app/links.dart';
 import 'package:money_app/app/money_source.dart';
 import 'package:money_app/app/route_opener.dart';
@@ -7,6 +9,8 @@ import 'package:money_app/app/routes.dart';
 import 'package:money_app/app/shell.dart';
 import 'package:money_app/app/snapshot.dart' show AccountChoice;
 import 'package:money_app/app/theme.dart';
+import 'package:money_app/app/prefs.dart';
+import 'package:money_app/features/budgets/budgets_page.dart';
 import 'package:money_app/features/entry/entry_sheet.dart';
 import 'package:money_app/features/splits/split_editor.dart';
 import 'package:money_app/preview/sample_source.dart';
@@ -211,5 +215,58 @@ void main() {
     expect(picked('acct:cash'), isTrue);
     await open('acct:gone');
     expect(picked('acct:card'), isTrue);
+  });
+
+  testWidgets('money://budget switches to Overview and opens the Budgets page; a budget set there is saved in Prefs', (
+    t,
+  ) async {
+    phone(t);
+    final prefs = Prefs(MemoryKeyValueStore());
+    final source = SampleMoneySource(SampleState.data, prefs);
+    final money = MoneyModel(source);
+    addTearDown(() {
+      money.dispose();
+      source.dispose();
+      prefs.dispose();
+    });
+    final opener = RouteOpener(
+      money: money,
+      details: source,
+      decisions: source,
+      splits: source,
+      entries: source,
+      payees: source,
+      budgets: source,
+      openSettings: (_, {section}) {},
+    );
+    final links = StaticLinks();
+    addTearDown(links.dispose);
+    await t.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: AppShell(pages: tabs, links: links, onRoute: opener.call, initialTab: 3),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(AppRoute.parseString('money://budget'), const BudgetRoute());
+    links.open(const BudgetRoute());
+    await t.pumpAndSettle();
+    expect(find.byType(BudgetsPage), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('budget-total-set')));
+    await t.pumpAndSettle();
+    for (final k in ['2', '5', '0', '0', '0']) {
+      await t.tap(find.byKey(ValueKey('key-$k')));
+    }
+    await t.pump();
+    expect(find.text('₹25,000'), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('budget-save')));
+    await t.pumpAndSettle();
+    expect(await prefs.read(Prefs.budgets), const [MonthlyBudget(limitMinor: 2500000)]);
+    expect(money.snapshot!.budgets, const [MonthlyBudget(limitMinor: 2500000)]);
+    expect(find.byKey(const ValueKey('budget-total-set')), findsNothing, reason: 'the page follows the snapshot');
+
+    Navigator.of(t.element(find.byType(BudgetsPage))).pop();
+    await t.pumpAndSettle();
+    expect(showing('T0'), isTrue, reason: 'the Budgets page sits over Overview');
   });
 }

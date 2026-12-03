@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
+import '../../app/budgets.dart';
+import '../../app/insights.dart' show BudgetLine;
 import '../../app/entry_actions.dart';
 import '../../app/money_view.dart';
 import '../../app/payee_memory.dart';
@@ -13,6 +15,7 @@ import '../../app/surfaces.dart';
 import '../../app/theme.dart';
 import '../../app/txn_detail.dart';
 import '../activity/txn_row.dart';
+import '../budgets/budget_widgets.dart';
 import '../activity/txn_sheet.dart';
 import '../entry/entry_sheet.dart';
 
@@ -46,6 +49,7 @@ class OverviewPage extends StatelessWidget {
     this.entries,
     this.payees,
     this.now,
+    this.onBudget,
   });
   final MoneySnapshot data;
   final VoidCallback? onSeeAll;
@@ -75,6 +79,11 @@ class OverviewPage extends StatelessWidget {
   /// "Now" for a payment added by hand (the preview's sample date); else
   /// the clock.
   final DateTime? now;
+
+  /// Opens the Budgets page (`money://budget`): "Set a budget" on the spend
+  /// card, its budget line, the category budgets. Null: no budget
+  /// affordance (the card looks as before budgets).
+  final VoidCallback? onBudget;
 
   void _add(BuildContext context) => showEntrySheet(
     context,
@@ -134,12 +143,14 @@ class OverviewPage extends StatelessWidget {
     }
     final coverage = data.coverage;
     final c = AppColors.of(context);
+    final budgets = budgetLinesOf(data);
+    final categoryBudgets = categoryBudgetsOf(budgets);
     return ListView(
       padding: pagePadding(context),
       children: [
         header,
         const SizedBox(height: Space.md),
-        _SpendCard(data: data),
+        _SpendCard(data: data, budget: totalBudgetOf(budgets), onBudget: onBudget),
         const SizedBox(height: Space.md),
         Row(children: [
           Expanded(
@@ -152,7 +163,7 @@ class OverviewPage extends StatelessWidget {
             ),
           ),
           const SizedBox(width: Space.md),
-          Expanded(child: _LeftTile(leftMinor: data.figures.leftMinor)),
+          Expanded(child: _NetTile(netMinor: data.figures.leftMinor)),
         ]),
         if (data.review.where(toCheck).isNotEmpty) ...[
           const SizedBox(height: Space.md),
@@ -194,6 +205,27 @@ class OverviewPage extends StatelessWidget {
               ],
             ),
           ),
+        if (categoryBudgets.isNotEmpty) ...[
+          SectionTitle(
+            'Budgets',
+            action: onBudget == null ? null : TextButton(onPressed: onBudget, child: const Text('Edit')),
+          ),
+          Surface(
+            padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.xs),
+            child: RowGroup(
+              indent: 44,
+              children: [
+                for (final l in categoryBudgets)
+                  CategoryBudgetRow(
+                    l,
+                    key: ValueKey('overview-budget-${l.budget.id}'),
+                    badge: CategoryBadge(categoryOfBudget(l.budget)!, size: 32),
+                    onTap: onBudget,
+                  ),
+              ],
+            ),
+          ),
+        ],
         SectionTitle(
           'Recent',
           action: TextButton(onPressed: onSeeAll, child: const Text('See all')),
@@ -234,8 +266,12 @@ class OverviewPage extends StatelessWidget {
 }
 
 class _SpendCard extends StatelessWidget {
-  const _SpendCard({required this.data});
+  const _SpendCard({required this.data, this.budget, this.onBudget});
   final MoneySnapshot data;
+
+  /// The monthly total budget, if set.
+  final BudgetLine? budget;
+  final VoidCallback? onBudget;
 
   @override
   Widget build(BuildContext context) {
@@ -278,6 +314,46 @@ class _SpendCard extends StatelessWidget {
                   ),
                 ),
               ],
+            ),
+          ],
+          if (budget case final b?) ...[
+            const SizedBox(height: Space.lg),
+            InkWell(
+              key: const ValueKey('overview-budget'),
+              onTap: onBudget,
+              borderRadius: BorderRadius.circular(Radii.tile),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  BudgetBar(b.state),
+                  const SizedBox(height: Space.xs),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.baseline,
+                    textBaseline: TextBaseline.alphabetic,
+                    children: [
+                      Expanded(child: BudgetSummary(b.state, style: t.bodyMedium)),
+                      const SizedBox(width: Space.sm),
+                      Text('of ', style: t.bodySmall?.copyWith(color: c.muted)),
+                      Amount(b.budget.limitMinor, compact: true, style: t.bodySmall?.copyWith(color: c.muted)),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ] else if (onBudget != null) ...[
+            const SizedBox(height: Space.sm),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                key: const ValueKey('overview-set-budget'),
+                style: TextButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.only(right: Space.sm),
+                ),
+                onPressed: onBudget,
+                icon: const Icon(Icons.flag_outlined, size: 18),
+                label: const Text('Set a budget'),
+              ),
             ),
           ],
           const SizedBox(height: Space.xl),
@@ -340,16 +416,14 @@ class _StatTile extends StatelessWidget {
     required this.minor,
     required this.color,
     this.credit = false,
-    this.negative = false,
   });
   final IconData icon;
   final String label;
   final int minor;
 
-  /// The icon's colour; also the label's and amount's when [negative].
+  /// The icon's colour.
   final Color color;
   final bool credit;
-  final bool negative;
 
   @override
   Widget build(BuildContext context) {
@@ -359,7 +433,7 @@ class _StatTile extends StatelessWidget {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         IconDisc(icon, color: color, size: 32),
         const SizedBox(height: Space.md),
-        Text(label, style: labelStyle(context).copyWith(color: negative ? color : null)),
+        Text(label, style: labelStyle(context)),
         const SizedBox(height: 2),
         FittedBox(
           fit: BoxFit.scaleDown,
@@ -368,7 +442,7 @@ class _StatTile extends StatelessWidget {
             minor,
             compact: true,
             credit: credit,
-            style: t.titleLarge?.copyWith(fontWeight: FontWeight.w700, color: negative ? color : null),
+            style: t.titleLarge?.copyWith(fontWeight: FontWeight.w700),
           ),
         ),
       ]),
@@ -376,22 +450,38 @@ class _StatTile extends StatelessWidget {
   }
 }
 
-/// What is left of this month's income; when spending is past it, "Over by"
-/// in the muted red (an [Amount] shows magnitudes only).
-class _LeftTile extends StatelessWidget {
-  const _LeftTile({required this.leftMinor});
-  final int leftMinor;
+/// Income minus spend this month, signed ("+₹X" in the accent, "−₹X" in
+/// the muted red). Named "Net this month" so it never reads like a
+/// budget's "left" or "over" (decisions.md, T8).
+class _NetTile extends StatelessWidget {
+  const _NetTile({required this.netMinor});
+  final int netMinor;
 
   @override
   Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
     final c = AppColors.of(context);
-    final over = leftMinor < 0;
-    return _StatTile(
-      icon: over ? Icons.trending_up : Icons.savings_outlined,
-      label: over ? 'Over by' : 'Left this month',
-      minor: leftMinor.abs(),
-      color: over ? c.negative : c.muted,
-      negative: over,
+    final up = netMinor >= 0;
+    final color = up ? c.muted : c.negative;
+    return Surface(
+      padding: const EdgeInsets.all(Space.lg),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        IconDisc(up ? Icons.savings_outlined : Icons.trending_down, color: color, size: 32),
+        const SizedBox(height: Space.md),
+        Text('Net this month', style: labelStyle(context)),
+        const SizedBox(height: 2),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Amount(
+            netMinor,
+            compact: true,
+            signed: true,
+            credit: up,
+            style: t.titleLarge?.copyWith(fontWeight: FontWeight.w700, color: up ? null : c.negative),
+          ),
+        ),
+      ]),
     );
   }
 }

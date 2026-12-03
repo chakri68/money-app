@@ -54,10 +54,16 @@ class Rig {
   late final prefs = Prefs(kv);
   final NudgeNotifier notifier;
   late final log = JobLog(kv);
-  NudgeCenter center([NudgeNotifier? n]) => NudgeCenter(prefs: prefs, store: kv, notifier: n ?? notifier);
+  /// NudgeCenter's clock: the time of the last context made by [at] (never
+  /// the real clock: quiet hours would hold the nudges late in the evening).
+  DateTime clock = DateTime(2026, 12, 3, 12);
+  NudgeCenter center([NudgeNotifier? n]) =>
+      NudgeCenter(prefs: prefs, store: kv, notifier: n ?? notifier, now: () => clock);
   JobRunner runner([NudgeNotifier? n]) => JobRunner(log: log, nudges: center(n));
-  Future<JobContext> at(DateTime now, {List<Payment> payments = const []}) async =>
-      JobContext(now: now, prefs: await prefs.readAll(), payments: payments, insights: await log.insights());
+  Future<JobContext> at(DateTime now, {List<Payment> payments = const []}) async {
+    clock = now;
+    return JobContext(now: now, prefs: await prefs.readAll(), payments: payments, insights: await log.insights());
+  }
 }
 
 Payment pay(String id, DateTime at, int minor, {String payee = 'streamco'}) => Payment(
@@ -165,12 +171,15 @@ void main() {
         final prefs = Prefs(store);
         final log = JobLog(store);
         final notifier = MemoryNudgeNotifier();
+        var clock = DateTime(2026, 12, 1, 12);
         JobRunner runner() => JobRunner(
           log: log,
-          nudges: NudgeCenter(prefs: prefs, store: store, notifier: notifier),
+          nudges: NudgeCenter(prefs: prefs, store: store, notifier: notifier, now: () => clock),
         );
-        Future<JobContext> at(DateTime now, List<Payment> ps) async =>
-            JobContext(now: now, prefs: await prefs.readAll(), payments: ps, insights: await log.insights());
+        Future<JobContext> at(DateTime now, List<Payment> ps) async {
+          clock = now;
+          return JobContext(now: now, prefs: await prefs.readAll(), payments: ps, insights: await log.insights());
+        }
         final spent = [pay('a', DateTime(2026, 12, 1), 450000)];
 
         store.dieOnNudge = true;
@@ -284,6 +293,121 @@ void main() {
       expect(back.recurrences, hasLength(SavedInsights.maxRecurrences));
       expect(back.recurrences.first.previousMinor, 1100000);
       expect(SavedInsights.fromJson({...jsonDecode(json) as Map, 'v': 0}), isNull, reason: 'another version');
+    });
+  });
+
+  group('budget alerts (insights entry)', () {
+    // Synthetic December: a ₹10,000 monthly budget, ₹2,000 for food.
+    Future<Rig> rig({List<int>? thresholds}) async {
+      final r = Rig();
+      await r.prefs.setBudget(null, 1000000);
+      await r.prefs.setBudget('food', 200000);
+      if (thresholds != null) await r.prefs.write(Prefs.alertThresholds, thresholds);
+      return r;
+    }
+
+    Payment spend(String id, DateTime at, int minor, {String category = 'shopping'}) => Payment(
+      id: id,
+      at: at,
+      amountMinor: minor,
+      flow: MoneyFlow.spend,
+      category: category,
+    );
+
+    Future<List<String>> shown(Rig r, DateTime at, List<Payment> ps) async {
+      final run = (await r.runner().run(const InsightsEntry(), await r.at(at, payments: ps)))!;
+      return [for (final e in run.outcomes.entries) if (e.value == NudgeOutcome.shown) e.key];
+    }
+
+    test('no budget: no alerts; under 80%: none', () async {
+      final r = Rig();
+      expect(await shown(r, noon, [spend('a', DateTime(2026, 12, 1), 5000000)]), isEmpty);
+      final b = await rig();
+      expect(await shown(b, noon, [spend('a', DateTime(2026, 12, 1), 799999)]), isEmpty);
+    });
+
+    test('80% posts once, with no amount in the title, a tap to the budget page, and the month in its key', () async {
+      final r = await rig();
+      final mem = r.notifier as MemoryNudgeNotifier;
+      expect(await shown(r, noon, [spend('a', DateTime(2026, 12, 1), 800000)]), ['budget:2026-12:total:80']);
+      final n = mem.shown.single;
+      expect(n.title, '80% of your monthly budget used');
+      expect(n.title, isNot(contains('₹')));
+      expect(n.body, '₹2,000 left of ₹10,000 for 29 days.');
+      expect(n.route, 'money://budget');
+      expect(n.lockScreen, NudgeKind.budget.lockScreen);
+      expect(n.showDetails, isFalse, reason: 'amounts stay off the lock screen');
+
+      // More spend, still under 100%: the same alert, not shown again.
+      final again = await shown(r, noon.add(const Duration(hours: 2)), [
+        spend('a', DateTime(2026, 12, 1), 800000),
+        spend('b', DateTime(2026, 12, 3), 10000),
+      ]);
+      expect(again, isEmpty);
+      expect(mem.shown, hasLength(1));
+    });
+
+    test('80% and 100% crossed at once: only 100% posts', () async {
+      final r = await rig();
+      final keys = await shown(r, noon, [spend('a', DateTime(2026, 12, 1), 1050000)]);
+      expect(keys, ['budget:2026-12:total:100']);
+      final n = (r.notifier as MemoryNudgeNotifier).shown.single;
+      expect(n.title, 'Monthly budget used up');
+      expect(n.body, '₹500 over ₹10,000 this month.');
+    });
+
+    test('a category budget alerts on its own, keyed by category', () async {
+      final r = await rig();
+      final keys = await shown(r, noon, [spend('f', DateTime(2026, 12, 2), 170000, category: 'food')]);
+      expect(keys, ['budget:2026-12:cat:food:80']);
+      expect((r.notifier as MemoryNudgeNotifier).shown.single.title, '80% of your Food budget used');
+    });
+
+    test('a new month starts again: the same threshold alerts again', () async {
+      final r = await rig();
+      expect(await shown(r, noon, [spend('a', DateTime(2026, 12, 1), 900000)]), ['budget:2026-12:total:80']);
+      final jan = [spend('a', DateTime(2026, 12, 1), 900000), spend('j', DateTime(2027, 1, 2), 850000)];
+      expect(await shown(r, DateTime(2027, 1, 1, 12), jan.take(1).toList()), isEmpty, reason: 'nothing spent yet');
+      expect(await shown(r, DateTime(2027, 1, 2, 12), jan), ['budget:2027-01:total:80']);
+    });
+
+    test('thresholds come from Prefs', () async {
+      final r = await rig(thresholds: [50]);
+      expect(await shown(r, noon, [spend('a', DateTime(2026, 12, 1), 500000)]), ['budget:2026-12:total:50']);
+    });
+
+    test('quiet hours hold it (not dropped)', () async {
+      final r = await rig();
+      final run = (await r.runner().run(
+        const InsightsEntry(),
+        await r.at(DateTime(2026, 12, 3, 23), payments: [spend('a', DateTime(2026, 12, 1), 800000)]),
+      ))!;
+      expect(run.outcomes, {'budget:2026-12:total:80': NudgeOutcome.deferred});
+    });
+
+    test('stateless after a cut: a death between the save and the post still posts on resume', () async {
+      final store = _DyingStore();
+      final prefs = Prefs(store);
+      await prefs.setBudget(null, 1000000);
+      final log = JobLog(store);
+      final notifier = MemoryNudgeNotifier();
+      var clock = noon;
+      JobRunner runner() => JobRunner(
+        log: log,
+        nudges: NudgeCenter(prefs: prefs, store: store, notifier: notifier, now: () => clock),
+      );
+      final ps = [spend('a', DateTime(2026, 12, 1), 850000)];
+      Future<JobContext> at(DateTime now) async {
+        clock = now;
+        return JobContext(now: now, prefs: await prefs.readAll(), payments: ps, insights: await log.insights());
+      }
+
+      store.dieOnNudge = true;
+      await expectLater(runner().run(const InsightsEntry(), await at(noon)), throwsStateError);
+      expect(notifier.shown, isEmpty);
+      store.dieOnNudge = false;
+      await runner().run(const InsightsEntry(), await at(noon.add(const Duration(minutes: 1))));
+      expect(notifier.shown.single.tag, 'budget:2026-12:total');
     });
   });
 

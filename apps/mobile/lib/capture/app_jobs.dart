@@ -14,6 +14,7 @@ import '../app/jobs/entries.dart';
 import '../app/jobs/job_kind.dart';
 import '../app/jobs/job_plan.dart';
 import '../app/jobs/job_runner.dart';
+import '../app/jobs/saved_insights.dart';
 import '../app/nudges/nudge.dart';
 import '../app/nudges/nudge_actions.dart';
 import '../app/nudges/nudge_center.dart';
@@ -93,7 +94,7 @@ Future<void> runAppJob(
           // Without a ledger (it cannot be opened now) the taps wait.
           if (store == null) return;
           final payees = LedgerMoneySource(api, ledger: store, jobs: jobs, nudges: center);
-          final applied = await applyNudgeActions(
+          await applyNudgeActions(
             inbox,
             center: center,
             handlers: {
@@ -105,8 +106,8 @@ Future<void> runAppJob(
             },
             now: startedAt,
           );
-          // Categories changed: saved insights follow.
-          if (applied > 0) await jobs.chain(JobKind.insights);
+          // Categories changed: the handlers write through the ledger
+          // source, which chains insights (budgets, saved figures).
         });
       } finally {
         // Taps left (no ledger now, a write failed, the run threw): tried
@@ -124,10 +125,7 @@ Future<void> runAppJob(
       try {
         await _withPayments(api, ledger, clock, (payments) async {
           final runner = JobRunner(log: log, nudges: center);
-          // Insights up to date first (a no-op on the same day and ledger):
-          // "lapsed" and "next" depend on the date.
-          await runner.run(const InsightsEntry(), await _context(prefs, log, clock(), payments));
-          final c = await _context(prefs, log, clock(), payments);
+          final c = await _freshContext(prefs, log, clock(), payments);
           if (kind == JobKind.digest) {
             await runner.run(const DigestEntry(), c);
           } else {
@@ -146,6 +144,28 @@ Future<void> runAppJob(
 
 Future<JobContext> _context(Prefs prefs, JobLog log, DateTime now, List<Payment> payments) async =>
     JobContext(now: now, prefs: await prefs.readAll(), payments: payments, insights: await log.insights());
+
+/// The context for the digest and reminders: insights computed now for
+/// their own use ("lapsed" and "next" depend on the date), never saved and
+/// posting nothing, so `job:insights` keeps one writer (the insights lane;
+/// T4 re-review R2) and budget alerts come only from it. A bug in the
+/// insights entry falls back to the insights saved last, so it can never
+/// stop a digest or a reminder (R1).
+Future<JobContext> _freshContext(Prefs prefs, JobLog log, DateTime now, List<Payment> payments) async =>
+    withFreshInsights(await _context(prefs, log, now, payments));
+
+/// [saved] with insights computed by [entry] now (not saved, nothing
+/// posted); [saved] itself when the entry throws (logged by type only).
+@visibleForTesting
+JobContext withFreshInsights(JobContext saved, {JobEntry<SavedInsights> entry = const InsightsEntry()}) {
+  try {
+    final fresh = entry.run(saved, null).state;
+    return JobContext(now: saved.now, prefs: saved.prefs, payments: saved.payments, insights: fresh);
+  } on Object catch (e) {
+    debugPrint('Insights for the digest not computed: ${e.runtimeType}');
+    return saved;
+  }
+}
 
 /// The ledger's payments as the screens list them (`snapshotFromLedger`,
 /// from the Track-from date on), after payee memory's upkeep. Without a

@@ -219,7 +219,7 @@ final class SplitsRoute extends AppRoute {
   int get hashCode => Object.hash('splits', personId);
 }
 
-/// Where the month's budget stands (the Overview until T8 adds its screen).
+/// The Budgets page (T8), over the Overview.
 final class BudgetRoute extends AppRoute {
   const BudgetRoute();
 

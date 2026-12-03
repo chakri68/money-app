@@ -12,6 +12,7 @@ import 'links.dart';
 import 'money_source.dart';
 import 'money_view.dart';
 import 'route_opener.dart';
+import 'routes.dart';
 import 'setup_actions.dart';
 import 'shell.dart';
 
@@ -54,6 +55,7 @@ class _DeviceShellState extends State<DeviceShell> {
     splits: _session.source,
     entries: _session.source,
     payees: _session.source,
+    budgets: _session.source,
     openSettings: _openSettings,
   );
 
@@ -106,9 +108,15 @@ class _DeviceShellState extends State<DeviceShell> {
     super.dispose();
   }
 
-  void _openSettings(BuildContext context, {String? section}) => Navigator.of(
-    context,
-  ).push(MaterialPageRoute<void>(builder: (_) => SettingsPage(session: _session, section: section)));
+  void _openSettings(BuildContext context, {String? section}) => Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => SettingsPage(
+        session: _session,
+        section: section,
+        onBudgets: () => _opener(context, const BudgetRoute()),
+      ),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) => switch (_setup) {
@@ -137,6 +145,7 @@ class _DeviceShellState extends State<DeviceShell> {
             onSplits: () => go(2),
             entries: _session.source,
             payees: _session.source,
+            onBudget: () => _opener(context, const BudgetRoute()),
           ),
         ),
       ),

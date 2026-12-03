@@ -2,8 +2,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:money_reconciliation/money_reconciliation.dart' show cashAccountId;
 
 import '../features/activity/txn_sheet.dart';
+import '../features/budgets/budgets_page.dart';
 import '../features/entry/entry_sheet.dart';
 import '../features/splits/split_editor.dart';
+import 'budgets.dart';
 import 'entry_actions.dart';
 import 'money_source.dart';
 import 'payee_memory.dart';
@@ -14,9 +16,9 @@ import 'split_actions.dart';
 import 'txn_detail.dart';
 
 /// Opens what a route names over the tab the shell switched to: a sheet
-/// (add, a payment, its split) or Settings. Shared by the device app and
+/// (add, a payment, its split), the Budgets page or Settings. Shared by the device app and
 /// the preview, which pass their own sources (the ledger, sample data).
-/// Routes that are a tab only (review, splits, budget, ask, activity) need
+/// Routes that are a tab only (review, splits, ask, activity) need
 /// nothing here. A payment no longer in the snapshot is ignored.
 class RouteOpener {
   RouteOpener({
@@ -27,6 +29,7 @@ class RouteOpener {
     required this.entries,
     required this.payees,
     required this.openSettings,
+    this.budgets,
     this.now,
   });
 
@@ -36,6 +39,10 @@ class RouteOpener {
   final SplitActions splits;
   final EntryActions entries;
   final PayeeActions payees;
+
+  /// Setting budgets (the Budgets page); null: `money://budget` only shows
+  /// the Overview.
+  final BudgetActions? budgets;
 
   /// Pushes Settings, scrolled to [section] when given.
   final void Function(BuildContext context, {String? section}) openSettings;
@@ -90,7 +97,11 @@ class RouteOpener {
         final txn = data == null ? null : _txn(data, txnId);
         if (data == null || txn == null || !context.mounted) return;
         await showSplitEditor(context, txn, actions: splits, knownPeople: data.knownPeople);
-      case ReviewRoute() || SplitsRoute() || BudgetRoute() || AskRoute() || ActivityRoute():
+      case BudgetRoute():
+        final actions = budgets;
+        if (actions == null || !context.mounted) return;
+        await showBudgets(context, money: money, actions: actions);
+      case ReviewRoute() || SplitsRoute() || AskRoute() || ActivityRoute():
         break;
     }
   }

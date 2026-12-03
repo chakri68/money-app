@@ -242,8 +242,8 @@ void main() {
 
     await tab('Activity');
     await t.scrollUntilVisible(find.text('DMart'), 200, scrollable: find.byType(Scrollable).first);
-    // Clear of the floating nav bar.
-    await t.drag(find.byType(Scrollable).first, const Offset(0, -300));
+    // Mid-screen: clear of the floating nav bar and the top bar.
+    await Scrollable.ensureVisible(t.element(find.text('DMart')), alignment: 0.5);
     await t.pumpAndSettle();
     await t.tap(find.text('DMart'));
     await t.pumpAndSettle();

@@ -3,12 +3,14 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:money_domain/money_domain.dart' show checkSplit;
 
+import '../app/budgets.dart';
 import '../app/categories.dart';
 import '../app/entry_actions.dart';
-import '../app/insights.dart' show AnomalyReason, monthToDate, paymentsOf;
+import '../app/insights.dart' show AnomalyReason, MonthlyBudget, monthToDate, paymentsOf;
 import '../app/money_source.dart';
 import '../app/payee.dart';
 import '../app/payee_memory.dart';
+import '../app/prefs.dart';
 import '../app/review_actions.dart';
 import '../app/split_actions.dart';
 import '../app/snapshot.dart';
@@ -25,8 +27,18 @@ enum SampleState { data, empty, loading, unavailable }
 /// (until the preview reloads), and it notifies so the screens reload, as
 /// the ledger source does.
 class SampleMoneySource extends ChangeNotifier
-    implements MoneySource, TxnDetailSource, ReviewActions, MessageReader, SplitActions, EntryActions, PayeeActions {
-  SampleMoneySource([this.state = SampleState.data]) {
+    implements
+        MoneySource,
+        TxnDetailSource,
+        ReviewActions,
+        MessageReader,
+        SplitActions,
+        EntryActions,
+        PayeeActions,
+        BudgetActions {
+  /// Budgets live in [prefs] (the preview's in-memory settings, as on the
+  /// phone); without it, in this source only.
+  SampleMoneySource([this.state = SampleState.data, this.prefs]) {
     // One payment entered by hand (cash, with a note), so its sheet shows
     // Edit and Delete.
     if (state == SampleState.data) {
@@ -47,6 +59,29 @@ class SampleMoneySource extends ChangeNotifier
     }
   }
   final SampleState state;
+  final Prefs? prefs;
+
+  /// Budgets when there is no [prefs].
+  var _budgets = const <MonthlyBudget>[];
+
+  Future<List<MonthlyBudget>> _readBudgets() async => switch (prefs) {
+    final p? => p.read(Prefs.budgets),
+    null => _budgets,
+  };
+
+  @override
+  Future<void> setBudget(Category? category, int? limitMinor) async {
+    if (prefs case final p?) {
+      await p.setBudget(category?.name, limitMinor);
+    } else {
+      _budgets = [
+        for (final b in _budgets)
+          if (b.category != category?.name) b,
+        if (limitMinor != null) MonthlyBudget(category: category?.name, limitMinor: limitMinor),
+      ];
+    }
+    notifyListeners();
+  }
 
   /// The account the last payment added by hand named (Prefs on the phone).
   String? _lastEntryAccount;
@@ -77,7 +112,7 @@ class SampleMoneySource extends ChangeNotifier
 
   @override
   Future<MoneySnapshot> load() => switch (state) {
-    SampleState.data => Future.value(_settled(sampleSnapshot())),
+    SampleState.data => _readBudgets().then((b) => _settled(sampleSnapshot(), b)),
     SampleState.empty => Future.value(MoneySnapshot.empty(month: DateTime(2026, 11), trackedFrom: DateTime(2026, 11))),
     // Never loads: shows the loading card.
     SampleState.loading => Completer<MoneySnapshot>().future,
@@ -92,7 +127,7 @@ class SampleMoneySource extends ChangeNotifier
 
   /// [s] with the user's decisions applied: settled items leave review; "It's
   /// a payment" adds a transaction; "Not a payment" is listed as settled.
-  MoneySnapshot _settled(MoneySnapshot s) {
+  MoneySnapshot _settled(MoneySnapshot s, List<MonthlyBudget> budgets) {
     final items = {for (final i in s.review) i.id: i};
     final paid = [
       for (final MapEntry(:key, :value) in _decisions.entries)
@@ -156,6 +191,8 @@ class SampleMoneySource extends ChangeNotifier
       accounts: sampleAccounts,
       payeeChoices: Map.unmodifiable(_payees),
       lastEntryAccount: _lastEntryAccount,
+      budgets: budgets,
+      asOf: s.asOf,
     );
   }
 
@@ -401,4 +438,17 @@ class SampleMoneySource extends ChangeNotifier
     );
     notifyListeners();
   }
+}
+
+/// The preview's budgets as stored settings (`?budget=`): a monthly total
+/// and two categories, on track (default); the total overspent (`over`); or
+/// none (`none`). Made-up figures.
+Map<String, String> sampleBudgets(String? variant) {
+  if (variant == 'none') return const {};
+  final budgets = [
+    MonthlyBudget(limitMinor: variant == 'over' ? 2200000 : 3200000),
+    MonthlyBudget(category: Category.food.name, limitMinor: 200000),
+    MonthlyBudget(category: Category.groceries.name, limitMinor: 400000),
+  ];
+  return {Prefs.budgets.key: Prefs.budgets.encode(budgets)!};
 }

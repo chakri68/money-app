@@ -18,7 +18,7 @@ void main() {
     await open(t);
     expect(find.text('November'), findsOneWidget);
     expect(find.text('Spent this month'), findsOneWidget);
-    expect(find.text('Upcoming'), findsOneWidget);
+    expect(find.text('Upcoming', skipOffstage: false), findsOneWidget);
     expect(find.text('3 things to check'), findsOneWidget);
   });
 
@@ -110,7 +110,7 @@ void main() {
     addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
     await t.pumpWidget(const PreviewApp());
     await t.pumpAndSettle();
-    expect(find.text('Upcoming'), findsOneWidget);
+    expect(find.text('Upcoming', skipOffstage: false), findsOneWidget);
     expect(t.takeException(), isNull);
     // Sized from content: a fixed gap under the date, not a stretched one.
     await t.ensureVisible(find.text('Video streaming', skipOffstage: false));

@@ -1,8 +1,7 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:money_domain/money_domain.dart' show formatInr;
-
 import '../../app/amount.dart';
 import '../../app/entry_actions.dart';
+import '../../app/keypad.dart';
 import '../../app/payee_memory.dart';
 import '../../app/snapshot.dart';
 import '../../app/shell.dart' show keepOnLink;
@@ -111,9 +110,6 @@ Future<void> _quietly(Future<void> Function() write, String what) async {
 /// [at], or [now] when [at] is later (a payment cannot be in the future).
 DateTime clampEntryTime(DateTime at, {required DateTime now}) => at.isAfter(now) ? now : at;
 
-/// The most digits before the decimal point (₹99,99,99,999).
-const _maxRupeeDigits = 9;
-
 /// Entering (or editing) a payment by hand.
 class EntrySheet extends StatefulWidget {
   const EntrySheet({
@@ -160,7 +156,7 @@ class _EntrySheetState extends State<EntrySheet> {
   late final Txn? _old = widget.editing;
 
   /// The amount as typed on the keypad ("1250", "12.5").
-  late String _typed = _old == null ? '' : _digitsOf(_old.amountMinor);
+  late TypedAmount _typed = _old == null ? const TypedAmount() : TypedAmount.of(_old.amountMinor);
   late bool _credit = _old?.credit ?? widget.credit;
   late final _payee = TextEditingController(text: _old != null ? (_old.entry?.payee ?? '') : (widget.payee ?? ''));
   late final _note = TextEditingController(text: _old?.entry?.note ?? '');
@@ -210,45 +206,13 @@ class _EntrySheetState extends State<EntrySheet> {
     super.dispose();
   }
 
-  static String _digitsOf(int minor) {
-    final rupees = '${minor ~/ 100}';
-    final paise = minor % 100;
-    if (paise == 0) return rupees;
-    final p = paise.toString().padLeft(2, '0');
-    return '$rupees.${p.endsWith('0') ? p[0] : p}';
-  }
-
   /// The typed amount in paise (0 when nothing is typed).
-  int get _minor {
-    if (_typed.isEmpty) return 0;
-    final [whole, ...rest] = _typed.split('.');
-    final frac = rest.isEmpty ? '' : rest.single;
-    return (int.tryParse(whole.isEmpty ? '0' : whole) ?? 0) * 100 + int.parse(frac.padRight(2, '0'));
-  }
+  int get _minor => _typed.minor;
 
   void _key(String k) => setState(() {
     _error = null;
-    final dot = _typed.indexOf('.');
-    switch (k) {
-      case 'back':
-        if (_typed.isNotEmpty) _typed = _typed.substring(0, _typed.length - 1);
-      case '.':
-        if (dot < 0) _typed = _typed.isEmpty ? '0.' : '$_typed.';
-      default:
-        if (dot >= 0 && _typed.length - dot > 2) return;
-        if (dot < 0 && _typed.length >= _maxRupeeDigits) return;
-        _typed = _typed == '0' ? k : '$_typed$k';
-    }
+    _typed = _typed.key(k);
   });
-
-  /// "₹1,250", "₹12.5" as typed.
-  String get _shown {
-    final dot = _typed.indexOf('.');
-    final whole = dot < 0 ? _typed : _typed.substring(0, dot);
-    final grouped = formatInr((int.tryParse(whole.isEmpty ? '0' : whole) ?? 0) * 100)
-        .replaceFirst(RegExp(r'\.00$'), '');
-    return dot < 0 ? grouped : '$grouped${_typed.substring(dot)}';
-  }
 
   /// The category the app picks (`entryCategory`).
   Category get _auto => entryCategory(widget.payees, _payee.text, credit: _credit);
@@ -410,7 +374,7 @@ class _EntrySheetState extends State<EntrySheet> {
                       fit: BoxFit.scaleDown,
                       child: Text(
                         key: const ValueKey('entry-amount'),
-                        '${_credit ? '+' : ''}$_shown',
+                        '${_credit ? '+' : ''}${_typed.shown}',
                         style: heroAmountStyle(
                           context,
                           size: 44,
@@ -433,7 +397,7 @@ class _EntrySheetState extends State<EntrySheet> {
                         ),
                         onPressed: () => setState(() {
                           _error = null;
-                          _typed = _digitsOf(usual);
+                          _typed = TypedAmount.of(usual);
                         }),
                       ),
                     ),
@@ -528,7 +492,7 @@ class _EntrySheetState extends State<EntrySheet> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   // The system keyboard is up while a text field has focus.
-                  if (!typing) _Keypad(onKey: _key),
+                  if (!typing) AmountKeypad(onKey: _key),
                   if (_error case final message?)
                     Padding(
                       padding: const EdgeInsets.only(top: Space.sm),
@@ -569,45 +533,6 @@ class _ChipRow extends StatelessWidget {
       ],
     ),
   );
-}
-
-/// Digits, a decimal point and backspace.
-class _Keypad extends StatelessWidget {
-  const _Keypad({required this.onKey});
-  final ValueChanged<String> onKey;
-
-  static const _keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'back'];
-
-  @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context).textTheme;
-    final c = AppColors.of(context);
-    return GridView.count(
-      crossAxisCount: 3,
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      childAspectRatio: 2.4,
-      mainAxisSpacing: Space.xs,
-      crossAxisSpacing: Space.xs,
-      children: [
-        for (final k in _keys)
-          Material(
-            color: c.raised,
-            borderRadius: BorderRadius.circular(Radii.tile),
-            child: InkWell(
-              key: ValueKey('key-$k'),
-              borderRadius: BorderRadius.circular(Radii.tile),
-              onTap: () => onKey(k),
-              child: Center(
-                child: k == 'back'
-                    ? Icon(Icons.backspace_outlined, color: c.muted, semanticLabel: 'Delete digit')
-                    : Text(k, style: t.headlineSmall?.copyWith(fontFeatures: tabularFigures)),
-              ),
-            ),
-          ),
-      ],
-    );
-  }
 }
 
 /// Opens a list of categories to pick one for [txn]. Completes with the

@@ -204,6 +204,22 @@ MoneySnapshot sampleSnapshot() {
       account: 'A/c ••2539',
       source: TxnSource.rule,
     ),
+    // Last month (October): what a budget's starting hint is from.
+    for (final (i, (day, title, amount, category)) in const [
+      (28, 'House rent', 1800000, Category.other),
+      (21, 'FreshMart', 645000, Category.groceries),
+      (17, 'Electronics store', 340000, Category.shopping),
+      (12, 'Pizza place', 235000, Category.food),
+      (6, 'Cab rides', 98000, Category.transport),
+    ].indexed)
+      Txn(
+        id: 'sample-${17 + i}',
+        at: DateTime(2026, 10, day, 13),
+        title: title,
+        amountMinor: amount,
+        category: category,
+        account: 'Card ••2391',
+      ),
   ];
 
   // A plausible daily curve up to "today" (24th).
@@ -236,6 +252,7 @@ MoneySnapshot sampleSnapshot() {
 
   return MoneySnapshot(
     month: DateTime(2026, 11),
+    asOf: DateTime(2026, 11, 24, 21),
     spentMinor: daily.fold(0, (a, b) => a + b),
     spentLastMonthMinor: 3120000,
     incomeMinor: 18500000,

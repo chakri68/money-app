@@ -444,7 +444,9 @@ class MoneySnapshot {
     this.accounts = const [],
     this.payeeChoices = const {},
     this.lastEntryAccount,
-  });
+    this.budgets = const [],
+    DateTime? asOf,
+  }) : _asOf = asOf; // ignore: prefer_initializing_formals
 
   /// Nothing recorded: no transactions, upcoming charges or review items.
   const MoneySnapshot.empty({required this.month, this.trackedFrom})
@@ -461,7 +463,9 @@ class MoneySnapshot {
       knownPeople = const [],
       accounts = const [],
       payeeChoices = const {},
-      lastEntryAccount = null;
+      lastEntryAccount = null,
+      budgets = const [],
+      _asOf = null;
 
   final DateTime month;
   final int spentMinor;
@@ -497,6 +501,17 @@ class MoneySnapshot {
   final String? lastEntryAccount;
   final List<Txn> txns; // newest first
   final List<ReviewItem> review;
+
+  /// The monthly budgets set (`Prefs.budgets`); empty: none, and the
+  /// screens look as they did before budgets.
+  final List<MonthlyBudget> budgets;
+
+  /// When this snapshot was loaded ("now" for its figures: days left in a
+  /// budget). Without one, the evening of the last day in
+  /// [dailySpendMinor].
+  DateTime get asOf =>
+      _asOf ?? DateTime(month.year, month.month, dailySpendMinor.isEmpty ? 1 : dailySpendMinor.length, 21);
+  final DateTime? _asOf;
 
   /// Messages the user settled as not a payment, newest first.
   final List<SettledItem> settled;

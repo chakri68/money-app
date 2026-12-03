@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:money_app/app/insights.dart' show MonthlyBudget;
 import 'package:money_app/app/kv.dart';
 import 'package:money_app/app/nudges/nudge.dart';
 import 'package:money_app/app/prefs.dart';
@@ -71,7 +72,7 @@ void main() {
       var notified = 0;
       prefs.addListener(() => notified++);
       const q = QuietHours(on: false, startMinute: 23 * 60, endMinute: 6 * 60 + 15);
-      const budgets = [BudgetPref(limitMinor: 2000000), BudgetPref(category: 'food', limitMinor: 500000)];
+      const budgets = [MonthlyBudget(limitMinor: 2000000), MonthlyBudget(category: 'food', limitMinor: 500000)];
       await prefs.write(Prefs.quietHours, q);
       await prefs.write(Prefs.budgets, budgets);
       await prefs.write(Prefs.alertThresholds, [100, 50]);
@@ -93,7 +94,10 @@ void main() {
       kv.entries['settings:budgets'] = '{"v":[{"limit":-5},{"limit":100}]}';
       expect(await prefs.read(Prefs.quietHours), const QuietHours());
       expect(await prefs.read(Prefs.alertThresholds), [80, 100]);
-      expect(await prefs.read(Prefs.budgets), const [BudgetPref(limitMinor: 100)]);
+      expect(await prefs.read(Prefs.budgets), const [MonthlyBudget(limitMinor: 100)]);
+      // The stored format (kept stable: headless engines read it too).
+      kv.entries['settings:budgets'] = '{"v":[{"category":null,"limit":2000000},{"category":"food","limit":500000}]}';
+      expect(await prefs.read(Prefs.budgets), budgets);
 
       await prefs.write(Prefs.lastEntryAccount, 'acct:cash');
       expect(kv.entries['settings:entry.lastAccount'], '{"v":"acct:cash"}');
@@ -102,6 +106,23 @@ void main() {
       expect(kv.entries.containsKey('settings:entry.lastAccount'), isFalse);
       kv.entries['settings:entry.lastAccount'] = '{"v":7}';
       expect(await prefs.read(Prefs.lastEntryAccount), isNull);
+    });
+
+    test('setBudget sets, replaces and removes one budget, keeping the rest', () async {
+      final prefs = Prefs(MemoryKeyValueStore());
+      await prefs.setBudget(null, 2000000);
+      await prefs.setBudget('food', 500000);
+      await prefs.setBudget('shopping', 300000);
+      await prefs.setBudget('food', 600000);
+      expect(await prefs.read(Prefs.budgets), const [
+        MonthlyBudget(limitMinor: 2000000),
+        MonthlyBudget(category: 'shopping', limitMinor: 300000),
+        MonthlyBudget(category: 'food', limitMinor: 600000),
+      ]);
+      await prefs.setBudget(null, null);
+      await prefs.setBudget('shopping', null);
+      expect(await prefs.read(Prefs.budgets), const [MonthlyBudget(category: 'food', limitMinor: 600000)]);
+      expect(() => prefs.setBudget('food', 0), throwsArgumentError);
     });
 
     test('settings keys are plain and short (keys are not encrypted)', () {

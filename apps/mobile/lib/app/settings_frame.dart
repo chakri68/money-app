@@ -5,10 +5,12 @@ import 'theme.dart';
 
 /// The Settings page's frame and its capture-free pieces, shared by the
 /// device Settings page (`lib/features/settings/`, device-only) and the
-/// preview's sample Settings page.
+/// preview's sample Settings page. Other pushed pages of sections (Budgets)
+/// use the frame too, with their [title].
 class SettingsFrame extends StatefulWidget {
-  const SettingsFrame({super.key, required this.children, this.onRefresh});
+  const SettingsFrame({super.key, required this.children, this.onRefresh, this.title = 'Settings'});
   final List<Widget> children;
+  final String title;
   final Future<void> Function()? onRefresh;
 
   @override
@@ -33,7 +35,7 @@ class _SettingsFrameState extends State<SettingsFrame> {
         preferredSize: const Size.fromHeight(kToolbarHeight),
         child: TopBar(
           offset: _offset,
-          title: 'Settings',
+          title: widget.title,
           alwaysTitle: true,
           height: kToolbarHeight,
           leading: Navigator.canPop(context) ? const BackButton() : null,

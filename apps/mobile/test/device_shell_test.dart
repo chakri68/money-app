@@ -98,10 +98,13 @@ void main() {
     );
     await settleLoads(t, until: find.text('Spent this month'));
     expect(find.text('Spent this month'), findsOneWidget);
-    // Spent, Food and, with no income yet, "Over by" (never "left").
-    expect(find.text('₹500'), findsNWidgets(3));
-    expect(find.text('Over by'), findsOneWidget);
+    // Spent, Food and, with no income yet, a negative net (never "left":
+    // that is a budget's word).
+    expect(find.text('₹500'), findsNWidgets(2));
+    expect(find.text('−₹500'), findsOneWidget);
+    expect(find.text('Net this month'), findsOneWidget);
     expect(find.text('Left this month'), findsNothing);
+    expect(find.byKey(const ValueKey('overview-set-budget')), findsOneWidget, reason: 'no budget set');
     expect(find.text('₹620'), findsNothing);
     expect(api.started, ['apply'], reason: 'once per app start, whether or not Settings opens');
 
@@ -109,9 +112,9 @@ void main() {
     await rec('sms:2', 12050, DateTime(2026, 12, 14, 9), 'Uber');
     session.source.changed();
     await settleLoads(t, until: find.text('₹620'));
-    // Spent and Over by.
-    expect(find.text('₹620'), findsNWidgets(2));
-    expect(find.text('Over by'), findsOneWidget);
+    // Spent, and the net below zero.
+    expect(find.text('₹620'), findsOneWidget);
+    expect(find.text('−₹620'), findsOneWidget);
     await t.tap(find.text('Activity'));
     await t.pumpAndSettle();
     expect(find.text('Uber'), findsOneWidget);

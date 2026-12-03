@@ -219,6 +219,20 @@ Then:
      payments" off in Settings stops them.
    - Note how often the model names a shop it leaves in Other (that is who
      gets asked).
+11. **Check budgets on the phone** (T8, capture build):
+   - With no budget the Overview looks as before plus "Set a budget"; set a
+     monthly total from it (the hint is last month's spend rounded up to
+     ₹500, only when last month was tracked from its 1st) and a category
+     budget from Settings → Budgets; both show at once.
+   - The spend card's "₹X left · ₹Y/day for N days" matches the spent
+     figure above it; the bar's tick sits at today's share of the month.
+   - A payment that takes a budget past 80% gives one "Budget update" on the
+     lock screen ("80% of your monthly budget used" unlocked), held in quiet
+     hours; past 100%: "Monthly budget used up" replaces it; never twice in a
+     month; the tap opens the Budgets page (warm and cold). "Budget alerts"
+     off in Settings stops them.
+   - Changing a payment's category moves it between category budgets
+     without a restart.
 
 ## Later
 

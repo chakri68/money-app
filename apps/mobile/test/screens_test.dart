@@ -1,5 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:money_app/app/budgets.dart';
+import 'package:money_app/app/insights.dart' show MonthlyBudget;
 import 'package:money_app/app/money_source.dart';
 import 'package:money_app/app/money_view.dart';
 import 'package:money_app/app/shell.dart';
@@ -7,6 +9,7 @@ import 'package:money_app/app/snapshot.dart';
 import 'package:money_app/app/surfaces.dart';
 import 'package:money_app/app/theme.dart';
 import 'package:money_app/features/activity/transactions_page.dart';
+import 'package:money_app/features/budgets/budget_widgets.dart';
 import 'package:money_app/features/overview/overview_page.dart';
 import 'package:money_app/features/review/review_page.dart';
 import 'package:money_app/features/splits/splits_page.dart';
@@ -83,7 +86,7 @@ void main() {
       expect(find.text('Spent this month'), findsOneWidget);
     });
 
-    testWidgets('Overview: spending past income shows "Over by" in the error colour', (t) async {
+    testWidgets('Overview: income minus spend is "Net this month", signed; never a budget\'s words', (t) async {
       final over = MoneySnapshot(
         month: DateTime(2026, 12),
         spentMinor: 70000,
@@ -97,17 +100,97 @@ void main() {
         review: const [],
       );
       await show(t, OverviewPage(data: over));
-      expect(find.text('Left this month'), findsNothing);
-      final label = t.widget<Text>(find.text('Over by'));
-      final scheme = Theme.of(t.element(find.text('Over by'))).colorScheme;
-      expect(label.style?.color, scheme.error);
-      expect(find.text('₹500'), findsOneWidget);
-
-      // Income above spend: what is left.
-      final s = sampleSnapshot();
-      await show(t, OverviewPage(data: s));
-      expect(find.text('Left this month'), findsOneWidget);
       expect(find.text('Over by'), findsNothing);
+      expect(find.text('Net this month'), findsOneWidget);
+      final amount = t.widget<Text>(find.text('−₹500'));
+      expect(amount.style?.color, AppColors.of(t.element(find.text('−₹500'))).negative);
+      expect(find.textContaining('left'), findsNothing);
+      expect(find.byKey(const ValueKey('overview-set-budget')), findsNothing, reason: 'no budget affordance without onBudget');
+
+      // Income above spend: a positive net.
+      await show(t, OverviewPage(data: sampleSnapshot()));
+      expect(find.text('Net this month'), findsOneWidget);
+      expect(find.textContaining('+₹'), findsWidgets);
+    });
+
+    group('Overview with budgets', () {
+      // Sample November: ₹23,064.50 spent by the 24th (30 days, 7 left).
+      MoneySnapshot withBudgets(List<MonthlyBudget> b) {
+        final s = sampleSnapshot();
+        return MoneySnapshot(
+          month: s.month,
+          spentMinor: s.spentMinor,
+          spentLastMonthMinor: s.spentLastMonthMinor,
+          incomeMinor: s.incomeMinor,
+          dailySpendMinor: s.dailySpendMinor,
+          upcoming: s.upcoming,
+          coverage: s.coverage,
+          people: s.people,
+          txns: s.txns,
+          review: s.review,
+          asOf: s.asOf,
+          budgets: b,
+        );
+      }
+
+      testWidgets('none set: "Set a budget" opens the budget page; no budget lines', (t) async {
+        var opened = 0;
+        await show(t, OverviewPage(data: sampleSnapshot(), onBudget: () => opened++));
+        expect(find.byKey(const ValueKey('overview-budget')), findsNothing);
+        expect(find.text('Budgets'), findsNothing);
+        await t.tap(find.byKey(const ValueKey('overview-set-budget')));
+        expect(opened, 1);
+      });
+
+      testWidgets('on track: left, per day for the days left, the limit; tapping opens the page', (t) async {
+        var opened = 0;
+        await show(
+          t,
+          OverviewPage(data: withBudgets(const [MonthlyBudget(limitMinor: 3200000)]), onBudget: () => opened++),
+        );
+        expect(find.byKey(const ValueKey('overview-set-budget')), findsNothing);
+        // ₹32,000 − ₹23,064.50 = ₹8,935.50 left; ÷ 7 days = ₹1,276.50.
+        expect(find.text('₹8,935'), findsOneWidget);
+        expect(find.text('₹1,276'), findsOneWidget);
+        expect(find.textContaining('/day for 7 days', findRichText: true), findsOneWidget);
+        expect(find.text('₹32,000'), findsOneWidget);
+        final bar = t.widget<BudgetBar>(find.byType(BudgetBar));
+        expect(toneOf(bar.state), BudgetTone.onTrack);
+        await t.tap(find.byKey(const ValueKey('overview-budget')));
+        expect(opened, 1);
+      });
+
+      testWidgets('over: "₹Z over" in the muted red', (t) async {
+        await show(t, OverviewPage(data: withBudgets(const [MonthlyBudget(limitMinor: 2200000)])));
+        expect(find.text('₹1,064'), findsOneWidget);
+        expect(find.textContaining(' over', findRichText: true), findsOneWidget);
+        expect(toneOf(t.widget<BudgetBar>(find.byType(BudgetBar)).state), BudgetTone.over);
+      });
+
+      testWidgets('category budgets show as rows: "₹A of ₹B"', (t) async {
+        await show(
+          t,
+          OverviewPage(
+            data: withBudgets(const [
+              MonthlyBudget(category: 'groceries', limitMinor: 400000),
+              MonthlyBudget(category: 'food', limitMinor: 200000),
+            ]),
+          ),
+        );
+        await t.scrollUntilVisible(
+          find.byKey(const ValueKey('overview-budget-cat:groceries')),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        expect(find.text('Budgets'), findsOneWidget);
+        expect(find.byKey(const ValueKey('overview-budget')), findsNothing, reason: 'no total budget');
+        expect(find.byKey(const ValueKey('overview-budget-cat:food')), findsOneWidget);
+        final groceries = find.byKey(const ValueKey('overview-budget-cat:groceries'));
+        expect(find.descendant(of: groceries, matching: find.text('₹3,320')), findsOneWidget);
+        expect(find.descendant(of: groceries, matching: find.text('₹4,000')), findsOneWidget);
+        final bar = t.widget<BudgetBar>(find.descendant(of: groceries, matching: find.byType(BudgetBar)));
+        expect(toneOf(bar.state), BudgetTone.near, reason: '83%: past the 80% threshold');
+      });
     });
 
     testWidgets('Activity hides the Split chip when nothing is split', (t) async {

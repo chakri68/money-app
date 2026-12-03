@@ -5,7 +5,9 @@ import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:money_app/app/jobs/job_kind.dart';
+import 'package:money_app/app/insights.dart' show MoneyFlow, Payment;
 import 'package:money_app/app/jobs/job_runner.dart';
+import 'package:money_app/app/jobs/saved_insights.dart';
 import 'package:money_app/app/kv.dart';
 import 'package:money_app/app/nudges/nudge.dart';
 import 'package:money_app/app/nudges/nudge_center.dart';
@@ -62,7 +64,13 @@ void main() {
     }
     api = _Api();
     jobs = MemoryJobScheduler();
-    nudges = NudgeCenter(prefs: prefsOf(api), store: api.kv, notifier: MemoryNudgeNotifier(), jobs: jobs);
+    nudges = NudgeCenter(
+      prefs: prefsOf(api),
+      store: api.kv,
+      notifier: MemoryNudgeNotifier(),
+      jobs: jobs,
+      now: () => now,
+    );
     now = DateTime(2026, 12, 15, 21, 0, 20);
   });
   tearDown(() => store.close());
@@ -142,10 +150,35 @@ void main() {
     expect(jobs.scheduled[JobKind.digest], DateTime(2026, 12, 16, 21));
   });
 
-  test('digest and reminders bring insights up to date first', () async {
+  test('digest and reminders compute insights for themselves, without saving them (one writer)', () async {
     expect(await log().insights(), isNull);
     await run(JobKind.digest);
-    expect((await log().insights())!.recurrences.single.payeeKey, 'streamco');
+    await run(JobKind.reminders);
+    expect(await log().insights(), isNull, reason: 'job:insights is written by the insights lane only');
+    expect((await log().last(JobKind.digest))!.finished, isTrue);
+    final c = withFreshInsights(
+      JobContext(now: now, prefs: await prefsOf(api).readAll(), payments: [
+        for (var m = 8; m <= 11; m++)
+          Payment(
+            id: 'p$m',
+            at: DateTime(2026, m, 5, 10),
+            amountMinor: 64900,
+            flow: MoneyFlow.spend,
+            category: 'subscriptions',
+            payeeKey: 'streamco',
+          ),
+      ]),
+    );
+    expect(c.insights!.recurrences.single.payeeKey, 'streamco');
+  });
+
+  test('a failing insights entry never stops the digest: the saved insights are used', () {
+    final saved = SavedInsights(computedAt: DateTime(2026, 12, 14));
+    final c = withFreshInsights(
+      JobContext(now: now, prefs: const PrefValues({}), insights: saved),
+      entry: const _Throws(),
+    );
+    expect(c.insights, same(saved));
   });
 
   test('the digest turned off: its run is not scheduled again', () async {
@@ -221,4 +254,19 @@ class _NotingApi extends JobApi {
     }
     return super.llmPropose(system, message);
   }
+}
+
+/// An insights entry with a bug.
+final class _Throws extends JobEntry<SavedInsights> {
+  const _Throws();
+  @override
+  JobKind get kind => JobKind.insights;
+  @override
+  String periodOf(JobContext context) => 'p';
+  @override
+  JobStep<SavedInsights> run(JobContext context, SavedInsights? saved) => throw StateError('bug');
+  @override
+  Object? encode(SavedInsights state) => null;
+  @override
+  SavedInsights? decode(Object? json) => null;
 }

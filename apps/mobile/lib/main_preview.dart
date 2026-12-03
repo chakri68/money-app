@@ -1,7 +1,9 @@
+import 'dart:async' show unawaited;
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'app/budgets.dart';
 import 'app/jobs/job_runner.dart';
 import 'app/kv.dart';
 import 'app/links.dart';
@@ -10,10 +12,13 @@ import 'app/money_view.dart';
 import 'app/nudges/nudge_center.dart';
 import 'app/prefs.dart';
 import 'app/route_opener.dart';
+import 'app/routes.dart';
+import 'app/snapshot.dart' show Category;
 import 'app/shell.dart';
 import 'app/theme.dart';
 import 'features/activity/transactions_page.dart';
 import 'features/activity/txn_sheet.dart';
+import 'features/budgets/budgets_page.dart';
 import 'features/entry/entry_sheet.dart';
 import 'features/overview/overview_page.dart';
 import 'features/review/review_page.dart';
@@ -58,11 +63,17 @@ class _PreviewAppState extends State<PreviewApp> {
 
   late final _source = SampleMoneySource(
     widget.state ?? SampleState.values.asNameMap()[Uri.base.queryParameters['state']] ?? SampleState.data,
+    _prefs,
   );
   late final _money = MoneyModel(_source);
 
   // Settings and notifications in memory: nothing is stored or shown.
-  final _kv = MemoryKeyValueStore(sampleJobRuns(_sampleNow));
+  // ?budget=none|over: no budget, or the monthly one overspent (else a
+  // total and two categories, on track).
+  final _kv = MemoryKeyValueStore({
+    ...sampleJobRuns(_sampleNow),
+    ...sampleBudgets(Uri.base.queryParameters['budget']),
+  });
   late final _prefs = Prefs(_kv);
   late final _nudges = NudgeCenter(prefs: _prefs, store: _kv, notifier: MemoryNudgeNotifier(), interactive: true);
 
@@ -75,6 +86,7 @@ class _PreviewAppState extends State<PreviewApp> {
     splits: _source,
     entries: _source,
     payees: _source,
+    budgets: _source,
     openSettings: _openSettings,
     now: () => _sampleNow,
   );
@@ -84,8 +96,8 @@ class _PreviewAppState extends State<PreviewApp> {
   @override
   void initState() {
     super.initState();
-    // ?open=settings|txn|message|split|add|entry|category opens that page or
-    // sheet (screenshots).
+    // ?open=settings|txn|message|split|add|entry|category|budget|budgetsheet
+    // opens that page or sheet (screenshots).
     final open = Uri.base.queryParameters['open'];
     if (open != null) WidgetsBinding.instance.addPostFrameCallback((_) => _open(open));
   }
@@ -142,6 +154,23 @@ class _PreviewAppState extends State<PreviewApp> {
           await Future<void>.delayed(const Duration(milliseconds: 400));
           if (context.mounted) showCategoryPicker(context, txn);
         }
+      case 'budget':
+        await _opener(context, const BudgetRoute());
+      case 'budgetsheet':
+        // The sheet for a category budget (Food), with its hint.
+        unawaited(_opener(context, const BudgetRoute()));
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+        final top = _nav.currentContext;
+        if (top == null || !top.mounted) return;
+        final food = data.budgets.where((b) => b.category == Category.food.name).firstOrNull;
+        await showBudgetSheet(
+          top,
+          actions: _source,
+          category: Category.food,
+          current: food?.limitMinor,
+          suggestion: budgetSuggestion(data, Category.food),
+          lastMonth: DateTime(data.asOf.year, data.asOf.month - 1),
+        );
       case 'message':
         final id = data.review.map((i) => i.id).nonNulls.firstOrNull;
         if (id != null) showMessageSheet(context, () => _source.message(id));
@@ -166,6 +195,7 @@ class _PreviewAppState extends State<PreviewApp> {
         nudges: _nudges,
         jobs: JobLog(_kv),
         section: section,
+        onBudgets: () => _opener(context, const BudgetRoute()),
       ),
     ),
   );
@@ -234,6 +264,7 @@ class _PreviewAppState extends State<PreviewApp> {
                       entries: _source,
                       payees: _source,
                       now: _sampleNow,
+                      onBudget: () => _opener(context, const BudgetRoute()),
                     ),
                   ),
                 ),

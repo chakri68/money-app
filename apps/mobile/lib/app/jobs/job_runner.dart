@@ -127,7 +127,9 @@ class JobRun {
 
 /// The saved runs (`job:<kind>`), in the shared encrypted store: each kind's
 /// last run. Only one run of a kind is alive at a time (unique work), so a
-/// plain write is enough.
+/// plain write is enough: each kind is written only by its own lane (the
+/// digest and reminders compute insights for themselves without saving
+/// them, `app_jobs.dart`).
 class JobLog {
   const JobLog(this._store);
   final KeyValueStore _store;

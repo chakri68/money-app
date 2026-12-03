@@ -34,7 +34,8 @@ enum NudgeKind {
     live: true,
   ),
 
-  /// 80% and 100% of a budget (T8).
+  /// 80% and 100% of a budget (T8, `budgets.dart`): once a month per
+  /// budget and threshold; held in quiet hours.
   budget(
     label: 'Budget alerts',
     detail: 'When spending nears or passes a budget.',
@@ -42,6 +43,7 @@ enum NudgeKind {
     dedupeFor: Duration(days: 40),
     rateLimit: 4,
     rateWindow: Duration(days: 1),
+    live: true,
   ),
 
   /// The daily or weekly summary (T9).

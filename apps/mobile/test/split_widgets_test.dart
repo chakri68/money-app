@@ -133,6 +133,31 @@ void main() {
     expect([for (final x in s.shares) x.amountMinor], [60000, 25050]);
   });
 
+  testWidgets('a huge amount, a zero part: explained, never thrown; typed amounts survive a method switch', (t) async {
+    await openSheet(t, dinner.withSplit(_split));
+    await t.tap(find.widgetWithText(TextButton, 'Edit'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Amounts'));
+    await t.pumpAndSettle();
+    await t.enterText(find.byKey(const ValueKey('amount-Asha')), '99999999999999');
+    await t.pump();
+    expect(t.takeException(), isNull);
+    expect(find.text('That amount is too large.'), findsOneWidget);
+    expect(t.widget<FilledButton>(find.widgetWithText(FilledButton, 'Save split')).onPressed, isNull);
+
+    await t.enterText(find.byKey(const ValueKey('amount-Asha')), '');
+    await t.pump();
+    expect(find.text('Everyone needs a part above ₹0; remove them instead.'), findsOneWidget);
+    expect(t.widget<FilledButton>(find.widgetWithText(FilledButton, 'Save split')).onPressed, isNull);
+
+    await t.enterText(find.byKey(const ValueKey('amount-Asha')), '123');
+    await t.tap(find.text('Shares'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Amounts'));
+    await t.pumpAndSettle();
+    expect(find.widgetWithText(TextField, '123'), findsOneWidget);
+  });
+
   testWidgets('shares: more shares for you; remove a person', (t) async {
     await openSheet(t, dinner.withSplit(_split));
     await t.tap(find.widgetWithText(TextButton, 'Edit'));
@@ -247,10 +272,17 @@ void main() {
       orphaned: true,
       split: _split,
     );
-    await host(t, (_) => SplitsPage(people: balancesOf([orphan]), actions: splits));
+    final live = dinner.withSplit(_split).splitPayment!;
+    final people = balancesOf([orphan, live]);
+    // Shown, not counted: only the live split's open share.
+    expect({for (final p in people) p.name: p.amountMinor}, {'Asha': 30000, 'Ravi': 0});
+    expect(owedToYou(people), 30000);
+    await host(t, (_) => SplitsPage(people: people, actions: splits));
     await t.pumpAndSettle();
-    expect(find.textContaining('No longer recorded'), findsNWidgets(2));
-    await t.tap(find.text('Gone Shop').first);
+    expect(find.textContaining('No longer recorded, not counted'), findsNWidgets(2));
+    // An orphan is deleted, not settled: only the live open share has Settle.
+    expect(find.widgetWithText(TextButton, 'Settle'), findsOneWidget);
+    await t.tap(find.widgetWithText(TextButton, 'Delete').first);
     await t.pumpAndSettle();
     expect(find.text('Payment no longer recorded'), findsOneWidget);
     await t.tap(find.text('Delete split'));
@@ -285,7 +317,9 @@ void main() {
     addTearDown(t.view.reset);
     await t.pumpWidget(const PreviewApp(state: SampleState.data));
     await t.pumpAndSettle();
-    expect(find.text(' owed to you'), findsOneWidget);
+    // Sample: Asha 216 + Ravi 676; Meera's orphaned 900 is not counted.
+    expect(find.text(' owed to you, all time'), findsOneWidget);
+    expect(find.text('₹892'), findsOneWidget);
     await t.tap(find.descendant(of: find.byType(FrostedNavBar), matching: find.text('Activity')));
     await t.pumpAndSettle();
     await t.longPress(find.widgetWithText(TxnRow, 'Rapido'));

@@ -71,6 +71,7 @@ void main() {
     await expectLater(save(1, [const ShareInput('Asha', 90001)]), throwsA(isA<InvalidSplit>()));
     await expectLater(save(90002, [const ShareInput('Asha', -1)]), throwsA(isA<InvalidSplit>()));
     await expectLater(save(90001, []), throwsA(isA<InvalidSplit>()));
+    await expectLater(save(90001, [const ShareInput('Asha', 0)]), throwsA(isA<InvalidSplit>()));
     await expectLater(save(1, [const ShareInput('  ', 90000)]), throwsA(isA<InvalidSplit>()));
     await expectLater(
       save(1, [const ShareInput('Asha', 45000), const ShareInput('ASHA', 45000)]),
@@ -203,6 +204,33 @@ void main() {
           reason: t,
         );
       }
+      after.close();
+    });
+
+    test('a 2 → 3 upgrade cut short (people made, version still 2) completes on the next open', () async {
+      var s = LedgerStore.open(NativeDatabase(File(path)), clock: () => fixedClock);
+      final id = await post(s, 'sms:1', reading(amount: 1000));
+      await s.close();
+      final raw = sqlite3.open(path);
+      for (final t in ['split_shares', 'splits']) {
+        raw.execute('DROP TABLE $t');
+      }
+      raw.execute("INSERT INTO people (name, name_key, created_at) VALUES ('Asha', 'asha', 1)");
+      raw.execute('PRAGMA user_version = 2');
+      raw.close();
+
+      s = LedgerStore.open(NativeDatabase(File(path)), clock: () => fixedClock);
+      expect((await s.people()).map((p) => p.name), ['Asha']);
+      final split = await s.saveSplit(
+        id,
+        method: SplitMethod.equal,
+        yourMinor: 500,
+        shares: const [ShareInput('ASHA', 500)],
+      );
+      expect(split.shares.single.person.name, 'Asha');
+      await s.close();
+      final after = sqlite3.open(path);
+      expect(after.select('PRAGMA user_version').single.values.single, 3);
       after.close();
     });
 

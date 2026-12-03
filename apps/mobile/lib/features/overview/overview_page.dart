@@ -221,8 +221,9 @@ class _SpendCard extends StatelessWidget {
             alignment: Alignment.centerLeft,
             child: Amount(data.spentMinor, compact: true, style: heroAmountStyle(context)),
           ),
-          // Spend counts the full payments; what people owe you back is a
-          // receivable, shown beside it (decisions.md).
+          // Spend counts the full payments; what people owe you back (all
+          // open shares, not this month's) is a receivable, shown beside it
+          // (decisions.md).
           if (owedToYou(data.people) case final owed when owed > 0) ...[
             const SizedBox(height: Space.xs),
             Row(
@@ -230,7 +231,14 @@ class _SpendCard extends StatelessWidget {
                 Icon(Icons.call_split, size: 14, color: c.accent),
                 const SizedBox(width: Space.xs),
                 Amount(owed, compact: true, credit: true, style: t.bodySmall?.copyWith(fontWeight: FontWeight.w600)),
-                Text(' owed to you', style: t.bodySmall?.copyWith(color: c.muted)),
+                Flexible(
+                  child: Text(
+                    ' owed to you, all time',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: t.bodySmall?.copyWith(color: c.muted),
+                  ),
+                ),
               ],
             ),
           ],

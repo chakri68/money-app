@@ -92,14 +92,17 @@ SplitParts splitByAmounts(int totalMinor, List<int> others) {
   return SplitParts(totalMinor - theirs, List.of(others));
 }
 
-/// Checks a split to be stored: at least one other person, no negative
-/// part, and the parts add up to [totalMinor] exactly. Throws [InvalidSplit].
+/// Checks a split to be stored: at least one other person, each other
+/// person's part above zero (someone with nothing to pay is not in the
+/// split), yours not negative, and the parts add up to [totalMinor] exactly.
+/// Throws [InvalidSplit].
 void checkSplit(int totalMinor, SplitParts parts) {
   _checkTotal(totalMinor);
   if (parts.othersMinor.isEmpty) throw const InvalidSplit('split with at least one other person');
   if (parts.yourMinor < 0 || parts.othersMinor.any((a) => a < 0)) {
     throw const InvalidSplit('parts must not be negative');
   }
+  if (parts.othersMinor.any((a) => a == 0)) throw const InvalidSplit("another person's part is zero");
   if (parts.totalMinor != totalMinor) throw const InvalidSplit('the parts do not add up to the payment');
 }
 

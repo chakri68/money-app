@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart' show FilteringTextInputFormatter, LengthLimitingTextInputFormatter;
 import 'package:money_domain/money_domain.dart'
-    show InvalidSplit, Money, formatInr, splitByAmounts, splitByShares, splitEqually;
+    show AmountOutOfRange, InvalidSplit, Money, formatInr, splitByAmounts, splitByShares, splitEqually;
 
 import '../../app/amount.dart';
 import '../../app/snapshot.dart';
@@ -69,6 +70,10 @@ class _SplitEditorState extends State<SplitEditor> {
   var _busy = false;
   String? _error;
 
+  /// The user typed an amount: switching back to Amounts keeps what they
+  /// typed instead of prefilling it again.
+  var _typed = false;
+
   int get _total => widget.txn.amountMinor;
 
   @override
@@ -97,8 +102,9 @@ class _SplitEditorState extends State<SplitEditor> {
   });
 
   void _setMethod(SplitMethod m) => setState(() {
-    // Amounts start from what the split was showing.
-    if (m == SplitMethod.amounts && _method != SplitMethod.amounts) {
+    // Amounts start from what the split was showing, unless the user typed
+    // some already.
+    if (m == SplitMethod.amounts && _method != SplitMethod.amounts && !_typed) {
       final (parts, _) = _compute();
       if (parts != null) {
         for (final (i, p) in _people.indexed) {
@@ -114,7 +120,7 @@ class _SplitEditorState extends State<SplitEditor> {
   (SplitParts?, String?) _compute() {
     if (_people.isEmpty) return (null, null);
     try {
-      return switch (_method) {
+      final (parts, problem) = switch (_method) {
         SplitMethod.equal => (splitEqually(_total, _people.length), null),
         SplitMethod.shares => (
           splitByShares(_total, you: _yourWeight, others: [for (final p in _people) p.weight]),
@@ -122,6 +128,11 @@ class _SplitEditorState extends State<SplitEditor> {
         ),
         SplitMethod.amounts => _amounts(),
       };
+      // A person with nothing to pay is not part of the split.
+      if (parts != null && parts.othersMinor.any((a) => a == 0)) {
+        return (null, 'Everyone needs a part above ₹0; remove them instead.');
+      }
+      return (parts, problem);
     } on InvalidSplit {
       return (null, 'Give at least one share.');
     }
@@ -141,6 +152,8 @@ class _SplitEditorState extends State<SplitEditor> {
         amounts.add(m);
       } on FormatException {
         return (null, 'Enter amounts like 250 or 250.50.');
+      } on AmountOutOfRange {
+        return (null, 'That amount is too large.');
       }
     }
     final theirs = amounts.fold(0, (a, b) => a + b);
@@ -341,8 +354,12 @@ class _SplitEditorState extends State<SplitEditor> {
                                   child: TextField(
                                     key: ValueKey('amount-${p.name}'),
                                     controller: p.amount,
-                                    onChanged: (_) => setState(() {}),
+                                    onChanged: (_) => setState(() => _typed = true),
                                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                    inputFormatters: [
+                                      FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
+                                      LengthLimitingTextInputFormatter(16),
+                                    ],
                                     textAlign: TextAlign.end,
                                     decoration: const InputDecoration(prefixText: '₹ ', hintText: '0', isDense: true),
                                   ),

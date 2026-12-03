@@ -152,8 +152,9 @@ class SplitsPage extends StatelessWidget {
         title: Text(payment.orphaned ? 'Payment no longer recorded' : payment.title),
         content: Text(
           payment.orphaned
-              ? 'Its messages turned out not to be a payment, or were merged into another. '
-                    'The split stays until you delete it.'
+              ? 'Its messages turned out not to be a payment, were merged into another, or were read again '
+                    'with a different amount (then it is listed as a new payment: split that one and delete '
+                    'this). Until you delete it, this split is kept but not counted.'
               : 'This payment is from before your Track-from date, so it is not listed in Activity.',
         ),
         actions: [
@@ -227,11 +228,13 @@ class _ShareRowState extends State<_ShareRow> {
     final p = s.payment;
     final at = p.at;
     final note = p.orphaned
-        ? 'No longer recorded'
+        ? 'No longer recorded, not counted'
         : p.changed
         ? 'Amount changed'
         : null;
     final meta = [if (at != null) shortDate(at), if (s.settled) 'Settled'].join(' · ');
+    // Not counted in any balance: muted, and deleted rather than settled.
+    final quiet = s.settled || p.orphaned;
     return InkWell(
       onTap: widget.onOpen,
       child: Padding(
@@ -244,7 +247,7 @@ class _ShareRowState extends State<_ShareRow> {
                 children: [
                   Text(
                     p.title,
-                    style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w500, color: s.settled ? c.muted : null),
+                    style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w500, color: quiet ? c.muted : null),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
@@ -271,16 +274,18 @@ class _ShareRowState extends State<_ShareRow> {
             const SizedBox(width: Space.sm),
             Amount(
               s.amountMinor,
-              credit: !s.settled && !p.credit,
-              style: t.bodyMedium?.copyWith(color: s.settled ? c.muted : null),
+              credit: !quiet && !p.credit,
+              style: t.bodyMedium?.copyWith(color: quiet ? c.muted : null),
             ),
             if (widget.actions != null)
               SizedBox(
                 width: 76,
-                child: TextButton(
-                  onPressed: _busy ? null : () => _settle(!s.settled),
-                  child: Text(s.settled ? 'Undo' : 'Settle'),
-                ),
+                child: p.orphaned
+                    ? TextButton(onPressed: widget.onOpen, child: const Text('Delete'))
+                    : TextButton(
+                        onPressed: _busy ? null : () => _settle(!s.settled),
+                        child: Text(s.settled ? 'Undo' : 'Settle'),
+                      ),
               ),
           ],
         ),

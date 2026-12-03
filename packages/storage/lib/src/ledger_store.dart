@@ -725,6 +725,7 @@ final class LedgerStore {
   /// ([settled]), or open again (undo). Throws [StateError] when there is no
   /// such share.
   Future<void> settleShare(String txnId, int personId, {required bool settled}) => _db.transaction(() async {
+    await _writeLock();
     final split = await (_db.select(_db.splits)..where((r) => r.txnId.equals(txnId))).getSingleOrNull();
     final n = split == null
         ? 0

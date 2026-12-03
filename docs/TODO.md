@@ -39,7 +39,7 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   or a headless engine); the split survives the next read and apply job.
 - **A split does not follow its payment when a re-read changes the amount**:
   the re-read posts a new transaction and the split stays on the voided one
-  (orphaned, still counted). Offer "Move the split to this payment" when the
+  (orphaned, listed but not counted). Offer "Move the split to this payment" when the
   orphan's messages now back exactly one posted payment.
 - **Re-decide a message left alone on a transaction after a Detach**: when a
   message is detached from a transaction (re-read, decision change), the other
@@ -134,6 +134,7 @@ Branch `real-ui`:
 - Fix-round review fixes: made-up values replace real ones in examples, tests and docs; a dropped name or category no longer fails a format check; the prompt's "copy exactly" rule scoped to the money fields; mandate hex ids never a name ("AutoPay", also from mandate wording in the text); gateway-first UPI ids stay masked; short model names kept; onAccentSoft/onNegativeSoft for small text on soft fills; investments indigo; zara/lifestyle/trends fallback keywords tightened; selected chips w600; account kind prefers "A/c" over a bare "card" (`ec0c0dd`)
 - Re-review minors: a card issuer's upcoming item is "Card bill" before AutoPay wording in its text; investments a lighter indigo in dark mode (3:1 on its tint, tested for every category) (`ce9d3d5`)
 - Split a payment with people (owner: "Allow splits from activity too"): from the transaction sheet or a long press on an Activity row; people added by name and remembered; equally, by amounts or by shares, exact in paise with the remainder yours (`packages/domain` `split.dart`, property tests); stored in the ledger (`people`, `splits`, `split_shares`, schema 3, Drift step 2 → 3 tested on a version-2 file); survives re-reads, orphaned (kept, marked) when its payment is voided; Splits tab with balances, payments per person, Settle and Undo; edit and delete from the sheet; Overview "₹X owed to you" beside the full spend; preview sample people and splits (`4eca46a`)
+- Split review fixes: orphaned splits listed but not counted; a too-large amount is explained, not thrown; no ₹0 parts; settling takes the write lock; orphan copy covers a re-read with another amount; typed amounts survive a method switch; "owed to you, all time" (this commit)
 
 Branch `track-from`:
 - Track from a date: import, read, record and count only from it; default start of this month, saved once; Activity row with three choices (`baddd09`); formats card and decisions follow the date (`571d0ce`)

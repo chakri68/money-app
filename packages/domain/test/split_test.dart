@@ -60,6 +60,9 @@ void main() {
     expect(() => checkSplit(100, const SplitParts(33, [33, 33])), throwsA(isA<InvalidSplit>()));
     expect(() => checkSplit(100, const SplitParts(-1, [101])), throwsA(isA<InvalidSplit>()));
     expect(() => checkSplit(100, const SplitParts(100, [])), throwsA(isA<InvalidSplit>()));
+    // Someone with nothing to pay: remove them instead.
+    expect(() => checkSplit(100, const SplitParts(100, [0])), throwsA(isA<InvalidSplit>()));
+    checkSplit(100, const SplitParts(0, [100]));
   });
 
   group('properties (random payments and people)', () {
@@ -76,7 +79,11 @@ void main() {
       for (final o in p.othersMinor) {
         expect(o, greaterThanOrEqualTo(0), reason: 'theirs: $why');
       }
-      checkSplit(total, p);
+      if (p.othersMinor.every((o) => o > 0)) {
+        checkSplit(total, p);
+      } else {
+        expect(() => checkSplit(total, p), throwsA(isA<InvalidSplit>()));
+      }
     }
 
     test('equal: exact sum, never negative, you get at most n paise more, deterministic', () {

@@ -207,7 +207,8 @@ class PersonBalance {
   const PersonBalance(this.name, this.amountMinor, {this.payments = const []});
   final String name;
 
-  /// Positive: they owe you. Negative: you owe them. Open shares only.
+  /// Positive: they owe you. Negative: you owe them. Open shares of
+  /// recorded payments only (orphaned splits are not counted).
   final int amountMinor;
 
   /// Their parts of split payments, newest first, settled ones included.
@@ -216,8 +217,9 @@ class PersonBalance {
 
 /// Each person's balance over [payments] (their open shares: owed to you for
 /// a payment you made, owed by you for money you received), people with a
-/// balance first (largest first), then by name. A person whose shares are
-/// all settled is listed with 0.
+/// balance first (largest first), then by name. Shares of orphaned splits are
+/// listed under the person but not counted. A person whose shares are all
+/// settled (or orphaned) is listed with 0.
 List<PersonBalance> balancesOf(List<SplitPayment> payments) {
   final byName = <String, (String, int, List<PersonShare>)>{};
   final ordered = [...payments]
@@ -227,7 +229,10 @@ List<PersonBalance> balancesOf(List<SplitPayment> payments) {
       final key = x.name.trim().toLowerCase();
       final (name, sum, list) = byName[key] ?? (x.name, 0, <PersonShare>[]);
       list.add(PersonShare(payment: p, amountMinor: x.amountMinor, settled: x.settled));
-      byName[key] = (name, x.settled ? sum : sum + (p.credit ? -x.amountMinor : x.amountMinor), list);
+      // An orphaned split is listed, never counted: its payment is no longer
+      // recorded (not a payment after all, or re-read as another one).
+      final counted = !x.settled && !p.orphaned;
+      byName[key] = (name, counted ? sum + (p.credit ? -x.amountMinor : x.amountMinor) : sum, list);
     }
   }
   final out = [for (final (name, sum, list) in byName.values) PersonBalance(name, sum, payments: list)];

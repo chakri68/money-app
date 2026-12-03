@@ -180,7 +180,10 @@ void main() {
       s = await source.load();
       expect(s.txns.where((t) => t.id == dinner), isEmpty);
       final asha = s.people.single;
-      expect(asha.amountMinor, 45000 + 15000, reason: 'kept and counted until the user deletes it');
+      // Listed until the user deletes it, but not counted (no money moved, or
+      // the payment is recorded again under a new id); the untracked one is.
+      expect(asha.amountMinor, 15000);
+      expect(owedToYou(s.people), 15000);
       final gone = asha.payments.firstWhere((p) => p.payment.txnId == dinner).payment;
       expect(gone.orphaned, isTrue);
       expect(gone.title, 'Dinner Place');
@@ -212,6 +215,7 @@ void main() {
     expect(s.txns.firstWhere((t) => t.id == now2).split, isNull);
     final p = s.people.single.payments.single.payment;
     expect((p.txnId, p.orphaned, p.split.totalMinor), (cab, true, 50000));
+    expect(s.people.single.amountMinor, 0, reason: 'a re-split of the new payment must not count twice');
   });
 
   test('a split whose payment amount differs is flagged as changed', () {

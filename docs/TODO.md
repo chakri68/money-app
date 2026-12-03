@@ -103,6 +103,8 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
 
 Then:
 
+0. **Everyday features on shared foundations** (plan `docs/superpowers/plans/2026-12-03-everyday-features.md`, branch `everyday`): insights, payee memory, nudges, routes, prefs, jobs, people/UPI, blobs, security; then quick add widget/tile, smart defaults, ask-once categories, budgets, digest, subscriptions, card bills, split reminders with UPI links, auto-settle, groups, app lock, encrypted backup, unusual charge alerts, Ask, receipt photos.
+
 1. **Coverage meter on Overview**: the snapshot's coverage is null (no
    "how much of your spending the app sees" figure yet); define it from the
    ledger (e.g. accounts and sources seen this month) and show it. (The real

@@ -4,6 +4,7 @@ import 'package:money_domain/money_domain.dart' show SplitMethod, SplitParts;
 import 'package:money_insights/money_insights.dart' as insights show balancesOf, balanceTotals;
 
 import 'insights.dart';
+import 'jobs/saved_insights.dart';
 import 'payee_memory.dart';
 import 'theme.dart';
 
@@ -59,6 +60,7 @@ class Txn {
     this.named = true,
     this._payeeRef,
     this.categoryChosen = false,
+    this.mandate = false,
   });
 
   /// The ledger's transaction id (null in sample data).
@@ -108,6 +110,11 @@ class Txn {
   /// [category] is the user's choice (not the model's or the keyword table's).
   final bool categoryChosen;
 
+  /// It came through a mandate, AutoPay or standing instruction (a hint
+  /// from its counterparty: a UMN, mandate wording), for insights'
+  /// subscriptions.
+  final bool mandate;
+
   /// This transaction split as [split] (null: not split).
   Txn withSplit(TxnSplit? split) => copyWith(split: () => split);
 
@@ -130,6 +137,7 @@ class Txn {
     named: named,
     payeeRef: _payeeRef,
     categoryChosen: categoryChosen ?? this.categoryChosen,
+    mandate: mandate,
   );
 
   /// The split as the Splits tab lists it (null when not split or without
@@ -445,6 +453,7 @@ class MoneySnapshot {
     this.payeeChoices = const {},
     this.lastEntryAccount,
     this.budgets = const [],
+    this.recurrences = const [],
     DateTime? asOf,
   }) : _asOf = asOf; // ignore: prefer_initializing_formals
 
@@ -465,6 +474,7 @@ class MoneySnapshot {
       payeeChoices = const {},
       lastEntryAccount = null,
       budgets = const [],
+      recurrences = const [],
       _asOf = null;
 
   final DateTime month;
@@ -505,6 +515,12 @@ class MoneySnapshot {
   /// The monthly budgets set (`Prefs.budgets`); empty: none, and the
   /// screens look as they did before budgets.
   final List<MonthlyBudget> budgets;
+
+  /// The recurring payments the insights job saved last
+  /// (`SavedInsights.recurrences`, read with the snapshot, never computed by
+  /// a screen): subscriptions (T10, `subscriptions.dart`) and Upcoming's
+  /// due dates. Empty before its first run.
+  final List<SavedRecurrence> recurrences;
 
   /// When this snapshot was loaded ("now" for its figures: days left in a
   /// budget). Without one, the evening of the last day in

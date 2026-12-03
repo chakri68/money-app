@@ -18,13 +18,25 @@ Color creditColor(BuildContext context) => AppColors.of(context).accent;
 
 /// An amount in paise, with tabular figures. Credits get "+" and the accent.
 class Amount extends StatelessWidget {
-  const Amount(this.minor, {super.key, this.credit = false, this.style, this.signed = false, this.compact = false});
+  const Amount(
+    this.minor, {
+    super.key,
+    this.credit = false,
+    this.style,
+    this.signed = false,
+    this.compact = false,
+    this.paiseIfAny = false,
+  });
   final int minor;
   final bool credit;
   final bool signed;
 
   /// Drops paise ("₹42,310").
   final bool compact;
+
+  /// Paise only when there are any ("₹649", "₹124.92"): an exact figure
+  /// that is usually whole (a subscription's price, its monthly cost).
+  final bool paiseIfAny;
   final TextStyle? style;
 
   @override
@@ -32,6 +44,7 @@ class Amount extends StatelessWidget {
     final hidden = PrivacyMode.of(context)?.value ?? false;
     var text = formatInr(minor.abs());
     if (compact) text = text.replaceFirst(RegExp(r'\.\d\d$'), '');
+    if (paiseIfAny) text = text.replaceFirst(RegExp(r'\.00$'), '');
     if (signed) text = '${credit ? '+' : '−'}$text';
     final base = style ?? DefaultTextStyle.of(context).style;
     final w = Text(

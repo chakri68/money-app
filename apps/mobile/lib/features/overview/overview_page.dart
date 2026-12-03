@@ -11,6 +11,7 @@ import '../../app/payee_memory.dart';
 import '../../app/review_actions.dart';
 import '../../app/snapshot.dart';
 import '../../app/split_actions.dart';
+import '../../app/subscriptions.dart' show relativeDay, upcomingOf;
 import '../../app/surfaces.dart';
 import '../../app/theme.dart';
 import '../../app/txn_detail.dart';
@@ -24,6 +25,7 @@ const _months = [
   'July', 'August', 'September', 'October', 'November', 'December',
 ];
 String monthName(DateTime d) => _months[d.month - 1];
+String _capital(String s) => s.isEmpty ? s : '${s[0].toUpperCase()}${s.substring(1)}';
 String shortDate(DateTime d) => '${d.day} ${_months[d.month - 1].substring(0, 3)}';
 
 /// How to split a payment, when nothing is split yet.
@@ -50,6 +52,7 @@ class OverviewPage extends StatelessWidget {
     this.payees,
     this.now,
     this.onBudget,
+    this.onSubscriptions,
   });
   final MoneySnapshot data;
   final VoidCallback? onSeeAll;
@@ -84,6 +87,10 @@ class OverviewPage extends StatelessWidget {
   /// card, its budget line, the category budgets. Null: no budget
   /// affordance (the card looks as before budgets).
   final VoidCallback? onBudget;
+
+  /// Opens the Subscriptions page (`money://subscriptions`): Upcoming's
+  /// "See all" and its renewals. Null: no link.
+  final VoidCallback? onSubscriptions;
 
   void _add(BuildContext context) => showEntrySheet(
     context,
@@ -145,6 +152,9 @@ class OverviewPage extends StatelessWidget {
     final c = AppColors.of(context);
     final budgets = budgetLinesOf(data);
     final categoryBudgets = categoryBudgetsOf(budgets);
+    // Renewals by their expected date (insights' recurrences, as saved),
+    // then the reminders the ledger noticed.
+    final upcoming = upcomingOf(data);
     return ListView(
       padding: pagePadding(context),
       children: [
@@ -187,8 +197,17 @@ class OverviewPage extends StatelessWidget {
           const SizedBox(height: Space.md),
           _ReviewNudge(count: data.review.where(toCheck).length, onTap: onReview),
         ],
-        const SectionTitle('Upcoming'),
-        if (data.upcoming.isEmpty)
+        SectionTitle(
+          'Upcoming',
+          action: onSubscriptions == null
+              ? null
+              : TextButton(
+                  key: const ValueKey('upcoming-see-all'),
+                  onPressed: onSubscriptions,
+                  child: const Text('See all'),
+                ),
+        ),
+        if (upcoming.isEmpty)
           Surface(child: Text('Nothing coming up that we know of.', style: t.bodyMedium?.copyWith(color: c.muted)))
         else
           // Sized from the tiles' content (any font scale); tiles in a row
@@ -200,9 +219,9 @@ class OverviewPage extends StatelessWidget {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  for (final (i, u) in data.upcoming.indexed) ...[
+                  for (final (i, u) in upcoming.indexed) ...[
                     if (i > 0) const SizedBox(width: Space.md),
-                    _UpcomingTile(u),
+                    _UpcomingTile(u, now: data.asOf, onTap: u.due == null ? null : onSubscriptions),
                   ],
                 ],
               ),
@@ -565,8 +584,10 @@ class _ReviewNudge extends StatelessWidget {
 }
 
 class _UpcomingTile extends StatelessWidget {
-  const _UpcomingTile(this.c);
+  const _UpcomingTile(this.c, {required this.now, this.onTap});
   final UpcomingCharge c;
+  final DateTime now;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -577,12 +598,13 @@ class _UpcomingTile extends StatelessWidget {
       child: Surface(
         radius: Radii.card - 4,
         padding: const EdgeInsets.all(Space.lg),
+        onTap: onTap,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              c.due != null ? shortDate(c.due!) : 'Seen ${shortDate(c.noticed!)}',
+              c.due != null ? 'Due ${shortDate(c.due!)}' : 'Seen ${shortDate(c.noticed!)}',
               style: t.labelMedium?.copyWith(color: colors.muted, fontWeight: FontWeight.w600),
             ),
             const SizedBox(height: Space.md),
@@ -590,7 +612,15 @@ class _UpcomingTile extends StatelessWidget {
             const SizedBox(height: 2),
             Amount(c.amountMinor, compact: true, style: t.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
             const SizedBox(height: 2),
-            Text(c.via, style: t.labelSmall?.copyWith(color: colors.muted), maxLines: 1, overflow: TextOverflow.ellipsis),
+            Text(
+              switch (c.due) {
+                final due? => '${_capital(relativeDay(due, now))} · ${c.via}',
+                null => c.via,
+              },
+              style: t.labelSmall?.copyWith(color: colors.muted),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
           ],
         ),
       ),

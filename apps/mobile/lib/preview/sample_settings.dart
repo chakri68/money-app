@@ -11,6 +11,7 @@ import '../app/prefs.dart';
 import '../app/routes.dart';
 import '../app/settings_frame.dart';
 import '../features/budgets/budgets_page.dart' show BudgetsSettingsSection;
+import '../features/subscriptions/subscriptions_page.dart' show SubscriptionsSettingsSection;
 
 /// The Settings page with made-up state, from the capture-free pieces (the
 /// device page, `lib/features/settings/`, reaches capture and the ledger).
@@ -23,10 +24,14 @@ class SampleSettingsPage extends StatefulWidget {
     this.jobs,
     this.section,
     this.onBudgets,
+    this.onSubscriptions,
   });
 
   /// Opens the Budgets page (the Budgets section).
   final VoidCallback? onBudgets;
+
+  /// Opens the Subscriptions page (`money://subscriptions`).
+  final VoidCallback? onSubscriptions;
 
   /// The preview's theme, switched here at phone width (preview only).
   final ValueNotifier<ThemeMode>? themeMode;
@@ -102,6 +107,7 @@ class _SampleSettingsPageState extends State<SampleSettingsPage> {
           ],
         ),
         if (widget.onBudgets case final open?) BudgetsSettingsSection(prefs: widget.prefs, onOpen: open),
+        if (widget.onSubscriptions case final open?) SubscriptionsSettingsSection(onOpen: open),
         NotificationsSection(key: _notifications, prefs: widget.prefs, nudges: widget.nudges, jobs: widget.jobs),
         SettingsSection(
           'Reading',

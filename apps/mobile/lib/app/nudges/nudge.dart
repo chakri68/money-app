@@ -63,14 +63,17 @@ enum NudgeKind {
     live: true,
   ),
 
-  /// A subscription or mandate due soon (T10).
+  /// A subscription due in two days, or one whose price went up (T10,
+  /// `subscriptions.dart`): from the reminders job each morning; renewals
+  /// due the same day come as one.
   renewal(
     label: 'Renewals',
-    detail: 'Two days before a subscription renews.',
-    lockScreen: 'A renewal is coming up',
+    detail: 'Two days before a subscription renews, and when a price goes up.',
+    lockScreen: 'Upcoming renewal',
     dedupeFor: Duration(days: 20),
     rateLimit: 5,
     rateWindow: Duration(days: 1),
+    live: true,
   ),
 
   /// A card bill due soon (T11).

@@ -1,6 +1,6 @@
 /// Money computations over posted payments (foundation F1, ADR-005): the one
 /// place features compute totals, series, budgets, recurrences, anomalies,
-/// digests, split balances and settlements. Pure Dart: no Flutter, no storage, no IO,
+/// digests, subscriptions, split balances and settlements. Pure Dart: no Flutter, no storage, no IO,
 /// no clock (callers pass `now`). Amounts are `int` paise.
 library;
 
@@ -16,4 +16,5 @@ export 'src/period.dart';
 export 'src/recurrence.dart';
 export 'src/settlement.dart';
 export 'src/spend_query.dart';
-export 'src/stats.dart' show floorToRupee, medianOf, percentChange;
+export 'src/stats.dart' show daysBetween, floorToRupee, medianOf, percentChange;
+export 'src/subscription.dart';

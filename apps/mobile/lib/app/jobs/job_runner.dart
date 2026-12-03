@@ -6,6 +6,7 @@ import '../insights.dart';
 import '../kv.dart';
 import '../nudges/nudge.dart';
 import '../nudges/nudge_center.dart';
+import '../payee_memory.dart';
 import '../prefs.dart';
 import 'job_kind.dart';
 import 'saved_insights.dart';
@@ -23,6 +24,7 @@ class JobContext {
     this.insights,
     this.trackedFrom,
     this.toReview = 0,
+    this.payeeChoices = const {},
   });
   final DateTime now;
   final PrefValues prefs;
@@ -34,6 +36,10 @@ class JobContext {
 
   /// Items to check in Review, as the Review tab counts them (`toCheck`).
   final int toReview;
+
+  /// Payee memory's stored choices for the payees of [payments] (as the
+  /// screens' snapshot has them): "Not a subscription" (T10).
+  final Map<PayeeRef, PayeeChoices> payeeChoices;
 
   /// What the insights job saved last (null before its first run). For the
   /// other jobs; the insights entry must not compare with it (it may be its

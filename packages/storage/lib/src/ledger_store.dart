@@ -1054,7 +1054,8 @@ final class LedgerStore {
       _payeeWrite(payee, (now) => PayeeProfilesCompanion(askedCategoryAt: Value(now)));
 
   /// Whether the unusual-charge [reason] (`AnomalyReason.name`) is fine for
-  /// [payee] ("This is fine"); false takes it back.
+  /// [payee] ("This is fine"), or another flag by name is set
+  /// (`notSubscription`); false takes it back.
   Future<void> setPayeeFine(PayeeKey payee, String reason, {required bool fine}) => _payeeWrite(
     payee,
     (_) => const PayeeProfilesCompanion(),

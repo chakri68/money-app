@@ -101,7 +101,7 @@ class _PreviewAppState extends State<PreviewApp> {
   @override
   void initState() {
     super.initState();
-    // ?open=settings|txn|message|split|add|entry|category|budget|budgetsheet
+    // ?open=settings|txn|message|split|add|entry|category|budget|budgetsheet|subscriptions
     // opens that page or sheet (screenshots).
     final open = Uri.base.queryParameters['open'];
     if (open != null) WidgetsBinding.instance.addPostFrameCallback((_) => _open(open));
@@ -161,6 +161,8 @@ class _PreviewAppState extends State<PreviewApp> {
         }
       case 'budget':
         await _opener(context, const BudgetRoute());
+      case 'subscriptions':
+        await _opener(context, const SubscriptionsRoute());
       case 'budgetsheet':
         // The sheet for a category budget (Food), with its hint.
         unawaited(_opener(context, const BudgetRoute()));
@@ -202,6 +204,7 @@ class _PreviewAppState extends State<PreviewApp> {
         jobs: JobLog(_kv),
         section: section,
         onBudgets: () => _opener(context, const BudgetRoute()),
+        onSubscriptions: () => _opener(context, const SubscriptionsRoute()),
       ),
     ),
   );
@@ -271,6 +274,7 @@ class _PreviewAppState extends State<PreviewApp> {
                       payees: _source,
                       now: _sampleNow,
                       onBudget: () => _opener(context, const BudgetRoute()),
+                      onSubscriptions: () => _opener(context, const SubscriptionsRoute()),
                     ),
                   ),
                 ),

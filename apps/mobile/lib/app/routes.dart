@@ -10,7 +10,7 @@
 /// - `money://review`, `money://review/<id>`
 /// - `money://split/<txnId>`
 /// - `money://splits`, `money://splits/<personId>`
-/// - `money://budget`, `money://ask`
+/// - `money://budget`, `money://ask`, `money://subscriptions`
 /// - `money://activity?day=YYYY-MM-DD&filter=<filter>`,
 ///   `money://activity?from=YYYY-MM-DD&to=YYYY-MM-DD&filter=<filter>` (days inclusive)
 /// - `money://settings`, `money://settings/<section>`
@@ -64,6 +64,7 @@ sealed class AppRoute {
       'splits' => SplitsRoute(personId: arg),
       'budget' when arg == null => const BudgetRoute(),
       'ask' when arg == null => const AskRoute(),
+      'subscriptions' when arg == null => const SubscriptionsRoute(),
       'activity' when arg == null => _activity(q),
       'settings' => arg == null || _section.hasMatch(arg) ? SettingsRoute(section: arg) : null,
       _ => null,
@@ -240,6 +241,19 @@ final class BudgetRoute extends AppRoute {
   bool operator ==(Object other) => other is BudgetRoute;
   @override
   int get hashCode => 'budget'.hashCode;
+}
+
+/// The Subscriptions page (T10), over the Overview.
+final class SubscriptionsRoute extends AppRoute {
+  const SubscriptionsRoute();
+
+  @override
+  Uri _link() => AppRoute._uri('subscriptions');
+
+  @override
+  bool operator ==(Object other) => other is SubscriptionsRoute;
+  @override
+  int get hashCode => 'subscriptions'.hashCode;
 }
 
 /// Ask a question (the Overview until T18 adds its screen).

@@ -27,7 +27,8 @@ void main() {
     // Scroll it clear of the floating nav bar.
     await t.drag(find.byType(Scrollable).first, const Offset(0, -600));
     await t.pumpAndSettle();
-    await t.tap(find.text('See all'));
+    // Recent's (Upcoming's opens Subscriptions).
+    await t.tap(find.text('See all').last);
     await t.pumpAndSettle();
     expect(find.text('Today'), findsOneWidget);
 

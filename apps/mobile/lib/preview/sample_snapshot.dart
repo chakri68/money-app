@@ -1,5 +1,7 @@
 import 'package:money_domain/money_domain.dart' show formatInr;
 
+import '../app/insights.dart' show Cadence, MoneyFlow;
+import '../app/jobs/saved_insights.dart';
 import '../app/snapshot.dart';
 import '../app/txn_detail.dart';
 
@@ -257,12 +259,13 @@ MoneySnapshot sampleSnapshot() {
     spentLastMonthMinor: 3120000,
     incomeMinor: 18500000,
     dailySpendMinor: daily,
+    // Reminders the ledger noticed (no due date in the ledger); renewals
+    // come from the saved recurrences below.
     upcoming: [
-      UpcomingCharge(title: 'Video streaming', amountMinor: 14900, due: DateTime(2026, 11, 26), via: 'AutoPay'),
-      UpcomingCharge(title: 'Index fund SIP', amountMinor: 500000, due: DateTime(2026, 12, 1), via: 'E-Mandate'),
-      UpcomingCharge(title: 'Credit card bill', amountMinor: 4218000, due: DateTime(2026, 12, 4), via: 'Card ••2391'),
-      UpcomingCharge(title: 'Mobile plan', amountMinor: 34900, due: DateTime(2026, 12, 6), via: 'AutoPay'),
+      UpcomingCharge(title: 'Credit card bill', amountMinor: 4218000, noticed: DateTime(2026, 11, 22), via: 'Card ••2391'),
+      UpcomingCharge(title: 'Index fund SIP', amountMinor: 500000, noticed: DateTime(2026, 11, 23), via: 'E-Mandate'),
     ],
+    recurrences: sampleRecurrences(),
     coverage: 0.94,
     people: balancesOf([...txns.map((t) => t.splitPayment).nonNulls, ...sampleOrphanedSplits()]),
     knownPeople: const ['Asha', 'Meera', 'Ravi', 'Kabir'],
@@ -376,3 +379,53 @@ List<SplitPayment> sampleOrphanedSplits() => [
     ),
   ),
 ];
+
+/// Made-up recurring payments as the insights job would save them (T10):
+/// four subscriptions renewing (one whose price went up, one yearly), one
+/// stopped, and a SIP that is not a subscription.
+List<SavedRecurrence> sampleRecurrences() {
+  SavedRecurrence r(
+    String name,
+    Category category,
+    Cadence cadence,
+    int amount,
+    DateTime last,
+    DateTime next, {
+    int? previous,
+    bool mandate = false,
+    bool lapsed = false,
+    bool subscription = true,
+    String? lastId,
+  }) => SavedRecurrence(
+    payeeKey: name.toLowerCase(),
+    payee: name,
+    category: category.name,
+    flow: MoneyFlow.spend,
+    cadence: cadence,
+    currentMinor: amount,
+    previousMinor: previous,
+    lastMinor: amount,
+    lastAt: last,
+    lastId: lastId,
+    nextAt: next,
+    priceChanged: previous != null,
+    priceChangedAt: previous != null ? last : null,
+    spreadPercent: 0,
+    mandate: mandate,
+    lapsed: lapsed,
+    confidence: 100,
+    count: 6,
+    subscription: subscription,
+  );
+  final (m, y) = (Cadence.monthly, Cadence.yearly);
+  return [
+    r('Video streaming', Category.subscriptions, m, 14900, DateTime(2026, 10, 26, 6), DateTime(2026, 11, 26, 6), mandate: true),
+    r('Index fund SIP', Category.investments, m, 500000, DateTime(2026, 11, 22, 10), DateTime(2026, 12, 22, 10),
+        mandate: true, subscription: false, lastId: 'sample-7'),
+    r('Mobile plan', Category.bills, m, 34900, DateTime(2026, 11, 6, 8), DateTime(2026, 12, 6, 8), mandate: true),
+    r('Music streaming', Category.subscriptions, m, 11900, DateTime(2026, 11, 19, 9), DateTime(2026, 12, 19, 9),
+        previous: 9900, lastId: 'sample-10'),
+    r('Cloud storage', Category.subscriptions, y, 150000, DateTime(2026, 2, 14, 12), DateTime(2027, 2, 14, 12)),
+    r('Gym', Category.other, m, 99900, DateTime(2026, 8, 3, 7), DateTime(2026, 9, 3, 7), lapsed: true),
+  ];
+}

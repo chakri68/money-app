@@ -33,7 +33,7 @@ const keepOnLink = RouteSettings(name: 'keep-on-link');
 /// The tab a route opens on; null keeps the current one (Settings and the
 /// add sheet open over whatever is showing).
 int? tabOf(AppRoute route) => switch (route) {
-  BudgetRoute() || AskRoute() => 0,
+  BudgetRoute() || SubscriptionsRoute() || AskRoute() => 0,
   TxnRoute() || SplitRoute() || ActivityRoute() => 1,
   SplitsRoute() => 2,
   ReviewRoute() => 3,

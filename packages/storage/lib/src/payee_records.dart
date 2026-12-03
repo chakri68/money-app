@@ -67,7 +67,8 @@ final class PayeeRecord {
   final DateTime? askedCategoryAt;
 
   /// Unusual-charge reasons (insights' `AnomalyReason.name`) the user said
-  /// are fine for this payee, and when.
+  /// are fine for this payee, and when; also the app's other per-payee
+  /// flags by name (`notSubscription`, T10), so a flag needs no new column.
   final Map<String, DateTime> fine;
   final DateTime createdAt;
   final DateTime updatedAt;

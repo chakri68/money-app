@@ -20,6 +20,7 @@ import '../../capture/session.dart';
 import '../../capture/setup.dart' show requestSmsAndNotifications;
 import '../../capture/track_from.dart';
 import '../budgets/budgets_page.dart' show BudgetsSettingsSection;
+import '../subscriptions/subscriptions_page.dart' show SubscriptionsSettingsSection;
 import 'ai_read_card.dart';
 import 'formats_card.dart';
 import 'model_card.dart';
@@ -33,11 +34,14 @@ import 'rules_card.dart';
 /// or stops jobs only (ADR-002); the session ([DeviceSession]) owns the jobs
 /// and starts the apply job once per app start.
 class SettingsPage extends StatefulWidget {
-  const SettingsPage({super.key, required this.session, this.section, this.onBudgets});
+  const SettingsPage({super.key, required this.session, this.section, this.onBudgets, this.onSubscriptions});
   final DeviceSession session;
 
   /// Opens the Budgets page (the Budgets section); null: no section.
   final VoidCallback? onBudgets;
+
+  /// Opens the Subscriptions page (`money://subscriptions`).
+  final VoidCallback? onSubscriptions;
 
   /// Scrolled to this section on open (`SettingsRoute.notifications`).
   final String? section;
@@ -225,6 +229,7 @@ class _SettingsPageState extends State<SettingsPage> {
           ],
         ]),
         if (widget.onBudgets case final open?) BudgetsSettingsSection(prefs: widget.session.prefs, onOpen: open),
+        if (widget.onSubscriptions case final open?) SubscriptionsSettingsSection(onOpen: open),
         NotificationsSection(
           key: _notifications,
           prefs: widget.session.prefs,

@@ -150,6 +150,7 @@ Future<JobContext> _context(Prefs prefs, JobLog log, DateTime now, List<Payment>
       insights: await log.insights(),
       trackedFrom: from?.trackedFrom,
       toReview: from?.review.where(toCheck).length ?? 0,
+      payeeChoices: from?.payeeChoices ?? const {},
     );
 
 /// The context for the digest and reminders: insights computed now for
@@ -174,6 +175,7 @@ JobContext withFreshInsights(JobContext saved, {JobEntry<SavedInsights> entry = 
       insights: fresh,
       trackedFrom: saved.trackedFrom,
       toReview: saved.toReview,
+      payeeChoices: saved.payeeChoices,
     );
   } on Object catch (e) {
     debugPrint('Insights for the digest not computed: ${e.runtimeType}');

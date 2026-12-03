@@ -21,6 +21,7 @@ Payment paymentOf(Txn t, {int index = 0}) {
     payeeKey: t.payeeRef?.key,
     payee: t.title,
     account: t.account,
+    mandate: t.mandate,
     shares: [
       for (final x in t.split?.shares ?? const <SplitShare>[])
         Share(personId: personKey(x.name), amountMinor: x.amountMinor, settled: x.settled),

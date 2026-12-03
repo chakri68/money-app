@@ -193,6 +193,7 @@ class SampleMoneySource extends ChangeNotifier
       payeeChoices: Map.unmodifiable(_payees),
       lastEntryAccount: _lastEntryAccount,
       budgets: budgets,
+      recurrences: s.recurrences,
       asOf: s.asOf,
     );
   }
@@ -326,6 +327,10 @@ class SampleMoneySource extends ChangeNotifier
   Future<void> setFine(PayeeRef payee, AnomalyReason reason, {required bool fine}) async =>
       _update(payee, (c) => _with(c, fine: fine ? {...c.fine, reason} : ({...c.fine}..remove(reason))));
 
+  @override
+  Future<void> setNotSubscription(PayeeRef payee, {required bool not}) async =>
+      _update(payee, (c) => _with(c, notSubscriptionAt: () => not ? DateTime.now() : null));
+
   void _update(PayeeRef payee, PayeeChoices Function(PayeeChoices) change) {
     _payees[payee] = change(_payees[payee] ?? PayeeChoices.none);
     notifyListeners();
@@ -338,12 +343,14 @@ class SampleMoneySource extends ChangeNotifier
     String? Function()? displayName,
     DateTime? Function()? askedCategoryAt,
     Set<AnomalyReason>? fine,
+    DateTime? Function()? notSubscriptionAt,
   }) => PayeeChoices(
     category: category == null ? c.category : category(),
     usualMinor: usualMinor == null ? c.usualMinor : usualMinor(),
     displayName: displayName == null ? c.displayName : displayName(),
     askedCategoryAt: askedCategoryAt == null ? c.askedCategoryAt : askedCategoryAt(),
     fine: fine ?? c.fine,
+    notSubscriptionAt: notSubscriptionAt == null ? c.notSubscriptionAt : notSubscriptionAt(),
   );
 
   static Txn _paymentTxn(String itemId, ReviewItem item) => Txn(

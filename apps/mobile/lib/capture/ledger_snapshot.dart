@@ -9,6 +9,8 @@ import '../app/budgets.dart' show BudgetActions;
 import '../app/entry_actions.dart';
 import '../app/insights.dart' show AnomalyReason, MonthlyBudget, monthToDate, paymentsOf;
 import '../app/jobs/job_kind.dart';
+import '../app/jobs/job_runner.dart' show JobLog;
+import '../app/jobs/saved_insights.dart';
 import '../app/money_source.dart';
 import '../app/nudges/nudge_actions.dart';
 import '../app/nudges/nudge_center.dart';
@@ -20,7 +22,7 @@ import '../app/snapshot.dart';
 import '../app/split_actions.dart';
 import '../app/txn_detail.dart';
 import 'capture_api.dart';
-import 'capture_kv.dart' show CaptureJobScheduler, prefsOf;
+import 'capture_kv.dart' show CaptureJobScheduler, CaptureKeyValueStore, prefsOf;
 import 'ledger.dart';
 import 'track_from.dart';
 
@@ -55,6 +57,7 @@ Future<MoneySnapshot> snapshotFromLedger(
   Future<Map<String, String>> Function(List<String> messageIds)? textsOf,
   String? lastEntryAccount,
   List<MonthlyBudget> budgets = const [],
+  List<SavedRecurrence> recurrences = const [],
 }) async {
   final today = DateTime(now.year, now.month, now.day);
   final posted = await ledger.postedBetween(since: trackFrom);
@@ -99,6 +102,7 @@ Future<MoneySnapshot> snapshotFromLedger(
         account: accountLabel(p.account) ?? (entry?.accountId == cashAccountId ? 'Cash' : null),
         source: sourceOf(p.readers),
         verified: t.verified,
+        mandate: isMandateCounterparty(t.counterparty),
         split: txnSplitOf(stored[t.id]),
         entry: entry == null
             ? null
@@ -220,6 +224,7 @@ Future<MoneySnapshot> snapshotFromLedger(
     payeeChoices: payeeChoices,
     lastEntryAccount: lastEntryAccount,
     budgets: budgets,
+    recurrences: recurrences,
     asOf: now,
     accounts: [
       const AccountChoice(cashAccountId, 'Cash'),
@@ -295,6 +300,7 @@ PayeeChoices payeeChoicesFrom(PayeeRecord p) => PayeeChoices(
     for (final r in AnomalyReason.values)
       if (p.fine.containsKey(r.name)) r,
   },
+  notSubscriptionAt: p.fine[notSubscriptionFlag]?.toLocal(),
 );
 
 /// A stored split as the screens show it.
@@ -318,6 +324,10 @@ final _mandateWords = RegExp(
 );
 
 final _mandateShaped = RegExp(r'^\s*(umn|umrn)\b|mandate|autopay|auto pay|standing instruction', caseSensitive: false);
+
+/// A payment's counterparty says it came through a mandate (a UMN/UMRN, or
+/// mandate/AutoPay wording): insights' hint for subscriptions.
+bool isMandateCounterparty(String? counterparty) => counterparty != null && _mandateShaped.hasMatch(counterparty);
 
 /// An upcoming item's title when it names no payee: "AutoPay" for a mandate
 /// counterparty (a UMN/UMRN, or mandate/AutoPay wording in it), "Card bill"
@@ -575,6 +585,7 @@ class LedgerMoneySource extends ChangeNotifier
     final model = await modelInstalled(api);
     final lastAccount = await _lastEntryAccount();
     final budgets = await _budgets();
+    final recurrences = await _recurrences();
     return _read((store) async {
       final s = await snapshotFromLedger(
         store,
@@ -584,6 +595,7 @@ class LedgerMoneySource extends ChangeNotifier
         textsOf: _texts,
         lastEntryAccount: lastAccount,
         budgets: budgets,
+        recurrences: recurrences,
       );
       // Upkeep, not long work: notes each listed payee's raw counterparty on
       // its profile, so a later change of display name still finds it
@@ -608,6 +620,17 @@ class LedgerMoneySource extends ChangeNotifier
       return await prefsOf(api).read(Prefs.budgets);
     } on Object catch (e) {
       debugPrint('Budgets not read: ${e.runtimeType}');
+      return const [];
+    }
+  }
+
+  /// The recurrences the insights job saved last (`JobLog.insights()`); none
+  /// when they cannot be read (Upcoming then shows the ledger's reminders).
+  Future<List<SavedRecurrence>> _recurrences() async {
+    try {
+      return (await JobLog(CaptureKeyValueStore(api)).insights())?.recurrences ?? const [];
+    } on Object catch (e) {
+      debugPrint('Saved insights not read: ${e.runtimeType}');
       return const [];
     }
   }
@@ -845,6 +868,12 @@ class LedgerMoneySource extends ChangeNotifier
   @override
   Future<void> setFine(PayeeRef payee, AnomalyReason reason, {required bool fine}) =>
       _payeeWrite((store) => store.setPayeeFine(payeeKeyOf(payee), reason.name, fine: fine));
+
+  /// Not a subscription (T10): a flag in the profile; screens reload. The
+  /// reminders job reads it from the snapshot it loads, so nothing chains.
+  @override
+  Future<void> setNotSubscription(PayeeRef payee, {required bool not}) =>
+      _payeeWrite((store) => store.setPayeeFine(payeeKeyOf(payee), notSubscriptionFlag, fine: not));
 
   /// An entry saved with a payee and a category chose that payee's
   /// category: their question goes (ask once).

@@ -155,6 +155,27 @@ void main() {
     expect((await log().last(JobKind.digest))!.state, {'posted': 'digest:day:2026-12-15'});
   });
 
+  test('reminders: a renewal two days out from the ledger, once; not for a payee marked "Not a subscription"', () async {
+    // Streamco is paid on the 5th (Aug–Nov): due 5 Dec.
+    now = DateTime(2026, 12, 3, 9, 0, 30);
+    final shown = MemoryNudgeNotifier();
+    final center = NudgeCenter(prefs: prefsOf(api), store: api.kv, notifier: shown, jobs: jobs, now: () => now);
+    for (var i = 0; i < 2; i++) {
+      await runAppJob(api, JobKind.reminders, ledger: store, clock: () => now, scheduler: jobs, nudges: center);
+    }
+    final n = shown.shown.single;
+    expect((n.kind, n.title, n.route), (NudgeKind.renewal, 'Streamco renews in 2 days · ₹649', 'money://subscriptions'));
+    expect(jobs.scheduled[JobKind.reminders], DateTime(2026, 12, 4, 9));
+
+    // Marked: the next renewal is not told (without the mark it would be).
+    await store.setPayeeFine(PayeeKey(Direction.debit, 'streamco'), notSubscriptionFlag, fine: true);
+    final o = reading(amount: 64900, at: DateTime(2026, 12, 5, 10), payee: 'Streamco');
+    await store.record(message('sms:12', o), o);
+    now = DateTime(2027, 1, 3, 9, 0, 30);
+    await runAppJob(api, JobKind.reminders, ledger: store, clock: () => now, scheduler: jobs, nudges: center);
+    expect(shown.shown, hasLength(1));
+  });
+
   test('the digest keeps the Track-from date and the Review count when it computes insights', () {
     final c = withFreshInsights(
       JobContext(now: now, prefs: const PrefValues({}), trackedFrom: DateTime(2026, 8), toReview: 3),

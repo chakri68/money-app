@@ -22,6 +22,7 @@ void main() {
       expect(const SplitRoute('t 2').toUri().toString(), 'money://split/t%202');
       expect(const BudgetRoute().toUri().toString(), 'money://budget');
       expect(const AskRoute().toUri().toString(), 'money://ask');
+      expect(const SubscriptionsRoute().toUri().toString(), 'money://subscriptions');
       expect(ActivityRoute(day: DateTime(2026, 12, 3, 21)).toUri().toString(), 'money://activity?day=2026-12-03');
       expect(
         ActivityRoute.range(DateTime(2026, 11, 30), DateTime(2026, 12, 6, 21), filter: 'spent').toUri().toString(),
@@ -76,6 +77,7 @@ void main() {
         'money://txn',
         'money://txn/a/b',
         'money://budget/1',
+        'money://subscriptions/netflix',
         'money://add?dir=sideways',
         'money://add?dir=out&cash=maybe',
         'money://activity?day=2026-02-31',
@@ -107,7 +109,7 @@ void main() {
       DateTime day() => DateTime(1990 + rnd.nextInt(80), 1 + rnd.nextInt(12), 1 + rnd.nextInt(31));
       const filters = ['digest', 'out', 'cat:food', 'a-b_c'];
       const sections = ['notifications', 'budgets', 'lock'];
-      AppRoute route() => switch (rnd.nextInt(9)) {
+      AppRoute route() => switch (rnd.nextInt(10)) {
         0 => AddRoute(direction: rnd.nextBool() ? null : AddDirection.values[rnd.nextInt(2)], cash: rnd.nextBool()),
         1 => TxnRoute(id(), section: rnd.nextBool() ? TxnSection.category : null),
         2 => ReviewRoute(id: maybe(id)),
@@ -115,6 +117,7 @@ void main() {
         4 => SplitsRoute(personId: maybe(id)),
         5 => const BudgetRoute(),
         6 => const AskRoute(),
+        8 => const SubscriptionsRoute(),
         7 when rnd.nextBool() => ActivityRoute(
           day: rnd.nextBool() ? day() : null,
           filter: rnd.nextBool() ? filters[rnd.nextInt(filters.length)] : null,
@@ -161,6 +164,7 @@ void main() {
 
     test('every route opens on a tab, or over the current one', () {
       expect(tabOf(const BudgetRoute()), 0);
+      expect(tabOf(const SubscriptionsRoute()), 0);
       expect(tabOf(const TxnRoute('a')), 1);
       expect(tabOf(ActivityRoute()), 1);
       expect(tabOf(const SplitsRoute()), 2);

@@ -5,6 +5,7 @@ import '../features/activity/txn_sheet.dart';
 import '../features/budgets/budgets_page.dart';
 import '../features/entry/entry_sheet.dart';
 import '../features/splits/split_editor.dart';
+import '../features/subscriptions/subscriptions_page.dart';
 import 'budgets.dart';
 import 'entry_actions.dart';
 import 'money_source.dart';
@@ -17,7 +18,7 @@ import 'split_actions.dart';
 import 'txn_detail.dart';
 
 /// Opens what a route names over the tab the shell switched to: a sheet
-/// (add, a payment, its split), the Budgets page or Settings. Shared by the device app and
+/// (add, a payment, its split), the Budgets or Subscriptions page or Settings. Shared by the device app and
 /// the preview, which pass their own sources (the ledger, sample data).
 /// Activity's day, week and filter go to its page through [activity].
 /// Routes that are a tab only (review, splits, ask) need nothing here. A
@@ -61,6 +62,22 @@ class RouteOpener {
 
   Txn? _txn(MoneySnapshot data, String id) => data.txns.where((t) => t.id == id).firstOrNull;
 
+  /// [txn]'s sheet, with this opener's sources.
+  Future<void> _sheet(BuildContext context, MoneySnapshot data, Txn txn, {bool openCategory = false}) => showTxnSheet(
+    context,
+    txn,
+    details: details,
+    decisions: decisions,
+    splits: splits,
+    knownPeople: data.knownPeople,
+    entries: entries,
+    payees: payees,
+    payeeMemory: data.payees,
+    accounts: data.accounts,
+    trackedFrom: data.trackedFrom,
+    openCategory: openCategory,
+  );
+
   Future<void> call(BuildContext context, AppRoute route) async {
     switch (route) {
       case SettingsRoute(:final section):
@@ -83,26 +100,24 @@ class RouteOpener {
         final data = await _data();
         final txn = data == null ? null : _txn(data, id);
         if (data == null || txn == null || !context.mounted) return;
-        await showTxnSheet(
-          context,
-          txn,
-          details: details,
-          decisions: decisions,
-          splits: splits,
-          knownPeople: data.knownPeople,
-          entries: entries,
-          payees: payees,
-          payeeMemory: data.payees,
-          accounts: data.accounts,
-          trackedFrom: data.trackedFrom,
-          // A question about its category (ask once) opens the picker.
-          openCategory: section == TxnSection.category,
-        );
+        // A question about its category (ask once) opens the picker.
+        await _sheet(context, data, txn, openCategory: section == TxnSection.category);
       case SplitRoute(:final txnId):
         final data = await _data();
         final txn = data == null ? null : _txn(data, txnId);
         if (data == null || txn == null || !context.mounted) return;
         await showSplitEditor(context, txn, actions: splits, knownPeople: data.knownPeople);
+      case SubscriptionsRoute():
+        if (!context.mounted) return;
+        await showSubscriptions(
+          context,
+          money: money,
+          payees: payees,
+          openPayment: (context, txn) async {
+            final data = await _data();
+            if (data != null && context.mounted) await _sheet(context, data, txn);
+          },
+        );
       case BudgetRoute():
         final actions = budgets;
         if (actions == null || !context.mounted) return;

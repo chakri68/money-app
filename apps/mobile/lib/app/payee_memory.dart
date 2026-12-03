@@ -3,7 +3,7 @@
 /// (or from) them, a usual amount they confirmed, a name they gave, when they
 /// were asked about the category, and unusual-charge reasons they said are
 /// fine. Features (category change, the add sheet's defaults, ask once,
-/// unusual-charge alerts, subscriptions) use [PayeeMemory] to read and
+/// unusual-charge alerts, "Not a subscription") use [PayeeMemory] to read and
 /// [PayeeActions] to write; none keys or stores a payee choice any other way.
 ///
 /// Stored in the ledger (`payee_profiles`, `LedgerMoneySource`) on the phone
@@ -69,6 +69,7 @@ final class PayeeChoices {
     this.displayName,
     this.askedCategoryAt,
     this.fine = const {},
+    this.notSubscriptionAt,
   });
 
   static const none = PayeeChoices();
@@ -91,7 +92,18 @@ final class PayeeChoices {
 
   /// Unusual-charge reasons the user said are fine for them.
   final Set<AnomalyReason> fine;
+
+  /// When the user said their payments are not a subscription (T10): they
+  /// leave the Subscriptions screen, Upcoming and renewal heads-ups.
+  final DateTime? notSubscriptionAt;
+
+  bool get notSubscription => notSubscriptionAt != null;
 }
+
+/// The flag name payee memory stores "Not a subscription" under, in the
+/// profile's flags beside the unusual-charge reasons (`payee_profiles.fine`,
+/// no new column).
+const notSubscriptionFlag = 'notSubscription';
 
 /// A payee as features see them: the user's [choices] and what their
 /// payments say ([facts], null when none is listed).
@@ -286,6 +298,10 @@ abstract interface class PayeeActions {
 
   /// The user said [reason] is fine for [payee] ([fine] false takes it back).
   Future<void> setFine(PayeeRef payee, AnomalyReason reason, {required bool fine});
+
+  /// The user said [payee]'s payments are not a subscription (T10); [not]
+  /// false takes it back (Undo).
+  Future<void> setNotSubscription(PayeeRef payee, {required bool not});
 }
 
 /// The category a payment shows, and whether it is the user's choice: the

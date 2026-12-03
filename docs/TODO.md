@@ -39,10 +39,20 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   Also income: Overview counts **every credit as income** today (refunds,
   friends' transfers and own-account transfers included); classify credits
   with the same work.
-- **Upcoming due dates**: Overview shows upcoming items whose reminder came in
-  the last 7 days (the ledger has no due dates). Parse the due date into the
-  reading, show by due date, and drop an upcoming item once a matching debit
-  posts (reconciliation).
+- **Upcoming due dates for reminders** (T10 gave renewals real dates): a
+  recurring payment's next date now comes from insights' recurrences
+  ("Due 6 Dec · In 3 days"); reminders the ledger noticed (card bills, a new
+  mandate) still show "Seen <date>" for 7 days. Parse their due date into the
+  reading (T11 for card bills), show by due date, and drop one once a
+  matching debit posts (reconciliation).
+- **Upcoming and Subscriptions follow the insights job only when the app sees
+  it end** (T10): the screens reload when the UI polls a job ending
+  (`jobFinished('insights')`), which it does while another job (apply, read)
+  runs; a chained insights run alone ends unseen, so the new dates show at
+  the next load (resume, a write). A cheap change signal from the job (a kv
+  key the UI watches) would close it.
+- **A price that went down is not told** (T10): only rises post a nudge and
+  get the pill; consider a quiet "now ₹X" line.
 - **Measure the ledger reload cost on the phone**: each refresh opens the
   encrypted ledger and reads the tracked range; a long read refreshes every
   10 messages (foreground only).
@@ -84,6 +94,9 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   payee's key on save (or store the ref or raw key with the entry), else an
   entry picked from a renamed chip starts a new payee. A test already checks
   that a chip's name keys its payee (`payee_memory_test`, round trip).
+  T10 shows the override as a subscription's title (display only: "Not a
+  subscription" is written by the payee's derived key, and nothing is saved
+  from that title), so this note is still open for the add sheet.
 - **Match the add sheet's account by id, not label** (T6 review M3): a payee's
   last account is found by `Txn.account`'s label ("Card ••2391"), so two
   accounts with the same mask at different banks can pick the wrong one;
@@ -273,6 +286,20 @@ Then:
      "Yesterday: …" and opens yesterday ("Yesterday ×" chip).
    - Nothing spent but items in Review: "Nothing spent today · N to
      review" opens Review.
+13. **Check subscriptions on the phone** (T10, capture build):
+   - After the upgrade start, Overview → Upcoming shows renewals with real
+     dates ("Due 6 Dec", "In 3 days · AutoPay") once the insights job has
+     run (saved shape v3; until then the ledger's reminders as before).
+   - Upcoming "See all", Settings → Subscriptions and `money://subscriptions`
+     open the page: "₹X a month", renewing ones soonest first, a price rise
+     pill, Stopped collapsed. The owner checks the list: no shop bought from
+     monthly at varying amounts, no SIP; anything wrong goes with ⋮ → Not a
+     subscription (Undo in the snackbar), and stays gone after a restart.
+   - A tap opens the newest payment's sheet.
+   - Two days before a renewal, at 09:00: "<Name> renews in 2 days · ₹X"
+     (lock screen "Upcoming renewal"); two due the same day come as one
+     "2 renewals in 2 days · ₹Y"; never twice; the tap opens Subscriptions.
+     Settings → Notifications → Renewals off stops them.
 
 ## Later
 

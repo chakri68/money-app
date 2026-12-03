@@ -5,10 +5,12 @@ import '../digest.dart';
 import '../insights.dart';
 import '../nudges/nudge.dart';
 import '../prefs.dart';
+import '../subscriptions.dart' as subscriptions show renewalNudges;
 import 'job_kind.dart';
 import 'job_plan.dart';
 import 'job_runner.dart';
 import 'saved_insights.dart';
+import '../snapshot.dart' show Category;
 
 /// The light jobs' entries (F6): one small typed function per kind, from
 /// saved state to saved state and nudges. The plumbing (when they run,
@@ -47,7 +49,10 @@ final class InsightsEntry extends JobEntry<SavedInsights> {
       computedAt: c.now,
       // The day's spend as Activity totals it (the home-screen widget).
       todaySpentMinor: evaluate(SpendQuery(period: Period.day(c.now)), c.payments).all.totalMinor,
-      recurrences: [for (final r in kept.take(SavedInsights.maxRecurrences)) SavedRecurrence.of(r)],
+      recurrences: [
+        for (final r in kept.take(SavedInsights.maxRecurrences))
+          SavedRecurrence.of(r, subscription: isSubscription(r, excludeCategories: notSubscriptionCategories)),
+      ],
     );
     return JobStep(next, nudges: [...budgetNudges(c, next), ...unusualNudges(c, next)]);
   }
@@ -72,6 +77,12 @@ final class InsightsEntry extends JobEntry<SavedInsights> {
   /// T17: anomaly reasons for new payments and alerts for high scores,
   /// keyed by payment. Stateless. Empty until then.
   List<Nudge> unusualNudges(JobContext c, SavedInsights now) => const [];
+
+  /// Categories whose recurrences are never subscriptions: a SIP, money
+  /// between your accounts, income.
+  static final notSubscriptionCategories = {
+    for (final c in [Category.investments, Category.transfers, Category.income]) c.name,
+  };
 
   @override
   Object? encode(SavedInsights state) => state.toJson();
@@ -190,8 +201,17 @@ final class RemindersEntry extends JobEntry<RemindersState> {
   JobStep<RemindersState> run(JobContext c, RemindersState? saved) =>
       JobStep(const RemindersState(), nudges: [...renewalNudges(c), ...billNudges(c), ...splitNudges(c)]);
 
-  /// T10: a heads-up two days before an expected renewal (`c.insights`).
-  List<Nudge> renewalNudges(JobContext c) => const [];
+  /// T10: a heads-up two days before a subscription renews, several due the
+  /// same day as one, and a price that went up (`subscriptions.dart`), from
+  /// the recurrences computed for this run (`c.insights`) without the payees
+  /// the user said are not a subscription. Stateless: keyed by payee and
+  /// date (or new price), so NudgeCenter shows each once.
+  List<Nudge> renewalNudges(JobContext c) {
+    final morning = dueRemindersAt(c.now);
+    final recurrences = c.insights?.recurrences;
+    if (morning == null || recurrences == null) return const [];
+    return subscriptions.renewalNudges(recurrences, c.payeeChoices, morning: morning, now: c.now);
+  }
 
   /// T11: three days before a card bill is due.
   List<Nudge> billNudges(JobContext c) => const [];

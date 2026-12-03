@@ -13,8 +13,8 @@ class SavedInsights {
   const SavedInsights({required this.computedAt, this.todaySpentMinor = 0, this.recurrences = const []});
 
   /// Bump when the saved shape changes: an older one reads as none, and the
-  /// next insights run saves the new shape.
-  static const version = 2;
+  /// next insights run saves the new shape (3: subscriptions, T10).
+  static const version = 3;
 
   static const maxRecurrences = 40;
 
@@ -44,7 +44,8 @@ class SavedInsights {
 }
 
 /// A recurrence as saved: insights' [Recurrence] facts without its payment
-/// ids (only how many), so many fit.
+/// ids (only how many and the newest), so many fit, and whether insights
+/// calls it a subscription ([isSubscription], T10).
 @immutable
 class SavedRecurrence {
   const SavedRecurrence({
@@ -57,16 +58,20 @@ class SavedRecurrence {
     this.previousMinor,
     required this.lastMinor,
     required this.lastAt,
+    this.lastId,
     required this.nextAt,
     required this.priceChanged,
+    this.priceChangedAt,
     required this.spreadPercent,
     required this.mandate,
     required this.lapsed,
     required this.confidence,
     required this.count,
+    this.subscription = false,
   });
 
-  factory SavedRecurrence.of(Recurrence r) => SavedRecurrence(
+  /// [r] as saved; [subscription]: insights' [isSubscription] of it.
+  factory SavedRecurrence.of(Recurrence r, {bool subscription = false}) => SavedRecurrence(
     payeeKey: r.payeeKey,
     payee: r.payee,
     category: r.category,
@@ -76,13 +81,16 @@ class SavedRecurrence {
     previousMinor: r.previousMinor,
     lastMinor: r.lastMinor,
     lastAt: r.lastAt,
+    lastId: r.paymentIds.last,
     nextAt: r.nextAt,
     priceChanged: r.priceChanged,
+    priceChangedAt: r.priceChangedAt,
     spreadPercent: r.spreadPercent,
     mandate: r.mandate,
     lapsed: r.lapsed,
     confidence: r.confidence,
     count: r.paymentIds.length,
+    subscription: subscription,
   );
 
   final String payeeKey;
@@ -94,13 +102,27 @@ class SavedRecurrence {
   final int? previousMinor;
   final int lastMinor;
   final DateTime lastAt;
+
+  /// The newest payment's id (its sheet opens from the subscription).
+  final String? lastId;
   final DateTime nextAt;
+
+  /// The newest payment is the first at a new price.
   final bool priceChanged;
+
+  /// When the current price started, if it changed.
+  final DateTime? priceChangedAt;
   final int spreadPercent;
   final bool mandate;
   final bool lapsed;
   final int confidence;
   final int count;
+
+  /// A plan that renews (insights' [isSubscription]); lapsed ones too.
+  final bool subscription;
+
+  /// The price went up with the newest payment: [previousMinor] → [currentMinor].
+  bool get priceWentUp => priceChanged && previousMinor != null && currentMinor > previousMinor!;
 
   Map<String, Object?> toJson() => {
     'key': payeeKey,
@@ -112,13 +134,16 @@ class SavedRecurrence {
     'prev': ?previousMinor,
     'last': lastMinor,
     'lastAt': lastAt.millisecondsSinceEpoch,
+    'lastId': ?lastId,
     'next': nextAt.millisecondsSinceEpoch,
     'changed': priceChanged,
+    'changedAt': ?priceChangedAt?.millisecondsSinceEpoch,
     'spread': spreadPercent,
     'mandate': mandate,
     'lapsed': lapsed,
     'conf': confidence,
     'n': count,
+    if (subscription) 'sub': true,
   };
 
   static SavedRecurrence? fromJson(Object? j) {
@@ -138,6 +163,7 @@ class SavedRecurrence {
     }
     final payee = j['payee'];
     final prev = j['prev'];
+    final (lastId, changedAt) = (j['lastId'], j['changedAt']);
     return SavedRecurrence(
       payeeKey: key,
       payee: payee is String ? payee : null,
@@ -148,13 +174,16 @@ class SavedRecurrence {
       previousMinor: prev is int ? prev : null,
       lastMinor: last,
       lastAt: DateTime.fromMillisecondsSinceEpoch(lastAt),
+      lastId: lastId is String ? lastId : null,
       nextAt: DateTime.fromMillisecondsSinceEpoch(next),
       priceChanged: j['changed'] == true,
+      priceChangedAt: changedAt is int ? DateTime.fromMillisecondsSinceEpoch(changedAt) : null,
       spreadPercent: j['spread'] is int ? j['spread'] as int : 0,
       mandate: j['mandate'] == true,
       lapsed: j['lapsed'] == true,
       confidence: j['conf'] is int ? j['conf'] as int : 0,
       count: j['n'] is int ? j['n'] as int : 0,
+      subscription: j['sub'] == true,
     );
   }
 }

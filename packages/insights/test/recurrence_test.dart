@@ -151,6 +151,47 @@ void main() {
     expect(r.currentMinor, 24900);
   });
 
+  test('a cancelled subscription and a one-off near the old date: lapsed, not a price change', () {
+    // A monthly ₹649 plan stops after June; a ₹50 payment to the same payee
+    // a month later is a one-off (outside half to twice the price).
+    final ps = [
+      for (var m = 1; m <= 6; m++) pay('s$m', DateTime(2026, m, 6, 9), 64900, payee: 'video'),
+      pay('x', DateTime(2026, 7, 9, 18), 5000, payee: 'video'),
+    ];
+    final r = findRecurrences(ps, now: DateTime(2026, 9)).single;
+    expect(r.paymentIds, [for (var m = 1; m <= 6; m++) 's$m']);
+    expect((r.currentMinor, r.priceChanged, r.previousMinor, r.lapsed), (64900, false, null, true));
+    // Same with a big one-off (₹1,500 > 2 × ₹649).
+    final big = findRecurrences([
+      ...ps.take(6),
+      pay('y', DateTime(2026, 7, 10, 18), 150000, payee: 'video'),
+    ], now: DateTime(2026, 9)).single;
+    expect((big.paymentIds.length, big.currentMinor, big.priceChanged, big.lapsed), (6, 64900, false, true));
+  });
+
+  test('half to twice the price: a single payment is the new price at both edges, not past them', () {
+    for (final (amount, joins) in [(32450, true), (32449, false), (129800, true), (129801, false), (45000, true)]) {
+      final ps = [
+        for (var m = 1; m <= 6; m++) pay('s$m', DateTime(2026, m, 6, 9), 64900, payee: 'video'),
+        pay('n', DateTime(2026, 7, 6, 9), amount, payee: 'video'),
+      ];
+      final r = findRecurrences(ps, now: DateTime(2026, 7, 20)).where((x) => x.paymentIds.contains('s1')).single;
+      expect(r.paymentIds.contains('n'), joins, reason: '$amount');
+      expect(r.priceChanged, joins, reason: '$amount');
+      if (joins) expect((r.currentMinor, r.previousMinor), (amount, 64900));
+    }
+  });
+
+  test('several payments at a new price continue the series whatever the step', () {
+    final ps = [
+      for (var m = 1; m <= 6; m++) pay('s$m', DateTime(2026, m, 6, 9), 19900, payee: 'tv'),
+      for (var m = 7; m <= 9; m++) pay('n$m', DateTime(2026, m, 6, 9), 59900, payee: 'tv'),
+    ];
+    final r = findRecurrences(ps, now: DateTime(2026, 9, 20)).single;
+    expect(r.paymentIds, hasLength(9));
+    expect((r.currentMinor, r.previousMinor), (59900, 19900));
+  });
+
   test('a cancelled subscription is lapsed', () {
     final ps = [for (var m = 1; m <= 5; m++) pay('$m', DateTime(2024, m, 3), 99900, payee: 'gym')];
     final r = findRecurrences(ps, now: now).single;

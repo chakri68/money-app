@@ -137,8 +137,11 @@ class DeviceSession {
   @visibleForTesting
   void jobFinished(String kind) {
     if (!foreground) return;
-    // These jobs change stored readings and the ledger.
-    if (kind == 'apply' || kind == 'applyVerified' || kind == 'read') source.changed();
+    // These jobs change stored readings and the ledger; the insights job
+    // saves what Upcoming and Subscriptions show.
+    if (kind == 'apply' || kind == 'applyVerified' || kind == 'read' || kind == JobKind.insights.name) {
+      source.changed();
+    }
   }
 
   /// While the model reads, show its readings every 10 messages.

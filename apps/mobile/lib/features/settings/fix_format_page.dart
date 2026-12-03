@@ -192,12 +192,14 @@ class _FixFormatPageState extends State<FixFormatPage> {
     final n = widget.format.events.length;
     final others = widget.format.events.where((e) => e.body != body).take(4).toList();
 
+    // One visible tint per field, so the user sees which span each came from.
+    final colors = AppColors.of(context);
     final highlights = <(FieldChoice, Color)>[
       if (meaning != _Meaning.notTransaction) ...[
-        if (amount != null) (amount!, scheme.primaryContainer),
-        if (payee != null) (payee!, scheme.tertiaryContainer),
-        if (account != null) (account!, scheme.secondaryContainer),
-        if (reference != null) (reference!, scheme.surfaceContainerHighest),
+        if (amount != null) (amount!, colors.highlight(colors.accent)),
+        if (payee != null) (payee!, colors.highlight(CategoryColors.food)),
+        if (account != null) (account!, colors.highlight(CategoryColors.transport)),
+        if (reference != null) (reference!, colors.highlight(CategoryColors.subscriptions)),
       ],
     ];
 
@@ -364,6 +366,7 @@ class _Picker extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
+    final colors = AppColors.of(context);
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: Column(
@@ -379,10 +382,13 @@ class _Picker extends StatelessWidget {
                   key: ValueKey('pick-$label-${value?.span.start}-${value?.span.end}'),
                   initialValue: value,
                   isExpanded: true,
-                  decoration: const InputDecoration(
-                    border: OutlineInputBorder(),
+                  // A rounded box, not the theme's pill: it holds message text.
+                  decoration: InputDecoration(
+                    border: _box(colors.border),
+                    enabledBorder: _box(colors.border),
+                    focusedBorder: _box(colors.accent),
                     isDense: true,
-                    contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                   ),
                   hint: Text(items.isEmpty ? 'Nothing found — select it in the message' : 'Choose'),
                   items: [
@@ -403,3 +409,6 @@ class _Picker extends StatelessWidget {
     );
   }
 }
+
+OutlineInputBorder _box(Color color) =>
+    OutlineInputBorder(borderRadius: BorderRadius.circular(Radii.tile - 4), borderSide: BorderSide(color: color));

@@ -6,6 +6,7 @@ library;
 import 'package:money_ingestion/money_ingestion.dart';
 
 import 'ledger.dart';
+import 'manual.dart';
 
 /// Messages of two different source kinds (sms, email, notification) about
 /// the same payment arrive within this of each other.
@@ -107,9 +108,95 @@ final class Review extends Decision {
   String toString() => 'Review($candidateTxnIds, $reason)';
 }
 
+/// What the person who owns the ledger said a message is, when it was in
+/// review. Stored by the ledger and consulted by [decide] before anything
+/// else: no reading (a re-read by the model or a rule, reconcile-all) ever
+/// overrides it. Amounts still come only from the message's reading.
+sealed class UserDecision {
+  const UserDecision();
+
+  /// Stored name (`payment`, `sameAs`, `notPayment`).
+  String get name;
+
+  /// The decision stored as [name] (and [txnId] for `sameAs`); null for a
+  /// name this build does not know.
+  static UserDecision? of(String name, String? txnId) => switch (name) {
+    'payment' => const ItsPayment(),
+    'sameAs' when txnId != null => SameAs(txnId),
+    'notPayment' => const NotPayment(),
+    _ => null,
+  };
+}
+
+/// "It's a payment": its own transaction, never merged into another by
+/// reference or window (a merge the app already made is undone: "Not the
+/// same payment"). Posts only while the reading has an amount and a
+/// direction; otherwise the message goes back to review
+/// ([reviewNoCheckedAmount]).
+final class ItsPayment extends UserDecision {
+  const ItsPayment();
+  @override
+  String get name => 'payment';
+  @override
+  bool operator ==(Object other) => other is ItsPayment;
+  @override
+  int get hashCode => 11;
+  @override
+  String toString() => 'ItsPayment()';
+}
+
+/// "Same as …": the message is evidence of transaction [txnId], whatever the
+/// window or source rules say. Attaches only while [txnId] has other live
+/// evidence with the reading's amount and direction; otherwise the message
+/// goes back to review ([reviewChosenPaymentDiffers]).
+final class SameAs extends UserDecision {
+  final String txnId;
+  const SameAs(this.txnId);
+  @override
+  String get name => 'sameAs';
+  @override
+  bool operator ==(Object other) => other is SameAs && other.txnId == txnId;
+  @override
+  int get hashCode => Object.hash('sameAs', txnId);
+  @override
+  String toString() => 'SameAs($txnId)';
+}
+
+/// "Not a payment": never posted, no review, no upcoming item.
+final class NotPayment extends UserDecision {
+  const NotPayment();
+  @override
+  String get name => 'notPayment';
+  @override
+  bool operator ==(Object other) => other is NotPayment;
+  @override
+  int get hashCode => 12;
+  @override
+  String toString() => 'NotPayment()';
+}
+
 const reviewSameReferenceConflict = 'same reference, different amount or direction';
 const reviewSeveralByReference = 'several transactions have this reference';
 const reviewSeveralCandidates = 'several transactions match';
+
+/// The user settled the message (It's a payment, Same as), but its reading
+/// has no amount and direction checked against the text
+/// ([Observation.amountChecked]): nothing is posted until one has.
+const reviewNoCheckedAmount = 'you settled it, but the reading has no checked amount';
+
+/// The user said "Same as" a transaction that no longer has other messages
+/// with the reading's amount and direction.
+const reviewChosenPaymentDiffers = 'the payment you chose no longer matches';
+
+/// A payment entered by hand that a recorded payment (from a message) may
+/// already be: never merged without the user ("Same as" or "It's a payment").
+const reviewLooksRecorded = 'a payment like this is already recorded';
+
+/// A message whose only candidate is a payment entered by hand that names
+/// no account (or the message names none): attached only when both name the
+/// same account, else the user says ("Same as", or "It's a payment": not
+/// the same).
+const reviewMaybeEnteredByHand = 'it may be a payment you entered by hand';
 
 /// Confirmed rules and validated model readings; not the generic parser.
 bool isTrustedReader(String parser) => parser.startsWith('rule:') || parser.startsWith('ai:');
@@ -135,6 +222,7 @@ MessageSource sourceOf(String messageId, Observation o) {
 Duration? windowFor(MessageSource a, MessageSource b) {
   if (a == b) return null;
   if (a == MessageSource.statement || b == MessageSource.statement) return statementWindow;
+  if (a == MessageSource.manual || b == MessageSource.manual) return manualWindow;
   return smsEmailWindow;
 }
 
@@ -167,13 +255,17 @@ LedgerTxn? deriveTxn(String id, Iterable<Evidence> live, {LedgerTxn? previous}) 
     accountId: firstOf((o) => accountOf(o)?.id),
     counterparty: firstOf((o) => o.counterparty),
     reference: firstOf((o) => o.reference),
-    verified: ordered.any((e) => isTrustedReader(e.reader)),
+    verified: ordered.any(_trusted),
   );
 }
 
+/// A confirmed rule's or validated model reading: a trusted reader and a
+/// `parsed` reading (a user decision can link a `needsReview` one).
+bool _trusted(Evidence e) => isTrustedReader(e.reader) && e.observation.status == ObservationStatus.parsed;
+
 int _byTrust(Evidence a, Evidence b) {
-  final ta = isTrustedReader(a.reader) ? 0 : 1;
-  final tb = isTrustedReader(b.reader) ? 0 : 1;
+  final ta = _trusted(a) ? 0 : 1;
+  final tb = _trusted(b) ? 0 : 1;
   if (ta != tb) return ta - tb;
   final da = a.observation.occurredAt;
   final db = b.observation.occurredAt;
@@ -189,8 +281,19 @@ int _byTrust(Evidence a, Evidence b) {
 /// What [o], the current reading of [messageId] by [reader], does to the
 /// ledger seen through [view].
 ///
-/// 1. Linked already: still a parsed transaction with the txn's amount and
-///    direction, and its reference names no other compatible posted txn →
+/// 0. A link a user decision made ([EvidenceBy.user]) lives only while that
+///    decision stands: when [decisionChanged] (the user just changed or
+///    removed their decision) or there is no decision (undo), it is detached
+///    and the message decided without it. Then a [UserDecision] for the
+///    message comes before everything else (see [_decideByUser]).
+///    A payment entered by hand that the user deleted (a reading that moves
+///    no money, source [MessageSource.manual]) comes first of all: unlinked,
+///    [Skip], whatever was decided about it.
+/// 1. Linked already: an entry by hand that is its transaction's only live
+///    evidence stays linked whatever the user changed (editing the entry
+///    edits the payment: [KeepAndRefresh], same id). Otherwise: still a
+///    parsed transaction with the txn's amount and direction, and its
+///    reference names no other compatible posted txn →
 ///    [Skip] if the reading is unchanged, else [KeepAndRefresh]. Otherwise
 ///    [Detach] with the decision for the message unlinked (so a reference
 ///    found on re-read merges it into the payment that has it).
@@ -203,22 +306,94 @@ int _byTrust(Evidence a, Evidence b) {
 /// 4. Window: posted txns with the same amount and direction, a compatible
 ///    account, no live evidence from the message's source kind, and some
 ///    evidence within the source-pair window. One → [Attach], several →
-///    [Review], none → [NewTxn]. No time → [NewTxn].
-Decision decide(String messageId, Observation o, LedgerView view, {required String reader}) {
+///    [Review], none → [NewTxn]. No time → [NewTxn]. A cash payment entered
+///    by hand never window-matches (no message is about cash). A payment
+///    entered by hand with candidates goes to [Review]
+///    ([reviewLooksRecorded]), even with one: the user said it happened, so
+///    only they merge it. A message whose single candidate a hand entry
+///    backs attaches only when both name the same account (masks present
+///    and equal); otherwise [Review] ([reviewMaybeEnteredByHand]).
+Decision decide(
+  String messageId,
+  Observation o,
+  LedgerView view, {
+  required String reader,
+  bool decisionChanged = false,
+}) {
+  final user = view.userDecision(messageId);
   final linked = view.liveEvidenceFor(messageId);
+  final manual = sourceOf(messageId, o) == MessageSource.manual;
+  if (manual && !o.movesMoney) return linked == null ? const Skip() : Detach(linked.txnId, const Skip());
+  if (linked != null && linked.createdBy == EvidenceBy.user && (decisionChanged || user == null)) {
+    return Detach(linked.txnId, decide(messageId, o, _Without(view, linked), reader: reader));
+  }
+  if (user != null) return _decideByUser(messageId, o, view, user, reader);
   if (linked != null) {
     final txn = view.txn(linked.txnId);
     final without = _Without(view, linked);
+    final keep = linked.reader == reader && _sameReading(linked.observation, o)
+        ? const Skip()
+        : KeepAndRefresh(linked.txnId);
+    if (txn != null && manual && without.liveEvidenceOf(txn.id).isEmpty) return keep;
     if (txn != null &&
         o.movesMoney &&
         o.amountMinor == txn.amountMinor &&
         o.direction == txn.direction &&
         !_referencesAnotherTxn(o, without, txn.id)) {
-      return linked.reader == reader && _sameReading(linked.observation, o) ? const Skip() : KeepAndRefresh(txn.id);
+      return keep;
     }
     return Detach(linked.txnId, _decideUnlinked(messageId, o, without));
   }
   return _decideUnlinked(messageId, o, view);
+}
+
+/// [o] under the user's decision [user]:
+/// - [NotPayment]: unlinked ([Detach] if linked), [Skip].
+/// - [ItsPayment]: needs the reading's amount and direction, else
+///   [Review] ([reviewNoCheckedAmount]). Linked to a txn whose other live
+///   evidence (if any) has that amount and direction: kept ([Skip] or
+///   [KeepAndRefresh]). Otherwise [NewTxn] (after a [Detach]).
+/// - [SameAs]: the chosen txn's other live evidence must have the reading's
+///   amount and direction ([Attach], or kept when already linked there);
+///   otherwise [Review] ([reviewChosenPaymentDiffers]) with the chosen txn as
+///   the candidate if it still exists.
+Decision _decideByUser(String messageId, Observation o, LedgerView view, UserDecision user, String reader) {
+  final linked = view.liveEvidenceFor(messageId);
+  final without = linked == null ? view : _Without(view, linked);
+  final amount = o.amountMinor;
+  final direction = o.direction;
+  // Only an amount checked against the text: a decision never lets an
+  // unvalidated reading (e.g. "model amount disagrees with text") post.
+  final hasAmount = amount != null && direction != null && o.amountChecked;
+
+  /// [txnId]'s live evidence other than this message agrees with [o].
+  bool othersAgree(String txnId) => without
+      .liveEvidenceOf(txnId)
+      .every((e) => e.observation.amountMinor == amount && e.observation.direction == direction);
+
+  Decision keep(String txnId) =>
+      linked!.reader == reader && _sameReading(linked.observation, o) ? const Skip() : KeepAndRefresh(txnId);
+  Decision after(Decision next) => linked == null ? next : Detach(linked.txnId, next);
+
+  switch (user) {
+    case NotPayment():
+      return after(const Skip());
+    case ItsPayment():
+      if (!hasAmount) return after(const Review([], reviewNoCheckedAmount));
+      // Its own transaction: a link the app made (a window or reference
+      // merge) is undone; one made under this decision is kept.
+      if (linked != null && linked.createdBy == EvidenceBy.user && othersAgree(linked.txnId)) {
+        return keep(linked.txnId);
+      }
+      return after(const NewTxn());
+    case SameAs(:final txnId):
+      final chosen = without.liveEvidenceOf(txnId);
+      if (hasAmount && chosen.isNotEmpty && othersAgree(txnId)) {
+        return linked?.txnId == txnId ? keep(txnId) : after(Attach(txnId));
+      }
+      final candidates = [if (view.txn(txnId) != null) txnId];
+      return after(Review(candidates, hasAmount ? reviewChosenPaymentDiffers : reviewNoCheckedAmount));
+  }
 }
 
 /// [o]'s reference names a compatible posted txn other than [linkedTxnId]
@@ -252,10 +427,12 @@ Decision _decideUnlinked(String messageId, Observation o, LedgerView view) {
   }
 
   final at = o.occurredAt;
-  if (at == null) return const NewTxn();
+  if (at == null || isCash(o)) return const NewTxn();
   final source = sourceOf(messageId, o);
   final reach = statementWindow * 2;
   final candidates = <LedgerTxn>[];
+  // A candidate is a hand entry the message cannot be tied to by account.
+  var unsure = false;
   for (final t in view.postedNear(
     amountMinor: amount,
     direction: direction,
@@ -266,17 +443,30 @@ Decision _decideUnlinked(String messageId, Observation o, LedgerView view) {
     if (!_accountCompatible(o, view, t)) continue;
     final live = view.liveEvidenceOf(t.id).toList();
     if (live.isEmpty) continue;
-    if (live.any((e) => e.source == source)) continue;
+    if (live.any((e) => e.source == source || isCash(e.observation))) continue;
     final near = live.any((e) {
       final w = windowFor(source, e.source);
       final et = e.observation.occurredAt;
       return w != null && et != null && at.difference(et).abs() <= w;
     });
-    if (near) candidates.add(t);
+    if (!near) continue;
+    candidates.add(t);
+    if (live.any((e) => e.source == MessageSource.manual && !_sameAccount(o, e.observation))) unsure = true;
   }
   if (candidates.isEmpty) return const NewTxn();
+  if (source == MessageSource.manual) return Review(_ids(candidates), reviewLooksRecorded);
+  if (candidates.length == 1 && unsure) return Review(_ids(candidates), reviewMaybeEnteredByHand);
   if (candidates.length == 1) return Attach(candidates.single.id);
   return Review(_ids(candidates), reviewSeveralCandidates);
+}
+
+/// Both name an account and it is the same one (mask, and institution when
+/// both know it).
+bool _sameAccount(Observation a, Observation b) {
+  final ma = a.accountLast4?.trim();
+  final mb = b.accountLast4?.trim();
+  if (ma == null || mb == null || ma.isEmpty || ma != mb) return false;
+  return a.institutionId == null || b.institutionId == null || a.institutionId == b.institutionId;
 }
 
 List<String> _ids(Iterable<LedgerTxn> ts) => {for (final t in ts) t.id}.toList()..sort();
@@ -357,4 +547,7 @@ final class _Without implements LedgerView {
 
   @override
   Account? account(String id) => view.account(id);
+
+  @override
+  UserDecision? userDecision(String messageId) => view.userDecision(messageId);
 }

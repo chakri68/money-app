@@ -1,33 +1,45 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:money_domain/money_domain.dart' show SplitMethod, SplitParts;
 
 import 'theme.dart';
 
-/// What the screens show. Built from the ledger once it exists; for now the
-/// web preview fills it with sample data (`lib/preview/`).
+export 'package:money_domain/money_domain.dart' show SplitMethod, SplitParts;
+
+/// What the screens show: built from the ledger on the phone
+/// (`lib/capture/ledger_snapshot.dart`, through a `MoneySource` in
+/// `money_source.dart`), from sample data in the web preview (`lib/preview/`).
 
 enum Category {
-  food('Food', Icons.restaurant, Palette.amber),
-  groceries('Groceries', Icons.local_grocery_store, Palette.sage),
-  transport('Transport', Icons.directions_car, Palette.lavender),
-  shopping('Shopping', Icons.shopping_bag, Color(0xFFE5A3B4)),
-  bills('Bills', Icons.receipt, Color(0xFF9EC5E0)),
-  subscriptions('Subscriptions', Icons.autorenew, Color(0xFFC9B6E8)),
-  investments('Investments', Icons.trending_up, Color(0xFF8FD1B8)),
-  transfers('Transfers', Icons.swap_horiz, Color(0xFFB8BDB5)),
-  income('Income', Icons.south_west, Palette.sage),
-  other('Other', Icons.more_horiz, Color(0xFFB8BDB5));
+  food('Food', Icons.restaurant, CategoryColors.food),
+  groceries('Groceries', Icons.local_grocery_store, CategoryColors.groceries),
+  transport('Transport', Icons.directions_car, CategoryColors.transport),
+  shopping('Shopping', Icons.shopping_bag, CategoryColors.shopping),
+  bills('Bills', Icons.receipt, CategoryColors.bills),
+  subscriptions('Subscriptions', Icons.autorenew, CategoryColors.subscriptions),
+  investments('Investments', Icons.trending_up, CategoryColors.investments, CategoryColors.investmentsDark),
+  transfers('Transfers', Icons.swap_horiz, CategoryColors.transfers),
+  income('Income', Icons.south_west, CategoryColors.income),
+  other('Other', Icons.more_horiz, CategoryColors.other);
 
-  const Category(this.label, this.icon, this.color);
+  const Category(this.label, this.icon, this.color, [this.darkColor]);
   final String label;
   final IconData icon;
   final Color color;
+
+  /// [color] in dark mode, when it differs (contrast on its tint).
+  final Color? darkColor;
+
+  /// The colour for the current theme.
+  Color colorIn(BuildContext context) => Theme.of(context).brightness == Brightness.dark ? darkColor ?? color : color;
 }
 
-/// Where a transaction was read from.
-enum TxnSource { ai, rule, manual, statement }
+/// Where a transaction was read from. [parser]: only the basic parser read
+/// it (a provisional reading, spec §8).
+enum TxnSource { ai, rule, parser, manual, statement }
 
 class Txn {
   const Txn({
+    this.id,
     required this.at,
     required this.title,
     required this.amountMinor,
@@ -35,39 +47,369 @@ class Txn {
     this.credit = false,
     this.account,
     this.source = TxnSource.ai,
-    this.splitWith = const [],
+    this.split,
+    this.verified = true,
+    this.payee,
+    this.merchant,
+    this.entry,
+    this._categoryKey,
+    this.categoryChosen = false,
   });
+
+  /// The ledger's transaction id (null in sample data).
+  final String? id;
   final DateTime at;
+
+  /// The payee's name for display (`displayPayee`).
   final String title;
+
+  /// The counterparty as the message wrote it (detail sheet, search), if any.
+  final String? payee;
+
+  /// The name the model (or a confirmed format) suggested, if any (search).
+  final String? merchant;
   final int amountMinor;
   final bool credit;
   final Category category;
   final String? account; // e.g. "Card ••1287"
   final TxnSource source;
-  final List<String> splitWith;
+
+  /// How the user split it with people, if they did.
+  final TxnSplit? split;
+
+  /// The payment the user entered by hand behind it, if any.
+  final TxnEntry? entry;
+
+  /// Only an entry by hand backs it: it can be edited and deleted (a
+  /// payment a message backs cannot be deleted, only settled on Review).
+  bool get byHand => entry != null && source == TxnSource.manual;
+
+  /// An entry by hand and a message were merged into it: "Not the same
+  /// payment" splits them apart.
+  bool get merged => entry != null && source != TxnSource.manual;
+
+  final String? _categoryKey;
+
+  /// Where a category the user picks for it is remembered: its payee
+  /// in this direction (`payee:debit:<name>`, every payment to them, or
+  /// `payee:credit:<name>`, every payment from them), or this payment alone
+  /// (`txn:<id>`) when it has no payee. Null when it can be neither.
+  String? get categoryKey => _categoryKey ?? payeeCategoryKey(title, credit: credit);
+
+  /// [category] is the user's choice (not the model's or the keyword table's).
+  final bool categoryChosen;
+
+  /// This transaction split as [split] (null: not split).
+  Txn withSplit(TxnSplit? split) => copyWith(split: () => split);
+
+  /// A copy with the given fields replaced ([split] is a thunk so null can
+  /// be given).
+  Txn copyWith({TxnSplit? Function()? split, Category? category, bool? categoryChosen}) => Txn(
+    id: id,
+    at: at,
+    title: title,
+    amountMinor: amountMinor,
+    category: category ?? this.category,
+    credit: credit,
+    account: account,
+    source: source,
+    split: split == null ? this.split : split(),
+    verified: verified,
+    payee: payee,
+    merchant: merchant,
+    entry: entry,
+    categoryKey: _categoryKey,
+    categoryChosen: categoryChosen ?? this.categoryChosen,
+  );
+
+  /// The split as the Splits tab lists it (null when not split or without
+  /// an id).
+  SplitPayment? get splitPayment => switch ((id, split)) {
+    (final id?, final split?) => SplitPayment(
+      txnId: id,
+      title: title,
+      at: at,
+      credit: credit,
+      split: split,
+      amountMinor: amountMinor,
+    ),
+    _ => null,
+  };
+
+  /// The people it is split with.
+  List<String> get splitWith => [for (final x in split?.shares ?? const <SplitShare>[]) x.name];
+
+  /// Backed by a confirmed format or a validated model reading.
+  final bool verified;
+}
+
+/// A payment the user entered by hand, as its sheet shows and edits it.
+class TxnEntry {
+  const TxnEntry({required this.id, this.payee, this.accountId, this.note});
+
+  /// The ledger's message id of the entry (`manual:<id>`).
+  final String id;
+
+  /// As typed.
+  final String? payee;
+
+  /// An [AccountChoice.id], or null when not said.
+  final String? accountId;
+  final String? note;
+}
+
+/// An account a payment entered by hand can name: cash, or one the ledger
+/// knows from messages.
+class AccountChoice {
+  const AccountChoice(this.id, this.label);
+  final String id;
+  final String label; // "Cash", "HDFC Bank ••1234"
+}
+
+/// The category key of a payee in one direction (see [Txn.categoryKey]):
+/// its name trimmed, spaces collapsed, lower case; null when blank. A refund
+/// from a shop and a payment to it are keyed apart.
+String? payeeCategoryKey(String? payee, {required bool credit}) {
+  final k = payee?.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
+  return k == null || k.isEmpty ? null : 'payee:${credit ? 'credit' : 'debit'}:$k';
 }
 
 class UpcomingCharge {
-  const UpcomingCharge({required this.title, required this.amountMinor, required this.due, required this.via});
+  const UpcomingCharge({required this.title, required this.amountMinor, this.due, this.noticed, required this.via})
+    : assert(due != null || noticed != null);
   final String title;
   final int amountMinor;
-  final DateTime due;
+
+  /// When it is due, if known. The ledger knows only when the message came
+  /// ([noticed]): dates in message text are not parsed.
+  final DateTime? due;
+  final DateTime? noticed;
   final String via; // "AutoPay", "E-Mandate", "Card bill"
 }
 
-class PersonBalance {
-  const PersonBalance(this.name, this.amountMinor);
-  final String name;
+/// A payment split between you and other people (spec §5, manual splits).
+/// Also what the split editor saves (`SplitActions.saveSplit`).
+class TxnSplit {
+  const TxnSplit({
+    required this.totalMinor,
+    required this.method,
+    required this.yourMinor,
+    this.yourWeight,
+    required this.shares,
+  });
 
-  /// Positive: they owe you. Negative: you owe them.
-  final int amountMinor;
+  /// The payment's amount when it was split. When the payment's amount
+  /// changes later (a re-read), the split keeps this and says so.
+  final int totalMinor;
+  final SplitMethod method;
+  final int yourMinor;
+
+  /// [SplitMethod.shares] only.
+  final int? yourWeight;
+
+  /// The other people's parts, in the order they were added.
+  final List<SplitShare> shares;
+
+  SplitParts get parts => SplitParts(yourMinor, [for (final x in shares) x.amountMinor]);
 }
 
-enum ReviewKind { held, check, format }
+/// One other person's part of a split.
+class SplitShare {
+  const SplitShare(this.name, this.amountMinor, {this.weight, this.settled = false});
+  final String name;
+  final int amountMinor;
+
+  /// [SplitMethod.shares] only.
+  final int? weight;
+
+  /// Paid back (marked by the user).
+  final bool settled;
+}
+
+/// A split payment as the Splits tab lists it.
+class SplitPayment {
+  const SplitPayment({
+    required this.txnId,
+    required this.title,
+    required this.split,
+    this.at,
+    this.credit = false,
+    this.orphaned = false,
+    this.amountMinor,
+  });
+  final String txnId;
+  final String title;
+  final DateTime? at;
+
+  /// Money received, split: the others' parts are what you owe them.
+  final bool credit;
+  final TxnSplit split;
+
+  /// The payment is no longer recorded (its messages were found not to be a
+  /// payment, or were merged into another): the split is kept and shown,
+  /// never dropped; the user deletes it.
+  final bool orphaned;
+
+  /// The payment's amount now, when it is still recorded.
+  final int? amountMinor;
+
+  /// The payment's amount changed since it was split.
+  bool get changed => amountMinor != null && amountMinor != split.totalMinor;
+}
+
+/// One payment under a person on the Splits tab.
+class PersonShare {
+  const PersonShare({required this.payment, required this.amountMinor, required this.settled});
+  final SplitPayment payment;
+  final int amountMinor;
+  final bool settled;
+}
+
+class PersonBalance {
+  const PersonBalance(this.name, this.amountMinor, {this.payments = const []});
+  final String name;
+
+  /// Positive: they owe you. Negative: you owe them. Open shares of
+  /// recorded payments only (orphaned splits are not counted).
+  final int amountMinor;
+
+  /// Their parts of split payments, newest first, settled ones included.
+  final List<PersonShare> payments;
+}
+
+/// Each person's balance over [payments] (their open shares: owed to you for
+/// a payment you made, owed by you for money you received), people with a
+/// balance first (largest first), then by name. Shares of orphaned splits are
+/// listed under the person but not counted. A person whose shares are all
+/// settled (or orphaned) is listed with 0.
+List<PersonBalance> balancesOf(List<SplitPayment> payments) {
+  final byName = <String, (String, int, List<PersonShare>)>{};
+  final ordered = [...payments]..sort((a, b) => (b.at ?? DateTime(0)).compareTo(a.at ?? DateTime(0)));
+  for (final p in ordered) {
+    for (final x in p.split.shares) {
+      final key = x.name.trim().toLowerCase();
+      final (name, sum, list) = byName[key] ?? (x.name, 0, <PersonShare>[]);
+      list.add(PersonShare(payment: p, amountMinor: x.amountMinor, settled: x.settled));
+      // An orphaned split is listed, never counted: its payment is no longer
+      // recorded (not a payment after all, or re-read as another one).
+      final counted = !x.settled && !p.orphaned;
+      byName[key] = (name, counted ? sum + (p.credit ? -x.amountMinor : x.amountMinor) : sum, list);
+    }
+  }
+  final out = [for (final (name, sum, list) in byName.values) PersonBalance(name, sum, payments: list)];
+  out.sort((a, b) {
+    final c = b.amountMinor.abs().compareTo(a.amountMinor.abs());
+    return c != 0 ? c : a.name.toLowerCase().compareTo(b.name.toLowerCase());
+  });
+  return out;
+}
+
+/// What people owe you in total (positive balances).
+int owedToYou(List<PersonBalance> people) => people.fold(0, (a, p) => p.amountMinor > 0 ? a + p.amountMinor : a);
+
+/// [held]: held back, nothing to do. [check]: settle it. [format]: confirm a
+/// format. [waiting]: a parser hold the model has not read yet (it may settle
+/// itself); it can be settled now, but is not counted as "to check".
+enum ReviewKind { held, check, format, waiting }
+
+/// Counted as "to check" (Overview nudge, Review header). Format items are
+/// not counted until they come from real data (Settings → Formats today).
+bool toCheck(ReviewItem i) => i.kind == ReviewKind.check;
 
 class ReviewItem {
-  const ReviewItem({required this.kind, required this.title, required this.detail, this.amountMinor});
+  const ReviewItem({
+    this.id,
+    required this.kind,
+    required this.title,
+    required this.detail,
+    this.amountMinor,
+    this.candidates = const [],
+    this.decided = false,
+    this.byHand = false,
+    this.maybeByHand = false,
+    bool? canPost,
+  }) : canPost = canPost ?? amountMinor != null;
+
+  /// A message that may be a payment the user entered by hand (which names
+  /// no account, or another): "Same as" it, or "Not the same" (its own).
+  final bool maybeByHand;
+
+  /// A payment the user entered by hand (no message to show).
+  final bool byHand;
+
+  /// The ledger's message id (null in sample data without actions).
+  final String? id;
   final ReviewKind kind;
+  final String title;
+  final String detail;
+
+  /// The reading's amount, shown only when it was checked against the
+  /// message text; null otherwise.
+  final int? amountMinor;
+
+  /// "It's a payment" is offered: a checked amount and a direction (the app
+  /// never posts an amount it did not check).
+  final bool canPost;
+
+  /// Recorded payments this message may be about ("Same as …").
+  final List<ReviewCandidate> candidates;
+
+  /// Back in review although the user settled it (its reading lost a checked
+  /// amount, or the chosen payment changed): the decision can be undone.
+  final bool decided;
+}
+
+/// A recorded payment a review item may be the same as.
+class ReviewCandidate {
+  const ReviewCandidate({
+    required this.txnId,
+    required this.title,
+    required this.amountMinor,
+    required this.at,
+    this.credit = false,
+    this.account,
+  });
+  final String txnId;
+  final String title;
+  final int amountMinor;
+  final DateTime at;
+  final bool credit;
+  final String? account;
+}
+
+/// How the user settles a review item.
+enum SettleKind {
+  /// "It's a payment": posted as its own transaction.
+  payment,
+
+  /// "Same as …": the message is about [Settlement.txnId].
+  sameAs,
+
+  /// "Not a payment": never posted.
+  notPayment,
+}
+
+class Settlement {
+  const Settlement.payment() : kind = SettleKind.payment, txnId = null;
+  const Settlement.sameAs(String this.txnId) : kind = SettleKind.sameAs;
+  const Settlement.notPayment() : kind = SettleKind.notPayment, txnId = null;
+  final SettleKind kind;
+  final String? txnId;
+
+  @override
+  bool operator ==(Object other) => other is Settlement && other.kind == kind && other.txnId == txnId;
+  @override
+  int get hashCode => Object.hash(kind, txnId);
+  @override
+  String toString() => 'Settlement(${kind.name}${txnId == null ? '' : ', $txnId'})';
+}
+
+/// A message the user settled as not a payment (undo on the Review tab).
+class SettledItem {
+  const SettledItem({required this.id, required this.title, required this.detail, this.amountMinor});
+
+  /// The ledger's message id.
+  final String id;
   final String title;
   final String detail;
   final int? amountMinor;
@@ -85,10 +427,33 @@ class MoneySnapshot {
     required this.people,
     required this.txns,
     required this.review,
+    this.settled = const [],
+    this.trackedFrom,
+    this.knownPeople = const [],
+    this.accounts = const [],
   });
+
+  /// Nothing recorded: no transactions, upcoming charges or review items.
+  const MoneySnapshot.empty({required this.month, this.trackedFrom})
+    : spentMinor = 0,
+      spentLastMonthMinor = null,
+      incomeMinor = 0,
+      dailySpendMinor = const [],
+      upcoming = const [],
+      coverage = null,
+      people = const [],
+      txns = const [],
+      review = const [],
+      settled = const [],
+      knownPeople = const [],
+      accounts = const [];
+
   final DateTime month;
   final int spentMinor;
-  final int spentLastMonthMinor;
+
+  /// Spent last month up to the same day and time (like for like). Null when
+  /// last month was not tracked from its 1st (no fair comparison).
+  final int? spentLastMonthMinor;
   final int incomeMinor;
 
   /// Spend per day of [month] so far, index 0 = the 1st.
@@ -98,9 +463,28 @@ class MoneySnapshot {
   /// Share of statement rows matched to a captured transaction (0..1), or
   /// null before the first statement import.
   final double? coverage;
+
+  /// Balances of the people payments are split with, each with their split
+  /// payments (orphaned ones included).
   final List<PersonBalance> people;
+
+  /// Everyone the user has split with, remembered by name (the split
+  /// editor's suggestions).
+  final List<String> knownPeople;
+
+  /// What a payment entered by hand can name (cash first); empty when
+  /// entering payments is not possible.
+  final List<AccountChoice> accounts;
   final List<Txn> txns; // newest first
   final List<ReviewItem> review;
+
+  /// Messages the user settled as not a payment, newest first.
+  final List<SettledItem> settled;
+
+  /// The Track-from date: nothing before it is counted (null in sample data).
+  final DateTime? trackedFrom;
+
+  bool get isEmpty => txns.isEmpty && upcoming.isEmpty && review.isEmpty && people.isEmpty;
 
   Map<Category, int> get spendByCategory {
     final out = <Category, int>{};

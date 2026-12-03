@@ -37,6 +37,8 @@ const correctAnswers = <String, Map<String, Object?>>{
   'axis-neft-credit': {'amount': '25,000.00', 'direction': 'credit', 'kind': 'transaction', 'account': 'XX9753', 'reference': 'AXISN12345678901', 'counterparty': 'ACME SOFTWARE LTD'},
   'paytm-wallet-debit': {'amount': '60.00', 'direction': 'debit', 'kind': 'transaction', 'reference': '41234567890', 'counterparty': 'Acme Tea Stall', 'merchant_name': 'Acme Tea Stall'},
   'promo-unknown-sender': {'amount': null, 'direction': null, 'kind': 'other'},
+  'upi-store-id-vpa': {'amount': '2,340.00', 'direction': 'debit', 'kind': 'transaction', 'account': '8642', 'reference': '534512349876', 'counterparty': 'trendwear.40961234@hdfcbank', 'merchant_name': 'Trendwear', 'category': 'shopping'},
+  'card-descriptor-category': {'amount': '385.00', 'direction': 'debit', 'kind': 'transaction', 'account': '2468', 'counterparty': 'RSP*GREENLEAF CAFE', 'merchant_name': 'Greenleaf Cafe', 'category': 'food'},
 };
 
 void main() {
@@ -84,13 +86,41 @@ void main() {
   test('every example answer passes validation with nothing dropped', () {
     for (final (sender, sms, answer) in promptExamples()) {
       final j = jsonDecode(answer) as Map<String, Object?>;
-      expect(j.keys, ['amount', 'direction', 'kind', 'account', 'reference', 'counterparty', 'merchant_name']);
+      expect(j.keys, ['amount', 'direction', 'kind', 'account', 'reference', 'counterparty', 'merchant_name', 'category']);
       final v = validateProposal(sms, FieldProposal.fromJson(j), parserId: 'llm:t');
       final o = v.observation;
       expect(o.movesMoney, j['kind'] == 'transaction', reason: '$sender: ${o.reason}');
       expect(o.kind.name, j['kind'], reason: sender);
       if (j['kind'] == 'other') continue;
       expect(v.dropped, isEmpty, reason: '$sender: ${v.dropped}');
+    }
+  });
+
+  test('the prompt lists every category and the schema allows exactly them', () {
+    final rules = smsExtractSystemPrompt.split('\nExamples:\n')[0];
+    for (final c in readingCategories) {
+      expect(rules, contains('"$c"'), reason: c);
+    }
+    final schema = jsonDecode(File('tool/sms_extract_schema.json').readAsStringSync()) as Map<String, Object?>;
+    final props = schema['properties']! as Map<String, Object?>;
+    expect((props['category']! as Map)['enum'], [...readingCategories, null]);
+    expect(schema['required'], contains('category'));
+  });
+
+  test('merchant_name is asked for every business, from UPI ids and card descriptors', () {
+    final rules = smsExtractSystemPrompt.split('\nExamples:\n')[0];
+    expect(rules, isNot(contains('when unsure')));
+    // "Copy exactly" covers the money fields only; the display fields are inferred.
+    expect(rules, isNot(contains('Copy every value')));
+    expect(rules, contains('merchant_name and category are your own short judgement'));
+    final ex = promptExamples().map((e) => jsonDecode(e.$3) as Map<String, Object?>).toList();
+    // A store-id UPI id and a card descriptor, each named.
+    expect(ex.any((j) => '${j['counterparty']}'.contains(RegExp(r'\.\d{6,}@')) && j['merchant_name'] != null), isTrue);
+    expect(ex.any((j) => '${j['counterparty']}'.contains('*') && j['merchant_name'] != null), isTrue);
+    // A person stays unnamed; every money example has a category.
+    expect(ex.any((j) => '${j['counterparty']}'.contains('@') && j['merchant_name'] == null), isTrue);
+    for (final j in ex) {
+      if (j['kind'] != 'other') expect(readingCategories, contains(j['category']), reason: '$j');
     }
   });
 

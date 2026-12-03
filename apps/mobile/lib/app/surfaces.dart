@@ -1,0 +1,344 @@
+import 'dart:ui' show ImageFilter;
+
+import 'package:material_ui/material_ui.dart';
+
+import 'theme.dart';
+
+/// Surfaces (2026-12-03 restyle): content sits on solid [Surface] cards with
+/// a hairline border; frosted glass ([Frosted]) is only for chrome that
+/// floats over content: the tab bar, the top bar once content scrolls under
+/// it, and bottom sheets.
+
+/// How far a [Surface] sits off the page.
+enum SurfaceLevel {
+  /// A card on the page.
+  card,
+
+  /// A tile inside a card or a sheet (a message, a candidate payment).
+  raised,
+}
+
+/// A solid card: [AppColors.card] with a hairline border, or a raised tile
+/// (a hairline too, so it separates from a white card or sheet).
+class Surface extends StatelessWidget {
+  const Surface({
+    super.key,
+    required this.child,
+    this.padding = const EdgeInsets.all(Space.lg),
+    this.radius = Radii.card,
+    this.level = SurfaceLevel.card,
+    this.onTap,
+  });
+  final Widget child;
+  final EdgeInsetsGeometry padding;
+  final double radius;
+  final SurfaceLevel level;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AppColors.of(context);
+    final shape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(radius),
+      side: BorderSide(color: c.border),
+    );
+    return Material(
+      color: level == SurfaceLevel.card ? c.card : c.raised,
+      shape: shape,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(padding: padding, child: child),
+      ),
+    );
+  }
+}
+
+/// Frosted glass for floating chrome only: a mostly opaque fill over a soft
+/// blur. Never for cards or lists (blur is costly and hurts legibility).
+class Frosted extends StatelessWidget {
+  const Frosted({super.key, required this.child, this.borderRadius = BorderRadius.zero, this.border, this.color});
+  final Widget child;
+  final BorderRadius borderRadius;
+
+  /// The fill; defaults to [AppColors.chrome].
+  final Color? color;
+
+  /// Hairline edges; defaults to all round.
+  final Border? border;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AppColors.of(context);
+    return ClipRRect(
+      borderRadius: borderRadius,
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: color ?? c.chrome,
+            borderRadius: borderRadius,
+            border: border ?? Border.all(color: c.border),
+          ),
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
+/// The frosted top bar over a page: clear while the page is at its top,
+/// frosted with a hairline once content scrolls under it ([offset] > 4).
+/// [title] fades in once the page's own header has scrolled away, unless
+/// [alwaysTitle]. [height] is below the status bar.
+class TopBar extends StatelessWidget {
+  const TopBar({super.key, required this.offset, this.title, this.leading, this.height = 48, this.alwaysTitle = false});
+  final double offset;
+  final String? title;
+  final bool alwaysTitle;
+  final Widget? leading;
+  final double height;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AppColors.of(context);
+    final insets = MediaQuery.paddingOf(context);
+    final top = insets.top;
+    final scrolled = offset > 4;
+    final showTitle = title != null && (alwaysTitle || offset > 56);
+    final bar = SizedBox(
+      height: top + height,
+      child: Padding(
+        // Clear of the status bar, and of side system bars in landscape.
+        padding: EdgeInsets.only(top: top, left: insets.left, right: insets.right),
+        child: Row(
+          children: [
+            if (leading != null) leading! else const SizedBox(width: Space.page),
+            Expanded(
+              child: AnimatedOpacity(
+                opacity: showTitle ? 1 : 0,
+                duration: const Duration(milliseconds: 160),
+                child: Text(
+                  title ?? '',
+                  style: Theme.of(context).textTheme.titleMedium,
+                  textAlign: leading == null ? TextAlign.center : TextAlign.start,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ),
+            SizedBox(width: leading == null ? Space.page : 56),
+          ],
+        ),
+      ),
+    );
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: IgnorePointer(
+            child: AnimatedOpacity(
+              opacity: scrolled ? 1 : 0,
+              duration: const Duration(milliseconds: 160),
+              child: Frosted(
+                border: Border(bottom: BorderSide(color: c.border)),
+                child: const SizedBox.expand(),
+              ),
+            ),
+          ),
+        ),
+        bar,
+      ],
+    );
+  }
+}
+
+/// How far [n] scrolled a page's main list (null: a nested or horizontal
+/// list), for [TopBar.offset].
+double? pageScrollOffset(ScrollNotification n) {
+  if (n.depth != 0 || n.metrics.axis != Axis.vertical) return null;
+  return n.metrics.pixels;
+}
+
+/// Floating frosted bottom navigation.
+class FrostedNavBar extends StatelessWidget {
+  const FrostedNavBar({super.key, required this.index, required this.onSelect, required this.items});
+  final int index;
+  final ValueChanged<int> onSelect;
+  final List<(IconData, IconData, String)> items;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AppColors.of(context);
+    final t = Theme.of(context).textTheme;
+    // The side margin past any side system bar (landscape).
+    final insets = MediaQuery.paddingOf(context);
+    return SafeArea(
+      top: false,
+      left: false,
+      right: false,
+      minimum: const EdgeInsets.only(bottom: Space.md),
+      child: Padding(
+        padding: EdgeInsets.only(left: insets.left + Space.page, right: insets.right + Space.page),
+        child: DecoratedBox(
+          // A soft lift so the bar reads as floating over solid content.
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(Radii.pill),
+            boxShadow: [BoxShadow(color: c.shadow, blurRadius: 24, offset: const Offset(0, 8))],
+          ),
+          child: Frosted(
+            borderRadius: BorderRadius.circular(Radii.pill),
+            child: Padding(
+              padding: const EdgeInsets.all(6),
+              child: Row(
+                children: [
+                  for (final (i, (icon, selected, label)) in items.indexed)
+                    Expanded(
+                      child: Semantics(
+                        button: true,
+                        selected: i == index,
+                        label: label,
+                        child: InkWell(
+                          customBorder: const StadiumBorder(),
+                          onTap: () => onSelect(i),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 200),
+                            curve: Curves.easeOutCubic,
+                            padding: const EdgeInsets.symmetric(vertical: 7),
+                            decoration: ShapeDecoration(
+                              shape: const StadiumBorder(),
+                              color: i == index ? c.accentSoft : Colors.transparent,
+                            ),
+                            child: ExcludeSemantics(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    i == index ? selected : icon,
+                                    size: 22,
+                                    color: i == index ? c.onAccentSoft : c.muted,
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    label,
+                                    style: t.labelSmall?.copyWith(
+                                      color: i == index ? c.onAccentSoft : c.muted,
+                                      fontWeight: i == index ? FontWeight.w700 : FontWeight.w500,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A round icon on a soft tint of [color] (list rows, stat tiles, states).
+class IconDisc extends StatelessWidget {
+  const IconDisc(this.icon, {super.key, this.color, this.size = 40});
+  final IconData icon;
+
+  /// Defaults to the accent.
+  final Color? color;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AppColors.of(context);
+    final color = this.color ?? c.accent;
+    return Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(shape: BoxShape.circle, color: c.tint(color)),
+      child: Icon(icon, size: size * 0.5, color: color),
+    );
+  }
+}
+
+/// Section heading on a page or in a sheet.
+class SectionTitle extends StatelessWidget {
+  const SectionTitle(this.text, {super.key, this.action});
+  final String text;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(Space.xs, Space.section, Space.xs, Space.sm),
+    child: SizedBox(
+      height: 32,
+      child: Row(
+        children: [
+          Expanded(child: Text(text, style: Theme.of(context).textTheme.titleMedium)),
+          ?action,
+        ],
+      ),
+    ),
+  );
+}
+
+/// Rows on one card, split by inset hairlines.
+class RowGroup extends StatelessWidget {
+  const RowGroup({super.key, required this.children, this.indent = 0});
+  final List<Widget> children;
+
+  /// Where the hairline starts (past a row's icon).
+  final double indent;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      for (final (i, w) in children.indexed) ...[if (i > 0) Divider(height: 1, indent: indent), w],
+    ],
+  );
+}
+
+/// The frame of a bottom sheet: near-opaque chrome ([AppColors.sheet]) with
+/// rounded top corners. The fill runs behind the system navigation bar, but
+/// [child] stops above it, so content never scrolls under the bar.
+class SheetFrame extends StatelessWidget {
+  const SheetFrame({super.key, required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AppColors.of(context);
+    return Frosted(
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(Radii.sheet)),
+      border: Border(top: BorderSide(color: c.border)),
+      color: c.sheet,
+      child: Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.viewPaddingOf(context).bottom),
+        child: MediaQuery.removeViewPadding(
+          context: context,
+          removeBottom: true,
+          child: MediaQuery.removePadding(context: context, removeBottom: true, child: child),
+        ),
+      ),
+    );
+  }
+}
+
+/// A sheet's drag handle.
+class SheetHandle extends StatelessWidget {
+  const SheetHandle({super.key});
+
+  @override
+  Widget build(BuildContext context) => Center(
+    child: Container(
+      width: 36,
+      height: 4,
+      margin: const EdgeInsets.only(bottom: Space.lg),
+      decoration: BoxDecoration(color: AppColors.of(context).faint, borderRadius: BorderRadius.circular(2)),
+    ),
+  );
+}

@@ -48,8 +48,12 @@ final _payee = _party(r'\bto\b|\bat\b|\bvpa\b');
 final _payer = _party(r'\bfrom\b|\bby\b|\bvpa\b');
 
 Observation parseGenericSms(String body) {
+  // [checked]: the message has this one amount (not the first of several).
   Observation review(String reason,
-          {int? amount, Direction? dir, ObservationKind kind = ObservationKind.transaction}) =>
+          {int? amount,
+          Direction? dir,
+          ObservationKind kind = ObservationKind.transaction,
+          bool checked = false}) =>
       Observation(
         status: ObservationStatus.needsReview,
         parser: genericParserId,
@@ -57,6 +61,7 @@ Observation parseGenericSms(String body) {
         amountMinor: amount,
         direction: dir,
         reason: reason,
+        amountChecked: checked,
       );
 
   if (_otp.hasMatch(body)) {
@@ -105,11 +110,12 @@ Observation parseGenericSms(String body) {
   if (amounts.length > 1) {
     return review('multiple amounts', amount: amount, dir: dir);
   }
-  if (dir == null) return review('direction unclear', amount: amount);
+  if (dir == null) return review('direction unclear', amount: amount, checked: true);
 
   return Observation(
     status: ObservationStatus.parsed,
     parser: genericParserId,
+    amountChecked: true,
     amountMinor: amount,
     direction: dir,
     accountLast4: _account.firstMatch(body)?.group(1),

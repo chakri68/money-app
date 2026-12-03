@@ -200,6 +200,8 @@ final class TemplateRule {
     return Observation(
       status: ObservationStatus.parsed,
       parser: 'rule:$id',
+      // The confirmed format's amount group.
+      amountChecked: true,
       amountMinor: amount,
       direction: direction,
       accountLast4: acc == null ? null : RegExp(r'(\d{4})$').firstMatch(acc)?.group(1),

@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:money_domain/money_domain.dart';
 import 'package:money_ingestion/money_ingestion.dart';
 
+import '../../app/surfaces.dart';
+import '../../app/settings_frame.dart';
 import '../../app/theme.dart';
 import '../../capture/ai_jobs.dart';
 import '../../capture/ai_read.dart';
@@ -12,23 +14,28 @@ import '../../capture/capture_api.dart';
 import '../../capture/formats.dart';
 import '../../capture/ledger.dart';
 import '../../capture/process_queue.dart';
+import '../../capture/session.dart';
 import '../../capture/track_from.dart';
 import 'ai_read_card.dart';
 import 'formats_card.dart';
 import 'model_card.dart';
 import 'rules_card.dart';
 
-/// Spike screen: capture status, local model, formats to confirm and the
-/// parsed queue. Replaced by the ledger-backed Activity list in P1.
-class ActivityPage extends StatefulWidget {
-  const ActivityPage({super.key, this.api = const CaptureApi()});
-  final CaptureApi api;
+/// Settings (device only; opened from the Overview gear): capture status,
+/// SMS permission and import, the Track-from date, the local model, AI
+/// reading, formats to confirm, confirmed formats and the latest readings.
+/// The former Activity spike screen, regrouped. Reads saved state and starts
+/// or stops jobs only (ADR-002); the session ([DeviceSession]) owns the jobs
+/// and starts the apply job once per app start.
+class SettingsPage extends StatefulWidget {
+  const SettingsPage({super.key, required this.session});
+  final DeviceSession session;
 
   @override
-  State<ActivityPage> createState() => _ActivityPageState();
+  State<SettingsPage> createState() => _SettingsPageState();
 }
 
-class _ActivityPageState extends State<ActivityPage> {
+class _SettingsPageState extends State<SettingsPage> {
   CaptureStatus? _status;
   List<(StoredEvent, Observation)> _items = const [];
   List<FormatCluster> _formats = const [];
@@ -37,59 +44,50 @@ class _ActivityPageState extends State<ActivityPage> {
   ReadStats _reads = const ReadStats(0, 0);
   String? _ledgerLine;
   DateTime? _trackFrom;
-  int _readRefreshedAt = 0;
   String? _message;
   bool _busy = false;
-  bool _applyRequested = false;
-  late final AppLifecycleListener _lifecycle;
-  late final AiJobs _jobs = AiJobs(widget.api, onFinished: (kind) {
-    // These jobs change stored messages: show the new state.
-    if (kind == 'apply' || kind == 'applyVerified' || kind == 'read') _refresh();
-  })
-    ..addListener(_onJobs);
 
-  /// While the model reads, show its readings every 10 messages.
-  void _onJobs() {
-    final done = _jobs.progress('read')?.done ?? 0;
-    if (done >= _readRefreshedAt + 10) {
-      _readRefreshedAt = done;
-      _refresh();
-    }
-  }
+  CaptureApi get _api => widget.session.api;
+  AiJobs get _jobs => widget.session.jobs;
 
   @override
   void initState() {
     super.initState();
-    _lifecycle = AppLifecycleListener(onResume: _refresh);
+    // Jobs finishing, read progress and the app coming back all show here.
+    widget.session.source.addListener(_onChanged);
     _refresh();
   }
 
   @override
   void dispose() {
-    _lifecycle.dispose();
-    _jobs.dispose();
+    widget.session.source.removeListener(_onChanged);
     super.dispose();
+  }
+
+  /// An action of this page refreshes itself (see [_run]).
+  void _onChanged() {
+    if (!_busy) _refresh();
   }
 
   Future<void> _refresh() async {
     try {
-      var status = await widget.api.capabilities();
+      var status = await _api.capabilities();
       if (!status.supported) {
         if (mounted) setState(() => _status = status);
         return;
       }
       if (status.pending > 0) {
         // Process here too, so an open app doesn't wait for the worker.
-        await processPendingQueue(widget.api);
-        status = await widget.api.capabilities();
+        await processPendingQueue(_api);
+        status = await _api.capabilities();
       }
-      final events = await widget.api.events();
-      final book = await loadRuleBook(widget.api);
-      final models = await widget.api.llmModels();
+      final events = await _api.events();
+      final book = await loadRuleBook(_api);
+      final models = await _api.llmModels();
       final model = models.where((m) => m.active).firstOrNull?.name;
-      final trackFrom = await loadTrackFrom(widget.api);
-      final reads = readStats(events, await loadReads(widget.api), book, model, from: trackFrom);
-      final summary = await loadLedgerSummary(widget.api);
+      final trackFrom = await loadTrackFrom(_api);
+      final reads = readStats(events, await loadReads(_api), book, model, from: trackFrom);
+      final summary = await loadLedgerSummary(_api);
       final items = [
         for (final e in events)
           (e, Observation.fromJson(jsonDecode(e.resultJson) as Map<String, Object?>)),
@@ -107,14 +105,6 @@ class _ActivityPageState extends State<ActivityPage> {
         _ledgerLine = summary == null ? null : ledgerSummaryLine(summary);
       });
       await _jobs.setFormats(formats);
-      // Once per app start, the background apply job (ADR-002) recomputes
-      // readings stored before kinds and reconciles the ledger with every
-      // stored reading (catching up anything a ledger write missed); this
-      // screen only starts it.
-      if (!_applyRequested) {
-        _applyRequested = true;
-        await _jobs.requestApply();
-      }
     } on MissingPluginException {
       if (mounted) setState(() => _status = const CaptureStatus(supported: false));
     } on PlatformException catch (e) {
@@ -131,6 +121,9 @@ class _ActivityPageState extends State<ActivityPage> {
       if (mounted) setState(() => _message = 'Error: ${e.code} ${e.message ?? ''}');
     } finally {
       await _refresh();
+      // The other screens read the ledger again (this page is busy: no
+      // second refresh here).
+      widget.session.source.changed();
       if (mounted) setState(() => _busy = false);
     }
   }
@@ -140,7 +133,7 @@ class _ActivityPageState extends State<ActivityPage> {
   /// records the stored messages that now count (ADR-002: the screen only
   /// starts it).
   Future<String?> _changeTrackFrom(DateTime to) async {
-    final c = await changeTrackFrom(widget.api, to);
+    final c = await changeTrackFrom(_api, to);
     if (!c.earlier) return 'Tracking from ${dayLabel(to)}';
     await _jobs.requestApply();
     final r = c.imported;
@@ -155,13 +148,10 @@ class _ActivityPageState extends State<ActivityPage> {
     final s = _status;
     // Money moved: upcoming, failed and reversed payments are not counted.
     final parsed = _items.where((i) => i.$2.movesMoney).length;
-    return RefreshIndicator(
+    return SettingsFrame(
       onRefresh: _refresh,
-      child: ListView(
-        padding: const EdgeInsets.all(24),
-        children: [
-          Text('Activity', style: t.headlineMedium),
-          const SizedBox(height: 12),
+      children: [
+        SettingsSection('Messages', children: [
           if (s == null)
             const LinearProgressIndicator()
           else if (!s.supported)
@@ -181,7 +171,7 @@ class _ActivityPageState extends State<ActivityPage> {
                   onPressed: _busy
                       ? null
                       : () => _run(() async {
-                            final ok = await widget.api.requestPermissions();
+                            final ok = await _api.requestPermissions();
                             return ok ? null : 'SMS permission was not granted';
                           }),
                   child: const Text('Allow SMS access'),
@@ -191,7 +181,7 @@ class _ActivityPageState extends State<ActivityPage> {
                   onPressed: _busy
                       ? null
                       : () => _run(() async {
-                            final r = await importTracked(widget.api);
+                            final r = await importTracked(_api);
                             return 'Scanned ${r.scanned} SMS · '
                                 '${r.candidates} from bank · ${r.added} new';
                           }),
@@ -200,70 +190,46 @@ class _ActivityPageState extends State<ActivityPage> {
             ]),
             if (_trackFrom != null) ...[
               const SizedBox(height: 12),
-              _TrackFromRow(
-                from: _trackFrom!,
+              TrackFromRow(
+                dateLabel: dayLabel(_trackFrom!),
+                choices: [for (final c in TrackFromChoice.values) c.label],
+                selected: choiceOf(_trackFrom!, DateTime.now())?.index,
                 enabled: !_busy,
-                onChoose: (c) => _run(() => _changeTrackFrom(trackFromFor(c, DateTime.now()))),
+                onChoose: (i) =>
+                    _run(() => _changeTrackFrom(trackFromFor(TrackFromChoice.values[i], DateTime.now()))),
               ),
             ],
-            if (_message != null) ...[
-              const SizedBox(height: 8),
-              Text(_message!, style: t.bodySmall),
-            ],
-            const SizedBox(height: 16),
-            ModelCard(api: widget.api, jobs: _jobs, onChanged: _refresh),
-            const SizedBox(height: 16),
-            AiReadCard(
-              jobs: _jobs,
-              stats: _reads,
-              hasModel: _hasModel,
-              review: _items.where((i) => i.$2.status == ObservationStatus.needsReview).length,
-            ),
-            const SizedBox(height: 16),
-            FormatsCard(
-              key: ValueKey(_formats.length),
-              api: widget.api,
-              jobs: _jobs,
-              formats: _formats,
-              hasModel: _hasModel,
-            ),
-            const SizedBox(height: 16),
-            RulesCard(api: widget.api, jobs: _jobs, rules: _rules),
           ],
-          const SizedBox(height: 16),
-          for (final (e, o) in _items.take(300)) _ObservationTile(event: e, obs: o),
-        ],
-      ),
-    );
-  }
-}
-
-/// "Track from" date and its choices. Messages before it are kept but not
-/// read, recorded or counted.
-class _TrackFromRow extends StatelessWidget {
-  const _TrackFromRow({required this.from, required this.enabled, required this.onChoose});
-  final DateTime from;
-  final bool enabled;
-  final ValueChanged<TrackFromChoice> onChoose;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context).textTheme;
-    final selected = choiceOf(from, DateTime.now());
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text('Track from ${dayLabel(from)}', style: t.titleSmall),
-        Text('Older messages are kept but not read or counted.', style: t.bodySmall),
-        const SizedBox(height: 8),
-        Wrap(spacing: 8, runSpacing: 8, children: [
-          for (final c in TrackFromChoice.values)
-            ChoiceChip(
-              label: Text(c.label),
-              selected: c == selected,
-              onSelected: enabled && c != selected ? (_) => onChoose(c) : null,
-            ),
+          if (_message != null) ...[
+            const SizedBox(height: 8),
+            Text(_message!, style: t.bodySmall),
+          ],
         ]),
+        if (s != null && s.supported) ...[
+          const SectionTitle('Reading'),
+          ModelCard(api: _api, jobs: _jobs, onChanged: _refresh),
+          const SizedBox(height: 16),
+          AiReadCard(
+            jobs: _jobs,
+            stats: _reads,
+            hasModel: _hasModel,
+            review: _items.where((i) => i.$2.status == ObservationStatus.needsReview).length,
+          ),
+          const SectionTitle('Formats'),
+          FormatsCard(
+            key: ValueKey(_formats.length),
+            api: _api,
+            jobs: _jobs,
+            formats: _formats,
+            hasModel: _hasModel,
+          ),
+          const SizedBox(height: 16),
+          RulesCard(api: _api, jobs: _jobs, rules: _rules),
+        ],
+        if (_items.isNotEmpty)
+          SettingsSection('Latest readings', children: [
+            for (final (e, o) in _items.take(300)) _ObservationTile(event: e, obs: o),
+          ]),
       ],
     );
   }

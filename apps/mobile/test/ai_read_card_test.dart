@@ -3,7 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:money_app/capture/ai_jobs.dart';
 import 'package:money_app/capture/ai_read.dart';
 import 'package:money_app/capture/capture_api.dart';
-import 'package:money_app/features/activity/ai_read_card.dart';
+import 'package:money_app/features/settings/ai_read_card.dart';
 
 import 'formats_test.dart' show JobApi;
 

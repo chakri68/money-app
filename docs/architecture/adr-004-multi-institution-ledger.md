@@ -36,7 +36,7 @@ Code reads these instead of literals. India only; no multi-currency.
 
 **Journal, observation, ledger.** Raw messages stay only in the Kotlin queue.
 `SourceMessage` is the source-neutral message (sms, email, statement,
-notification). `Observation` (was `SmsObservation`) adds `kind` (`transaction |
+notification, manual: a payment the user entered by hand, `manual:<id>`). `Observation` (was `SmsObservation`) adds `kind` (`transaction |
 upcoming | failed | reversal | balance | other`), `occurredAt` (the message's
 sent time), `institutionId` and `source`. Status keeps its meaning (is the
 reading trustworthy). Old stored JSON loads: `not a completed transaction`
@@ -70,6 +70,17 @@ returns `skip` (already linked), `newTxn`, `attach(txnId)`, `upcoming` or
 - One candidate attaches, several go to review, none makes a new transaction.
 - Accounts are created on first sight from (institution, mask).
 
+**Manual evidence** (2026-12-03). A payment entered by hand is a reading of
+source kind `manual` by reader `manual`, decided by `decide()` like any message
+(decisions.md, "Payments entered by hand are ledger evidence" and the rows
+after it). It matches within a **12 h** window (`manualWindow`; statements keep
+3 days), never when it is cash. An SMS attaches to a hand entry only as the
+single candidate **naming the same account**; otherwise it goes to review
+(`reviewMaybeEnteredByHand`). A hand entry made after its message's payment is
+posted always goes to review (`reviewLooksRecorded`): only the user merges it
+(Same as). A hand entry is never read again, so when a message leaves its
+transaction the hand entries left on it are decided again at once.
+
 **Stable ids on re-read.** When a message's observation changes (model reading
 replacing the parser's, a prompt change, rule confirm or undo), the message is
 first checked against the transaction it is already linked to. Still `parsed`
@@ -81,8 +92,8 @@ over the generic parser), earliest first.
 
 **Review.** A `review` decision is stored on the observation row (decision,
 reason, candidate ids), counted in the summary, and decided again on every
-reconcile run, so it clears itself when evidence changes. No resolution UI this
-round.
+reconcile run, so it clears itself when evidence changes. The user can settle
+it (see "User decisions" below).
 
 **Storage** (`packages/storage`, pure Dart, Drift). Dart-side database, not more
 tables in the Kotlin queue: background jobs already run headless Dart and
@@ -148,3 +159,29 @@ EXISTS`).
 - Sources (2026-12-03): drift.simonbinder.eu/platforms/encryption,
   pub.dev/packages/sqlcipher_flutter_libs, pub.dev/packages/sqlite3 (3.9.2),
   github.com/simolus3/sqlite3.dart/blob/main/sqlite3/doc/hook.md.
+
+## User decisions (decided 2026-12-03)
+
+A person settles a review item as **It's a payment** (`ItsPayment`), **Same
+as** a candidate (`SameAs(txnId)`) or **Not a payment** (`NotPayment`). The
+decision is the user's:
+- Stored per message in the ledger table `user_decisions` (schema version 2,
+  a Drift step migration that creates it in place), apart from the
+  observation row that every record rewrites. `LedgerStore.settle(id,
+  decision)` writes it and re-decides the message's stored reading in one
+  database transaction; `settle(id, null)` is undo.
+- `decide()` reads it first (`LedgerView.userDecision`), so a re-read by the
+  model, a rule or the parser, and every reconcile-all pass, keep it.
+- Amounts still come only from readings, and only checked ones. It's a
+  payment posts the reading's amount and direction, and only while it has
+  both and `amountChecked` (the amount passed the text check: a validated
+  model reading, the generic parser's single amount, a confirmed rule; a
+  "model amount disagrees with text" reading never posts); Same as attaches only
+  while the chosen transaction's other messages have the reading's amount
+  and direction. Otherwise the message returns to review with a reason; a
+  posted transaction is voided, never kept with a stale amount. Not a payment
+  is never posted, reviewed or listed as upcoming.
+- A link made under a decision is `EvidenceBy.user` and lives only while that
+  decision stands: undo or a changed decision detaches it (voiding, never
+  deleting, a transaction left without evidence) and decides again.
+

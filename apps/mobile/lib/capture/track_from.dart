@@ -39,14 +39,20 @@ enum TrackFromChoice {
 /// The date of [c] on [now]: the 1st of this month; the 1st of the month two
 /// months back (this month and the two before it); today.
 DateTime trackFromFor(TrackFromChoice c, DateTime now) => switch (c) {
-      TrackFromChoice.thisMonth => DateTime(now.year, now.month),
-      TrackFromChoice.last3Months => DateTime(now.year, now.month - 2),
-      TrackFromChoice.noPast => DateTime(now.year, now.month, now.day),
-    };
+  TrackFromChoice.thisMonth => DateTime(now.year, now.month),
+  TrackFromChoice.last3Months => DateTime(now.year, now.month - 2),
+  TrackFromChoice.noPast => DateTime(now.year, now.month, now.day),
+};
 
 /// The choice whose date on [now] is [at], if any.
 TrackFromChoice? choiceOf(DateTime at, DateTime now) =>
     TrackFromChoice.values.where((c) => trackFromFor(c, now) == at).firstOrNull;
+
+/// The saved date, or null when none is (saves nothing).
+Future<DateTime?> savedTrackFrom(CaptureApi api) async {
+  final saved = (await api.aiGet(trackFromKey))[trackFromKey];
+  return saved == null ? null : _parse(saved);
+}
 
 /// The saved date. When none is saved, the start of the current month, which
 /// is saved then, so the date never moves on to next month by itself.

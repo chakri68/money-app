@@ -1,0 +1,816 @@
+import 'dart:ui' show ImageFilter;
+
+import 'package:material_ui/material_ui.dart';
+
+import '../../app/amount.dart';
+import '../../app/entry_actions.dart';
+import '../../app/review_actions.dart';
+import '../../app/snapshot.dart';
+import '../../app/split_actions.dart';
+import '../../app/surfaces.dart';
+import '../../app/theme.dart';
+import '../../app/txn_detail.dart';
+import '../entry/entry_sheet.dart';
+import '../splits/split_editor.dart';
+import 'txn_row.dart';
+
+const _days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/// "Thu, 3 Dec 2026 · 19:42".
+String fullDateTime(DateTime d) => '${_days[d.weekday - 1]}, ${d.day} ${_months[d.month - 1]} ${d.year} · ${hhmm(d)}';
+
+/// "3 Dec 19:42".
+String shortDateTime(DateTime d) => '${d.day} ${_months[d.month - 1]} ${hhmm(d)}';
+
+/// Builds the actions at the foot of a transaction's sheet from its loaded
+/// detail (e.g. undoing a decision).
+typedef TxnActionsBuilder = List<Widget> Function(BuildContext context, TxnDetail detail);
+
+/// Opens the detail sheet of [txn]. Its linked messages are loaded from
+/// [details] when the sheet opens (saved state only); without [details] or a
+/// `Txn.id` there are none to show. [actions] builds what goes at the foot of
+/// the sheet once the detail is loaded. With [decisions], the user's
+/// decisions behind the transaction show with Undo ([undoDecisions]). With
+/// [splits], it can be split with people ([knownPeople] are suggested), and
+/// its split edited or deleted. With [entries], its category can be changed
+/// (remembered for its payee), and a payment entered by hand edited
+/// ([accounts] and [txns] feed the entry sheet) or deleted (with Undo).
+Future<void> showTxnSheet(
+  BuildContext context,
+  Txn txn, {
+  TxnDetailSource? details,
+  ReviewActions? decisions,
+  TxnActionsBuilder? actions,
+  SplitActions? splits,
+  List<String> knownPeople = const [],
+  EntryActions? entries,
+  List<AccountChoice> accounts = const [],
+  DateTime? trackedFrom,
+  List<Txn> txns = const [],
+}) {
+  // The sheet's route sits above the shell's PrivacyMode: carry it over so
+  // amounts (and message text) stay blurred.
+  final privacy = PrivacyMode.of(context);
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    elevation: 0,
+    builder: (_) {
+      final sheet = TxnSheet(
+        txn: txn,
+        details: details,
+        actions: actions ?? (decisions == null ? null : undoDecisions(decisions)),
+        splits: splits,
+        knownPeople: knownPeople,
+        entries: entries,
+        accounts: accounts,
+        trackedFrom: trackedFrom,
+        txns: txns,
+      );
+      return privacy == null ? sheet : PrivacyMode(notifier: privacy, child: sheet);
+    },
+  );
+}
+
+/// A transaction's detail: amount, payee, time, account, category, who read
+/// it, whether it is verified, and the messages linked to it.
+class TxnSheet extends StatefulWidget {
+  const TxnSheet({
+    super.key,
+    required this.txn,
+    this.details,
+    this.actions,
+    this.splits,
+    this.knownPeople = const [],
+    this.entries,
+    this.accounts = const [],
+    this.trackedFrom,
+    this.txns = const [],
+  });
+  final Txn txn;
+  final TxnDetailSource? details;
+  final TxnActionsBuilder? actions;
+
+  /// Split, edit or delete the split (without it the split is only shown).
+  final SplitActions? splits;
+  final List<String> knownPeople;
+
+  /// Change the category; edit or delete a payment entered by hand.
+  final EntryActions? entries;
+  final List<AccountChoice> accounts;
+  final DateTime? trackedFrom;
+  final List<Txn> txns;
+
+  @override
+  State<TxnSheet> createState() => _TxnSheetState();
+}
+
+class _TxnSheetState extends State<TxnSheet> {
+  late Future<TxnDetail> _detail = _load();
+
+  /// The category shown: changed here, before the screens reload.
+  late Category _category = widget.txn.category;
+  late bool _chosen = widget.txn.categoryChosen;
+  var _busy = false;
+
+  /// Picks a category for the payment (remembered for its payee); Undo puts
+  /// back the user's earlier choice, or the app's pick.
+  Future<void> _changeCategory(BuildContext context) async {
+    final key = widget.txn.categoryKey;
+    final entries = widget.entries;
+    if (key == null || entries == null) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final picked = await showCategoryPicker(context, widget.txn.copyWith(category: _category, categoryChosen: _chosen));
+    if (picked == null || !mounted) return;
+    final (category,) = picked;
+    final before = _chosen ? _category : null;
+    try {
+      await entries.chooseCategory(key, category);
+    } on Object catch (e) {
+      debugPrint('Category change failed: ${e.runtimeType}');
+      messenger?.showSnackBar(const SnackBar(content: Text("Couldn't change the category. Try again.")));
+      return;
+    }
+    if (!mounted) return;
+    // "The app's pick" shows once the screens reload.
+    setState(() {
+      if (category != null) _category = category;
+      _chosen = category != null;
+    });
+    final who = key.startsWith('payee:')
+        ? ' for every payment ${widget.txn.credit ? 'from' : 'to'} ${widget.txn.title}'
+        : '';
+    messenger?.showSnackBar(
+      SnackBar(
+        content: Text(category == null ? "Back to the app's category." : '${category.label}$who.'),
+        // Goes after a while like any snackbar (one with an action stays by default).
+        persist: false,
+        duration: const Duration(seconds: 6),
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () async {
+            try {
+              await entries.chooseCategory(key, before);
+            } on Object catch (e) {
+              debugPrint('Category undo failed: ${e.runtimeType}');
+            }
+          },
+        ),
+      ),
+    );
+  }
+
+  /// Edits the payment entered by hand; the sheet closes after a save (its
+  /// transaction is a snapshot; the screens reload).
+  Future<void> _edit(BuildContext context) async {
+    final navigator = Navigator.of(context);
+    final done = await showEntrySheet(
+      context,
+      actions: widget.entries!,
+      accounts: widget.accounts,
+      trackedFrom: widget.trackedFrom,
+      txns: widget.txns,
+      editing: widget.txn.copyWith(category: _category, categoryChosen: _chosen),
+    );
+    if (done != null && navigator.mounted) navigator.pop();
+  }
+
+  /// Deletes the payment entered by hand (a revision: Undo restores it).
+  Future<void> _delete(BuildContext context) async {
+    final entries = widget.entries!;
+    final id = widget.txn.entry!.id;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final navigator = Navigator.of(context);
+    setState(() => _busy = true);
+    try {
+      await entries.deleteEntry(id);
+    } on Object catch (e) {
+      debugPrint('Entry delete failed: ${e.runtimeType}');
+      if (mounted) setState(() => _busy = false);
+      messenger?.showSnackBar(const SnackBar(content: Text("Couldn't delete the payment. Try again.")));
+      return;
+    }
+    if (navigator.mounted) navigator.pop();
+    messenger?.showSnackBar(
+      SnackBar(
+        content: const Text('Payment deleted.'),
+        // Goes after a while like any snackbar (one with an action stays by default).
+        persist: false,
+        duration: const Duration(seconds: 6),
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () async {
+            try {
+              await entries.restoreEntry(id);
+            } on Object catch (e) {
+              debugPrint('Entry restore failed: ${e.runtimeType}');
+            }
+          },
+        ),
+      ),
+    );
+  }
+
+  /// "Not the same payment": the entry by hand merged into this payment
+  /// becomes its own again (a decision the ledger keeps); Undo merges them.
+  Future<void> _notSame(BuildContext context) async {
+    final entries = widget.entries!;
+    final id = widget.txn.entry!.id;
+    final txnId = widget.txn.id;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final navigator = Navigator.of(context);
+    setState(() => _busy = true);
+    final List<String> restore;
+    try {
+      restore = await entries.notSamePayment(id);
+    } on Object catch (e) {
+      debugPrint('Not the same failed: ${e.runtimeType}');
+      if (mounted) setState(() => _busy = false);
+      messenger?.showSnackBar(const SnackBar(content: Text("Couldn't separate them. Try again.")));
+      return;
+    }
+    if (navigator.mounted) navigator.pop();
+    messenger?.showSnackBar(
+      SnackBar(
+        content: const Text('Kept as two payments.'),
+        // Goes after a while like any snackbar (one with an action stays by default).
+        persist: false,
+        duration: const Duration(seconds: 6),
+        action: txnId == null
+            ? null
+            : SnackBarAction(
+                label: 'Undo',
+                onPressed: () async {
+                  try {
+                    await entries.samePayment(id, txnId, restore: restore);
+                  } on Object catch (e) {
+                    debugPrint('Not the same undo failed: ${e.runtimeType}');
+                  }
+                },
+              ),
+      ),
+    );
+  }
+
+  Future<TxnDetail> _load() async {
+    final id = widget.txn.id;
+    final source = widget.details;
+    if (id == null || source == null) return const TxnDetail();
+    try {
+      return await source.detail(id);
+    } on Object catch (e) {
+      // No content in logs: the type only.
+      debugPrint('Txn detail failed: ${e.runtimeType}');
+      rethrow;
+    }
+  }
+
+  /// Opens the split editor over the sheet; after a save or delete the sheet
+  /// closes (its transaction is a snapshot; the screens reload).
+  Future<void> _editSplit(BuildContext context) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final navigator = Navigator.of(context);
+    final done = await showSplitEditor(context, widget.txn, actions: widget.splits!, knownPeople: widget.knownPeople);
+    if (done == null) return;
+    if (navigator.mounted) navigator.pop();
+    messenger?.showSnackBar(SnackBar(content: Text(done == SplitEdit.saved ? 'Split saved.' : 'Split deleted.')));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final txn = widget.txn;
+    final t = Theme.of(context).textTheme;
+    final c = AppColors.of(context);
+    return DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.75,
+      minChildSize: 0.4,
+      maxChildSize: 0.95,
+      builder: (context, scroll) => SheetFrame(
+        child: ListView(
+          controller: scroll,
+          padding: const EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.xxl),
+          children: [
+            const SheetHandle(),
+            Row(
+              children: [
+                CategoryBadge(_category, size: 48),
+                const SizedBox(width: Space.md + 2),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(txn.title, style: t.titleLarge, maxLines: 2, overflow: TextOverflow.ellipsis),
+                      // As the message wrote it, when the name shown differs.
+                      if (txn.payee case final raw? when raw.trim().isNotEmpty && raw != txn.title)
+                        Text(
+                          raw,
+                          style: t.bodySmall?.copyWith(color: c.muted),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      const SizedBox(height: 2),
+                      Text(txn.credit ? 'Received' : 'Paid', style: t.bodyMedium?.copyWith(color: c.muted)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: Space.xl),
+            Amount(
+              txn.amountMinor,
+              credit: txn.credit,
+              // As in the list: credits get "+", debits no sign.
+              signed: txn.credit,
+              style: heroAmountStyle(context, size: 40),
+            ),
+            const SizedBox(height: Space.xl),
+            Surface(
+              level: SurfaceLevel.raised,
+              radius: Radii.tile + 4,
+              padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.xs),
+              child: RowGroup(
+                children: [
+                  _Field(Icons.schedule, 'When', fullDateTime(txn.at)),
+                  if (txn.account case final account?)
+                    _Field(Icons.account_balance_outlined, 'Account', account)
+                  else
+                    // No last 4 digits: what the messages call it, once loaded.
+                    FutureBuilder<TxnDetail>(
+                      future: _detail,
+                      builder: (context, snap) => _Field(
+                        Icons.account_balance_outlined,
+                        'Account',
+                        accountFromMessages(snap.data?.messages ?? const []) ?? (txn.byHand ? 'Not said' : 'Not named'),
+                      ),
+                    ),
+                  _Field(
+                    _category.icon,
+                    'Category',
+                    _category.label,
+                    detail: _chosen ? 'Your choice' : null,
+                    key: const ValueKey('txn-category'),
+                    onTap: widget.entries == null || txn.categoryKey == null ? null : () => _changeCategory(context),
+                  ),
+                  if (txn.entry?.note case final note?) _Field(Icons.notes, 'Note', note),
+                  _Field(Icons.auto_awesome_outlined, 'Read by', readerLabel(txn.source)),
+                  if (txn.byHand)
+                    const _Field(
+                      Icons.edit_note,
+                      'Verified',
+                      'Not yet',
+                      detail: 'You entered it; no bank message backs it so far.',
+                    )
+                  else
+                    _Field(
+                      txn.verified ? Icons.verified_outlined : Icons.hourglass_empty,
+                      'Verified',
+                      txn.verified ? 'Verified' : 'Not yet',
+                      detail: txn.verified
+                          ? 'A confirmed format or a checked AI reading backs it.'
+                          : 'Only a provisional reading backs it so far.',
+                    ),
+                ],
+              ),
+            ),
+            if (txn.byHand && widget.entries != null) ...[
+              const SizedBox(height: Space.lg),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      key: const ValueKey('txn-edit'),
+                      onPressed: _busy ? null : () => _edit(context),
+                      icon: const Icon(Icons.edit_outlined),
+                      label: const Text('Edit'),
+                    ),
+                  ),
+                  const SizedBox(width: Space.sm),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      key: const ValueKey('txn-delete'),
+                      onPressed: _busy ? null : () => _delete(context),
+                      icon: const Icon(Icons.delete_outline),
+                      label: const Text('Delete'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+            // A payment entered by hand that the app merged with one read
+            // from a message: the user can say they are two.
+            if (txn.merged && widget.entries != null) ...[
+              const SizedBox(height: Space.lg),
+              OutlinedButton.icon(
+                key: const ValueKey('txn-not-same'),
+                onPressed: _busy ? null : () => _notSame(context),
+                icon: const Icon(Icons.call_split),
+                label: const Text('Not the same payment'),
+              ),
+            ],
+            if (txn.split case final split?)
+              _SplitSection(
+                txn: txn,
+                split: split,
+                onEdit: widget.splits == null || txn.id == null ? null : () => _editSplit(context),
+              )
+            else if (widget.splits != null && txn.id != null) ...[
+              const SizedBox(height: Space.lg),
+              OutlinedButton.icon(
+                onPressed: () => _editSplit(context),
+                icon: const Icon(Icons.call_split),
+                label: const Text('Split this payment'),
+              ),
+            ],
+            const SectionTitle('Messages'),
+            FutureBuilder<TxnDetail>(
+              future: _detail,
+              builder: (context, snap) {
+                if (snap.hasError) {
+                  return Row(
+                    children: [
+                      Expanded(child: Text("Couldn't load the messages.", style: t.bodyMedium)),
+                      TextButton(
+                        onPressed: () => setState(() {
+                          _detail = _load();
+                        }),
+                        child: const Text('Retry'),
+                      ),
+                    ],
+                  );
+                }
+                final detail = snap.data;
+                if (detail == null) {
+                  return const Padding(
+                    padding: EdgeInsets.all(Space.md),
+                    child: Center(child: CircularProgressIndicator()),
+                  );
+                }
+                final actions = widget.actions?.call(context, detail) ?? const <Widget>[];
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (detail.messages.isEmpty)
+                      Text('No messages linked to this payment.', style: t.bodyMedium?.copyWith(color: c.muted)),
+                    for (final m in detail.messages)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: Space.sm + 2),
+                        child: MessageTile(m),
+                      ),
+                    // Actions on this transaction (e.g. undo a decision).
+                    if (actions.isNotEmpty) ...[
+                      const SizedBox(height: Space.md),
+                      Wrap(spacing: Space.sm, runSpacing: Space.sm, children: actions),
+                    ],
+                  ],
+                );
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Opens a sheet with one stored message ([message] is its on-demand read,
+/// saved state only). Amounts and text blur in privacy mode, as in the
+/// transaction sheet. Errors are logged by type only.
+Future<void> showMessageSheet(BuildContext context, Future<LinkedMessage?> Function() message) {
+  final privacy = PrivacyMode.of(context);
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    elevation: 0,
+    builder: (_) {
+      final sheet = _MessageSheet(message);
+      return privacy == null ? sheet : PrivacyMode(notifier: privacy, child: sheet);
+    },
+  );
+}
+
+class _MessageSheet extends StatefulWidget {
+  const _MessageSheet(this.read);
+  final Future<LinkedMessage?> Function() read;
+
+  @override
+  State<_MessageSheet> createState() => _MessageSheetState();
+}
+
+class _MessageSheetState extends State<_MessageSheet> {
+  late Future<LinkedMessage?> _message = _load();
+
+  Future<LinkedMessage?> _load() async {
+    try {
+      return await widget.read();
+    } on Object catch (e) {
+      debugPrint('Message read failed: ${e.runtimeType}');
+      rethrow;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    return SheetFrame(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.xxl),
+        child: FutureBuilder<LinkedMessage?>(
+          future: _message,
+          builder: (context, snap) {
+            final Widget body;
+            if (snap.hasError) {
+              body = Row(
+                children: [
+                  Expanded(child: Text("Couldn't load the message.", style: t.bodyMedium)),
+                  TextButton(
+                    onPressed: () => setState(() {
+                      _message = _load();
+                    }),
+                    child: const Text('Retry'),
+                  ),
+                ],
+              );
+            } else if (snap.connectionState != ConnectionState.done) {
+              body = const Center(child: CircularProgressIndicator());
+            } else if (snap.data == null) {
+              body = Text('This message is no longer stored.', style: t.bodyMedium);
+            } else {
+              body = MessageTile(snap.data!);
+            }
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const SheetHandle(),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(Space.xs, 0, Space.xs, Space.md),
+                  child: Text('Message', style: t.titleMedium),
+                ),
+                body,
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+/// "Decided by you · Undo" for each user decision behind the transaction.
+/// Undo removes the decision ([ReviewActions.undo], which re-decides the
+/// message and reloads the screens) and closes the sheet: the transaction
+/// may be voided or merged.
+TxnActionsBuilder undoDecisions(ReviewActions actions) =>
+    (context, detail) => [for (final d in detail.decisions) _DecisionRow(d, actions)];
+
+class _DecisionRow extends StatefulWidget {
+  const _DecisionRow(this.decision, this.actions);
+  final TxnDecision decision;
+  final ReviewActions actions;
+
+  @override
+  State<_DecisionRow> createState() => _DecisionRowState();
+}
+
+class _DecisionRowState extends State<_DecisionRow> {
+  var _busy = false;
+
+  Future<void> _undo() async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final navigator = Navigator.of(context);
+    setState(() => _busy = true);
+    try {
+      await widget.actions.undo(widget.decision.messageId);
+      if (navigator.mounted) navigator.pop();
+      messenger?.showSnackBar(const SnackBar(content: Text('Undone. The message is checked again.')));
+    } on Object catch (e) {
+      // No content in logs: the type only.
+      debugPrint('Undo failed: ${e.runtimeType}');
+      if (mounted) setState(() => _busy = false);
+      messenger?.showSnackBar(const SnackBar(content: Text("Couldn't undo. Try again.")));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = AppColors.of(context);
+    return Surface(
+      level: SurfaceLevel.raised,
+      radius: Radii.tile,
+      padding: const EdgeInsets.fromLTRB(Space.md, Space.sm, Space.sm, Space.sm),
+      child: Row(
+        children: [
+          const IconDisc(Icons.person_outline, size: 32),
+          const SizedBox(width: Space.md),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Decided by you', style: t.titleSmall),
+                Text(widget.decision.label, style: t.bodySmall?.copyWith(color: c.muted)),
+              ],
+            ),
+          ),
+          TextButton(onPressed: _busy ? null : _undo, child: const Text('Undo')),
+        ],
+      ),
+    );
+  }
+}
+
+/// The split of a transaction in its sheet: your part and each person's,
+/// with Edit.
+class _SplitSection extends StatelessWidget {
+  const _SplitSection({required this.txn, required this.split, this.onEdit});
+  final Txn txn;
+  final TxnSplit split;
+  final VoidCallback? onEdit;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = AppColors.of(context);
+    final open = txn.credit ? 'You owe' : 'Owes you';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SectionTitle(
+          'Split',
+          action: onEdit == null ? null : TextButton(onPressed: onEdit, child: const Text('Edit')),
+        ),
+        if (split.totalMinor != txn.amountMinor)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(Space.xs, 0, Space.xs, Space.sm),
+            child: Text(
+              "The payment's amount changed since it was split. Edit the split to match.",
+              style: t.bodySmall?.copyWith(color: c.attention),
+            ),
+          ),
+        Surface(
+          level: SurfaceLevel.raised,
+          radius: Radii.tile + 4,
+          padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.xs),
+          child: RowGroup(
+            children: [
+              _ShareLine(name: 'You', detail: 'Your part', minor: split.yourMinor),
+              for (final x in split.shares)
+                _ShareLine(name: x.name, detail: x.settled ? 'Settled' : open, minor: x.amountMinor, done: x.settled),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ShareLine extends StatelessWidget {
+  const _ShareLine({required this.name, required this.detail, required this.minor, this.done = false});
+  final String name;
+  final String detail;
+  final int minor;
+  final bool done;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = AppColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: Space.md),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(name, style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w500)),
+                Text(detail, style: t.bodySmall?.copyWith(color: done ? c.accent : c.muted)),
+              ],
+            ),
+          ),
+          Amount(minor, style: t.bodyMedium?.copyWith(color: done ? c.muted : null)),
+        ],
+      ),
+    );
+  }
+}
+
+class _Field extends StatelessWidget {
+  const _Field(this.icon, this.label, this.value, {super.key, this.detail, this.onTap});
+  final IconData icon;
+  final String label;
+  final String value;
+  final String? detail;
+
+  /// Makes the row a button (e.g. change the category), with a chevron.
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final muted = AppColors.of(context).muted;
+    final row = _row(t, muted);
+    if (onTap == null) return row;
+    return InkWell(onTap: onTap, borderRadius: BorderRadius.circular(Radii.tile), child: row);
+  }
+
+  Widget _row(TextTheme t, Color muted) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: Space.md),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 18, color: muted),
+          const SizedBox(width: Space.md),
+          SizedBox(
+            width: 84,
+            child: Text(label, style: t.bodyMedium?.copyWith(color: muted)),
+          ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(value, style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w500)),
+                if (detail != null) ...[
+                  const SizedBox(height: 2),
+                  Text(detail!, style: t.bodySmall?.copyWith(color: muted)),
+                ],
+              ],
+            ),
+          ),
+          if (onTap != null) Icon(Icons.chevron_right, size: 20, color: muted),
+        ],
+      ),
+    );
+  }
+}
+
+/// One linked message, on a raised tile inside the sheet.
+class MessageTile extends StatelessWidget {
+  const MessageTile(this.message, {super.key});
+  final LinkedMessage message;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = AppColors.of(context);
+    final m = message;
+    final at = m.at;
+    // The institution heads the tile; the sender's code goes in the meta line.
+    final heading = m.institution ?? m.sender;
+    final meta = [
+      m.kind.label,
+      if (m.institution != null && m.sender != m.institution) m.sender,
+      if (at != null) shortDateTime(at),
+      // "Entered by you" is already the kind.
+      if (m.kind != MessageKind.manual) readerLabel(m.reader),
+    ].join(' · ');
+    final body = m.body;
+    // The text names the amount: blurred like every Amount in privacy mode.
+    final hidden = PrivacyMode.of(context)?.value ?? false;
+    Widget text = body == null
+        ? Text(
+            m.kind == MessageKind.manual ? 'No note.' : 'The message text is no longer stored.',
+            style: t.bodySmall?.copyWith(color: c.muted, fontStyle: FontStyle.italic),
+          )
+        : SelectableText(body, style: t.bodyMedium?.copyWith(height: 1.4));
+    if (body != null && hidden) {
+      text = Semantics(
+        label: 'Message hidden',
+        child: ExcludeSemantics(
+          child: ImageFiltered(
+            imageFilter: ImageFilter.blur(sigmaX: 7, sigmaY: 7),
+            child: Text(body, style: t.bodyMedium?.copyWith(height: 1.4)),
+          ),
+        ),
+      );
+    }
+    return Surface(
+      level: SurfaceLevel.raised,
+      radius: Radii.tile,
+      padding: const EdgeInsets.all(Space.lg),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(m.kind.icon, size: 18, color: c.accent),
+              const SizedBox(width: Space.sm),
+              Expanded(
+                child: Text(heading, style: t.titleSmall, maxLines: 1, overflow: TextOverflow.ellipsis),
+              ),
+            ],
+          ),
+          const SizedBox(height: 2),
+          Text(meta, style: t.bodySmall?.copyWith(color: c.muted)),
+          const SizedBox(height: Space.sm + 2),
+          text,
+        ],
+      ),
+    );
+  }
+}

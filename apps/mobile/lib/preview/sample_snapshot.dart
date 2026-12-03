@@ -1,4 +1,43 @@
+import 'package:money_domain/money_domain.dart' show formatInr;
+
 import '../app/snapshot.dart';
+import '../app/txn_detail.dart';
+
+/// A made-up message for a sample review item (the preview's "Show message").
+LinkedMessage? sampleReviewMessage(String id) => switch (id) {
+  'sample-review-1' => LinkedMessage(
+    at: DateTime(2026, 11, 21, 13, 4),
+    sender: 'VM-MYBANK',
+    institution: 'My Bank',
+    kind: MessageKind.sms,
+    reader: TxnSource.parser,
+    body: 'Rs 300.00 spent on card x2391 at UPI-Q8812@ybl on 21-11-26. (sample message)',
+  ),
+  'sample-review-2' => LinkedMessage(
+    at: DateTime(2026, 11, 16, 11, 20),
+    sender: 'Statement',
+    kind: MessageKind.statement,
+    reader: TxnSource.statement,
+    body: '16/11/26 DMART AVENUE 2,134.00 Dr (sample statement row)',
+  ),
+  'sample-review-3' => LinkedMessage(
+    at: DateTime(2026, 11, 22, 9, 41),
+    sender: 'VM-MYBANK',
+    institution: 'My Bank',
+    kind: MessageKind.sms,
+    reader: TxnSource.ai,
+    body: 'Rs 185.00 debited from a/c x2539 to Cafe Mocha. Not you? Call us. (sample message)',
+  ),
+  'sample-review-4' => LinkedMessage(
+    at: DateTime(2026, 11, 23, 18, 2),
+    sender: 'VM-MYBANK',
+    institution: 'My Bank',
+    kind: MessageKind.sms,
+    reader: TxnSource.parser,
+    body: 'Rs 1,240.00 paid to BigBasket. Avl bal Rs 12,000.00. (sample message)',
+  ),
+  _ => null,
+};
 
 /// Made-up data for the web preview. Never real messages or people.
 MoneySnapshot sampleSnapshot() {
@@ -6,40 +45,193 @@ MoneySnapshot sampleSnapshot() {
   DateTime ago(int days, int h, int m) => DateTime(now.year, now.month, now.day - days, h, m);
 
   final txns = <Txn>[
-    Txn(at: ago(0, 19, 42), title: 'Swiggy', amountMinor: 64800, category: Category.food,
-        account: 'Card ••2391', splitWith: ['Asha', 'Ravi']),
-    Txn(at: ago(0, 9, 5), title: 'Rapido', amountMinor: 11200, category: Category.transport, account: 'UPI ••2539'),
-    Txn(at: ago(0, 8, 30), title: 'Blue Tokai Coffee', amountMinor: 32000, category: Category.food,
-        account: 'UPI ••2539'),
-    Txn(at: ago(1, 21, 10), title: 'Zepto', amountMinor: 118650, category: Category.groceries,
-        account: 'Card ••2391'),
-    Txn(at: ago(1, 13, 0), title: 'Asha', amountMinor: 50000, credit: true, category: Category.transfers,
-        account: 'UPI ••2539'),
-    Txn(at: ago(2, 18, 25), title: 'Uber', amountMinor: 38700, category: Category.transport, account: 'Card ••2391'),
-    Txn(at: ago(2, 10, 0), title: 'Index fund SIP', amountMinor: 500000, category: Category.investments,
-        account: 'A/c ••2539', source: TxnSource.rule),
-    Txn(at: ago(3, 20, 55), title: 'Amazon', amountMinor: 249900, category: Category.shopping,
-        account: 'Card ••2391'),
-    Txn(at: ago(4, 12, 40), title: 'Electricity bill', amountMinor: 186000, category: Category.bills,
-        account: 'UPI ••2539'),
-    Txn(at: ago(5, 9, 0), title: 'Music streaming', amountMinor: 11900, category: Category.subscriptions,
-        account: 'Card ••4492', source: TxnSource.rule),
-    Txn(at: ago(6, 22, 5), title: 'Zomato', amountMinor: 56300, category: Category.food, account: 'Card ••2391'),
-    Txn(at: ago(7, 19, 30), title: 'PVR Cinemas', amountMinor: 92000, category: Category.other,
-        account: 'Card ••2391', splitWith: ['Ravi']),
-    Txn(at: ago(8, 11, 15), title: 'DMart', amountMinor: 213400, category: Category.groceries,
-        account: 'UPI ••2539', source: TxnSource.statement),
-    Txn(at: ago(9, 8, 45), title: 'Metro card top-up', amountMinor: 50000, category: Category.transport,
-        account: 'UPI ••2539'),
-    Txn(at: ago(10, 14, 0), title: 'Cash', amountMinor: 200000, category: Category.other, source: TxnSource.manual),
-    Txn(at: ago(23, 10, 0), title: 'Salary', amountMinor: 18500000, credit: true, category: Category.income,
-        account: 'A/c ••2539', source: TxnSource.rule),
+    Txn(
+      id: 'sample-1',
+      at: ago(0, 19, 42),
+      title: 'Swiggy',
+      payee: 'swiggy.food@mybank',
+      amountMinor: 64800,
+      category: Category.food,
+      account: 'Card ••2391',
+      split: const TxnSplit(
+        totalMinor: 64800,
+        method: SplitMethod.equal,
+        yourMinor: 21600,
+        shares: [SplitShare('Asha', 21600), SplitShare('Ravi', 21600)],
+      ),
+    ),
+    Txn(
+      id: 'sample-2',
+      at: ago(0, 9, 5),
+      title: 'Rapido',
+      amountMinor: 11200,
+      category: Category.transport,
+      account: 'UPI ••2539',
+    ),
+    Txn(
+      id: 'sample-3',
+      at: ago(0, 8, 30),
+      title: 'Blue Tokai Coffee',
+      amountMinor: 32000,
+      category: Category.food,
+      account: 'UPI ••2539',
+    ),
+    Txn(
+      id: 'sample-4',
+      at: ago(1, 21, 10),
+      title: 'Zepto',
+      amountMinor: 118650,
+      category: Category.groceries,
+      account: 'Card ••2391',
+    ),
+    Txn(
+      id: 'sample-5',
+      at: ago(1, 13, 0),
+      title: 'Asha',
+      amountMinor: 50000,
+      credit: true,
+      category: Category.transfers,
+      account: 'UPI ••2539',
+    ),
+    Txn(
+      id: 'sample-6',
+      at: ago(2, 18, 25),
+      title: 'Uber',
+      amountMinor: 38700,
+      category: Category.transport,
+      account: 'Card ••2391',
+      split: const TxnSplit(
+        totalMinor: 38700,
+        method: SplitMethod.equal,
+        yourMinor: 19350,
+        shares: [SplitShare('Meera', 19350, settled: true)],
+      ),
+    ),
+    Txn(
+      id: 'sample-7',
+      at: ago(2, 10, 0),
+      title: 'Index fund SIP',
+      amountMinor: 500000,
+      category: Category.investments,
+      account: 'A/c ••2539',
+      source: TxnSource.rule,
+    ),
+    Txn(
+      id: 'sample-8',
+      at: ago(3, 20, 55),
+      title: 'Amazon',
+      amountMinor: 249900,
+      category: Category.shopping,
+      account: 'Card ••2391',
+    ),
+    Txn(
+      id: 'sample-9',
+      at: ago(4, 12, 40),
+      title: 'Electricity bill',
+      amountMinor: 186000,
+      category: Category.bills,
+      account: 'UPI ••2539',
+    ),
+    Txn(
+      id: 'sample-10',
+      at: ago(5, 9, 0),
+      title: 'Music streaming',
+      amountMinor: 11900,
+      category: Category.subscriptions,
+      account: 'Card ••4492',
+      source: TxnSource.rule,
+    ),
+    Txn(
+      id: 'sample-11',
+      at: ago(6, 22, 5),
+      title: 'Zomato',
+      amountMinor: 56300,
+      category: Category.food,
+      account: 'Card ••2391',
+      split: const TxnSplit(
+        totalMinor: 56300,
+        method: SplitMethod.amounts,
+        yourMinor: 26300,
+        shares: [SplitShare('Asha', 30000, settled: true)],
+      ),
+    ),
+    Txn(
+      id: 'sample-12',
+      at: ago(7, 19, 30),
+      title: 'PVR Cinemas',
+      amountMinor: 92000,
+      category: Category.other,
+      account: 'Card ••2391',
+      split: const TxnSplit(
+        totalMinor: 92000,
+        method: SplitMethod.equal,
+        yourMinor: 46000,
+        shares: [SplitShare('Ravi', 46000)],
+      ),
+    ),
+    Txn(
+      id: 'sample-13',
+      at: ago(8, 11, 15),
+      title: 'DMart',
+      amountMinor: 213400,
+      category: Category.groceries,
+      account: 'UPI ••2539',
+      source: TxnSource.statement,
+    ),
+    Txn(
+      id: 'sample-14',
+      at: ago(9, 8, 45),
+      title: 'Metro card top-up',
+      amountMinor: 50000,
+      category: Category.transport,
+      account: 'UPI ••2539',
+    ),
+    Txn(
+      id: 'sample-15',
+      at: ago(10, 14, 0),
+      title: 'Cash',
+      amountMinor: 200000,
+      category: Category.other,
+      source: TxnSource.manual,
+    ),
+    Txn(
+      id: 'sample-16',
+      at: ago(23, 10, 0),
+      title: 'Salary',
+      amountMinor: 18500000,
+      credit: true,
+      category: Category.income,
+      account: 'A/c ••2539',
+      source: TxnSource.rule,
+    ),
   ];
 
   // A plausible daily curve up to "today" (24th).
   const daily = [
-    4200, 32000, 18800, 0, 61200, 9600, 213400, 15400, 88000, 12000, 0, 7600, 54300, 23100,
-    200000, 50000, 213400, 92000, 56300, 11900, 186000, 249900, 538700, 168650,
+    4200,
+    32000,
+    18800,
+    0,
+    61200,
+    9600,
+    213400,
+    15400,
+    88000,
+    12000,
+    0,
+    7600,
+    54300,
+    23100,
+    200000,
+    50000,
+    213400,
+    92000,
+    56300,
+    11900,
+    186000,
+    249900,
+    538700,
+    168650,
   ];
 
   return MoneySnapshot(
@@ -55,27 +247,47 @@ MoneySnapshot sampleSnapshot() {
       UpcomingCharge(title: 'Mobile plan', amountMinor: 34900, due: DateTime(2026, 12, 6), via: 'AutoPay'),
     ],
     coverage: 0.94,
-    people: const [PersonBalance('Asha', 21600), PersonBalance('Ravi', 67600), PersonBalance('Meera', -45000)],
+    people: balancesOf([...txns.map((t) => t.splitPayment).nonNulls, ...sampleOrphanedSplits()]),
+    knownPeople: const ['Asha', 'Meera', 'Ravi', 'Kabir'],
     txns: txns,
-    review: const [
-      ReviewItem(
+    review: [
+      const ReviewItem(
+        id: 'sample-review-1',
         kind: ReviewKind.check,
         title: 'Payee unclear',
         detail: 'A card payment named only by a UPI code. Who was it?',
         amountMinor: 30000,
       ),
       ReviewItem(
+        id: 'sample-review-2',
         kind: ReviewKind.check,
         title: 'Possible duplicate',
         detail: 'Same amount and time as a statement row: link them?',
         amountMinor: 213400,
+        candidates: [
+          for (final t in txns.where((t) => t.id == 'sample-13'))
+            ReviewCandidate(txnId: t.id!, title: t.title, amountMinor: t.amountMinor, at: t.at, account: t.account),
+        ],
       ),
-      ReviewItem(
+      const ReviewItem(
+        id: 'sample-review-3',
+        kind: ReviewKind.check,
+        title: 'The model and the text disagree',
+        detail: 'Cafe Mocha · 22 Nov. The model says it failed; the text reads as a payment.',
+        amountMinor: 18500,
+      ),
+      const ReviewItem(
+        id: 'sample-review-4',
+        kind: ReviewKind.waiting,
+        title: 'Several amounts',
+        detail: 'BigBasket · 23 Nov. The message has more than one amount: which was paid?',
+      ),
+      const ReviewItem(
         kind: ReviewKind.format,
         title: 'New message format',
         detail: 'The AI read 3 messages of a format it has not seen. Check one.',
       ),
-      ReviewItem(
+      const ReviewItem(
         kind: ReviewKind.held,
         title: '4 reminders held back',
         detail: '“Will be deducted” notices. Shown under Upcoming, not spent.',
@@ -83,3 +295,67 @@ MoneySnapshot sampleSnapshot() {
     ],
   );
 }
+
+/// Made-up linked messages for a sample transaction's detail sheet: an SMS
+/// worded from its fields (a statement row for a statement transaction, none
+/// for one entered by hand), plus an email receipt for split ones.
+TxnDetail sampleDetail(Txn t) {
+  final rs = 'Rs.${formatInr(t.amountMinor, symbol: false).replaceAll(',', '')}';
+  final mask = t.account?.split('••').last ?? '0000';
+  final payee = t.title.toUpperCase();
+  final date = '${t.at.day.toString().padLeft(2, '0')}-${t.at.month.toString().padLeft(2, '0')}-${t.at.year % 100}';
+  final card = t.account?.startsWith('Card') ?? false;
+  return TxnDetail(
+    messages: switch (t.source) {
+      TxnSource.manual => const [],
+      TxnSource.statement => [
+        LinkedMessage(
+          at: t.at,
+          sender: 'Account statement',
+          kind: MessageKind.statement,
+          reader: TxnSource.statement,
+          body: '$date  $payee  $rs Dr (sample row)',
+        ),
+      ],
+      _ => [
+        LinkedMessage(
+          at: t.at,
+          sender: 'VM-MYBANK',
+          institution: 'My Bank',
+          kind: MessageKind.sms,
+          reader: t.source,
+          body: t.credit
+              ? '$rs credited to a/c **$mask from $payee on $date. (sample message)'
+              : card
+              ? '$rs spent on card ending $mask at $payee on $date. Not you? Call your bank. (sample message)'
+              : '$rs debited from a/c **$mask to $payee on $date. UPI ref 000000000000. (sample message)',
+        ),
+        if (t.splitWith.isNotEmpty)
+          LinkedMessage(
+            at: t.at.add(const Duration(minutes: 3)),
+            sender: 'Order receipts',
+            kind: MessageKind.email,
+            reader: TxnSource.ai,
+            body: 'Your $payee order: total ${formatInr(t.amountMinor)}. (sample receipt)',
+          ),
+      ],
+    },
+  );
+}
+
+/// A made-up split whose payment is no longer recorded (orphaned): shown on
+/// the Splits tab, never dropped.
+List<SplitPayment> sampleOrphanedSplits() => [
+  SplitPayment(
+    txnId: 'sample-gone-1',
+    title: 'Concert tickets',
+    at: DateTime(2026, 11, 9, 18, 30),
+    orphaned: true,
+    split: const TxnSplit(
+      totalMinor: 180000,
+      method: SplitMethod.equal,
+      yourMinor: 90000,
+      shares: [SplitShare('Meera', 90000)],
+    ),
+  ),
+];

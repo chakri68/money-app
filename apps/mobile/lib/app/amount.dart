@@ -13,11 +13,10 @@ class PrivacyMode extends InheritedNotifier<ValueNotifier<bool>> {
       context.dependOnInheritedWidgetOfExactType<PrivacyMode>()?.notifier;
 }
 
-/// Credit green used for incoming money; readable on both themes.
-Color creditColor(BuildContext context) =>
-    Theme.of(context).brightness == Brightness.dark ? const Color(0xFF9FD99A) : const Color(0xFF2E6B33);
+/// Incoming money: the accent (emerald).
+Color creditColor(BuildContext context) => AppColors.of(context).accent;
 
-/// An amount in paise, with tabular figures. Credits get "+" and green.
+/// An amount in paise, with tabular figures. Credits get "+" and the accent.
 class Amount extends StatelessWidget {
   const Amount(this.minor, {super.key, this.credit = false, this.style, this.signed = false, this.compact = false});
   final int minor;

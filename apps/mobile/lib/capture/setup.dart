@@ -1,0 +1,127 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+
+import '../app/setup_actions.dart';
+import 'capture_api.dart';
+import 'track_from.dart';
+import 'track_from.dart' as track show savedTrackFrom;
+
+/// First-run setup on the phone (device only). Whether it is done is one
+/// setting, `settings:setup` ({"done": bool}), in the capture queue's
+/// encrypted key-value store, next to Track-from. Decided from saved state
+/// that never needs the ledger to open.
+
+const setupKey = 'settings:setup';
+
+enum SetupState {
+  /// Show the flow: a new install, or one that left it unfinished.
+  show,
+
+  /// Done (or an existing install, marked done without a word).
+  done,
+
+  /// Nothing to set up: this build has no capture (core), or no platform
+  /// side, or the setting cannot be read. The app opens as before.
+  notNeeded,
+}
+
+String _setupJson(bool done) => jsonEncode({'done': done});
+
+/// Whether to show first-run setup, saved before it returns:
+/// - a saved setting decides (started but not finished → show again);
+/// - else an install with a saved Track-from date or stored messages is an
+///   existing one: marked done, no flow;
+/// - else a new install: marked started (so a message that arrives while the
+///   flow is open, or a Track-from saved by a job, does not skip the rest of
+///   it on the next start), and shown.
+///
+/// Never strands the app: any failure means [SetupState.notNeeded], and
+/// Settings does every step.
+Future<SetupState> loadSetupState(CaptureApi api) async {
+  try {
+    final status = await api.capabilities();
+    if (!status.supported) return SetupState.notNeeded;
+    final saved = await api.aiGet('settings:');
+    final flag = saved[setupKey];
+    if (flag != null) return _done(flag) ? SetupState.done : SetupState.show;
+    final existing = saved.containsKey(trackFromKey) || status.processed > 0 || status.pending > 0;
+    await api.aiPut(setupKey, _setupJson(existing));
+    return existing ? SetupState.done : SetupState.show;
+  } on MissingPluginException {
+    return SetupState.notNeeded;
+  } on Object catch (e) {
+    debugPrint('Setup state unknown: ${e.runtimeType}');
+    return SetupState.notNeeded;
+  }
+}
+
+bool _done(String json) {
+  try {
+    return (jsonDecode(json) as Map<String, Object?>)['done'] == true;
+  } on Object {
+    // Unreadable: do not ask again.
+    return true;
+  }
+}
+
+/// The setup flow's actions on the phone: the same calls the Settings page
+/// makes (permission, Track-from, import, model picker).
+class DeviceSetup implements SetupActions {
+  DeviceSetup(this.api, {this.now = DateTime.now});
+  final CaptureApi api;
+  final DateTime Function() now;
+
+  @override
+  Future<bool> smsGranted() async => (await api.capabilities()).smsGranted;
+
+  @override
+  Future<bool> requestSms() async {
+    await api.requestPermissions();
+    // Notifications may be refused while SMS is allowed: ask what holds now.
+    return smsGranted();
+  }
+
+  @override
+  List<TrackChoice> get trackChoices => [
+    for (final c in TrackFromChoice.values) TrackChoice(c.label, dayLabel(trackFromFor(c, now()))),
+  ];
+
+  @override
+  Future<SavedTrackFrom?> savedTrackFrom() async {
+    final at = await track.savedTrackFrom(api);
+    return at == null ? null : SavedTrackFrom(dayLabel(at), choice: choiceOf(at, now())?.index);
+  }
+
+  @override
+  Future<void> saveTrackFrom(int index) =>
+      api.aiPut(trackFromKey, trackFromJson(trackFromFor(TrackFromChoice.values[index], now())));
+
+  @override
+  Future<SetupImport> importMessages() async {
+    final r = await importTracked(api, now: now);
+    return SetupImport(scanned: r.scanned, found: r.candidates, added: r.added);
+  }
+
+  @override
+  Future<String?> importModel() async {
+    final name = await api.llmImport();
+    if (name != null) {
+      // The new model reads what is stored (an auto read: a backlog waits
+      // for the charger with the screen off).
+      try {
+        await api.aiJobStart('read');
+      } on PlatformException catch (e) {
+        debugPrint('Setup read not started: ${e.code}');
+      }
+    }
+    return name;
+  }
+
+  @override
+  Future<bool> hasModel() async => (await api.llmModels()).any((m) => m.active);
+
+  @override
+  Future<void> finish() => api.aiPut(setupKey, _setupJson(true));
+}

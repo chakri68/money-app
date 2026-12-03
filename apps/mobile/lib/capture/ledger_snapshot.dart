@@ -1,0 +1,766 @@
+import 'package:flutter/foundation.dart' hide Category;
+import 'package:flutter/services.dart';
+import 'package:money_ingestion/money_ingestion.dart';
+import 'package:money_reconciliation/money_reconciliation.dart';
+import 'package:money_storage/money_storage.dart';
+
+import '../app/categories.dart';
+import '../app/entry_actions.dart';
+import '../app/money_source.dart';
+import '../app/payee.dart';
+import '../app/review_actions.dart';
+import '../app/snapshot.dart';
+import '../app/split_actions.dart';
+import '../app/txn_detail.dart';
+import 'capture_api.dart';
+import 'ledger.dart';
+import 'track_from.dart';
+
+/// How far back an upcoming item's message may be and still show under
+/// Upcoming. The ledger knows when the reminder came, not when the charge is
+/// due (dates in message text are not parsed), and an item stays after the
+/// charge posts; a reminder usually comes a few days before.
+const upcomingWindow = Duration(days: 7);
+
+/// How far from a held message a payment may be and still be offered as
+/// "Same" (statement dates are days; see `statementWindow`).
+const heldCandidateWindow = Duration(days: 3);
+
+/// The screens' snapshot from saved ledger state (reads only, ADR-002).
+/// Only what happened at or after [trackFrom] counts (the Track-from date);
+/// months and days are local to [now]. Amounts are summed in paise from
+/// posted transactions only, each once: debits are spend, credits income.
+/// "Last month" is like for like: last month up to the same day and time
+/// (all of it when this month's day is past its end), and null unless it was
+/// tracked from its 1st.
+///
+/// Review lists the ledger's review decisions, then held readings
+/// (`needsReview`, skipped by the ledger). With [modelInstalled], a hold by
+/// the basic parser that the model has not read yet is [ReviewKind.waiting]
+/// (shown apart, not counted): the model's reading may settle it. The basic
+/// parser's amount-less "not a completed transaction" holds are
+/// [ReviewKind.held] (see [heldBack]).
+Future<MoneySnapshot> snapshotFromLedger(
+  LedgerStore ledger, {
+  required DateTime trackFrom,
+  required DateTime now,
+  bool modelInstalled = false,
+  Future<Map<String, String>> Function(List<String> messageIds)? textsOf,
+}) async {
+  final month = DateTime(now.year, now.month);
+  final lastMonth = DateTime(now.year, now.month - 1);
+  final lastEnd = sameTimeLastMonth(now);
+  final today = DateTime(now.year, now.month, now.day);
+  final posted = await ledger.postedBetween(since: trackFrom);
+  final stored = {for (final x in await ledger.splits()) x.txnId: x};
+  final choices = await ledger.categoryChoices();
+
+  var spent = 0;
+  var income = 0;
+  var spentLast = 0;
+  final daily = List<int>.filled(now.day, 0);
+  final txns = <Txn>[];
+  for (final p in posted) {
+    final t = p.txn;
+    final at = t.occurredAt.toLocal();
+    final credit = t.direction == Direction.credit;
+    final name = displayPayee(t.counterparty, merchant: p.merchant);
+    // The user's choice (for this payment, else for its payee) wins; then
+    // the model's category; the keyword table is the fallback.
+    final key = payeeCategoryKey(name, credit: credit) ?? txnCategoryKey(t.id);
+    final entry = p.manual;
+    // An entry's own choice (made without a payee) is keyed by the entry, so
+    // it survives review and Undo.
+    final chosen = categoryNamed(
+      choices[txnCategoryKey(t.id)] ?? (entry == null ? null : choices[entry.messageId]) ?? choices[key],
+    );
+    txns.add(
+      Txn(
+        id: t.id,
+        at: at,
+        title: name ?? (credit ? 'Money received' : 'Payment'),
+        payee: t.counterparty,
+        merchant: p.merchant,
+        amountMinor: t.amountMinor,
+        credit: credit,
+        category: chosen ?? categoryOf([?p.merchant, ?t.counterparty].join(' '), credit: credit, suggested: p.category),
+        categoryKey: key,
+        categoryChosen: chosen != null,
+        account: accountLabel(p.account) ?? (entry?.accountId == cashAccountId ? 'Cash' : null),
+        source: sourceOf(p.readers),
+        verified: t.verified,
+        split: txnSplitOf(stored[t.id]),
+        entry: entry == null
+            ? null
+            : TxnEntry(id: entry.messageId, payee: entry.payee, accountId: entry.accountId, note: entry.note),
+      ),
+    );
+    if (!at.isBefore(month)) {
+      if (credit) {
+        income += t.amountMinor;
+      } else {
+        spent += t.amountMinor;
+        if (at.day <= now.day && at.month == now.month && at.year == now.year) daily[at.day - 1] += t.amountMinor;
+      }
+    } else if (!at.isBefore(lastMonth) && at.isBefore(lastEnd) && !credit) {
+      spentLast += t.amountMinor;
+    }
+  }
+
+  final upcomingFrom = _later(trackFrom, today.subtract(upcomingWindow));
+  final upcomingItems = await ledger.upcoming(since: upcomingFrom);
+  final upcomingMerchants = await ledger.merchantSuggestions(upcomingItems.map((u) => u.messageId));
+  String? named(UpcomingItem u) => displayPayee(u.counterparty, merchant: upcomingMerchants[u.messageId]);
+  // The message text of the unnamed ones (a few at most), for "AutoPay".
+  final unnamed = [
+    for (final u in upcomingItems)
+      if (named(u) == null) u.messageId,
+  ];
+  var texts = const <String, String>{};
+  if (textsOf != null && unnamed.isNotEmpty) {
+    try {
+      texts = await textsOf(unnamed);
+    } on Object catch (e) {
+      debugPrint('Upcoming texts failed: ${e.runtimeType}');
+    }
+  }
+  final upcoming = [
+    for (final u in upcomingItems)
+      UpcomingCharge(
+        // A mandate reminder often names only its UMN: never shown as a name.
+        title:
+            named(u) ?? upcomingFallbackTitle(u.counterparty, institutionId: u.institutionId, text: texts[u.messageId]),
+        amountMinor: u.amountMinor,
+        noticed: u.occurredAt?.toLocal() ?? now,
+        via: institutionName(u.institutionId) ?? 'Reminder',
+      ),
+  ];
+
+  final inReview = await ledger.inReview(since: trackFrom);
+  final known = await ledger.accounts();
+  final accounts = {for (final a in known) a.id: a};
+  final decided = await ledger.userDecisionsOf(inReview.map((r) => r.messageId));
+  final review = [
+    for (final r in inReview)
+      _reviewItem(r, decided: decided.containsKey(r.messageId), [
+        for (final id in r.candidateTxnIds)
+          // Only payments "Same as" can attach to (decide() refuses others).
+          if (await ledger.txn(id) case final t?
+              when t.state == TxnState.posted &&
+                  t.amountMinor == r.observation.amountMinor &&
+                  t.direction == r.observation.direction)
+            _candidate(t, accounts),
+      ]),
+  ];
+  for (final r in await ledger.heldForReview(since: trackFrom)) {
+    final o = r.observation;
+    final checked = o.amountChecked && o.amountMinor != null;
+    final at = o.occurredAt;
+    review.add(
+      _heldItem(
+        r,
+        waiting: modelInstalled && r.reader == genericParserId,
+        candidates: [
+          if (checked && o.direction != null && at != null)
+            for (final t in await ledger.postedMatching(
+              amountMinor: o.amountMinor!,
+              direction: o.direction!,
+              from: at.subtract(heldCandidateWindow),
+              to: at.add(heldCandidateWindow),
+            ))
+              _candidate(t, accounts),
+        ],
+      ),
+    );
+  }
+  final settled = [
+    for (final d in await ledger.decided(since: trackFrom))
+      if (d.decision is NotPayment) _settledItem(d.record),
+  ];
+
+  // Splits: those of the payments listed, then the rest (a payment before
+  // the Track-from date, or one no longer recorded: orphaned, never dropped).
+  final splitPayments = [...txns.map((t) => t.splitPayment).nonNulls];
+  final listed = {for (final p in splitPayments) p.txnId};
+  for (final x in stored.values) {
+    if (listed.contains(x.txnId)) continue;
+    final t = await ledger.txn(x.txnId);
+    final live = t != null && t.state == TxnState.posted;
+    final credit = x.direction == Direction.credit;
+    splitPayments.add(
+      SplitPayment(
+        txnId: x.txnId,
+        title: displayPayee(t?.counterparty) ?? (credit ? 'Money received' : 'Payment'),
+        at: t?.occurredAt.toLocal() ?? x.createdAt.toLocal(),
+        credit: credit,
+        split: txnSplitOf(x)!,
+        orphaned: !live,
+        amountMinor: live ? t.amountMinor : null,
+      ),
+    );
+  }
+
+  return MoneySnapshot(
+    month: month,
+    spentMinor: spent,
+    // A partly tracked month would make the comparison look like a drop.
+    spentLastMonthMinor: trackFrom.isAfter(lastMonth) ? null : spentLast,
+    incomeMinor: income,
+    dailySpendMinor: daily,
+    upcoming: upcoming,
+    coverage: null,
+    people: balancesOf(splitPayments),
+    knownPeople: [for (final p in await ledger.people()) p.name],
+    txns: txns,
+    review: review,
+    settled: settled,
+    trackedFrom: trackFrom,
+    accounts: [
+      const AccountChoice(cashAccountId, 'Cash'),
+      for (final a in known)
+        if (accountLabel(a) case final label?) AccountChoice(a.id, label),
+    ],
+  );
+}
+
+/// The category stored as [name] (`Category.name`), if this build knows it.
+Category? categoryNamed(String? name) => Category.values.where((c) => c.name == name).firstOrNull;
+
+/// The payee category key of a payment entered with [payee] (as its
+/// `Txn.categoryKey` will be); null without a payee (the store then keys the
+/// choice by the entry).
+String? entryCategoryKey(String? payee, {required bool credit}) =>
+    payeeCategoryKey(displayPayee(payee, merchant: payee), credit: credit);
+
+/// A stored split as the screens show it.
+TxnSplit? txnSplitOf(StoredSplit? s) => s == null
+    ? null
+    : TxnSplit(
+        totalMinor: s.totalMinor,
+        method: s.method,
+        yourMinor: s.yourMinor,
+        yourWeight: s.yourWeight,
+        shares: [
+          for (final x in s.shares) SplitShare(x.person.name, x.amountMinor, weight: x.weight, settled: x.settled),
+        ],
+      );
+
+/// The end (exclusive) of the like-for-like window in last month: the same
+/// day of month and time as [now], clamped to last month's end.
+DateTime sameTimeLastMonth(DateTime now) {
+  final start = DateTime(now.year, now.month - 1);
+  final days = DateTime(now.year, now.month, 0).day;
+  if (now.day > days) return DateTime(now.year, now.month);
+  return DateTime(start.year, start.month, now.day, now.hour, now.minute, now.second, now.millisecond, now.microsecond);
+}
+
+DateTime _later(DateTime a, DateTime b) => a.isAfter(b) ? a : b;
+
+final _mandateWords = RegExp(
+  r'\b(e-?mandate|mandate|autopay|auto pay|standing instruction|umrn|umn)\b',
+  caseSensitive: false,
+);
+
+final _mandateShaped = RegExp(r'^\s*(umn|umrn)\b|mandate|autopay|auto pay|standing instruction', caseSensitive: false);
+
+/// An upcoming item's title when it names no payee: "AutoPay" for a mandate
+/// counterparty (a UMN/UMRN, or mandate/AutoPay wording in it), "Card bill"
+/// from a card issuer, "AutoPay" for mandate wording in the message [text],
+/// else "Payment due". The issuer comes before the text: a card bill
+/// reminder often mentions setting up AutoPay in its footer.
+String upcomingFallbackTitle(String? counterparty, {String? institutionId, String? text}) {
+  if (counterparty != null && _mandateShaped.hasMatch(counterparty)) return 'AutoPay';
+  final type = institutions.where((i) => i.id == institutionId).firstOrNull?.type;
+  if (type == InstitutionType.card) return 'Card bill';
+  if (text != null && _mandateWords.hasMatch(text)) return 'AutoPay';
+  return 'Payment due';
+}
+
+String? institutionName(String? id) => id == null ? null : institutions.where((i) => i.id == id).firstOrNull?.name;
+
+/// "HDFC Bank ••1234", "••1234", or null without an account.
+String? accountLabel(Account? a) {
+  final mask = a?.mask;
+  if (a == null || mask == null) return null;
+  final name = institutionName(a.institutionId);
+  return name == null ? '••$mask' : '$name ••$mask';
+}
+
+/// The most trusted reader of a transaction: a confirmed format, else the
+/// model, else the basic parser; only the user ([manualReader]) for a payment
+/// entered by hand that no message backs.
+TxnSource sourceOf(List<String> readers) {
+  if (readers.any((r) => r.startsWith('rule:'))) return TxnSource.rule;
+  if (readers.any((r) => r.startsWith('ai:'))) return TxnSource.ai;
+  if (readers.isNotEmpty && readers.every((r) => r == manualReader)) return TxnSource.manual;
+  return TxnSource.parser;
+}
+
+ReviewItem _reviewItem(ObservationRecord r, List<ReviewCandidate> candidates, {bool decided = false}) {
+  final o = r.observation;
+  final n = candidates.length;
+  // A checked amount with no direction: the amount is not the problem.
+  final noDirection = o.amountChecked && o.amountMinor != null && o.direction == null;
+  final (title, why) = switch (r.reason) {
+    reviewNoCheckedAmount when noDirection => (
+      'Direction unclear',
+      'You settled it, but the message does not say whether it was paid or received. '
+          'Nothing is recorded until a reading does.',
+    ),
+    reviewSameReferenceConflict => (
+      'Same reference, different amount',
+      'It names the reference of a recorded payment, but the amount or direction differs.',
+    ),
+    reviewSeveralByReference => ('Several payments share a reference', 'Which one is this message about?'),
+    reviewSeveralCandidates => ('Possible duplicate', 'It matches $n recorded payments: which one is it?'),
+    reviewNoCheckedAmount => (
+      'Amount not confirmed',
+      'You settled it, but its latest reading has no amount checked against the message. '
+          'Nothing is recorded until one is.',
+    ),
+    reviewChosenPaymentDiffers => (
+      'The payment you chose changed',
+      'It no longer has this amount, or is gone. Which one is it now?',
+    ),
+    reviewLooksRecorded => (
+      'Already recorded?',
+      'You added this by hand; a payment read from a message looks the same. Is it that one?',
+    ),
+    reviewMaybeEnteredByHand => (
+      'Is this the payment you added by hand?',
+      'A message names a payment like one you entered, but they do not name the same account.',
+    ),
+    _ => ('Needs a look', 'The app could not decide what this message is.'),
+  };
+  return ReviewItem(
+    id: r.messageId,
+    kind: ReviewKind.check,
+    title: title,
+    detail: '${_who(o)}${_when(o)}. $why',
+    // Only a reading with both, checked against the text, can be posted
+    // ("It's a payment").
+    amountMinor: o.amountChecked ? o.amountMinor : null,
+    canPost: o.amountChecked && o.amountMinor != null && o.direction != null,
+    candidates: candidates,
+    decided: decided,
+    byHand: manualEntryId(r.messageId) != null,
+    maybeByHand: r.reason == reviewMaybeEnteredByHand,
+  );
+}
+
+ReviewCandidate _candidate(LedgerTxn t, Map<String, Account> accounts) {
+  final credit = t.direction == Direction.credit;
+  return ReviewCandidate(
+    txnId: t.id,
+    title: displayPayee(t.counterparty) ?? (credit ? 'Money received' : 'Payment'),
+    amountMinor: t.amountMinor,
+    at: t.occurredAt.toLocal(),
+    credit: credit,
+    account: accountLabel(accounts[t.accountId]),
+  );
+}
+
+/// Title and explanation of a held reading, from its reason.
+(String, String) heldReason(String? reason) {
+  final r = reason ?? '';
+  if (r.startsWith('model amount')) {
+    return ('Amount not confirmed', 'The amount the model read is not in the message.');
+  }
+  if (r.startsWith('model direction')) {
+    return ('Direction unclear', 'Paid or received? The message does not say clearly.');
+  }
+  if (r.startsWith('model says')) {
+    final said = switch (r.substring('model says '.length).split(',').first) {
+      'failed' => 'it failed',
+      'reversal' => 'it was reversed',
+      'upcoming' => 'it is still to come',
+      _ => 'it is not a payment',
+    };
+    return ('The model and the text disagree', 'The model says $said; the text reads as a payment.');
+  }
+  if (r.startsWith('AI and your confirmed format')) {
+    return ('The model and your format disagree', 'They read this message differently.');
+  }
+  if (r.startsWith('not a completed transaction')) {
+    return ('Maybe not completed', 'It reads like a reminder, a failed or a reversed payment.');
+  }
+  if (r == 'direction unclear') return ('Direction unclear', 'Paid or received? The message does not say clearly.');
+  if (r == 'multiple amounts') return ('Several amounts', 'The message has more than one amount: which was paid?');
+  if (r.contains('amount')) return ('Amount not confirmed', 'The amount could not be read from the message.');
+  return ('Needs a look', 'The app could not decide what this message is.');
+}
+
+/// Held back, not counted: the basic parser's amount-less "not a completed
+/// transaction" holds (reminders, failed or reversed notices with no amount).
+/// They stay on Review, with Show message and Not a payment.
+bool heldBack(ObservationRecord r) =>
+    r.observation.amountMinor == null &&
+    r.reader == genericParserId &&
+    (r.observation.reason ?? '').startsWith('not a completed');
+
+ReviewItem _heldItem(ObservationRecord r, {required bool waiting, required List<ReviewCandidate> candidates}) {
+  final o = r.observation;
+  final (title, why) = heldReason(o.reason);
+  final checked = o.amountChecked ? o.amountMinor : null;
+  return ReviewItem(
+    id: r.messageId,
+    kind: heldBack(r)
+        ? ReviewKind.held
+        : waiting
+        ? ReviewKind.waiting
+        : ReviewKind.check,
+    title: title,
+    detail: '${_who(o)}${_when(o)}. $why',
+    amountMinor: checked,
+    canPost: checked != null && o.direction != null,
+    candidates: candidates,
+  );
+}
+
+SettledItem _settledItem(ObservationRecord r) {
+  final o = r.observation;
+  return SettledItem(
+    id: r.messageId,
+    title: _who(o),
+    detail: 'You said this is not a payment${_when(o)}.',
+    amountMinor: o.amountMinor,
+  );
+}
+
+String _who(Observation o) => displayPayee(o.counterparty, merchant: o.merchantSuggestion) ?? 'Unknown payee';
+
+String _when(Observation o) {
+  final at = o.occurredAt?.toLocal();
+  return at == null ? '' : ' · ${dayLabel(at)}';
+}
+
+/// What the screens call a user decision.
+UserDecision userDecisionOf(Settlement s) => switch (s.kind) {
+  SettleKind.payment => const ItsPayment(),
+  SettleKind.sameAs => SameAs(s.txnId!),
+  SettleKind.notPayment => const NotPayment(),
+};
+
+SettleKind settleKindOf(UserDecision d) => switch (d) {
+  ItsPayment() => SettleKind.payment,
+  SameAs() => SettleKind.sameAs,
+  NotPayment() => SettleKind.notPayment,
+};
+
+/// The ledger behind the screens (device only). Each [load] opens the ledger,
+/// reads it and closes it, so the headless jobs' writes are always seen.
+/// [changed] tells the screens to load again.
+class LedgerMoneySource extends ChangeNotifier
+    implements MoneySource, TxnDetailSource, ReviewActions, MessageReader, SplitActions, EntryActions {
+  LedgerMoneySource(this.api, {this.now = DateTime.now, this.ledger});
+  final CaptureApi api;
+  final DateTime Function() now;
+
+  /// A ledger to use instead of opening one (tests); kept open.
+  final LedgerStore? ledger;
+
+  static const coreBuild = MoneyUnavailable(
+    'No ledger in this build',
+    'This build does not read SMS, so it has no payments to show.',
+    canRetry: false,
+  );
+  static const cannotOpen = MoneyUnavailable(
+    "Couldn't open your ledger",
+    'Nothing is lost: messages stay saved and are recorded later.',
+  );
+
+  void changed() => notifyListeners();
+
+  @override
+  Future<MoneySnapshot> load() async {
+    final CaptureStatus status;
+    try {
+      status = await api.capabilities();
+    } on MissingPluginException {
+      throw coreBuild;
+    }
+    if (!status.supported) throw coreBuild;
+    final trackFrom = await loadTrackFrom(api, now: now);
+    final model = await modelInstalled(api);
+    return _read(
+      (store) => snapshotFromLedger(store, trackFrom: trackFrom, now: now(), modelInstalled: model, textsOf: _texts),
+    );
+  }
+
+  /// The stored text of [messageIds] (SMS only; saved state, never logged).
+  Future<Map<String, String>> _texts(List<String> messageIds) async {
+    final ids = <int, String>{};
+    for (final m in messageIds) {
+      final id = smsEventId(m);
+      if (id != null) ids[id] = m;
+    }
+    if (ids.isEmpty) return const {};
+    final out = <String, String>{};
+    // The queue serves at most [maxLinkedMessages] per call; the rest keep
+    // their fallback titles.
+    for (final q in await api.messages(ids.keys.take(maxLinkedMessages).toList())) {
+      final m = ids[q.id];
+      if (m != null) out[m] = q.body;
+    }
+    return out;
+  }
+
+  /// The messages linked to transaction [txnId]: the ledger's live evidence,
+  /// with each message's sender and text from the capture queue (saved state
+  /// only). A message whose text cannot be read is still listed, without it.
+  @override
+  Future<TxnDetail> detail(String txnId) async {
+    final (evidence, decided, notes) = await _read((store) async {
+      final evidence = await store.evidenceOf(txnId);
+      return (evidence, await store.userDecisionsOf(evidence.map((e) => e.messageId)), await _notes(store, evidence));
+    });
+    return TxnDetail(
+      messages: await linkedMessages(api, evidence, notes: notes),
+      decisions: [
+        for (final e in evidence)
+          if (decided[e.messageId] case final d?) TxnDecision(messageId: e.messageId, kind: settleKindOf(d)),
+      ],
+    );
+  }
+
+  /// One stored message for "Show message": its reading from the ledger, its
+  /// sender and text from the capture queue (saved state only; no content
+  /// logged).
+  @override
+  Future<LinkedMessage?> message(String messageId) async {
+    final record = await _read((store) => store.observation(messageId));
+    if (record == null) return null;
+    final o = record.observation;
+    if (manualEntryId(messageId) case final entry?) {
+      final note = (await _read((store) => store.manualEntry(entry)))?.note;
+      return LinkedMessage(
+        at: o.occurredAt?.toLocal(),
+        sender: 'You',
+        kind: MessageKind.manual,
+        reader: TxnSource.manual,
+        body: note,
+      );
+    }
+    final id = smsEventId(messageId);
+    QueuedMessage? q;
+    if (id != null) {
+      try {
+        q = (await api.messages([id])).firstOrNull;
+      } on Object catch (e) {
+        debugPrint('Message read failed: ${e.runtimeType}');
+      }
+    }
+    return LinkedMessage(
+      institution: institutionName(o.institutionId),
+      at: q?.sentAt ?? o.occurredAt?.toLocal(),
+      sender: q?.sender ?? institutionName(o.institutionId) ?? 'Unknown sender',
+      kind: messageKindOf(o.source ?? MessageSource.sms),
+      reader: sourceOf([record.reader]),
+      body: q?.body,
+    );
+  }
+
+  /// Writes the user's decision to the ledger (one small write, on a tap)
+  /// and reloads the screens.
+  @override
+  Future<void> settle(String messageId, Settlement settlement) async {
+    await _read((store) => store.settle(messageId, userDecisionOf(settlement)));
+    changed();
+  }
+
+  @override
+  Future<void> undo(String messageId) async {
+    await _read((store) => store.settle(messageId, null));
+    changed();
+  }
+
+  /// Writes the split to the ledger (one small write, on a tap) and reloads
+  /// the screens. The ledger checks it adds up to the payment exactly.
+  @override
+  Future<void> saveSplit(String txnId, TxnSplit split) async {
+    await _read(
+      (store) => store.saveSplit(
+        txnId,
+        method: split.method,
+        yourMinor: split.yourMinor,
+        yourWeight: split.yourWeight,
+        shares: [for (final x in split.shares) ShareInput(x.name, x.amountMinor, weight: x.weight)],
+      ),
+    );
+    changed();
+  }
+
+  @override
+  Future<void> deleteSplit(String txnId) async {
+    await _read((store) => store.deleteSplit(txnId));
+    changed();
+  }
+
+  @override
+  Future<void> settleShare(String txnId, String person, {required bool settled}) async {
+    await _read((store) async {
+      final key = personKey(person);
+      final share = (await store.split(txnId))?.shares.where((x) => personKey(x.person.name) == key).firstOrNull;
+      if (share == null) throw StateError('no such share');
+      await store.settleShare(txnId, share.person.id, settled: settled);
+    });
+    changed();
+  }
+
+  /// Records a payment the user entered (one small write, on a tap), with
+  /// the category they picked remembered, and reloads the screens.
+  @override
+  Future<EntrySaved> addEntry(EntryInput input) async {
+    final saved = await _read((store) => store.addManual(_manualInput(input)));
+    changed();
+    return EntrySaved(saved.entry.messageId, inReview: saved.txnId == null);
+  }
+
+  @override
+  Future<EntrySaved> editEntry(String entryId, EntryInput input) async {
+    final saved = await _read((store) => store.editManual(_entryId(entryId), _manualInput(input)));
+    changed();
+    return EntrySaved(saved.entry.messageId, inReview: saved.txnId == null, looksRecorded: saved.lookalikes.isNotEmpty);
+  }
+
+  @override
+  Future<List<String>> notSamePayment(String entryId) async {
+    final converted = await _read((store) => store.separateManual(_entryId(entryId)));
+    changed();
+    return converted;
+  }
+
+  @override
+  Future<void> samePayment(String entryId, String txnId, {List<String> restore = const []}) async {
+    await _read((store) => store.rejoinManual(_entryId(entryId), txnId, messages: restore));
+    changed();
+  }
+
+  @override
+  Future<void> deleteEntry(String entryId) async {
+    await _read((store) => store.deleteManual(_entryId(entryId)));
+    changed();
+  }
+
+  @override
+  Future<void> restoreEntry(String entryId) async {
+    await _read((store) => store.restoreManual(_entryId(entryId)));
+    changed();
+  }
+
+  @override
+  Future<void> chooseCategory(String key, Category? category) async {
+    await _read((store) => store.chooseCategory(key, category?.name));
+    changed();
+  }
+
+  static int _entryId(String messageId) => manualEntryId(messageId) ?? (throw ArgumentError.value(messageId));
+
+  static ManualInput _manualInput(EntryInput i) => ManualInput(
+    amountMinor: i.amountMinor,
+    direction: i.credit ? Direction.credit : Direction.debit,
+    occurredAt: i.at,
+    payee: i.payee,
+    accountId: i.accountId,
+    note: i.note,
+    // Remembered in the same write: for its payee, else for the entry.
+    category: i.category?.name,
+    payeeCategoryKey: entryCategoryKey(i.payee, credit: i.credit),
+  );
+
+  /// The notes of the payments entered by hand among [evidence], by message id.
+  static Future<Map<String, String>> _notes(LedgerStore store, List<Evidence> evidence) async => {
+    for (final e in evidence)
+      if (manualEntryId(e.messageId) case final id?) e.messageId: ?(await store.manualEntry(id))?.note,
+  };
+
+  /// Runs [body] on the given ledger, or on one opened for it and closed
+  /// after (reads, the user's decisions and splits).
+  Future<T> _read<T>(Future<T> Function(LedgerStore) body) async {
+    final given = ledger;
+    if (given != null) return body(given);
+    final LedgerStore store;
+    try {
+      store = await openLedger(api);
+    } on PlatformException catch (e) {
+      if (e.code == 'UNSUPPORTED') throw coreBuild;
+      debugPrint('MoneyLedger open failed: ${e.code}');
+      throw cannotOpen;
+    } on Object catch (e) {
+      debugPrint('MoneyLedger open failed: ${e.runtimeType}');
+      throw cannotOpen;
+    }
+    try {
+      return await body(store);
+    } finally {
+      try {
+        await store.close();
+      } on Object catch (e) {
+        debugPrint('MoneyLedger close failed: ${e.runtimeType}');
+      }
+    }
+  }
+}
+
+/// [evidence] (one transaction's) as the detail sheet lists it: the sender,
+/// text and sent time of each SMS from the capture queue; without the stored
+/// message (gone, or not an SMS), the reading's time and institution. Logs
+/// no content.
+/// A payment entered by hand is listed as "Entered by you" with its note
+/// ([notes], by message id) as its text.
+Future<List<LinkedMessage>> linkedMessages(
+  CaptureApi api,
+  List<Evidence> evidence, {
+  Map<String, String> notes = const {},
+}) async {
+  final ids = [for (final e in evidence) ?smsEventId(e.messageId)];
+  var stored = <int, QueuedMessage>{};
+  try {
+    stored = {for (final m in await api.messages(ids.take(maxLinkedMessages).toList())) m.id: m};
+  } on Object catch (e) {
+    debugPrint('Linked messages read failed: ${e.runtimeType}');
+  }
+  return [
+    for (final e in evidence)
+      if (e.source == MessageSource.manual)
+        LinkedMessage(
+          at: e.observation.occurredAt?.toLocal(),
+          sender: 'You',
+          kind: MessageKind.manual,
+          reader: TxnSource.manual,
+          body: notes[e.messageId],
+        )
+      else
+        _linked(e, stored[smsEventId(e.messageId)]),
+  ];
+}
+
+LinkedMessage _linked(Evidence e, QueuedMessage? q) => LinkedMessage(
+  institution: institutionName(e.observation.institutionId),
+  at: q?.sentAt ?? e.observation.occurredAt?.toLocal(),
+  sender: q?.sender ?? institutionName(e.observation.institutionId) ?? 'Unknown sender',
+  kind: messageKindOf(e.source),
+  reader: sourceOf([e.reader]),
+  body: q?.body,
+);
+
+MessageKind messageKindOf(MessageSource s) => switch (s) {
+  MessageSource.sms => MessageKind.sms,
+  MessageSource.email => MessageKind.email,
+  MessageSource.statement => MessageKind.statement,
+  MessageSource.notification => MessageKind.notification,
+  MessageSource.manual => MessageKind.manual,
+};
+
+/// A model is installed and selected (`llmModels`); false when it cannot be
+/// told (core build, no platform side).
+Future<bool> modelInstalled(CaptureApi api) async {
+  try {
+    return (await api.llmModels()).any((m) => m.active);
+  } on Object {
+    return false;
+  }
+}
+
+/// The most messages whose text is fetched for one sheet (the queue's limit).
+const maxLinkedMessages = 100;

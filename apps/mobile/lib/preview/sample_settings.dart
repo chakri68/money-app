@@ -1,0 +1,81 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../app/settings_frame.dart';
+
+/// The Settings page with made-up state, from the capture-free pieces (the
+/// device page, `lib/features/settings/`, reaches capture and the ledger).
+class SampleSettingsPage extends StatefulWidget {
+  const SampleSettingsPage({super.key, this.themeMode});
+
+  /// The preview's theme, switched here at phone width (preview only).
+  final ValueNotifier<ThemeMode>? themeMode;
+
+  @override
+  State<SampleSettingsPage> createState() => _SampleSettingsPageState();
+}
+
+class _SampleSettingsPageState extends State<SampleSettingsPage> {
+  var _choice = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final mode = widget.themeMode;
+    return SettingsFrame(
+      children: [
+        if (mode != null)
+          SettingsSection(
+            'Preview',
+            children: [
+              ValueListenableBuilder(
+                valueListenable: mode,
+                builder: (context, m, _) => SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Dark theme'),
+                  value: m == ThemeMode.dark,
+                  onChanged: (dark) => mode.value = dark ? ThemeMode.dark : ThemeMode.light,
+                ),
+              ),
+            ],
+          ),
+        SettingsSection(
+          'Messages',
+          children: [
+            Text('SMS allowed · notifications on · 412 captured · 268 parsed · 0 pending', style: t.bodySmall),
+            Text('231 transactions · 260 messages linked · 2 to review · 4 upcoming · 12 unverified', style: t.bodySmall),
+            const SizedBox(height: 12),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: OutlinedButton(onPressed: () {}, child: const Text('Import since 1 Nov 2026')),
+            ),
+            const SizedBox(height: 12),
+            TrackFromRow(
+              dateLabel: _choice == 0 ? '1 Nov 2026' : '1 Sep 2026',
+              choices: const ['Start of this month', 'Last 3 months', "Don't import past messages"],
+              selected: _choice,
+              enabled: true,
+              onChoose: (i) => setState(() => _choice = i),
+            ),
+          ],
+        ),
+        SettingsSection(
+          'Reading',
+          children: [
+            Text('Local model', style: t.titleMedium),
+            Text('sample-model.litertlm · active', style: t.bodySmall),
+            const Divider(height: 24),
+            Text('AI reading', style: t.titleMedium),
+            Text('248 of 268 messages read · waiting for the charger', style: t.bodySmall),
+          ],
+        ),
+        SettingsSection(
+          'Formats',
+          children: [
+            Text('3 formats need your help', style: t.titleMedium),
+            Text('9 confirmed formats', style: t.bodySmall),
+          ],
+        ),
+      ],
+    );
+  }
+}

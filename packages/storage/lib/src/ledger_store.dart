@@ -6,10 +6,13 @@ library;
 import 'dart:convert';
 
 import 'package:drift/drift.dart';
+import 'package:money_domain/money_domain.dart';
 import 'package:money_ingestion/money_ingestion.dart';
 import 'package:money_reconciliation/money_reconciliation.dart';
 
 import 'database.dart';
+import 'manual_records.dart';
+import 'split_records.dart';
 
 /// Counts for the home screen.
 final class LedgerSummary {
@@ -73,6 +76,50 @@ final class ObservationRecord {
   });
 }
 
+/// A message the user settled, with its stored reading.
+final class DecidedRecord {
+  final ObservationRecord record;
+  final UserDecision decision;
+  final DateTime decidedAt;
+
+  const DecidedRecord({required this.record, required this.decision, required this.decidedAt});
+}
+
+/// A posted transaction as the screens show it.
+final class PostedTxn {
+  final LedgerTxn txn;
+
+  /// Its account, if the readings named one.
+  final Account? account;
+
+  /// Readers of its live evidence (`rule:<id>`, `ai:<model>`, the generic
+  /// parser), sorted.
+  final List<String> readers;
+
+  /// The merchant its most trusted live reading suggests (a confirmed format,
+  /// else the model, else the parser), for display; null when none does.
+  final String? merchant;
+
+  /// The category its most trusted live reading suggests (the model's, one
+  /// of `readingCategories`), for display; null when none does.
+  final String? category;
+
+  /// The payment the user entered by hand that is evidence of it, if any.
+  final ManualEntry? manual;
+
+  const PostedTxn({
+    required this.txn,
+    this.account,
+    this.readers = const [],
+    this.merchant,
+    this.category,
+    this.manual,
+  });
+
+  /// Only an entry by hand backs it (it can be edited and deleted).
+  bool get byHandOnly => manual != null && readers.length == 1 && readers.single == manualReader;
+}
+
 /// Stored name of [d]; a [Detach] is named after what followed it.
 String decisionName(Decision d) => switch (d) {
   Skip() => 'skip',
@@ -131,14 +178,118 @@ final class LedgerStore {
   /// it and applies the decision, all in one database transaction. The reader
   /// is `reading.parser`. The reading is dated and attributed from [m] here
   /// (`Observation.withMessage`, idempotent), so callers cannot lose that.
+  /// A decision the user made about [m] stands (`decide` reads it).
   Future<Decision> record(SourceMessage m, Observation reading) => _db.transaction(() async {
     final o = reading.withMessage(m);
     final now = _clock();
     // A write first, so the transaction holds the write lock (waiting out
     // another engine's write with busy_timeout) before anything is read.
     await _db.into(_db.observations).insertOnConflictUpdate(_observationRow(m.id, o, now, decision: 'pending'));
+    return _decideAndApply(m.id, o, now, (mem) => mem.record(m.id, o, reader: o.parser));
+  });
 
-    final ws = await _WorkingSet.load(_db, m.id, o);
+  /// Stores the user's decision [decision] about [messageId] (null removes
+  /// it: undo) and decides the message's stored reading again under it, in
+  /// one database transaction. A link made under an earlier decision is
+  /// dropped first (`MemoryLedger.settle`). Throws [StateError] when the
+  /// message was never recorded (there is no reading to decide).
+  Future<Decision> settle(String messageId, UserDecision? decision) => _db.transaction(() async {
+    final now = _clock();
+    // A write first (the write lock), as in [record].
+    final touched = await (_db.update(_db.observations)..where((r) => r.messageId.equals(messageId))).write(
+      ObservationsCompanion(updatedAt: Value(now.millisecondsSinceEpoch)),
+    );
+    if (touched == 0) throw StateError('no reading recorded for this message');
+    final o = (await observation(messageId))!.observation;
+    final d = await _decideAndApply(
+      messageId,
+      o,
+      now,
+      (mem) => mem.settle(messageId, decision, o, reader: o.parser),
+      extraTxnIds: [if (decision is SameAs) decision.txnId],
+    );
+    if (decision == null) {
+      await (_db.delete(_db.userDecisions)..where((r) => r.messageId.equals(messageId))).go();
+    } else {
+      await _db
+          .into(_db.userDecisions)
+          .insertOnConflictUpdate(
+            UserDecisionsCompanion.insert(
+              messageId: messageId,
+              decision: decision.name,
+              txnId: Value(decision is SameAs ? decision.txnId : null),
+              decidedAt: now.millisecondsSinceEpoch,
+            ),
+          );
+    }
+    if (manualEntryId(messageId) case final entryId?) await _followEntry(entryId);
+    return d;
+  });
+
+  /// "Not the same payment": hand entry [entryId], merged with the messages
+  /// of its transaction, becomes its own payment (It's a payment). A message
+  /// the user put on that transaction ("Same as" it) and still on it keeps
+  /// it, now as It's a payment: its "Same as" would follow the entry away, or
+  /// ask again, on its next read. One in review keeps its "Same as". One
+  /// write. Returns those messages, for [rejoinManual].
+  Future<List<String>> separateManual(int entryId) => _db.transaction(() async {
+    await _writeLock();
+    final messageId = manualMessageId(entryId);
+    final txnId = (await observation(messageId))?.txnId;
+    final converted = <String>[];
+    if (txnId != null) {
+      final rows =
+          await (_db.select(_db.userDecisions)
+                ..where((r) => r.decision.equals('sameAs') & r.txnId.equals(txnId))
+                ..where((r) => r.messageId.equals(messageId).not()))
+              .get();
+      for (final r in rows) {
+        // Only a message on that payment now: one waiting in review keeps
+        // its "Same as" and asks again.
+        if ((await observation(r.messageId))?.txnId != txnId) continue;
+        await (_db.update(_db.userDecisions)..where((x) => x.messageId.equals(r.messageId))).write(
+          UserDecisionsCompanion(
+            decision: Value(const ItsPayment().name),
+            txnId: const Value(null),
+            decidedAt: Value(_clock().millisecondsSinceEpoch),
+          ),
+        );
+        converted.add(r.messageId);
+      }
+    }
+    await settle(messageId, const ItsPayment());
+    return converted;
+  });
+
+  /// Undo of [separateManual]: entry [entryId] is the payment [txnId] again,
+  /// and the messages it changed ([messages]) are "Same as" it again. One
+  /// write.
+  Future<void> rejoinManual(int entryId, String txnId, {List<String> messages = const []}) => _db.transaction(() async {
+    await _writeLock();
+    for (final m in messages) {
+      await (_db.update(
+        _db.userDecisions,
+      )..where((x) => x.messageId.equals(m) & x.decision.equals(const ItsPayment().name))).write(
+        UserDecisionsCompanion(
+          decision: Value(SameAs(txnId).name),
+          txnId: Value(txnId),
+          decidedAt: Value(_clock().millisecondsSinceEpoch),
+        ),
+      );
+    }
+    await settle(manualMessageId(entryId), SameAs(txnId));
+  });
+
+  /// Loads the working set for [messageId] (with its stored user decision),
+  /// runs [run] on it, writes back what changed and the observation row.
+  Future<Decision> _decideAndApply(
+    String messageId,
+    Observation o,
+    DateTime now,
+    Decision Function(MemoryLedger) run, {
+    Iterable<String> extraTxnIds = const [],
+  }) async {
+    final ws = await _WorkingSet.load(_db, messageId, o, extraTxnIds: extraTxnIds);
     var next = ws.nextN;
     final newNs = <String, int>{};
     String newTxnId() {
@@ -148,23 +299,71 @@ final class LedgerStore {
     }
 
     final mem = MemoryLedger(clock: _clock, newTxnId: newTxnId);
-    mem.load(txns: ws.txns.values, evidence: ws.evidence, accounts: ws.accounts.values);
-    final d = mem.record(m.id, o, reader: o.parser);
-    await _writeBack(m.id, ws, mem, newNs);
+    mem.load(
+      txns: ws.txns.values,
+      evidence: ws.evidence,
+      accounts: ws.accounts.values,
+      userDecisions: {if (ws.userDecision != null) messageId: ws.userDecision!},
+    );
+    final d = run(mem);
+    await _writeBack(messageId, ws, mem, newNs);
+    final voided = {
+      for (final t in mem.txns)
+        if (t.state == TxnState.void_ && ws.txns[t.id]?.state == TxnState.posted) t.id,
+    };
 
     final review = _finalDecision(d);
-    await _db.into(_db.observations).insertOnConflictUpdate(
-      _observationRow(
-        m.id,
-        o,
-        now,
-        decision: decisionName(d),
-        txnId: mem.liveEvidenceFor(m.id)?.txnId,
-        review: review is Review ? review : null,
-      ),
-    );
+    await _db
+        .into(_db.observations)
+        .insertOnConflictUpdate(
+          _observationRow(
+            messageId,
+            o,
+            now,
+            decision: decisionName(d),
+            txnId: mem.liveEvidenceFor(messageId)?.txnId,
+            review: review is Review ? review : null,
+          ),
+        );
+    if (voided.isNotEmpty) await _refreshManualReviews(voided, now);
+    final detached = {
+      for (Decision x = d; x is Detach; x = x.next)
+        if (!voided.contains(x.txnId)) x.txnId,
+    };
+    if (detached.isNotEmpty) await _refreshManualLinks(messageId, detached, now);
     return d;
-  });
+  }
+
+  /// Hand entries still on a transaction in [detached] (which [messageId]
+  /// just left) are decided again: no reconcile pass re-reads them, and an
+  /// entry the user put "Same as" that message's payment no longer matches
+  /// it (it goes to review rather than count the payment twice).
+  Future<void> _refreshManualLinks(String messageId, Set<String> detached, DateTime now) async {
+    final rows =
+        await (_db.select(_db.observations)
+              ..where((o) => o.messageId.like('manual:%') & o.txnId.isIn(detached))
+              ..where((o) => o.messageId.equals(messageId).not()))
+            .get();
+    for (final r in rows) {
+      final o = _record(r).observation;
+      await _decideAndApply(r.messageId, o, now, (mem) => mem.record(r.messageId, o, reader: manualReader));
+      if (manualEntryId(r.messageId) case final id?) await _followEntry(id);
+    }
+  }
+
+  /// Hand entries waiting in review on a transaction in [voided] are decided
+  /// again (no reconcile pass re-reads them: they are not messages).
+  Future<void> _refreshManualReviews(Set<String> voided, DateTime now) async {
+    final rows = await (_db.select(
+      _db.observations,
+    )..where((o) => o.decision.equals('review') & o.messageId.like('manual:%'))).get();
+    for (final r in rows) {
+      if (!_candidates(r.candidates).any(voided.contains)) continue;
+      final o = _record(r).observation;
+      await _decideAndApply(r.messageId, o, now, (mem) => mem.record(r.messageId, o, reader: manualReader));
+      if (manualEntryId(r.messageId) case final id?) await _followEntry(id);
+    }
+  }
 
   static Decision _finalDecision(Decision d) => d is Detach ? _finalDecision(d.next) : d;
 
@@ -271,8 +470,9 @@ final class LedgerStore {
   // --- Reads ---------------------------------------------------------------
 
   /// All transactions, void ones included, in creation order.
-  Future<List<LedgerTxn>> txns() async =>
-      [for (final r in await (_db.select(_db.txns)..orderBy([(t) => OrderingTerm(expression: t.n)])).get()) _txn(r)];
+  Future<List<LedgerTxn>> txns() async => [
+    for (final r in await (_db.select(_db.txns)..orderBy([(t) => OrderingTerm(expression: t.n)])).get()) _txn(r),
+  ];
 
   /// Posted transactions, in creation order.
   Future<List<LedgerTxn>> posted() async => [
@@ -295,17 +495,153 @@ final class LedgerStore {
       _evidence(r),
   ];
 
+  /// The live evidence of transaction [txnId] (the messages linked to it
+  /// now), oldest message first. Reads only.
+  Future<List<Evidence>> evidenceOf(String txnId) async => [
+    for (final r
+        in await (_db.select(_db.evidenceRows)
+              ..where((e) => e.txnId.equals(txnId) & e.removedAt.isNull())
+              ..orderBy([(e) => OrderingTerm.asc(e.occurredAt), (e) => OrderingTerm.asc(e.id)]))
+            .get())
+      _evidence(r),
+  ];
+
   Future<List<Account>> accounts() async => [for (final r in await _db.select(_db.accounts).get()) _account(r)];
 
-  Future<List<UpcomingItem>> upcoming() async => [
-    for (final r in await _db.select(_db.upcomingItems).get())
-      UpcomingItem(
-        messageId: r.messageId,
-        amountMinor: r.amountMinor,
-        occurredAt: _time(r.occurredAt),
-        counterparty: r.counterparty,
-        institutionId: r.institutionId,
-      ),
+  /// Upcoming items. With [since], only those whose message time is at or
+  /// after it (an item without a time always counts, as in [summary]), newest
+  /// first.
+  Future<List<UpcomingItem>> upcoming({DateTime? since}) async {
+    final q = _db.select(_db.upcomingItems);
+    if (since != null) {
+      q
+        ..where((u) => u.occurredAt.isNull() | u.occurredAt.isBiggerOrEqualValue(since.millisecondsSinceEpoch))
+        ..orderBy([(u) => OrderingTerm.desc(u.occurredAt)]);
+    }
+    return [
+      for (final r in await q.get())
+        UpcomingItem(
+          messageId: r.messageId,
+          amountMinor: r.amountMinor,
+          occurredAt: _time(r.occurredAt),
+          counterparty: r.counterparty,
+          institutionId: r.institutionId,
+        ),
+    ];
+  }
+
+  /// Posted transactions whose time is in [[since], [until]) (either bound
+  /// optional), newest first, each with its account and the readers of its
+  /// live evidence. Reads only.
+  Future<List<PostedTxn>> postedBetween({DateTime? since, DateTime? until}) async {
+    final q = _db.select(_db.txns)..where((t) => t.state.equals(TxnState.posted.name));
+    if (since != null) q.where((t) => t.occurredAt.isBiggerOrEqualValue(since.millisecondsSinceEpoch));
+    if (until != null) q.where((t) => t.occurredAt.isSmallerThanValue(until.millisecondsSinceEpoch));
+    q.orderBy([(t) => OrderingTerm.desc(t.occurredAt), (t) => OrderingTerm.desc(t.n)]);
+    final rows = await q.get();
+    if (rows.isEmpty) return const [];
+    final ids = {for (final r in rows) r.id};
+    final readers = <String, Set<String>>{};
+    final merchants = <String, (int, String)>{};
+    final categories = <String, (int, String)>{};
+    final entryOf = <int, String>{};
+    for (final e in await (_db.select(
+      _db.evidenceRows,
+    )..where((e) => e.txnId.isIn(ids) & e.removedAt.isNull())).get()) {
+      (readers[e.txnId] ??= {}).add(e.reader);
+      if (manualEntryId(e.messageId) case final id?) entryOf[id] = e.txnId;
+      final (m, c) = _displayOf(e.observation);
+      final rank = _readerRank(e.reader);
+      if (m != null && (merchants[e.txnId]?.$1 ?? -1) < rank) merchants[e.txnId] = (rank, m);
+      if (c != null && (categories[e.txnId]?.$1 ?? -1) < rank) categories[e.txnId] = (rank, c);
+    }
+    final accountIds = {for (final r in rows) ?r.accountId};
+    final accounts = {
+      if (accountIds.isNotEmpty)
+        for (final a in await (_db.select(_db.accounts)..where((a) => a.id.isIn(accountIds))).get()) a.id: _account(a),
+    };
+    final manual = {
+      if (entryOf.isNotEmpty)
+        for (final m in await (_db.select(_db.manualEntries)..where((m) => m.id.isIn(entryOf.keys))).get())
+          entryOf[m.id]!: _manual(m),
+    };
+    return [
+      for (final r in rows)
+        PostedTxn(
+          txn: _txn(r),
+          account: accounts[r.accountId],
+          readers: (readers[r.id]?.toList() ?? <String>[])..sort(),
+          merchant: merchants[r.id]?.$2,
+          category: categories[r.id]?.$2,
+          manual: manual[r.id],
+        ),
+    ];
+  }
+
+  /// The merchant suggestion of each of [messageIds]' stored readings that
+  /// has one (for display: Upcoming names). Reads only.
+  Future<Map<String, String>> merchantSuggestions(Iterable<String> messageIds) async {
+    final ids = messageIds.toSet();
+    if (ids.isEmpty) return const {};
+    return {
+      for (final r in await (_db.select(_db.observations)..where((o) => o.messageId.isIn(ids))).get())
+        if (_displayOf(r.json).$1 case final m?) r.messageId: m,
+    };
+  }
+
+  /// Messages waiting for review whose time is at or after [since] (one
+  /// without a time always counts, as in [summary]), newest first.
+  Future<List<ObservationRecord>> inReview({DateTime? since}) async {
+    final q = _db.select(_db.observations)..where((o) => o.decision.equals('review'));
+    if (since != null) {
+      q.where((o) => o.occurredAt.isNull() | o.occurredAt.isBiggerOrEqualValue(since.millisecondsSinceEpoch));
+    }
+    q.orderBy([(o) => OrderingTerm.desc(o.occurredAt), (o) => OrderingTerm.desc(o.messageId)]);
+    return [for (final r in await q.get()) _record(r)];
+  }
+
+  /// Readings held for a person: `needsReview` readings (the model or the
+  /// parser could not confirm them), which the ledger skipped, whose time is
+  /// at or after [since] (one without a time always counts), newest first.
+  /// Messages the user settled are left out (their decision stands; "Not a
+  /// payment" is listed by [decided]). Reads the stored reading's status
+  /// with JSON1; no schema change.
+  Future<List<ObservationRecord>> heldForReview({DateTime? since}) async {
+    final rows = await _db
+        .customSelect(
+          "SELECT * FROM observations o WHERE o.decision = 'skip' "
+          "AND json_extract(o.json, '\$.status') = 'needsReview' "
+          'AND o.message_id NOT IN (SELECT message_id FROM user_decisions) '
+          '${since == null ? '' : 'AND (o.occurred_at IS NULL OR o.occurred_at >= ?1) '}'
+          'ORDER BY o.occurred_at DESC, o.message_id DESC',
+          variables: [if (since != null) Variable.withInt(since.millisecondsSinceEpoch)],
+          readsFrom: {_db.observations, _db.userDecisions},
+        )
+        .get();
+    return [for (final r in rows) _record(_db.observations.map(r.data))];
+  }
+
+  /// Posted transactions with [amountMinor] and [direction] whose time is in
+  /// [from]..[to] (inclusive), oldest first: what a held message may be the
+  /// same as. Reads only.
+  Future<List<LedgerTxn>> postedMatching({
+    required int amountMinor,
+    required Direction direction,
+    required DateTime from,
+    required DateTime to,
+  }) async => [
+    for (final r
+        in await (_db.select(_db.txns)
+              ..where(
+                (t) =>
+                    t.state.equals(TxnState.posted.name) &
+                    t.amountMinor.equals(amountMinor) &
+                    t.direction.equals(direction.name) &
+                    t.occurredAt.isBetweenValues(from.millisecondsSinceEpoch, to.millisecondsSinceEpoch),
+              )
+              ..orderBy([(t) => OrderingTerm.asc(t.occurredAt), (t) => OrderingTerm.asc(t.n)]))
+            .get())
+      _txn(r),
   ];
 
   /// Messages waiting for review, by message id.
@@ -314,20 +650,55 @@ final class LedgerStore {
       r.messageId: Review(_candidates(r.candidates), r.reason ?? ''),
   };
 
+  /// What the user decided [messageId] is, if they settled it.
+  Future<UserDecision?> userDecision(String messageId) async {
+    final r = await (_db.select(_db.userDecisions)..where((d) => d.messageId.equals(messageId))).getSingleOrNull();
+    return r == null ? null : UserDecision.of(r.decision, r.txnId);
+  }
+
+  /// The user's decisions about [messageIds] (those settled), by message id.
+  Future<Map<String, UserDecision>> userDecisionsOf(Iterable<String> messageIds) async {
+    final ids = messageIds.toSet();
+    if (ids.isEmpty) return const {};
+    return {
+      for (final r in await (_db.select(_db.userDecisions)..where((d) => d.messageId.isIn(ids))).get())
+        if (UserDecision.of(r.decision, r.txnId) case final d?) r.messageId: d,
+    };
+  }
+
+  /// Messages the user settled whose time is at or after [since] (one
+  /// without a time always counts), with their stored reading, newest first.
+  Future<List<DecidedRecord>> decided({DateTime? since}) async {
+    final q = _db.select(_db.userDecisions).join([
+      innerJoin(_db.observations, _db.observations.messageId.equalsExp(_db.userDecisions.messageId)),
+    ]);
+    if (since != null) {
+      q.where(
+        _db.observations.occurredAt.isNull() |
+            _db.observations.occurredAt.isBiggerOrEqualValue(since.millisecondsSinceEpoch),
+      );
+    }
+    q.orderBy([OrderingTerm.desc(_db.observations.occurredAt), OrderingTerm.desc(_db.observations.messageId)]);
+    final out = <DecidedRecord>[];
+    for (final row in await q.get()) {
+      final u = row.readTable(_db.userDecisions);
+      final d = UserDecision.of(u.decision, u.txnId);
+      if (d == null) continue;
+      out.add(
+        DecidedRecord(
+          record: _record(row.readTable(_db.observations)),
+          decision: d,
+          decidedAt: DateTime.fromMillisecondsSinceEpoch(u.decidedAt, isUtc: true),
+        ),
+      );
+    }
+    return out;
+  }
+
   /// The stored reading of [messageId], if it was ever recorded.
   Future<ObservationRecord?> observation(String messageId) async {
     final r = await (_db.select(_db.observations)..where((o) => o.messageId.equals(messageId))).getSingleOrNull();
-    if (r == null) return null;
-    return ObservationRecord(
-      messageId: r.messageId,
-      reader: r.reader,
-      observation: Observation.fromJson(jsonDecode(r.json) as Map<String, Object?>),
-      decision: r.decision,
-      txnId: r.txnId,
-      reason: r.reason,
-      candidateTxnIds: _candidates(r.candidates),
-      updatedAt: DateTime.fromMillisecondsSinceEpoch(r.updatedAt, isUtc: true),
-    );
+    return r == null ? null : _record(r);
   }
 
   /// Counts for the home screen. With [since] (the user's "track from" date),
@@ -339,15 +710,20 @@ final class LedgerStore {
     // A review or upcoming item without a time (none today: every reading
     // carries its message's time) always counts.
     final o = from == null ? '' : 'AND (occurred_at IS NULL OR occurred_at >= ?1)';
-    final row = await _db.customSelect('''
+    final row = await _db
+        .customSelect(
+          '''
       SELECT
         (SELECT count(*) FROM txns t WHERE t.state = 'posted' $t) AS posted,
         (SELECT count(*) FROM txns t WHERE t.state = 'posted' AND t.verified $t) AS verified,
         (SELECT count(DISTINCT e.message_id) FROM evidence e JOIN txns t ON t.id = e.txn_id
-           WHERE e.removed_at IS NULL AND t.state = 'posted' $t) AS linked,
+           WHERE e.removed_at IS NULL AND t.state = 'posted' AND e.message_id NOT LIKE 'manual:%' $t) AS linked,
         (SELECT count(*) FROM observations WHERE decision = 'review' $o) AS review,
         (SELECT count(*) FROM upcoming WHERE 1 $o) AS upcoming
-    ''', variables: [if (from != null) Variable.withInt(from)]).getSingle();
+    ''',
+          variables: [if (from != null) Variable.withInt(from)],
+        )
+        .getSingle();
     return LedgerSummary(
       posted: row.read<int>('posted'),
       verified: row.read<int>('verified'),
@@ -356,7 +732,431 @@ final class LedgerStore {
       upcoming: row.read<int>('upcoming'),
     );
   }
+
+  // --- Payments entered by hand ---------------------------------------------
+
+  /// Stores a payment the user entered by hand and records it in the ledger
+  /// as the message `manual:<id>` (one database transaction). It is decided
+  /// like any message: posted as its own transaction, or, when a recorded
+  /// payment may already be it, left in review for the user. Throws
+  /// [ArgumentError] for an amount not above zero or an unknown account.
+  Future<ManualSaved> addManual(ManualInput input) => _saveManual(null, input: input);
+
+  /// Changes entry [id] to [input]. While it is the only evidence of its
+  /// transaction the transaction keeps its id. Throws [StateError] when there
+  /// is no such entry or it is deleted.
+  Future<ManualSaved> editManual(int id, ManualInput input) => _saveManual(id, input: input);
+
+  /// Deletes entry [id]: a revision, not a drop. The row stays (marked
+  /// deleted), its reading becomes "no payment", so its transaction is
+  /// voided (or keeps only its messages). [restoreManual] undoes it.
+  Future<ManualSaved> deleteManual(int id) => _saveManual(id, deleted: true);
+
+  /// Undoes [deleteManual]. The entry is decided again (a new transaction id
+  /// when it posts); a split or a category chosen for the transaction it had
+  /// moves to the new one.
+  Future<ManualSaved> restoreManual(int id) => _saveManual(id, deleted: false);
+
+  Future<ManualSaved> _saveManual(int? id, {ManualInput? input, bool? deleted}) => _db.transaction(() async {
+    await _writeLock();
+    final now = _clock();
+    final ms = now.millisecondsSinceEpoch;
+    if (input != null) await _checkManual(input);
+    final ManualEntryRow before;
+    if (id == null) {
+      final i = input!;
+      final newId = await _db
+          .into(_db.manualEntries)
+          .insert(
+            ManualEntriesCompanion.insert(
+              amountMinor: i.amountMinor,
+              direction: i.direction.name,
+              payee: Value(_blankNull(i.payee)),
+              occurredAt: i.occurredAt.millisecondsSinceEpoch,
+              accountId: Value(i.accountId),
+              note: Value(_blankNull(i.note)),
+              createdAt: ms,
+              updatedAt: ms,
+            ),
+          );
+      before = (await (_db.select(_db.manualEntries)..where((m) => m.id.equals(newId))).getSingle());
+    } else {
+      final found = await (_db.select(_db.manualEntries)..where((m) => m.id.equals(id))).getSingleOrNull();
+      if (found == null) throw StateError('no such entry');
+      if (input != null && found.deletedAt != null) throw StateError('the entry is deleted');
+      before = found;
+      await (_db.update(_db.manualEntries)..where((m) => m.id.equals(id))).write(
+        ManualEntriesCompanion(
+          updatedAt: Value(ms),
+          deletedAt: deleted == null ? const Value.absent() : Value(deleted ? ms : null),
+          amountMinor: input == null ? const Value.absent() : Value(input.amountMinor),
+          direction: input == null ? const Value.absent() : Value(input.direction.name),
+          payee: input == null ? const Value.absent() : Value(_blankNull(input.payee)),
+          occurredAt: input == null ? const Value.absent() : Value(input.occurredAt.millisecondsSinceEpoch),
+          accountId: input == null ? const Value.absent() : Value(input.accountId),
+          note: input == null ? const Value.absent() : Value(_blankNull(input.note)),
+        ),
+      );
+    }
+    final entryId = before.id;
+    var entry = _manual(await (_db.select(_db.manualEntries)..where((m) => m.id.equals(entryId))).getSingle());
+    final messageId = entry.messageId;
+    final o = await _manualReading(entry);
+    await _db.into(_db.observations).insertOnConflictUpdate(_observationRow(messageId, o, now, decision: 'pending'));
+    final d = await _decideAndApply(messageId, o, now, (mem) => mem.record(messageId, o, reader: manualReader));
+    final txnId = await _followEntry(entryId);
+    entry = _manual(await (_db.select(_db.manualEntries)..where((m) => m.id.equals(entryId))).getSingle());
+    if (input?.category case final category?) {
+      await _choose(input!.payeeCategoryKey ?? messageId, category);
+    }
+    // An edit keeps its transaction whatever changed: say when a payment
+    // like it is already recorded (it may be counted twice).
+    final lookalikes = <String>[];
+    if (id != null && input != null && txnId != null && input.accountId != cashAccountId) {
+      for (final t in await postedMatching(
+        amountMinor: input.amountMinor,
+        direction: input.direction,
+        from: input.occurredAt.subtract(manualWindow),
+        to: input.occurredAt.add(manualWindow),
+      )) {
+        if (t.id != txnId) lookalikes.add(t.id);
+      }
+    }
+    return ManualSaved(entry: entry, decision: d, txnId: txnId, lookalikes: lookalikes);
+  });
+
+  /// Keeps entry [entryId]'s last transaction current, and when it is now
+  /// linked to another transaction while the old one is void (undo of a
+  /// delete, "Same as" after one), moves what the user hung on the old one
+  /// (split, category) to it. Returns the transaction it is linked to now.
+  Future<String?> _followEntry(int entryId) async {
+    final row = await (_db.select(_db.manualEntries)..where((m) => m.id.equals(entryId))).getSingleOrNull();
+    if (row == null) return null;
+    final txnId = (await observation(manualMessageId(entryId)))?.txnId;
+    final old = row.txnId;
+    if (txnId != null && old != null && old != txnId && (await txn(old))?.state == TxnState.void_) {
+      await _carryOver(old, txnId);
+    }
+    if (txnId != null && txnId != old) {
+      await (_db.update(
+        _db.manualEntries,
+      )..where((m) => m.id.equals(entryId))).write(ManualEntriesCompanion(txnId: Value(txnId)));
+    }
+    return txnId;
+  }
+
+  Future<void> _checkManual(ManualInput i) async {
+    if (i.amountMinor <= 0) throw ArgumentError.value(i.amountMinor, 'amountMinor', 'must be above zero');
+    final a = i.accountId;
+    if (a == null || a == cashAccountId) return;
+    final found = await (_db.select(_db.accounts)..where((r) => r.id.equals(a))).getSingleOrNull();
+    if (found == null) throw ArgumentError.value(a, 'accountId', 'unknown account');
+  }
+
+  /// The ledger reading of [e]: its account's mask and institution, cash's
+  /// institution, or none.
+  Future<Observation> _manualReading(ManualEntry e) async {
+    String? last4;
+    String? institution;
+    if (e.accountId == cashAccountId) {
+      institution = cashInstitutionId;
+    } else if (e.accountId case final id?) {
+      final a = await (_db.select(_db.accounts)..where((r) => r.id.equals(id))).getSingleOrNull();
+      last4 = a?.mask;
+      institution = a?.institutionId;
+    }
+    return manualReading(
+      amountMinor: e.amountMinor,
+      direction: e.direction,
+      at: e.occurredAt,
+      payee: e.payee,
+      accountLast4: last4,
+      institutionId: institution,
+      withdrawn: e.deleted,
+    );
+  }
+
+  /// Moves the split and the category chosen for transaction [from] to [to],
+  /// unless [to] has its own.
+  Future<void> _carryOver(String from, String to) async {
+    final theirs = await (_db.select(_db.splits)..where((r) => r.txnId.equals(to))).getSingleOrNull();
+    if (theirs == null) {
+      await (_db.update(_db.splits)..where((r) => r.txnId.equals(from))).write(SplitsCompanion(txnId: Value(to)));
+    }
+    final choice = await (_db.select(
+      _db.categoryChoices,
+    )..where((r) => r.key.equals(txnCategoryKey(from)))).getSingleOrNull();
+    if (choice != null) {
+      await _db
+          .into(_db.categoryChoices)
+          .insert(
+            CategoryChoicesCompanion.insert(
+              key: txnCategoryKey(to),
+              category: choice.category,
+              updatedAt: choice.updatedAt,
+            ),
+            mode: InsertMode.insertOrIgnore,
+          );
+      await (_db.delete(_db.categoryChoices)..where((r) => r.key.equals(txnCategoryKey(from)))).go();
+    }
+  }
+
+  /// Entry [id], deleted or not.
+  Future<ManualEntry?> manualEntry(int id) async {
+    final r = await (_db.select(_db.manualEntries)..where((m) => m.id.equals(id))).getSingleOrNull();
+    return r == null ? null : _manual(r);
+  }
+
+  // --- Categories the user chose (correction memory) -----------------------
+
+  /// The categories the user chose, by key (the app's keys:
+  /// `payee:debit:<name key>`, `payee:credit:<name key>`, `txn:<id>`, or a
+  /// hand entry's message id). A key stored before payee keys had a
+  /// direction (`payee:<name key>`) is read as both directions, unless that
+  /// direction has its own choice.
+  Future<Map<String, String>> categoryChoices() async {
+    final out = <String, String>{};
+    final legacy = <String, String>{};
+    for (final r in await _db.select(_db.categoryChoices).get()) {
+      if (legacyPayeeKey(r.key) case final name?) {
+        legacy[name] = r.category;
+      } else {
+        out[r.key] = r.category;
+      }
+    }
+    for (final MapEntry(key: name, value: c) in legacy.entries) {
+      out.putIfAbsent('payee:debit:$name', () => c);
+      out.putIfAbsent('payee:credit:$name', () => c);
+    }
+    return out;
+  }
+
+  /// Remembers [category] for [key] (null forgets it: undo).
+  Future<void> chooseCategory(String key, String? category) => _db.transaction(() async {
+    await _writeLock();
+    await _choose(key, category);
+  });
+
+  Future<void> _choose(String key, String? category) async {
+    // A key from before directions: it becomes one per direction first, so
+    // this choice (or forgetting it) touches only [key]'s direction.
+    final m = RegExp(r'^payee:(debit|credit):(.*)$').firstMatch(key);
+    if (m != null) {
+      final legacyKey = 'payee:${m.group(2)}';
+      final old = await (_db.select(_db.categoryChoices)..where((r) => r.key.equals(legacyKey))).getSingleOrNull();
+      if (old != null) {
+        for (final d in ['debit', 'credit']) {
+          await _db
+              .into(_db.categoryChoices)
+              .insert(
+                CategoryChoicesCompanion.insert(
+                  key: 'payee:$d:${m.group(2)}',
+                  category: old.category,
+                  updatedAt: old.updatedAt,
+                ),
+                mode: InsertMode.insertOrIgnore,
+              );
+        }
+        await (_db.delete(_db.categoryChoices)..where((r) => r.key.equals(legacyKey))).go();
+      }
+    }
+    if (category == null) {
+      await (_db.delete(_db.categoryChoices)..where((r) => r.key.equals(key))).go();
+    } else {
+      await _db
+          .into(_db.categoryChoices)
+          .insertOnConflictUpdate(
+            CategoryChoicesCompanion.insert(key: key, category: category, updatedAt: _clock().millisecondsSinceEpoch),
+          );
+    }
+  }
+
+  // --- Splits (the user's own records; no record or reconcile pass touches
+  // them) ------------------------------------------------------------------
+
+  /// Everyone the user has split a payment with, by name.
+  Future<List<Person>> people() async => [
+    for (final r in await (_db.select(_db.people)..orderBy([(p) => OrderingTerm.asc(p.nameKey)])).get())
+      Person(id: r.id, name: r.name),
+  ];
+
+  /// Splits the posted transaction [txnId]: [yourMinor] is yours, [shares]
+  /// the others' parts ([yourWeight] and the shares' weights for
+  /// [SplitMethod.shares]). One database transaction: new names are
+  /// remembered as people, and an existing split of the transaction is
+  /// replaced; a share keeps its settled mark when that person's amount is
+  /// unchanged. Throws [StateError] when the transaction is not posted, and
+  /// [InvalidSplit] when the parts do not add up to its amount exactly, a
+  /// part is negative, or a name is blank or given twice.
+  Future<StoredSplit> saveSplit(
+    String txnId, {
+    required SplitMethod method,
+    required int yourMinor,
+    int? yourWeight,
+    required List<ShareInput> shares,
+  }) => _db.transaction(() async {
+    await _writeLock();
+    final t = await txn(txnId);
+    if (t == null || t.state != TxnState.posted) throw StateError('only a posted payment can be split');
+    final keys = <String>{};
+    for (final s in shares) {
+      final k = personKey(s.name);
+      if (k.isEmpty) throw const InvalidSplit('a name is blank');
+      if (!keys.add(k)) throw const InvalidSplit('a person is named twice');
+    }
+    checkSplit(t.amountMinor, SplitParts(yourMinor, [for (final s in shares) s.amountMinor]));
+    final now = _clock().millisecondsSinceEpoch;
+
+    final personIds = <int>[];
+    for (final s in shares) {
+      final k = personKey(s.name);
+      final found = await (_db.select(_db.people)..where((p) => p.nameKey.equals(k))).getSingleOrNull();
+      personIds.add(
+        found?.id ??
+            await _db
+                .into(_db.people)
+                .insert(
+                  PeopleCompanion.insert(
+                    name: s.name.trim().replaceAll(RegExp(r'\s+'), ' '),
+                    nameKey: k,
+                    createdAt: now,
+                  ),
+                ),
+      );
+    }
+
+    final old = await (_db.select(_db.splits)..where((r) => r.txnId.equals(txnId))).getSingleOrNull();
+    final int splitId;
+    var kept = <int, SplitShareRow>{};
+    final row = SplitsCompanion(
+      txnId: Value(txnId),
+      totalMinor: Value(t.amountMinor),
+      direction: Value(t.direction.name),
+      method: Value(method.name),
+      yourMinor: Value(yourMinor),
+      yourWeight: Value(method == SplitMethod.shares ? yourWeight : null),
+      updatedAt: Value(now),
+    );
+    if (old == null) {
+      splitId = await _db.into(_db.splits).insert(row.copyWith(createdAt: Value(now)));
+    } else {
+      splitId = old.id;
+      kept = {
+        for (final r in await (_db.select(_db.splitShares)..where((r) => r.splitId.equals(splitId))).get())
+          r.personId: r,
+      };
+      await (_db.update(_db.splits)..where((r) => r.id.equals(splitId))).write(row);
+      await (_db.delete(_db.splitShares)..where((r) => r.splitId.equals(splitId))).go();
+    }
+    for (final (i, s) in shares.indexed) {
+      final before = kept[personIds[i]];
+      await _db
+          .into(_db.splitShares)
+          .insert(
+            SplitSharesCompanion.insert(
+              splitId: splitId,
+              personId: personIds[i],
+              position: i,
+              amountMinor: s.amountMinor,
+              weight: Value(method == SplitMethod.shares ? s.weight : null),
+              settledAt: Value(before != null && before.amountMinor == s.amountMinor ? before.settledAt : null),
+            ),
+          );
+    }
+    return (await split(txnId))!;
+  });
+
+  /// Removes the split of [txnId] (its people stay remembered). False when
+  /// there was none.
+  Future<bool> deleteSplit(String txnId) => _db.transaction(() async {
+    await _writeLock();
+    final old = await (_db.select(_db.splits)..where((r) => r.txnId.equals(txnId))).getSingleOrNull();
+    if (old == null) return false;
+    await (_db.delete(_db.splitShares)..where((r) => r.splitId.equals(old.id))).go();
+    await (_db.delete(_db.splits)..where((r) => r.id.equals(old.id))).go();
+    return true;
+  });
+
+  /// Marks [personId]'s share of the split of [txnId] paid back
+  /// ([settled]), or open again (undo). Throws [StateError] when there is no
+  /// such share.
+  Future<void> settleShare(String txnId, int personId, {required bool settled}) => _db.transaction(() async {
+    await _writeLock();
+    final split = await (_db.select(_db.splits)..where((r) => r.txnId.equals(txnId))).getSingleOrNull();
+    final n = split == null
+        ? 0
+        : await (_db.update(_db.splitShares)..where((r) => r.splitId.equals(split.id) & r.personId.equals(personId)))
+              .write(SplitSharesCompanion(settledAt: Value(settled ? _clock().millisecondsSinceEpoch : null)));
+    if (n == 0) throw StateError('no such share');
+  });
+
+  /// The split of [txnId], if it is split.
+  Future<StoredSplit?> split(String txnId) async {
+    final r = await (_db.select(_db.splits)..where((s) => s.txnId.equals(txnId))).getSingleOrNull();
+    if (r == null) return null;
+    return (await _splitsOf([r])).single;
+  }
+
+  /// Every stored split, newest first (whatever its transaction's state:
+  /// a voided or missing one is the caller's to show, never dropped here).
+  Future<List<StoredSplit>> splits() async => _splitsOf(
+    await (_db.select(
+      _db.splits,
+    )..orderBy([(s) => OrderingTerm.desc(s.createdAt), (s) => OrderingTerm.desc(s.id)])).get(),
+  );
+
+  Future<List<StoredSplit>> _splitsOf(List<SplitRow> rows) async {
+    if (rows.isEmpty) return const [];
+    final ids = {for (final r in rows) r.id};
+    final q =
+        _db.select(_db.splitShares).join([innerJoin(_db.people, _db.people.id.equalsExp(_db.splitShares.personId))])
+          ..where(_db.splitShares.splitId.isIn(ids))
+          ..orderBy([OrderingTerm.asc(_db.splitShares.position)]);
+    final shares = <int, List<StoredShare>>{};
+    for (final j in await q.get()) {
+      final s = j.readTable(_db.splitShares);
+      final p = j.readTable(_db.people);
+      (shares[s.splitId] ??= []).add(
+        StoredShare(
+          person: Person(id: p.id, name: p.name),
+          amountMinor: s.amountMinor,
+          weight: s.weight,
+          settledAt: _time(s.settledAt),
+        ),
+      );
+    }
+    return [
+      for (final r in rows)
+        StoredSplit(
+          txnId: r.txnId,
+          totalMinor: r.totalMinor,
+          direction: Direction.values.byName(r.direction),
+          method: SplitMethod.values.byName(r.method),
+          yourMinor: r.yourMinor,
+          yourWeight: r.yourWeight,
+          shares: shares[r.id] ?? const [],
+          createdAt: DateTime.fromMillisecondsSinceEpoch(r.createdAt, isUtc: true),
+          updatedAt: DateTime.fromMillisecondsSinceEpoch(r.updatedAt, isUtc: true),
+        ),
+    ];
+  }
+
+  /// Takes the write lock before anything is read in this transaction (as
+  /// [record] does with its first write): another engine's write is waited
+  /// out with busy_timeout instead of failing a read-then-write upgrade.
+  Future<void> _writeLock() => _db.customUpdate('UPDATE people SET id = id WHERE id < 0', updates: {_db.people});
 }
+
+ObservationRecord _record(ObservationRow r) => ObservationRecord(
+  messageId: r.messageId,
+  reader: r.reader,
+  observation: Observation.fromJson(jsonDecode(r.json) as Map<String, Object?>),
+  decision: r.decision,
+  txnId: r.txnId,
+  reason: r.reason,
+  candidateTxnIds: _candidates(r.candidates),
+  updatedAt: DateTime.fromMillisecondsSinceEpoch(r.updatedAt, isUtc: true),
+);
 
 List<String> _candidates(String? json) => json == null ? const [] : (jsonDecode(json) as List).cast<String>();
 
@@ -385,15 +1185,43 @@ Evidence _evidence(EvidenceRow r) => Evidence(
   observation: Observation.fromJson(jsonDecode(r.observation) as Map<String, Object?>),
 );
 
-Account _account(AccountRow r) => Account(
+/// The category key of one transaction (`txn:<id>`); payee keys are the
+/// app's.
+String txnCategoryKey(String txnId) => 'txn:$txnId';
+
+/// The payee name key in a category key stored before payee keys had a
+/// direction (`payee:<name key>`), else null.
+String? legacyPayeeKey(String key) {
+  if (!key.startsWith('payee:')) return null;
+  final rest = key.substring('payee:'.length);
+  return rest.startsWith('debit:') || rest.startsWith('credit:') ? null : rest;
+}
+
+String? _blankNull(String? s) {
+  final t = s?.trim();
+  return t == null || t.isEmpty ? null : t;
+}
+
+ManualEntry _manual(ManualEntryRow r) => ManualEntry(
   id: r.id,
-  institutionId: r.institutionId,
-  mask: r.mask,
-  type: AccountType.values.byName(r.type),
+  amountMinor: r.amountMinor,
+  direction: Direction.values.byName(r.direction),
+  occurredAt: DateTime.fromMillisecondsSinceEpoch(r.occurredAt, isUtc: true),
+  payee: r.payee,
+  accountId: r.accountId,
+  note: r.note,
+  txnId: r.txnId,
+  createdAt: DateTime.fromMillisecondsSinceEpoch(r.createdAt, isUtc: true),
+  updatedAt: DateTime.fromMillisecondsSinceEpoch(r.updatedAt, isUtc: true),
+  deletedAt: _time(r.deletedAt),
 );
 
-/// The part of the ledger `decide` can read for one message: its live
-/// evidence and txn; posted txns sharing its normalised reference; posted txns
+Account _account(AccountRow r) =>
+    Account(id: r.id, institutionId: r.institutionId, mask: r.mask, type: AccountType.values.byName(r.type));
+
+/// The part of the ledger `decide` can read for one message: the user's
+/// decision about it and the txn that decision names; its live evidence and
+/// txn; posted txns sharing its normalised reference; posted txns
 /// with its amount and direction that have live evidence near its time. Each
 /// loaded txn comes with all its live evidence and its account, so every
 /// [LedgerView] answer over this set equals the answer over the whole ledger.
@@ -407,9 +1235,24 @@ final class _WorkingSet {
   final accounts = <String, Account>{};
   int nextN = 1;
 
-  static Future<_WorkingSet> load(LedgerDatabase db, String messageId, Observation o) async {
+  /// The user's stored decision about the message.
+  UserDecision? userDecision;
+
+  /// [extraTxnIds] are loaded too (a transaction the user is choosing).
+  static Future<_WorkingSet> load(
+    LedgerDatabase db,
+    String messageId,
+    Observation o, {
+    Iterable<String> extraTxnIds = const [],
+  }) async {
     final ws = _WorkingSet();
-    final ids = <String>{};
+    final ids = <String>{...extraTxnIds};
+
+    final decision = await (db.select(db.userDecisions)..where((d) => d.messageId.equals(messageId))).getSingleOrNull();
+    if (decision != null) {
+      ws.userDecision = UserDecision.of(decision.decision, decision.txnId);
+      if (ws.userDecision case SameAs(:final txnId)) ids.add(txnId);
+    }
 
     final linked = await (db.select(
       db.evidenceRows,
@@ -475,3 +1318,25 @@ final class _WorkingSet {
     return ws;
   }
 }
+
+/// A reading's merchant and category suggestions (non-blank), from its
+/// stored JSON.
+(String?, String?) _displayOf(String json) {
+  try {
+    final j = jsonDecode(json) as Map<String, Object?>;
+    String? text(Object? v) => v is String && v.trim().isNotEmpty ? v.trim() : null;
+    return (text(j['merchantSuggestion']), text(j['categorySuggestion']));
+  } on FormatException {
+    return (null, null);
+  }
+}
+
+/// How much a reader is trusted for display: what the user typed, a
+/// confirmed format, the model, the parser.
+int _readerRank(String reader) => reader == manualReader
+    ? 3
+    : reader.startsWith('rule:')
+    ? 2
+    : reader.startsWith('ai:')
+    ? 1
+    : 0;

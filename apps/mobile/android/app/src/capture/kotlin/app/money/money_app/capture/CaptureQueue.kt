@@ -173,6 +173,36 @@ class CaptureQueue private constructor(context: Context) :
         return out
     }
 
+    /** The stored messages with these ids (any status), for a transaction's detail sheet. */
+    fun messages(ids: List<Long>): List<Map<String, Any?>> {
+        if (ids.isEmpty()) return emptyList()
+        val out = mutableListOf<Map<String, Any?>>()
+        readableDatabase.rawQuery(
+            "SELECT id, source, received_at, iv, payload FROM events " +
+                "WHERE id IN (${ids.joinToString(",") { "?" }})",
+            ids.map { it.toString() }.toTypedArray(),
+        ).use { c ->
+            while (c.moveToNext()) {
+                // One unreadable row (key gone, bad payload) is left out; the
+                // others are still returned. No content in logs.
+                try {
+                    val json = JSONObject(String(KeystoreCrypto.decrypt(c.getBlob(3), c.getBlob(4))))
+                    out += mapOf(
+                        "id" to c.getLong(0),
+                        "source" to c.getString(1),
+                        "receivedAt" to c.getLong(2),
+                        "sentAt" to json.optLong("sentAt", c.getLong(2)),
+                        "sender" to json.getString("sender"),
+                        "body" to json.getString("body"),
+                    )
+                } catch (e: Exception) {
+                    android.util.Log.w("MoneyCapture", "messages: row ${c.getLong(0)} unreadable (${e.javaClass.simpleName})")
+                }
+            }
+        }
+        return out
+    }
+
     data class Raw(val sender: String, val body: String, val sentAt: Long)
 
     /** @return true if inserted, false if this message was already queued. */

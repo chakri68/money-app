@@ -141,7 +141,7 @@ void main() {
 
   test('self-test asset is bundled', () async {
     final s = await rootBundle.loadString('assets/llm_selftest.jsonl');
-    expect(s.trim().split('\n'), hasLength(21));
+    expect(s.trim().split('\n'), hasLength(23));
   });
 
   test('the model reads known institutions first, then unlabelled senders, each newest first', () {

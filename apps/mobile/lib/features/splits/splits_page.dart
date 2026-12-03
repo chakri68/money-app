@@ -1,86 +1,329 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:money_domain/money_domain.dart';
 
 import '../../app/amount.dart';
-import '../../app/glass.dart';
+import '../../app/entry_actions.dart';
+import '../../app/money_view.dart';
+import '../../app/review_actions.dart';
+import '../../app/snapshot.dart';
+import '../../app/split_actions.dart';
+import '../../app/surfaces.dart';
+import '../../app/theme.dart';
+import '../../app/txn_detail.dart';
+import '../activity/txn_sheet.dart';
+import '../overview/overview_page.dart' show shortDate, splitsEmptyText;
 
-/// Temporary: renders a sample food-delivery split from the domain engine so
-/// the wiring can be checked on device. Replaced by the real split editor in P2.
+/// Splits (spec §7): who owes whom. Each person's balance over their open
+/// shares, and the split payments under them, each with Settle (and Undo).
+/// A payment no longer recorded keeps its split, marked, until the user
+/// deletes it. Reads the snapshot only; settling is one small write.
 class SplitsPage extends StatelessWidget {
-  const SplitsPage({super.key});
+  const SplitsPage({
+    super.key,
+    this.people = const [],
+    this.txns = const [],
+    this.actions,
+    this.details,
+    this.decisions,
+    this.knownPeople = const [],
+    this.entries,
+    this.accounts = const [],
+    this.trackedFrom,
+  });
+  final List<PersonBalance> people;
 
-  static const sampleOrder = Bill(
-    participants: ['You', 'Asha', 'Ravi'],
-    lines: [
-      BillLine(
-          id: 'paneer',
-          description: 'Paneer tikka',
-          amountMinor: 32000,
-          taxRateBp: 500,
-          weights: {'You': 1, 'Asha': 1}),
-      BillLine(
-          id: 'biryani',
-          description: 'Veg biryani',
-          amountMinor: 28000,
-          taxRateBp: 500,
-          weights: {'Ravi': 1}),
-      BillLine(
-          id: 'coke',
-          description: 'Coke ×3',
-          amountMinor: 18000,
-          taxRateBp: 500,
-          weights: {'You': 1, 'Asha': 1, 'Ravi': 1}),
-    ],
-    adjustments: [
-      BillAdjustment(
-          kind: AdjustmentKind.tax,
-          label: 'GST 5%',
-          amountMinor: 3900,
-          onlyTaxRateBp: 500),
-      BillAdjustment(
-          kind: AdjustmentKind.deliveryFee, label: 'Delivery', amountMinor: 4000),
-      BillAdjustment(
-          kind: AdjustmentKind.platformFee,
-          label: 'Platform fee',
-          amountMinor: 1000,
-          basis: AdjustmentBasis.equal),
-      BillAdjustment(
-          kind: AdjustmentKind.discount, label: 'Coupon', amountMinor: -10000),
-      BillAdjustment(
-          kind: AdjustmentKind.tip,
-          label: 'Tip',
-          amountMinor: 2000,
-          basis: AdjustmentBasis.assigned,
-          assignedTo: 'You'),
-    ],
-  );
+  /// The listed payments (a tapped share opens its payment's sheet).
+  final List<Txn> txns;
+
+  /// Settle, undo, edit and delete (without it the page only shows).
+  final SplitActions? actions;
+  final TxnDetailSource? details;
+  final ReviewActions? decisions;
+  final List<String> knownPeople;
+
+  /// Change a category, edit or delete a payment entered by hand (its sheet).
+  final EntryActions? entries;
+  final List<AccountChoice> accounts;
+
+  /// The first day counted: payments entered by hand start there.
+  final DateTime? trackedFrom;
 
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
-    final result = splitBill(sampleOrder);
+    final c = AppColors.of(context);
+    final owed = owedToYou(people);
+    final owe = people.where((p) => p.amountMinor < 0).fold(0, (a, p) => a - p.amountMinor);
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 120),
+      padding: pagePadding(context),
       children: [
-        Text('Splits', style: t.headlineMedium?.copyWith(fontWeight: FontWeight.w600)),
-        const SizedBox(height: 4),
-        Row(children: [
-          Text('Sample order · ', style: t.bodyMedium),
-          Amount(result.billTotalMinor, style: t.bodyMedium),
-        ]),
-        const SizedBox(height: 12),
-        Glass(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-          child: Column(children: [
-            for (final p in sampleOrder.participants)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(p),
-                trailing: Amount(result.shareOf(p), style: t.titleMedium),
+        const PageHeader('Splits'),
+        const SizedBox(height: Space.md),
+        if (people.isEmpty)
+          const StateCard(
+            icon: Icons.call_split,
+            tone: StateTone.muted,
+            title: 'No splits yet',
+            detail: splitsEmptyText,
+          )
+        else ...[
+          Surface(
+            padding: const EdgeInsets.all(Space.xl),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Owed to you', style: labelStyle(context)),
+                      const SizedBox(height: Space.xs),
+                      Amount(owed, credit: owed > 0, style: t.titleLarge),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('You owe', style: labelStyle(context)),
+                      const SizedBox(height: Space.xs),
+                      Amount(owe, style: t.titleLarge),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          for (final p in people) ...[
+            const SizedBox(height: Space.md),
+            Surface(
+              padding: const EdgeInsets.fromLTRB(Space.lg, Space.md, Space.lg, Space.xs),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      _Initial(p.name, color: p.amountMinor > 0 ? c.accent : c.muted),
+                      const SizedBox(width: Space.md),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(p.name, style: t.titleMedium),
+                            Text(
+                              p.amountMinor > 0
+                                  ? 'owes you'
+                                  : p.amountMinor < 0
+                                  ? 'you owe'
+                                  : 'settled up',
+                              style: t.bodySmall?.copyWith(color: c.muted),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Amount(p.amountMinor.abs(), credit: p.amountMinor > 0, style: t.titleMedium),
+                    ],
+                  ),
+                  const SizedBox(height: Space.sm),
+                  const Divider(height: 1),
+                  RowGroup(
+                    children: [
+                      for (final s in p.payments)
+                        _ShareRow(person: p.name, share: s, actions: actions, onOpen: () => _open(context, s.payment)),
+                    ],
+                  ),
+                ],
               ),
-          ]),
-        ),
+            ),
+          ],
+        ],
       ],
     );
   }
+
+  /// A payment still listed opens its sheet (edit or delete the split
+  /// there); an orphaned one offers to delete its split.
+  Future<void> _open(BuildContext context, SplitPayment payment) async {
+    final txn = txns.where((t) => t.id == payment.txnId).firstOrNull;
+    if (txn != null) {
+      await showTxnSheet(
+        context,
+        txn,
+        details: details,
+        decisions: decisions,
+        splits: actions,
+        knownPeople: knownPeople,
+        entries: entries,
+        accounts: accounts,
+        trackedFrom: trackedFrom,
+        txns: txns,
+      );
+      return;
+    }
+    final split = actions;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final delete = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(payment.orphaned ? 'Payment no longer recorded' : payment.title),
+        content: Text(
+          payment.orphaned
+              ? 'Its messages turned out not to be a payment, were merged into another, or were read again '
+                    'with a different amount (then it is listed as a new payment: split that one and delete '
+                    'this). Until you delete it, this split is kept but not counted.'
+              : 'This payment is from before your Track-from date, so it is not listed in Activity.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Keep')),
+          if (split != null)
+            TextButton(onPressed: () => Navigator.of(context).pop(true), child: const Text('Delete split')),
+        ],
+      ),
+    );
+    if (delete != true || split == null) return;
+    try {
+      await split.deleteSplit(payment.txnId);
+      messenger?.showSnackBar(const SnackBar(content: Text('Split deleted.')));
+    } on Object catch (e) {
+      debugPrint('Split delete failed: ${e.runtimeType}');
+      messenger?.showSnackBar(const SnackBar(content: Text("Couldn't delete the split. Try again.")));
+    }
+  }
+}
+
+/// One payment under a person: what it was, their part, Settle or Undo.
+class _ShareRow extends StatefulWidget {
+  const _ShareRow({required this.person, required this.share, required this.onOpen, this.actions});
+  final String person;
+  final PersonShare share;
+  final SplitActions? actions;
+  final VoidCallback onOpen;
+
+  @override
+  State<_ShareRow> createState() => _ShareRowState();
+}
+
+class _ShareRowState extends State<_ShareRow> {
+  var _busy = false;
+
+  Future<void> _settle(bool settled) async {
+    final actions = widget.actions!;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final txnId = widget.share.payment.txnId;
+    final person = widget.person;
+    setState(() => _busy = true);
+    try {
+      await actions.settleShare(txnId, person, settled: settled);
+      messenger?.showSnackBar(
+        SnackBar(
+          content: Text(settled ? 'Settled with $person.' : 'Open again.'),
+          action: settled
+              ? SnackBarAction(
+                  label: 'Undo',
+                  onPressed: () => actions.settleShare(txnId, person, settled: false).catchError((Object e) {
+                    debugPrint('Settle undo failed: ${e.runtimeType}');
+                  }),
+                )
+              : null,
+        ),
+      );
+    } on Object catch (e) {
+      // No content in logs: the type only.
+      debugPrint('Settle failed: ${e.runtimeType}');
+      messenger?.showSnackBar(const SnackBar(content: Text("Couldn't save that. Try again.")));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = AppColors.of(context);
+    final s = widget.share;
+    final p = s.payment;
+    final at = p.at;
+    final note = p.orphaned
+        ? 'No longer recorded, not counted'
+        : p.changed
+        ? 'Amount changed'
+        : null;
+    final meta = [if (at != null) shortDate(at), if (s.settled) 'Settled'].join(' · ');
+    // Not counted in any balance: muted, and deleted rather than settled.
+    final quiet = s.settled || p.orphaned;
+    return InkWell(
+      onTap: widget.onOpen,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: Space.sm),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    p.title,
+                    style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w500, color: quiet ? c.muted : null),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  Text.rich(
+                    TextSpan(
+                      children: [
+                        if (note != null) ...[
+                          TextSpan(
+                            text: note,
+                            style: TextStyle(color: c.attention),
+                          ),
+                          if (meta.isNotEmpty) const TextSpan(text: ' · '),
+                        ],
+                        TextSpan(text: meta),
+                      ],
+                    ),
+                    style: t.bodySmall?.copyWith(color: c.muted),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: Space.sm),
+            Amount(
+              s.amountMinor,
+              credit: !quiet && !p.credit,
+              style: t.bodyMedium?.copyWith(color: quiet ? c.muted : null),
+            ),
+            if (widget.actions != null)
+              SizedBox(
+                width: 76,
+                child: p.orphaned
+                    ? TextButton(onPressed: widget.onOpen, child: const Text('Delete'))
+                    : TextButton(
+                        onPressed: _busy ? null : () => _settle(!s.settled),
+                        child: Text(s.settled ? 'Undo' : 'Settle'),
+                      ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A person's initial on a round tint.
+class _Initial extends StatelessWidget {
+  const _Initial(this.name, {required this.color});
+  final String name;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: 40,
+    height: 40,
+    alignment: Alignment.center,
+    decoration: BoxDecoration(shape: BoxShape.circle, color: AppColors.of(context).tint(color)),
+    child: Text(
+      name.isEmpty ? '?' : name.characters.first.toUpperCase(),
+      style: Theme.of(context).textTheme.titleSmall?.copyWith(color: color),
+    ),
+  );
 }

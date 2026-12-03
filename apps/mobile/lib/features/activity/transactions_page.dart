@@ -1,16 +1,58 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
-import '../../app/glass.dart';
+import '../../app/entry_actions.dart';
+import '../../app/money_view.dart' show PageHeader, StateCard, StateTone;
+import '../../app/review_actions.dart';
 import '../../app/snapshot.dart';
+import '../../app/split_actions.dart';
+import '../../app/surfaces.dart';
+import '../../app/theme.dart';
+import '../../app/txn_detail.dart';
+import '../entry/entry_sheet.dart';
 import '../overview/overview_page.dart' show shortDate;
+import '../splits/split_editor.dart';
 import 'txn_row.dart';
+import 'txn_sheet.dart';
 
 /// Activity (spec §7): search, filter chips, transactions grouped by day.
 class TransactionsPage extends StatefulWidget {
-  const TransactionsPage({super.key, required this.txns, this.now});
+  const TransactionsPage({
+    super.key,
+    required this.txns,
+    this.now,
+    this.details,
+    this.decisions,
+    this.splits,
+    this.knownPeople = const [],
+    this.entries,
+    this.accounts = const [],
+    this.trackedFrom,
+  });
   final List<Txn> txns;
   final DateTime? now;
+
+  /// Loads a tapped transaction's linked messages for its detail sheet.
+  final TxnDetailSource? details;
+
+  /// Undo for the user's decisions behind a transaction, in its sheet.
+  final ReviewActions? decisions;
+
+  /// Splitting a payment: from its sheet, or a long press on its row.
+  final SplitActions? splits;
+
+  /// People split with before (the split editor's suggestions).
+  final List<String> knownPeople;
+
+  /// Adding payments by hand ("+"), editing or deleting them, and changing
+  /// a category from a payment's sheet. Without it there is no "+".
+  final EntryActions? entries;
+
+  /// What a payment entered by hand can name (cash first).
+  final List<AccountChoice> accounts;
+
+  /// The first day counted: payments entered by hand start there.
+  final DateTime? trackedFrom;
 
   @override
   State<TransactionsPage> createState() => _TransactionsPageState();
@@ -31,9 +73,10 @@ class _TransactionsPageState extends State<TransactionsPage> {
 
   bool _keep(Txn t) {
     final q = _query.trim().toLowerCase();
+    // The name shown, its category, and the payee as the message wrote it
+    // (a UPI id or bank name) and the suggested name.
     if (q.isNotEmpty &&
-        !t.title.toLowerCase().contains(q) &&
-        !t.category.label.toLowerCase().contains(q)) {
+        ![t.title, t.category.label, ?t.payee, ?t.merchant].any((s) => s.toLowerCase().contains(q))) {
       return false;
     }
     return switch (_filter) {
@@ -43,6 +86,23 @@ class _TransactionsPageState extends State<TransactionsPage> {
       _Filter.split => t.splitWith.isNotEmpty,
       _Filter.ai => t.source == TxnSource.ai,
     };
+  }
+
+  void _add(BuildContext context) => showEntrySheet(
+    context,
+    actions: widget.entries!,
+    accounts: widget.accounts,
+    trackedFrom: widget.trackedFrom,
+    txns: widget.txns,
+    now: widget.now == null ? null : () => widget.now!,
+  );
+
+  /// Long press: the split editor straight away.
+  Future<void> _split(BuildContext context, Txn tx) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final done = await showSplitEditor(context, tx, actions: widget.splits!, knownPeople: widget.knownPeople);
+    if (done == null) return;
+    messenger?.showSnackBar(SnackBar(content: Text(done == SplitEdit.saved ? 'Split saved.' : 'Split deleted.')));
   }
 
   String _dayLabel(DateTime d) {
@@ -60,84 +120,66 @@ class _TransactionsPageState extends State<TransactionsPage> {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
-    final scheme = Theme.of(context).colorScheme;
+    final c = AppColors.of(context);
     final days = <DateTime, List<Txn>>{};
     for (final tx in widget.txns.where(_keep)) {
       days
           .putIfAbsent(DateTime(tx.at.year, tx.at.month, tx.at.day), () => [])
           .add(tx);
     }
+    final pad = pagePadding(context);
 
     return CustomScrollView(
       slivers: [
         SliverPadding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          padding: EdgeInsets.fromLTRB(pad.left, pad.top, pad.right, 0),
           sliver: SliverList.list(
             children: [
-              Text(
-                'Activity',
-                style: t.headlineMedium?.copyWith(fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 12),
-              Glass(
-                radius: 28,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: TextField(
-                  controller: _search,
-                  onChanged: (v) => setState(() => _query = v),
-                  decoration: InputDecoration(
-                    icon: const Icon(Icons.search),
-                    hintText: 'Search payees, categories',
-                    border: InputBorder.none,
-                    suffixIcon: _query.isEmpty
-                        ? null
-                        : IconButton(
-                            tooltip: 'Clear search',
-                            icon: const Icon(Icons.close),
-                            onPressed: () => setState(() {
-                              _search.clear();
-                              _query = '';
-                            }),
-                          ),
-                  ),
+              PageHeader('Activity', actions: [if (widget.entries != null) addPaymentButton(() => _add(context))]),
+              const SizedBox(height: Space.md),
+              TextField(
+                controller: _search,
+                onChanged: (v) => setState(() => _query = v),
+                decoration: InputDecoration(
+                  prefixIcon: Icon(Icons.search, color: c.muted),
+                  hintText: 'Search payees, categories',
+                  suffixIcon: _query.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: 'Clear search',
+                          icon: const Icon(Icons.close),
+                          onPressed: () => setState(() {
+                            _search.clear();
+                            _query = '';
+                          }),
+                        ),
                 ),
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: Space.md),
               SizedBox(
                 height: 40,
                 child: ListView(
                   scrollDirection: Axis.horizontal,
+                  clipBehavior: Clip.none,
                   children: [
-                    for (final (f, label) in const [
+                    for (final (f, label) in [
                       (_Filter.all, 'All'),
                       (_Filter.spent, 'Spent'),
                       (_Filter.received, 'Received'),
-                      (_Filter.split, 'Split'),
+                      // Only when something is split.
+                      if (widget.txns.any((t) => t.splitWith.isNotEmpty)) (_Filter.split, 'Split'),
                       (_Filter.ai, 'Read by AI'),
                     ])
                       Padding(
-                        padding: const EdgeInsets.only(right: 8),
+                        padding: const EdgeInsets.only(right: Space.sm),
                         child: ChoiceChip(
-                          label: Text(label),
+                          // Colour comes from the chip theme (by state); weight here.
+                          label: Text(
+                            label,
+                            style: TextStyle(fontWeight: _filter == f ? FontWeight.w600 : FontWeight.w500),
+                          ),
                           selected: _filter == f,
                           onSelected: (_) => setState(() => _filter = f),
-                          showCheckmark: false,
-                          shape: const StadiumBorder(),
-                          side: BorderSide(
-                            color: _filter == f
-                                ? scheme.primary
-                                : Colors.white.withValues(alpha: 0.25),
-                          ),
-                          labelStyle: TextStyle(
-                            color: _filter == f
-                                ? scheme.onPrimary
-                                : scheme.onSurface,
-                            fontWeight: _filter == f ? FontWeight.w600 : null,
-                          ),
-                          backgroundColor: scheme.surface.withValues(
-                            alpha: 0.35,
-                          ),
-                          selectedColor: scheme.primary,
                         ),
                       ),
                   ],
@@ -148,56 +190,79 @@ class _TransactionsPageState extends State<TransactionsPage> {
         ),
         if (days.isEmpty)
           SliverPadding(
-            padding: const EdgeInsets.all(32),
+            padding: EdgeInsets.fromLTRB(pad.left, Space.xxl, pad.right, 0),
             sliver: SliverToBoxAdapter(
-              child: Text(
-                'Nothing matches.',
-                textAlign: TextAlign.center,
-                style: t.bodyMedium,
-              ),
+              child: widget.txns.isEmpty
+                  ? StateCard(
+                      icon: Icons.receipt_long_outlined,
+                      tone: StateTone.muted,
+                      title: 'No payments yet',
+                      detail: "Payments appear here once your bank's messages are read, or when you add one.",
+                      action: widget.entries == null
+                          ? null
+                          : OutlinedButton(onPressed: () => _add(context), child: const Text('Add a payment')),
+                    )
+                  : Text(
+                      'Nothing matches.',
+                      textAlign: TextAlign.center,
+                      style: t.bodyMedium?.copyWith(color: c.muted),
+                    ),
             ),
           ),
         for (final MapEntry(key: day, value: txns) in days.entries)
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+            padding: EdgeInsets.fromLTRB(pad.left, Space.xxl, pad.right, 0),
             sliver: SliverToBoxAdapter(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+                    padding: const EdgeInsets.fromLTRB(Space.xs, 0, Space.xs, Space.sm),
                     child: Row(
                       children: [
                         Expanded(
-                          child: Text(_dayLabel(day), style: t.titleSmall),
+                          child: Text(_dayLabel(day), style: t.titleSmall?.copyWith(color: c.muted)),
                         ),
                         Amount(
                           txns
                               .where((x) => !x.credit)
                               .fold(0, (a, x) => a + x.amountMinor),
                           compact: true,
-                          style: t.labelMedium?.copyWith(
-                            color: scheme.onSurfaceVariant,
-                          ),
+                          style: t.labelMedium?.copyWith(color: c.muted),
                         ),
                       ],
                     ),
                   ),
-                  // One blurred card per day keeps blur cost bounded.
-                  Glass(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 2,
-                    ),
-                    child: Column(
-                      children: [for (final tx in txns) TxnRow(tx)],
+                  Surface(
+                    padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.xs),
+                    child: RowGroup(
+                      indent: 52,
+                      children: [
+                        for (final tx in txns)
+                          TxnRow(
+                            tx,
+                            onTap: () => showTxnSheet(
+                              context,
+                              tx,
+                              details: widget.details,
+                              decisions: widget.decisions,
+                              splits: widget.splits,
+                              knownPeople: widget.knownPeople,
+                              entries: widget.entries,
+                              accounts: widget.accounts,
+                              trackedFrom: widget.trackedFrom,
+                              txns: widget.txns,
+                            ),
+                            onLongPress: widget.splits == null || tx.id == null ? null : () => _split(context, tx),
+                          ),
+                      ],
                     ),
                   ),
                 ],
               ),
             ),
           ),
-        const SliverToBoxAdapter(child: SizedBox(height: 120)),
+        SliverToBoxAdapter(child: SizedBox(height: pad.bottom)),
       ],
     );
   }

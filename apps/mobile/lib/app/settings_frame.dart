@@ -1,0 +1,133 @@
+import 'package:material_ui/material_ui.dart';
+
+import 'surfaces.dart';
+import 'theme.dart';
+
+/// The Settings page's frame and its capture-free pieces, shared by the
+/// device Settings page (`lib/features/settings/`, device-only) and the
+/// preview's sample Settings page.
+class SettingsFrame extends StatefulWidget {
+  const SettingsFrame({super.key, required this.children, this.onRefresh});
+  final List<Widget> children;
+  final Future<void> Function()? onRefresh;
+
+  @override
+  State<SettingsFrame> createState() => _SettingsFrameState();
+}
+
+class _SettingsFrameState extends State<SettingsFrame> {
+  var _offset = 0.0;
+
+  bool _onScroll(ScrollNotification n) {
+    final offset = pageScrollOffset(n);
+    if (offset != null && (offset > 4) != (_offset > 4)) setState(() => _offset = offset);
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      // The list scrolls under the top bar, which frosts once it does.
+      extendBodyBehindAppBar: true,
+      appBar: PreferredSize(
+        preferredSize: const Size.fromHeight(kToolbarHeight),
+        child: TopBar(
+          offset: _offset,
+          title: 'Settings',
+          alwaysTitle: true,
+          height: kToolbarHeight,
+          leading: Navigator.canPop(context) ? const BackButton() : null,
+        ),
+      ),
+      body: Builder(
+        builder: (context) {
+          // The first section's own title gap is enough under the top bar.
+          Widget list = ListView(padding: pagePadding(context, top: 0), children: widget.children);
+          if (widget.onRefresh != null) {
+            list = RefreshIndicator(
+              onRefresh: widget.onRefresh!,
+              edgeOffset: MediaQuery.paddingOf(context).top,
+              child: list,
+            );
+          }
+          return NotificationListener<ScrollNotification>(onNotification: _onScroll, child: list);
+        },
+      ),
+    );
+  }
+}
+
+/// A titled group of settings on one card.
+class SettingsSection extends StatelessWidget {
+  const SettingsSection(this.title, {super.key, required this.children});
+  final String title;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      SectionTitle(title),
+      Surface(
+        padding: const EdgeInsets.all(Space.xl),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
+      ),
+    ],
+  );
+}
+
+/// "Track from" date and its choices. Messages before it are kept but not
+/// read, recorded or counted.
+class TrackFromRow extends StatelessWidget {
+  const TrackFromRow({
+    super.key,
+    required this.dateLabel,
+    required this.choices,
+    required this.selected,
+    required this.enabled,
+    required this.onChoose,
+  });
+
+  /// "1 Dec 2026".
+  final String dateLabel;
+  final List<String> choices;
+
+  /// Index into [choices], or null when the date matches none of them.
+  final int? selected;
+  final bool enabled;
+  final ValueChanged<int> onChoose;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Track from $dateLabel', style: t.titleSmall),
+        const SizedBox(height: 2),
+        Text(
+          'Older messages are kept but not read or counted.',
+          style: t.bodySmall?.copyWith(color: AppColors.of(context).muted),
+        ),
+        const SizedBox(height: Space.md),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final (i, label) in choices.indexed)
+              ChoiceChip(
+                label: Text(label, style: TextStyle(fontWeight: i == selected ? FontWeight.w600 : FontWeight.w500)),
+                selected: i == selected,
+                // The chosen one stays enabled (so it looks chosen) but does nothing.
+                onSelected: enabled
+                    ? (_) {
+                        if (i != selected) onChoose(i);
+                      }
+                    : null,
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+}

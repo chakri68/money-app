@@ -6,20 +6,91 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
 
 ## Next
 
+- **Re-read old messages so they get the model's names and categories**:
+  messages read before the prompt asked for `merchant_name` for every business
+  and a `category` keep the old reading (e.g. a store payment shown as
+  "UPI ••5678"). The prompt hash changed, so the read job re-reads the tracked
+  range on the charger with the screen off (~6.5 s a message with the old prompt; the prompt is ~40% longer now, so measure it and check the model's context still fits); check on the
+  phone that it finishes and the names and categories appear. If it is too
+  slow, add a re-read that refreshes only the display fields, or a "Read
+  again" on one transaction (no mass re-read job was added in the 2026-12-03
+  fix round).
+- **Check the model's names and categories on the phone**: run the self-test
+  (23 cases now, with a store-id UPI name and categories) and look at
+  Activity: how often the model names a business, how often its category
+  differs from the keyword table, and whether it ever names a person.
 - **Own-account transfers and card bill payments on the ledger** (card → PayZapp
   wallet → merchant must not count twice; a card bill payment is not spend).
-- **Review screen for ledger decisions** (`review` observations: reason and
-  candidate transactions; today they only clear themselves when evidence changes).
+  Also income: Overview counts **every credit as income** today (refunds,
+  friends' transfers and own-account transfers included); classify credits
+  with the same work.
+- **Upcoming due dates**: Overview shows upcoming items whose reminder came in
+  the last 7 days (the ledger has no due dates). Parse the due date into the
+  reading, show by due date, and drop an upcoming item once a matching debit
+  posts (reconciliation).
+- **Measure the ledger reload cost on the phone**: each refresh opens the
+  encrypted ledger and reads the tracked range; a long read refreshes every
+  10 messages (foreground only).
+- **Check settling review items on the phone** (a write from the UI engine
+  while a headless job writes; a "Not a payment" survives the next read and
+  apply job), and how many held readings the owner's ledger shows on Review.
+- **Spent or Received for a direction-unclear hold**: a held reading with a
+  checked amount and no direction ("direction unclear") offers only Not a
+  payment and Show message on Review (It's a payment cannot post it). Let the
+  user say which it was, stored as the decision, so it can post.
+- **Check splits on the phone**: the 2 → 3 upgrade on the real ledger, the
+  Splits empty state and the long-press editor were checked on 2026-12-03.
+  Left: split, edit, settle and delete on the real ledger; the split survives
+  the next read and apply job.
+- **Check adding payments by hand on the phone**: the 3 → 4 upgrade on the
+  real ledger, quick add (a cash entry counted) and delete, and the Spent
+  selection in dark were checked on 2026-12-03. Left: edit and Undo, a
+  category change; an SMS arriving after a hand entry with the card attaches
+  to it (and "Not the same payment" splits them); with "Other account" it asks
+  on Review; an entry after its SMS waits on Review; the selections in the
+  light theme; the landscape insets fix (the gear clear of a side navigation
+  bar).
+- **Ledger on the core flavor**: manual entries are core's main source, but core
+  has no ledger yet (decisions.md, UI). Needs the Keystore key code in the main
+  source set, `ledgerKey`/`ledgerDirectory` in the core bridge, a load path
+  without the capture channel (Track-from, model state) and a first run without
+  the SMS steps; then core shows the "+".
+- **Undo a merge of two messages**: "Not the same payment" exists for a hand
+  entry merged with a message; two messages the app merged by window still
+  cannot be taken apart from the app.
+- **Payee category keys follow display names**: a cleanup-rule change detaches
+  the user's choices (decisions.md, Ledger). Store the raw counterparty with
+  each choice so a later version can re-key.
+- **Quick entry from the home screen**: widget and quick-settings tile (spec §3).
+- **Snackbars with Undo stay until dismissed** (Flutter's default for a snackbar
+  with an action): Review, Splits and sheet ones queue up; the hand-entry ones
+  now go after 6 s (`persist: false`). Decide one rule for all.
+- **A split does not follow its payment when a re-read changes the amount**:
+  the re-read posts a new transaction and the split stays on the voided one
+  (orphaned, listed but not counted). Offer "Move the split to this payment" when the
+  orphan's messages now back exactly one posted payment.
+- **Re-decide a message left alone on a transaction after a Detach**: when a
+  message is detached from a transaction (re-read, decision change), the other
+  messages still linked to it are not re-decided (same for automatic and
+  user links), so one left alone may now match another payment: possible
+  double count until it is read again. Hand entries left on it are re-decided
+  at once (they are never read again).
 - **Words and phrases for non-HDFC institutions from real messages** (the
   registry carries vocabulary for HDFC only).
 - **Check the ledger on the phone**: first open in the headless worker,
-  "reconcile all" over the backlog, the Activity summary line.
+  "reconcile all" over the backlog, the summary line (now on Settings).
 - **Check track-from on the phone**: the summary drops the 90-day backfill to this
   month; moving the date earlier imports and records the range.
 - **Check polite reads on the phone**: an import leaves the read waiting with the
   screen on; it starts on the charger with the screen off (within ~10 min, or at
   once while the app process lives), stops when the screen comes on, and a new
   SMS is still read at once; Read now works.
+- **History import behind a job if it proves slow**: setup and Settings run
+  `importHistory` (an inbox scan) from the screen; move it to a background job
+  if a large inbox makes it slow (ADR-002).
+- **Check first-run setup on the phone**: a fresh install (permission dialog,
+  import count, model picker, "Start" opens Overview); an upgrade with data
+  opens straight on Overview; denying SMS still lets setup finish.
 - **Check the first upgrade start on the phone**: the legacy-reading rewrite and
   the ledger backfill run while the read job runs.
 - **OTP filter drops real transaction SMS** whose footer says "do not share" /
@@ -32,23 +103,26 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
 
 Then:
 
-1. **The real UI on the phone, on the ledger** (the glass designs exist in the
-   web preview with sample data; the phone still shows placeholder screens):
-   - First run: SMS permission, import history, model import, in one guided flow.
-   - Overview: spend this month, upcoming charges, coverage meter, from the ledger.
-   - Activity: the real transaction list from the ledger (one row per payment,
-     its messages underneath); job and format cards move to a settings page.
-   - Review: the ledger's review items with a way to settle them (attach,
-     new payment, not a payment); nothing can be settled today.
-   - Transaction detail sheet; settings.
-   - Mobbin pass on the designs first; screens only read saved state (ADR-002).
-2. **Check the first full AI reading run** over the tracked range (messages
+1. **Coverage meter on Overview**: the snapshot's coverage is null (no
+   "how much of your spending the app sees" figure yet); define it from the
+   ledger (e.g. accounts and sources seen this month) and show it. (The real
+   UI on the ledger is done, see Done; the Mobbin pass was dropped: the solid
+   surfaces look was chosen on 2026-12-03.)
+2. **Ride receipts name driver payments** (owner, 2026-12-03: Rapido/Uber rides
+   paid by UPI straight to the driver show as a personal UPI id). Email capture
+   over IMAP (Gmail app password, on the phone only, spec §3 P1) for ride
+   receipts first (Rapido, Uber, Ola): parse fare, time, payment mode; a
+   receipt is evidence, never spend on its own; it attaches to the one UPI
+   debit of the same amount within the ride's time window (single candidate,
+   else Review) and names it ("Rapido ride", transport) while the driver's id
+   stays the raw payee. Cash rides stay unmatched. Then food/shopping receipts.
+3. **Check the first full AI reading run** over the tracked range (messages
    since the Track-from date, read on the charger with the screen off):
-   how many end in review, and why (the self-test has 21 cases now; re-run it
+   how many end in review, and why (the self-test has 23 cases now; re-run it
    on the phone after this branch).
-3. **Live notifications from the model**: a new SMS is notified from the instant
+4. **Live notifications from the model**: a new SMS is notified from the instant
    parse; update or delay it until the model's reading (a few seconds).
-4. **Payee quality**: HDFC writes some UPI IDs with a space instead of '@'
+5. **Payee quality**: HDFC writes some UPI IDs with a space instead of '@'
    ("me10000001 mairtel"); show them as one VPA. PayZapp wallet debits name
    the wallet as the payee.
 
@@ -70,6 +144,29 @@ Then:
 - Open questions: see `spec.md` §10.
 
 ## Done
+
+Branch `real-ui`:
+- Web preview builds again: device tabs moved to `lib/app/device_pages.dart` (only `lib/main.dart` imports it); `AppShell` takes its pages; `test/preview_imports_test.dart` guards the preview's import graph (`32c79ef`)
+- Overview and Activity from the ledger: `MoneySource` seam (`lib/app/money_source.dart`; `LedgerMoneySource` device-only, `SampleMoneySource` in the preview) with loading, empty and "ledger unavailable" states; payee keyword → category table; storage reads `postedBetween`, `inReview`, `upcoming(since:)`; Splits empty state; Review read-only from the ledger; the old Activity spike controls on a device-only Settings page from the Overview gear; `DeviceSession` starts the apply job once per app start (`5d5e42c`)
+- Overview figures: "Over by" when spend passes income; "vs last month" like for like (same day and time, clamped); categories also match a UPI id prefix; Split chip only when something is split; job refreshes only in the foreground; preview theme switch in Settings at phone width (`4b4a3c7`)
+- Transaction detail sheet: tap a payment (Activity or Overview's Recent) for amount, payee, time, account, category, reader, verified and its linked messages with their text, loaded on demand (`TxnDetailSource`; storage `evidenceOf`, capture channel `messages`); sample messages in the preview (`25c2d84`)
+- Review items can be settled: It's a payment, Same as (candidates with payee, time and amount), Not a payment; the user's decision is stored in the ledger (`user_decisions`, schema 2 with a Drift step migration), stands over every re-read and reconcile-all, and is undone from the transaction sheet ("Decided by you · Undo") or the Review tab's settled list (`2bcce12`)
+- User decisions post only checked amounts (`Observation.amountChecked`; `verified` needs a parsed reading); "Undo your decision" on items back in review; buttons right-aligned (`d49ccd0`)
+- Held readings (`needsReview`, skipped by the ledger) on the Review tab with their reason, the amount only when checked, Show message, candidates for Same (same amount and direction, ±3 days) and the three decisions; parser holds the model has not read wait apart when a model is installed (`c346fa1`; plan `3b7e86e`)
+- Review fixes: the device shell test waits for loads (no flaky `pumpAndSettle` under the spinner); the basic parser's amount-less "not a completed" holds are held back, not counted; format items not counted (`1d1f345`)
+- First-run setup for new installs: SMS permission (denied: go on, Settings later) → Track from (three choices) → import with the count → local model (picker, or skip) → done; every step skippable, Back and system back go one step back; `settings:setup` in the capture key-value store; an existing install (Track-from saved or stored messages) is marked done without the flow; the session starts after setup; preview `?state=firstrun` (`3346e88`)
+- Readable payees and categories; sheet polish: display names (`displayPayee`: merchant suggestion first, brand from a business UPI id, "UPI ••1234" for personal ones, ALL CAPS title-cased with acronyms kept, card '*' and Pvt/Ltd/Sub noise dropped, never a reference such as a mandate UMN; Upcoming falls back to "AutoPay"); raw counterparty under the name in the sheet; subscriptions and rent categories; one `sms:` id helper in ingestion; per-row catch in Kotlin `messages` and a channel test; one sign convention (debits unsigned, credits "+"); institution as the message tile heading; setup: Start always opens the app, the saved Track-from date shows after a restart (`f5abfbd`)
+- Restyle (the owner rejected the glass look): design tokens in `lib/app/theme.dart` (`AppColors` light/dark, emerald accent, muted red, muted category set, `Space`, `Radii`, tabular hero amount); solid `Surface` cards with hairline borders; frosted glass only on the floating tab bar, the top bar once a page scrolls under it and bottom sheets (`lib/app/surfaces.dart`, `glass.dart` and the gradient backdrop gone); Overview hero number with Income and Left/Over by stat tiles; inverted filter pills; light and dark follow the system; preview `?open=settings|txn|message` for screenshots (`d344423`)
+- The model names payees and picks categories (owner's call): the prompt asks for `merchant_name` for every business (from a UPI id, card descriptor or company name; null only for a person) and a `category` from the app's list; both validated lightly and display only (`Observation.categorySuggestion`, `PostedTxn.category`); the model's name and category win, `displayPayee` and the keyword table are the fallback. Payee cleanup: store-id UPI ids give the brand, a person's id their name, email addresses their domain, reference words dropped per word, glued Ltd dropped, lower case capitalised; Upcoming "AutoPay" only for mandates, else "Card bill"/"Payment due"; "claude" no longer a UPI prefix, clothes and electronics stores are shopping; search matches the raw payee and the name; the sheet's Account row says "<Bank> credit card"/"account" without last 4 digits (`caf788a`)
+- Restyle review fixes: light accent #09804A (AA), Settings text readable (`outline` muted), distinct Fix reading highlights and a boxed dropdown, state-card icon tones, neutral secondary actions, investments/groceries away from the accent, near-opaque sheets that stop above the navigation bar, hairline raised tiles, Upcoming tiles sized from content (1.3x font test), Settings top gap, first-run margins and track, status bar icons by theme, chip labels by state, shadow and row-amount tokens, `AppColors` lerp; tests for backdrop blur count, per-tab and Settings top bars (`6706e8a`)
+- Fix-round review fixes: made-up values replace real ones in examples, tests and docs; a dropped name or category no longer fails a format check; the prompt's "copy exactly" rule scoped to the money fields; mandate hex ids never a name ("AutoPay", also from mandate wording in the text); gateway-first UPI ids stay masked; short model names kept; onAccentSoft/onNegativeSoft for small text on soft fills; investments indigo; zara/lifestyle/trends fallback keywords tightened; selected chips w600; account kind prefers "A/c" over a bare "card" (`9ba01e7`)
+- Re-review minors: a card issuer's upcoming item is "Card bill" before AutoPay wording in its text; investments a lighter indigo in dark mode (3:1 on its tint, tested for every category) (`c7d9b86`)
+- Split a payment with people (owner: "Allow splits from activity too"): from the transaction sheet or a long press on an Activity row; people added by name and remembered; equally, by amounts or by shares, exact in paise with the remainder yours (`packages/domain` `split.dart`, property tests); stored in the ledger (`people`, `splits`, `split_shares`, schema 3, Drift step 2 → 3 tested on a version-2 file); survives re-reads, orphaned (kept, marked) when its payment is voided; Splits tab with balances, payments per person, Settle and Undo; edit and delete from the sheet; Overview "₹X owed to you" beside the full spend; preview sample people and splits (`57f77ff`)
+- Split review fixes: orphaned splits listed but not counted; a too-large amount is explained, not thrown; no ₹0 parts; settling takes the write lock; orphan copy covers a re-read with another amount; typed amounts survive a method switch; "owed to you, all time" (`2ec0778`)
+- Add payments by hand and change a category (owner: "We need option to add expense and all too"): "+" on Activity and Overview → keypad-first sheet (spent/received, payee, category, when, account with Cash default, note; amount + Save for cash); a hand entry is ledger evidence of source kind `manual` (`manual_entries`, schema 4, Drift step 3 → 4) decided by `decide()`: a later SMS attaches (single candidate, 12 h), an entry after its SMS waits on Review with Same as, cash never matches; edit keeps the id, delete is a revision with Undo (split and category carried over); category chosen from the sheet is remembered per payee in `category_choices` and wins on Overview, Activity and search; core keeps "No ledger in this build" (no "+"); split editor: a person just added in Amounts mode is not called out at ₹0 until typed (`f0e66a2`)
+- Hand entry review fixes: an SMS attaches to a hand entry only when both name the same account, else Review ("Is this the payment you added by hand?", Same as / Not the same); "Not the same payment" on a merged payment (the entry's ItsPayment decision; Undo = Same as); a hand entry in review is decided again when its candidate is voided; Undo after a delete carries the split over on Same as too; category stored in the same write as the entry (by the entry without a payee); payee category keyed by direction (old keys read as both, split on first change); an edit that now looks like a recorded payment says so; the date between Track-from and now, no future time; selected segments inverted like chips; hand entries not counted as linked messages (`dd341fc`)
+- Re-review: "Not the same payment" also turns a message's "Same as" that payment into It's a payment (same write, Undo restores both), so its next read keeps the payment; It's a payment's scope pinned by a test (`e2a94f4`)
+- Final review fixes: a message leaving a transaction re-decides the hand entries left on it (a "Same as" hand entry goes to review instead of a double count); Review offers It's a payment only when the item can post, and a checked amount with no direction says "Direction unclear"; "Not the same payment" converts only messages still on the payment; upcoming texts capped at 100; page padding, top bar and tab bar clear side system bars in landscape; docs (`b681c04`)
 
 Branch `track-from`:
 - Track from a date: import, read, record and count only from it; default start of this month, saved once; Activity row with three choices (`baddd09`); formats card and decisions follow the date (`571d0ce`)

@@ -2,7 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:money_app/capture/ai_jobs.dart';
 import 'package:money_app/capture/formats.dart';
-import 'package:money_app/features/activity/fix_format_page.dart';
+import 'package:money_app/features/settings/fix_format_page.dart';
 import 'package:money_ingestion/money_ingestion.dart';
 
 import 'formats_test.dart' show stored;

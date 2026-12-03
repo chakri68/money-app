@@ -3,9 +3,17 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
-import '../../app/glass.dart';
+import '../../app/entry_actions.dart';
+import '../../app/money_view.dart';
+import '../../app/review_actions.dart';
 import '../../app/snapshot.dart';
+import '../../app/split_actions.dart';
+import '../../app/surfaces.dart';
+import '../../app/theme.dart';
+import '../../app/txn_detail.dart';
 import '../activity/txn_row.dart';
+import '../activity/txn_sheet.dart';
+import '../entry/entry_sheet.dart';
 
 const _months = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -14,77 +22,204 @@ const _months = [
 String monthName(DateTime d) => _months[d.month - 1];
 String shortDate(DateTime d) => '${d.day} ${_months[d.month - 1].substring(0, 3)}';
 
+/// How to split a payment, when nothing is split yet.
+const splitsEmptyText = 'Split a payment from Activity: open it, or press and hold it.';
+
+/// The Settings gear; disabled without [onSettings].
+Widget settingsButton(VoidCallback? onSettings) =>
+    IconButton(tooltip: 'Settings', icon: const Icon(Icons.settings_outlined), onPressed: onSettings);
+
 /// Overview (spec §7): this month's spend vs last, upcoming charges,
 /// coverage, people balances, recent activity.
 class OverviewPage extends StatelessWidget {
-  const OverviewPage({super.key, required this.data, this.onSeeAll, this.onReview});
+  const OverviewPage({
+    super.key,
+    required this.data,
+    this.onSeeAll,
+    this.onReview,
+    this.onSettings,
+    this.details,
+    this.decisions,
+    this.splits,
+    this.onSplits,
+    this.entries,
+    this.now,
+  });
   final MoneySnapshot data;
   final VoidCallback? onSeeAll;
   final VoidCallback? onReview;
 
+  /// Opens Settings (the gear). The caller owns the Settings page.
+  final VoidCallback? onSettings;
+
+  /// Loads a tapped transaction's linked messages for its detail sheet.
+  final TxnDetailSource? details;
+
+  /// Undo for the user's decisions behind a transaction, in its sheet.
+  final ReviewActions? decisions;
+
+  /// Splitting a payment from its sheet.
+  final SplitActions? splits;
+
+  /// Opens the Splits tab (the Splits card).
+  final VoidCallback? onSplits;
+
+  /// Adding a payment by hand ("+"), and editing payments from their sheet.
+  final EntryActions? entries;
+
+  /// "Now" for a payment added by hand (the preview's sample date); else
+  /// the clock.
+  final DateTime? now;
+
+  void _add(BuildContext context) => showEntrySheet(
+    context,
+    actions: entries!,
+    accounts: data.accounts,
+    trackedFrom: data.trackedFrom,
+    txns: data.txns,
+    now: now == null ? null : () => now!,
+  );
+
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
-    final scheme = Theme.of(context).colorScheme;
     final privacy = PrivacyMode.of(context);
+    final header = PageHeader(
+      monthName(data.month),
+      overline: 'Overview',
+      actions: [
+        if (entries != null) addPaymentButton(() => _add(context)),
+        if (privacy != null)
+          IconButton(
+            tooltip: privacy.value ? 'Show amounts' : 'Hide amounts',
+            icon: Icon(privacy.value ? Icons.visibility_off_outlined : Icons.visibility_outlined),
+            onPressed: () => privacy.value = !privacy.value,
+          ),
+        settingsButton(onSettings),
+      ],
+    );
+    if (data.isEmpty) {
+      final from = data.trackedFrom;
+      return ListView(
+        padding: pagePadding(context),
+        children: [
+          header,
+          const SizedBox(height: Space.lg),
+          StateCard(
+            icon: Icons.receipt_long_outlined,
+            tone: StateTone.muted,
+            title: 'No payments yet',
+            detail:
+                'Payments ${from == null ? '' : 'since ${shortDate(from)} '}show up here once your bank\'s '
+                'messages are read. Import past messages or change the date in Settings.',
+            action: Wrap(
+              alignment: WrapAlignment.center,
+              spacing: Space.sm,
+              runSpacing: Space.sm,
+              children: [
+                if (entries != null)
+                  OutlinedButton(onPressed: () => _add(context), child: const Text('Add a payment')),
+                if (onSettings != null) OutlinedButton(onPressed: onSettings, child: const Text('Open Settings')),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+    final coverage = data.coverage;
+    final c = AppColors.of(context);
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 120),
+      padding: pagePadding(context),
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+        header,
+        const SizedBox(height: Space.md),
+        _SpendCard(data: data),
+        const SizedBox(height: Space.md),
+        Row(children: [
+          Expanded(
+            child: _StatTile(
+              icon: Icons.south_west,
+              label: 'Income',
+              minor: data.incomeMinor,
+              color: c.accent,
+              credit: true,
+            ),
+          ),
+          const SizedBox(width: Space.md),
+          Expanded(child: _LeftTile(leftMinor: data.incomeMinor - data.spentMinor)),
+        ]),
+        if (data.review.where(toCheck).isNotEmpty) ...[
+          const SizedBox(height: Space.md),
+          _ReviewNudge(count: data.review.where(toCheck).length, onTap: onReview),
+        ],
+        const SectionTitle('Upcoming'),
+        if (data.upcoming.isEmpty)
+          Surface(child: Text('Nothing coming up that we know of.', style: t.bodyMedium?.copyWith(color: c.muted)))
+        else
+          // Sized from the tiles' content (any font scale); tiles in a row
+          // share the tallest one's height.
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            clipBehavior: Clip.none,
+            child: IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text('Overview', style: t.labelLarge?.copyWith(color: scheme.onSurfaceVariant)),
-                  Text(monthName(data.month), style: t.headlineMedium?.copyWith(fontWeight: FontWeight.w600)),
+                  for (final (i, u) in data.upcoming.indexed) ...[
+                    if (i > 0) const SizedBox(width: Space.md),
+                    _UpcomingTile(u),
+                  ],
                 ],
               ),
             ),
-            if (privacy != null)
-              IconButton(
-                tooltip: privacy.value ? 'Show amounts' : 'Hide amounts',
-                icon: Icon(privacy.value ? Icons.visibility_off_outlined : Icons.visibility_outlined),
-                onPressed: () => privacy.value = !privacy.value,
-              ),
-            IconButton(tooltip: 'Settings', icon: const Icon(Icons.settings_outlined), onPressed: () {}),
-          ],
-        ),
-        const SizedBox(height: 12),
-        _SpendCard(data: data),
-        if (data.review.where((r) => r.kind != ReviewKind.held).isNotEmpty) ...[
-          const SizedBox(height: 12),
-          _ReviewNudge(count: data.review.where((r) => r.kind != ReviewKind.held).length, onTap: onReview),
-        ],
-        SectionTitle('Upcoming'),
-        SizedBox(
-          height: 128,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            clipBehavior: Clip.none,
-            itemCount: data.upcoming.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 10),
-            itemBuilder: (context, i) => _UpcomingTile(data.upcoming[i]),
           ),
-        ),
-        const SizedBox(height: 12),
-        IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(child: _CoverageCard(coverage: data.coverage)),
-              const SizedBox(width: 12),
-              Expanded(child: _PeopleCard(people: data.people)),
-            ],
+        const SizedBox(height: Space.md),
+        // Coverage needs a statement: no card until there is one.
+        if (coverage == null)
+          _PeopleCard(people: data.people, onTap: onSplits)
+        else
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(child: _CoverageCard(coverage: coverage)),
+                const SizedBox(width: Space.md),
+                Expanded(child: _PeopleCard(people: data.people, onTap: onSplits)),
+              ],
+            ),
           ),
-        ),
         SectionTitle(
           'Recent',
           action: TextButton(onPressed: onSeeAll, child: const Text('See all')),
         ),
-        Glass(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-          child: Column(children: [for (final tx in data.txns.take(5)) TxnRow(tx)]),
+        Surface(
+          padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.xs),
+          child: data.txns.isEmpty
+              ? Padding(
+                  padding: const EdgeInsets.symmetric(vertical: Space.md),
+                  child: Text('No payments yet.', style: t.bodyMedium?.copyWith(color: c.muted)),
+                )
+              : RowGroup(
+                  indent: 52,
+                  children: [
+                    for (final tx in data.txns.take(5))
+                      TxnRow(
+                        tx,
+                        onTap: () => showTxnSheet(
+                          context,
+                          tx,
+                          details: details,
+                          decisions: decisions,
+                          splits: splits,
+                          knownPeople: data.knownPeople,
+                          entries: entries,
+                          accounts: data.accounts,
+                          trackedFrom: data.trackedFrom,
+                          txns: data.txns,
+                        ),
+                      ),
+                  ],
+                ),
         ),
       ],
     );
@@ -98,98 +233,160 @@ class _SpendCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
-    final scheme = Theme.of(context).colorScheme;
+    final c = AppColors.of(context);
     final last = data.spentLastMonthMinor;
-    final pct = last == 0 ? null : ((data.spentMinor - last) * 100 / last).round();
+    final pct = last == null || last == 0 ? null : ((data.spentMinor - last) * 100 / last).round();
     final byCat = data.spendByCategory;
     final catTotal = byCat.values.fold(0, (a, b) => a + b);
-    return Glass(
-      padding: const EdgeInsets.all(20),
+    return Surface(
+      padding: const EdgeInsets.fromLTRB(Space.xl, Space.xl, Space.xl, Space.xl),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Spent this month', style: t.labelLarge?.copyWith(color: scheme.onSurfaceVariant)),
-          const SizedBox(height: 4),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Expanded(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Amount(data.spentMinor,
-                      compact: true, style: t.displaySmall?.copyWith(fontWeight: FontWeight.w600, height: 1.1)),
-                ),
-              ),
-              const SizedBox(width: 8),
-              if (pct != null) _DeltaChip(pct: pct, against: monthName(DateTime(data.month.year, data.month.month - 1))),
-            ],
+          Row(children: [
+            Expanded(child: Text('Spent this month', style: labelStyle(context))),
+            if (pct != null) _DeltaChip(pct: pct, against: monthName(DateTime(data.month.year, data.month.month - 1))),
+          ]),
+          const SizedBox(height: Space.sm),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Amount(data.spentMinor, compact: true, style: heroAmountStyle(context)),
           ),
-          const SizedBox(height: 16),
+          // Spend counts the full payments; what people owe you back (all
+          // open shares, not this month's) is a receivable, shown beside it
+          // (decisions.md).
+          if (owedToYou(data.people) case final owed when owed > 0) ...[
+            const SizedBox(height: Space.xs),
+            Row(
+              children: [
+                Icon(Icons.call_split, size: 14, color: c.accent),
+                const SizedBox(width: Space.xs),
+                Amount(owed, compact: true, credit: true, style: t.bodySmall?.copyWith(fontWeight: FontWeight.w600)),
+                Flexible(
+                  child: Text(
+                    ' owed to you, all time',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: t.bodySmall?.copyWith(color: c.muted),
+                  ),
+                ),
+              ],
+            ),
+          ],
+          const SizedBox(height: Space.xl),
           SizedBox(
-            height: 64,
+            height: 56,
             child: CustomPaint(
               size: Size.infinite,
               painter: _DailyBars(
                 data.dailySpendMinor,
                 days: DateUtils.getDaysInMonth(data.month.year, data.month.month),
-                color: scheme.primary,
-                muted: scheme.onSurface.withValues(alpha: 0.16),
+                color: c.accent,
+                muted: c.chart,
+                future: c.faint,
               ),
             ),
           ),
-          const SizedBox(height: 16),
           if (catTotal > 0) ...[
+            const SizedBox(height: Space.xl),
+            Text('By category', style: labelStyle(context)),
+            const SizedBox(height: Space.sm + 2),
             ClipRRect(
-              borderRadius: BorderRadius.circular(6),
+              borderRadius: BorderRadius.circular(Radii.pill),
               child: SizedBox(
-                height: 10,
+                height: 8,
                 child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  for (final e in byCat.entries)
-                    Expanded(flex: math.max(1, e.value * 1000 ~/ catTotal), child: ColoredBox(color: e.key.color)),
+                  for (final (i, e) in byCat.entries.indexed) ...[
+                    if (i > 0) const SizedBox(width: 2),
+                    Expanded(flex: math.max(1, e.value * 1000 ~/ catTotal), child: ColoredBox(color: e.key.colorIn(context))),
+                  ],
                 ]),
               ),
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: Space.md),
             Wrap(
-              spacing: 14,
-              runSpacing: 6,
+              spacing: Space.lg,
+              runSpacing: Space.sm,
               children: [
                 for (final e in byCat.entries.take(4))
                   Row(mainAxisSize: MainAxisSize.min, children: [
-                    Container(width: 8, height: 8, decoration: BoxDecoration(color: e.key.color, shape: BoxShape.circle)),
+                    Container(width: 8, height: 8, decoration: BoxDecoration(color: e.key.colorIn(context), shape: BoxShape.circle)),
                     const SizedBox(width: 6),
-                    Text(e.key.label, style: t.bodySmall),
+                    Text(e.key.label, style: t.bodySmall?.copyWith(color: c.muted)),
                     const SizedBox(width: 4),
-                    Amount(e.value, compact: true, style: t.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
+                    Amount(e.value, compact: true, style: t.bodySmall?.copyWith(fontWeight: FontWeight.w600)),
                   ]),
               ],
             ),
           ],
-          const Divider(height: 28),
-          Row(children: [
-            Expanded(child: _Figure(label: 'Income', minor: data.incomeMinor, credit: true)),
-            Expanded(child: _Figure(label: 'Left this month', minor: data.incomeMinor - data.spentMinor)),
-          ]),
         ],
       ),
     );
   }
 }
 
-class _Figure extends StatelessWidget {
-  const _Figure({required this.label, required this.minor, this.credit = false});
+/// A small stat tile: a round icon, a muted label, the amount.
+class _StatTile extends StatelessWidget {
+  const _StatTile({
+    required this.icon,
+    required this.label,
+    required this.minor,
+    required this.color,
+    this.credit = false,
+    this.negative = false,
+  });
+  final IconData icon;
   final String label;
   final int minor;
+
+  /// The icon's colour; also the label's and amount's when [negative].
+  final Color color;
   final bool credit;
+  final bool negative;
 
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
-    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(label, style: t.labelMedium?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant)),
-      Amount(minor, compact: true, credit: credit, style: t.titleMedium),
-    ]);
+    return Surface(
+      padding: const EdgeInsets.all(Space.lg),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        IconDisc(icon, color: color, size: 32),
+        const SizedBox(height: Space.md),
+        Text(label, style: labelStyle(context).copyWith(color: negative ? color : null)),
+        const SizedBox(height: 2),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Amount(
+            minor,
+            compact: true,
+            credit: credit,
+            style: t.titleLarge?.copyWith(fontWeight: FontWeight.w700, color: negative ? color : null),
+          ),
+        ),
+      ]),
+    );
+  }
+}
+
+/// What is left of this month's income; when spending is past it, "Over by"
+/// in the muted red (an [Amount] shows magnitudes only).
+class _LeftTile extends StatelessWidget {
+  const _LeftTile({required this.leftMinor});
+  final int leftMinor;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AppColors.of(context);
+    final over = leftMinor < 0;
+    return _StatTile(
+      icon: over ? Icons.trending_up : Icons.savings_outlined,
+      label: over ? 'Over by' : 'Left this month',
+      minor: leftMinor.abs(),
+      color: over ? c.negative : c.muted,
+      negative: over,
+    );
   }
 }
 
@@ -201,27 +398,29 @@ class _DeltaChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
-    final scheme = Theme.of(context).colorScheme;
+    final c = AppColors.of(context);
     final up = pct > 0;
-    final color = up ? scheme.error : creditColor(context);
+    final (color, fill) = up ? (c.onNegativeSoft, c.negativeSoft) : (c.onAccentSoft, c.accentSoft);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(color: color.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(20)),
+      decoration: ShapeDecoration(color: fill, shape: const StadiumBorder()),
       child: Text(
         '${up ? '↑' : '↓'} ${pct.abs()}% vs ${against.substring(0, 3)}',
-        style: t.labelMedium?.copyWith(color: color, fontWeight: FontWeight.w600),
+        style: t.labelMedium?.copyWith(color: color, fontWeight: FontWeight.w600, fontFeatures: tabularFigures),
       ),
     );
   }
 }
 
-/// One rounded bar per day of the month; days not yet reached are dots.
+/// One rounded bar per day of the month: today in the accent, past days
+/// grey; days not yet reached are dots.
 class _DailyBars extends CustomPainter {
-  _DailyBars(this.values, {required this.days, required this.color, required this.muted});
+  _DailyBars(this.values, {required this.days, required this.color, required this.muted, required this.future});
   final List<int> values;
   final int days;
   final Color color;
   final Color muted;
+  final Color future;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -231,26 +430,21 @@ class _DailyBars extends CustomPainter {
     for (var d = 0; d < days; d++) {
       final x = d * slot + (slot - w) / 2;
       if (d >= values.length) {
-        canvas.drawCircle(Offset(x + w / 2, size.height - 2), 1.5, Paint()..color = muted);
+        canvas.drawCircle(Offset(x + w / 2, size.height - 2), 1.5, Paint()..color = future);
         continue;
       }
-      final h = math.max(3.0, values[d] / maxV * size.height);
+      final h = math.max(4.0, values[d] / maxV * size.height);
       final today = d == values.length - 1;
-      final paint = Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: today ? [color, color] : [color.withValues(alpha: 0.75), color.withValues(alpha: 0.3)],
-        ).createShader(Rect.fromLTWH(x, size.height - h, w, h));
       canvas.drawRRect(
         RRect.fromRectAndRadius(Rect.fromLTWH(x, size.height - h, w, h), Radius.circular(w / 2)),
-        paint,
+        Paint()..color = today ? color : muted,
       );
     }
   }
 
   @override
-  bool shouldRepaint(_DailyBars old) => old.values != values || old.color != color;
+  bool shouldRepaint(_DailyBars old) =>
+      old.values != values || old.color != color || old.muted != muted || old.future != future;
 }
 
 class _ReviewNudge extends StatelessWidget {
@@ -261,16 +455,16 @@ class _ReviewNudge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
-    final scheme = Theme.of(context).colorScheme;
-    return Glass(
+    final c = AppColors.of(context);
+    return Surface(
       onTap: onTap,
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      padding: const EdgeInsets.fromLTRB(Space.lg, Space.md, Space.md, Space.md),
       child: Row(children: [
-        Icon(Icons.inbox_outlined, color: scheme.primary),
-        const SizedBox(width: 12),
-        Expanded(child: Text('$count things to check', style: t.bodyMedium)),
-        Text('Review', style: t.labelLarge?.copyWith(color: scheme.primary)),
-        Icon(Icons.chevron_right, color: scheme.primary),
+        IconDisc(Icons.inbox_outlined, color: c.attention, size: 36),
+        const SizedBox(width: Space.md),
+        Expanded(child: Text('$count things to check', style: t.titleSmall)),
+        Text('Review', style: t.labelLarge?.copyWith(color: c.accent)),
+        Icon(Icons.chevron_right, color: c.accent),
       ]),
     );
   }
@@ -283,20 +477,26 @@ class _UpcomingTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
-    final scheme = Theme.of(context).colorScheme;
+    final colors = AppColors.of(context);
     return SizedBox(
-      width: 150,
-      child: Glass(
-        radius: 20,
-        padding: const EdgeInsets.all(14),
+      width: 156,
+      child: Surface(
+        radius: Radii.card - 4,
+        padding: const EdgeInsets.all(Space.lg),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
           children: [
-            Text(shortDate(c.due), style: t.labelMedium?.copyWith(color: scheme.primary, fontWeight: FontWeight.w600)),
-            const Spacer(),
+            Text(
+              c.due != null ? shortDate(c.due!) : 'Seen ${shortDate(c.noticed!)}',
+              style: t.labelMedium?.copyWith(color: colors.muted, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: Space.md),
             Text(c.title, style: t.bodyMedium, maxLines: 1, overflow: TextOverflow.ellipsis),
-            Amount(c.amountMinor, compact: true, style: t.titleMedium),
-            Text(c.via, style: t.labelSmall?.copyWith(color: scheme.onSurfaceVariant)),
+            const SizedBox(height: 2),
+            Amount(c.amountMinor, compact: true, style: t.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
+            const SizedBox(height: 2),
+            Text(c.via, style: t.labelSmall?.copyWith(color: colors.muted), maxLines: 1, overflow: TextOverflow.ellipsis),
           ],
         ),
       ),
@@ -306,37 +506,34 @@ class _UpcomingTile extends StatelessWidget {
 
 class _CoverageCard extends StatelessWidget {
   const _CoverageCard({required this.coverage});
-  final double? coverage;
+  final double coverage;
 
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
-    final scheme = Theme.of(context).colorScheme;
+    final colors = AppColors.of(context);
     final c = coverage;
-    return Glass(
+    return Surface(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Coverage', style: t.labelLarge?.copyWith(color: scheme.onSurfaceVariant)),
-          const SizedBox(height: 10),
+          Text('Coverage', style: labelStyle(context)),
+          const SizedBox(height: Space.md),
           Row(children: [
             SizedBox(
               width: 52,
               height: 52,
               child: CustomPaint(
-                painter: _Ring(c ?? 0, color: scheme.primary, track: scheme.onSurface.withValues(alpha: 0.1)),
+                painter: _Ring(c, color: colors.accent, track: colors.chart),
                 child: Center(
-                  child: Text(c == null ? '—' : '${(c * 100).round()}%',
-                      style: t.labelLarge?.copyWith(fontWeight: FontWeight.w700)),
+                  child: Text('${(c * 100).round()}%',
+                      style: t.labelLarge?.copyWith(fontWeight: FontWeight.w700, fontFeatures: tabularFigures)),
                 ),
               ),
             ),
-            const SizedBox(width: 12),
+            const SizedBox(width: Space.md),
             Expanded(
-              child: Text(
-                c == null ? 'Import a statement to check' : 'of statement rows captured',
-                style: t.bodySmall,
-              ),
+              child: Text('of statement rows captured', style: t.bodySmall?.copyWith(color: colors.muted)),
             ),
           ]),
         ],
@@ -367,26 +564,32 @@ class _Ring extends CustomPainter {
 }
 
 class _PeopleCard extends StatelessWidget {
-  const _PeopleCard({required this.people});
+  const _PeopleCard({required this.people, this.onTap});
   final List<PersonBalance> people;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
-    final scheme = Theme.of(context).colorScheme;
-    final owed = people.where((p) => p.amountMinor > 0).fold(0, (a, p) => a + p.amountMinor);
+    final c = AppColors.of(context);
+    final owed = owedToYou(people);
     final owe = people.where((p) => p.amountMinor < 0).fold(0, (a, p) => a - p.amountMinor);
-    return Glass(
+    return Surface(
+      onTap: onTap,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Splits', style: t.labelLarge?.copyWith(color: scheme.onSurfaceVariant)),
-          const SizedBox(height: 8),
-          Text('Owed to you', style: t.labelSmall),
-          Amount(owed, compact: true, credit: true, style: t.titleMedium),
-          const SizedBox(height: 4),
-          Text('You owe', style: t.labelSmall),
-          Amount(owe, compact: true, style: t.titleMedium),
+          Text('Splits', style: labelStyle(context)),
+          const SizedBox(height: Space.sm),
+          if (people.isEmpty)
+            Text(splitsEmptyText, style: t.bodySmall?.copyWith(color: c.muted))
+          else ...[
+            Text('Owed to you', style: t.labelSmall?.copyWith(color: c.muted)),
+            Amount(owed, compact: true, credit: true, style: t.titleMedium),
+            const SizedBox(height: Space.sm),
+            Text('You owe', style: t.labelSmall?.copyWith(color: c.muted)),
+            Amount(owe, compact: true, style: t.titleMedium),
+          ],
         ],
       ),
     );

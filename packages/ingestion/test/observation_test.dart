@@ -7,6 +7,14 @@ Observation validate(String body, FieldProposal p) =>
 
 void main() {
   group('legacy json', () {
+    test('amountChecked absent: derived from status (parsed only)', () {
+      expect(Observation.fromJson({'status': 'parsed', 'parser': 'ai:g', 'amountMinor': 1}).amountChecked, isTrue);
+      expect(
+        Observation.fromJson({'status': 'needsReview', 'parser': 'ai:g', 'amountMinor': 1}).amountChecked,
+        isFalse,
+      );
+    });
+
     test('a held reading from before kinds loads as upcoming and is not parsed', () {
       final o = Observation.fromJson({
         'status': 'needsReview',
@@ -284,5 +292,27 @@ void main() {
     final o = TemplateRule.ignore(id: 'i', body: b).apply(b)!;
     expect(o.status, ObservationStatus.ignored);
     expect(o.kind, ObservationKind.other);
+  });
+
+  test('categorySuggestion round-trips and is written only when set', () {
+    const o = Observation(
+      status: ObservationStatus.parsed,
+      parser: 'ai:t',
+      amountMinor: 100,
+      categorySuggestion: 'food',
+    );
+    expect(Observation.fromJson(o.toJson()).categorySuggestion, 'food');
+    expect(o.withContext(institutionId: 'hdfc').categorySuggestion, 'food');
+    const old = Observation(status: ObservationStatus.parsed, parser: 'ai:t', amountMinor: 100);
+    expect(old.toJson().containsKey('categorySuggestion'), isFalse);
+    // JSON stored before the field existed still loads.
+    final legacy = Observation.fromJson({
+      'status': 'parsed',
+      'parser': 'ai:t',
+      'amountMinor': 100,
+      'merchantSuggestion': 'Acme',
+    });
+    expect(legacy.categorySuggestion, isNull);
+    expect(legacy.merchantSuggestion, 'Acme');
   });
 }

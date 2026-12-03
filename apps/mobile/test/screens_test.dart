@@ -1,0 +1,331 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:money_app/app/money_source.dart';
+import 'package:money_app/app/money_view.dart';
+import 'package:money_app/app/shell.dart';
+import 'package:money_app/app/snapshot.dart';
+import 'package:money_app/app/surfaces.dart';
+import 'package:money_app/app/theme.dart';
+import 'package:money_app/features/activity/transactions_page.dart';
+import 'package:money_app/features/overview/overview_page.dart';
+import 'package:money_app/features/review/review_page.dart';
+import 'package:money_app/features/splits/splits_page.dart';
+import 'package:money_app/main_preview.dart';
+import 'package:money_app/preview/sample_snapshot.dart';
+import 'package:money_app/preview/sample_source.dart';
+
+final empty = MoneySnapshot.empty(month: DateTime(2026, 12), trackedFrom: DateTime(2026, 12));
+
+void main() {
+  void phone(WidgetTester t) {
+    t.view.physicalSize = const Size(412 * 2, 915 * 2);
+    t.view.devicePixelRatio = 2;
+    addTearDown(t.view.reset);
+  }
+
+  Future<void> show(WidgetTester t, Widget page) async {
+    phone(t);
+    await t.pumpWidget(MaterialApp(theme: buildTheme(Brightness.dark), home: Scaffold(body: page)));
+    await t.pumpAndSettle();
+  }
+
+  group('from an empty snapshot', () {
+    testWidgets('Overview says there are no payments yet and keeps the gear', (t) async {
+      var opened = 0;
+      await show(t, OverviewPage(data: empty, onSettings: () => opened++));
+      expect(find.text('No payments yet'), findsOneWidget);
+      expect(find.textContaining('since 1 Dec'), findsOneWidget);
+      expect(find.text('Spent this month'), findsNothing);
+      await t.tap(find.byTooltip('Settings'));
+      await t.tap(find.text('Open Settings'));
+      expect(opened, 2);
+    });
+
+    testWidgets('Activity says there are no payments yet', (t) async {
+      await show(t, TransactionsPage(txns: empty.txns));
+      expect(find.text('No payments yet'), findsOneWidget);
+      expect(find.text('Nothing matches.'), findsNothing);
+    });
+
+    testWidgets('Review is all clear', (t) async {
+      await show(t, ReviewPage(items: empty.review));
+      expect(find.text('All clear.'), findsOneWidget);
+      expect(find.text('Nothing to check'), findsOneWidget);
+    });
+
+    testWidgets('Splits shows its empty state', (t) async {
+      await show(t, SplitsPage(people: empty.people));
+      expect(find.text('No splits yet'), findsOneWidget);
+      expect(find.text(splitsEmptyText), findsOneWidget);
+    });
+  });
+
+  group('from sample data', () {
+    testWidgets('Overview: no coverage card without a statement; splits card empty without people', (t) async {
+      final s = sampleSnapshot();
+      final noCoverage = MoneySnapshot(
+        month: s.month,
+        spentMinor: s.spentMinor,
+        spentLastMonthMinor: null,
+        incomeMinor: s.incomeMinor,
+        dailySpendMinor: s.dailySpendMinor,
+        upcoming: const [],
+        coverage: null,
+        people: const [],
+        txns: s.txns,
+        review: s.review,
+      );
+      await show(t, OverviewPage(data: noCoverage));
+      expect(find.text('Coverage'), findsNothing);
+      expect(find.text(splitsEmptyText), findsOneWidget);
+      expect(find.textContaining('% vs'), findsNothing, reason: 'no last month to compare with');
+      expect(find.text('Nothing coming up that we know of.'), findsOneWidget);
+      expect(find.text('Spent this month'), findsOneWidget);
+    });
+
+    testWidgets('Overview: spending past income shows "Over by" in the error colour', (t) async {
+      final over = MoneySnapshot(
+        month: DateTime(2026, 12),
+        spentMinor: 70000,
+        spentLastMonthMinor: null,
+        incomeMinor: 20000,
+        dailySpendMinor: const [70000],
+        upcoming: const [],
+        coverage: null,
+        people: const [],
+        txns: [Txn(at: DateTime(2026, 12, 1, 9), title: 'Shop', amountMinor: 70000, category: Category.other)],
+        review: const [],
+      );
+      await show(t, OverviewPage(data: over));
+      expect(find.text('Left this month'), findsNothing);
+      final label = t.widget<Text>(find.text('Over by'));
+      final scheme = Theme.of(t.element(find.text('Over by'))).colorScheme;
+      expect(label.style?.color, scheme.error);
+      expect(find.text('₹500'), findsOneWidget);
+
+      // Income above spend: what is left.
+      final s = sampleSnapshot();
+      await show(t, OverviewPage(data: s));
+      expect(find.text('Left this month'), findsOneWidget);
+      expect(find.text('Over by'), findsNothing);
+    });
+
+    testWidgets('Activity hides the Split chip when nothing is split', (t) async {
+      final s = sampleSnapshot();
+      await show(t, TransactionsPage(txns: s.txns, now: DateTime(2026, 11, 24, 21)));
+      expect(find.widgetWithText(ChoiceChip, 'Split'), findsOneWidget);
+      await show(t, TransactionsPage(txns: [for (final x in s.txns) if (x.splitWith.isEmpty) x]));
+      expect(find.widgetWithText(ChoiceChip, 'Split'), findsNothing);
+      expect(find.widgetWithText(ChoiceChip, 'Spent'), findsOneWidget);
+    });
+
+    testWidgets('Activity search matches the raw payee and the suggested name too', (t) async {
+      final txns = [
+        Txn(
+          at: DateTime(2026, 12, 3, 10),
+          title: 'Ravi Kumar',
+          payee: 'ravi.kumar@ybl',
+          amountMinor: 25000,
+          category: Category.transfers,
+        ),
+        Txn(
+          at: DateTime(2026, 12, 3, 11),
+          title: 'Acme Store',
+          payee: 'ACME*RETAIL 0042',
+          merchant: 'Mybank Mart',
+          amountMinor: 40000,
+          category: Category.shopping,
+        ),
+      ];
+      await show(t, TransactionsPage(txns: txns, now: DateTime(2026, 12, 3, 22)));
+      Future<void> search(String q) async {
+        await t.enterText(find.byType(TextField), q);
+        await t.pumpAndSettle();
+      }
+
+      await search('ybl');
+      expect(find.text('Ravi Kumar'), findsOneWidget);
+      expect(find.text('Acme Store'), findsNothing);
+      await search('mybank');
+      expect(find.text('Acme Store'), findsOneWidget);
+      expect(find.text('Ravi Kumar'), findsNothing);
+      await search('retail');
+      expect(find.text('Acme Store'), findsOneWidget);
+      await search('nothing like it');
+      expect(find.text('Nothing matches.'), findsOneWidget);
+    });
+
+    testWidgets('Overview shows coverage when there is one', (t) async {
+      await show(t, OverviewPage(data: sampleSnapshot()));
+      await t.scrollUntilVisible(find.text('Coverage'), 200, scrollable: find.byType(Scrollable).first);
+      expect(find.text('Coverage'), findsOneWidget);
+      expect(find.text('94%'), findsOneWidget);
+    });
+
+    testWidgets('an upcoming charge without a due date shows when it was seen', (t) async {
+      final s = sampleSnapshot();
+      final data = MoneySnapshot(
+        month: s.month,
+        spentMinor: 0,
+        spentLastMonthMinor: null,
+        incomeMinor: 0,
+        dailySpendMinor: const [],
+        upcoming: [
+          UpcomingCharge(title: 'Streaming', amountMinor: 64900, noticed: DateTime(2026, 11, 22), via: 'Bank'),
+        ],
+        coverage: null,
+        people: const [],
+        txns: const [],
+        review: const [],
+      );
+      await show(t, OverviewPage(data: data));
+      expect(find.text('Seen 22 Nov'), findsOneWidget);
+      expect(find.text('No payments yet.'), findsOneWidget);
+    });
+
+    testWidgets('Review lists items read-only', (t) async {
+      await show(t, ReviewPage(items: sampleSnapshot().review));
+      expect(find.text('Payee unclear'), findsOneWidget);
+      expect(find.text('Check'), findsNothing);
+    });
+
+    testWidgets('Splits lists balances, the payments under each person, and orphaned splits', (t) async {
+      await show(t, SplitsPage(people: sampleSnapshot().people));
+      expect(find.text('Meera'), findsOneWidget);
+      expect(find.text('Ravi'), findsOneWidget);
+      expect(find.text('owes you'), findsWidgets);
+      expect(find.text('Concert tickets'), findsOneWidget);
+      expect(find.textContaining('No longer recorded'), findsOneWidget);
+      await t.scrollUntilVisible(find.text('Asha'), 200, scrollable: find.byType(Scrollable).first);
+      expect(find.text('Asha'), findsOneWidget);
+    });
+
+    testWidgets('a wide preview window floats the theme switch outside the phone', (t) async {
+      t.view.physicalSize = const Size(900 * 2, 915 * 2);
+      t.view.devicePixelRatio = 2;
+      addTearDown(t.view.reset);
+      await t.pumpWidget(const PreviewApp(state: SampleState.data));
+      await t.pumpAndSettle();
+      expect(find.byIcon(Icons.light_mode_outlined), findsOneWidget);
+      await t.tap(find.byIcon(Icons.light_mode_outlined));
+      await t.pumpAndSettle();
+      expect(Theme.of(t.element(find.text('Spent this month'))).brightness, Brightness.light);
+    });
+
+    testWidgets('at phone width: no floating switch over the gear; the theme switch is in Settings', (t) async {
+      phone(t);
+      await t.pumpWidget(const PreviewApp(state: SampleState.data));
+      await t.pumpAndSettle();
+      expect(find.byIcon(Icons.light_mode_outlined), findsNothing);
+      await t.tap(find.byTooltip('Settings'));
+      await t.pumpAndSettle();
+      expect(Theme.of(t.element(find.text('Dark theme'))).brightness, Brightness.dark);
+      await t.tap(find.text('Dark theme'));
+      await t.pumpAndSettle();
+      expect(Theme.of(t.element(find.text('Dark theme'))).brightness, Brightness.light);
+      expect(find.text('Track from 1 Nov 2026'), findsOneWidget);
+      await t.tap(find.text('Last 3 months'));
+      await t.pumpAndSettle();
+      expect(find.text('Track from 1 Sep 2026'), findsOneWidget);
+    });
+  });
+
+  testWidgets('landscape: the gear, the page and the tab bar stay clear of a side system bar', (t) async {
+    // A phone on its side: the system navigation bar takes 48 dp on the right.
+    t.view.physicalSize = const Size(915 * 2, 412 * 2);
+    t.view.devicePixelRatio = 2;
+    t.view.padding = const FakeViewPadding(top: 24 * 2, right: 48 * 2);
+    t.view.viewPadding = const FakeViewPadding(top: 24 * 2, right: 48 * 2);
+    addTearDown(t.view.reset);
+    var opened = 0;
+    await t.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: AppShell(
+          pages: (go) => [
+            OverviewPage(data: sampleSnapshot(), onSettings: () => opened++),
+            const SizedBox(),
+            const SizedBox(),
+            const SizedBox(),
+          ],
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    const clear = 915 - 48.0;
+    final gear = find.byTooltip('Settings');
+    expect(t.getRect(gear).right, lessThanOrEqualTo(clear - Space.page));
+    expect(t.getRect(find.text('Spent this month')).left, greaterThanOrEqualTo(Space.page));
+    final tabs = t.getRect(find.byType(FrostedNavBar).first);
+    final review = find.descendant(of: find.byType(FrostedNavBar), matching: find.byIcon(Icons.inbox_outlined));
+    expect(t.getRect(review).right, lessThanOrEqualTo(clear - Space.page));
+    expect(tabs.left, 0, reason: 'the bar spans the width; its pill is inset');
+    await t.tap(gear);
+    expect(opened, 1);
+  });
+
+  group('MoneyView states', () {
+    testWidgets('unavailable: the reason, no retry for the core build, the header stays', (t) async {
+      phone(t);
+      await t.pumpWidget(const PreviewApp(state: SampleState.unavailable));
+      await t.pumpAndSettle();
+      expect(find.text('No ledger in this build'), findsOneWidget);
+      expect(find.text('Try again'), findsNothing);
+      expect(find.byTooltip('Settings'), findsOneWidget);
+      // Not good news: a muted icon, not the accent.
+      final c = AppColors.of(t.element(find.byIcon(Icons.cloud_off_outlined)));
+      expect(t.widget<Icon>(find.byIcon(Icons.cloud_off_outlined)).color, c.muted);
+    });
+
+    testWidgets('loading', (t) async {
+      phone(t);
+      await t.pumpWidget(const PreviewApp(state: SampleState.loading));
+      await t.pump();
+      expect(find.text('Reading your payments…'), findsOneWidget);
+    });
+
+    testWidgets('empty', (t) async {
+      phone(t);
+      await t.pumpWidget(const PreviewApp(state: SampleState.empty));
+      await t.pumpAndSettle();
+      expect(find.text('No payments yet'), findsOneWidget);
+    });
+
+    testWidgets('a failed load can be retried and reloads when the source changes', (t) async {
+      final source = _FlakySource();
+      final model = MoneyModel(source);
+      addTearDown(model.dispose);
+      await show(t, MoneyView(model: model, title: 'Overview', builder: (_, d) => Text('spent ${d.spentMinor}')));
+      expect(find.text("Couldn't read your payments"), findsOneWidget);
+      expect(t.widget<Icon>(find.byIcon(Icons.error_outline)).color, AppColors.dark.negative);
+      await t.tap(find.text('Try again'));
+      await t.pumpAndSettle();
+      expect(find.text('spent 1'), findsOneWidget);
+      source.notify();
+      await t.pumpAndSettle();
+      expect(find.text('spent 2'), findsOneWidget);
+    });
+  });
+}
+
+class _FlakySource extends ChangeNotifier implements MoneySource {
+  var calls = 0;
+  void notify() => notifyListeners();
+
+  @override
+  Future<MoneySnapshot> load() async {
+    if (calls++ == 0) throw StateError('busy');
+    return MoneySnapshot(
+      month: DateTime(2026, 12),
+      spentMinor: calls - 1,
+      spentLastMonthMinor: null,
+      incomeMinor: 0,
+      dailySpendMinor: const [],
+      upcoming: const [],
+      coverage: null,
+      people: const [],
+      txns: const [],
+      review: const [],
+    );
+  }
+}

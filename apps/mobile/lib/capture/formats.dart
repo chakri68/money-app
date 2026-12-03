@@ -468,7 +468,7 @@ class SelfTestReport {
   final int medianMs;
   final int total;
 
-  /// Cases with a field (account, reference, payee) read wrong.
+  /// Cases with a field (account, reference, payee, name, category) read wrong.
   final int fieldMisses;
 
   /// Per case: "id outcome [missed fields]" (synthetic cases only).

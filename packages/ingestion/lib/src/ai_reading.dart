@@ -46,6 +46,10 @@ Observation resolveReading(String body, RuleBook book, {FieldProposal? ai, Strin
         reference: v.reference,
         counterparty: v.counterparty,
         merchantSuggestion: v.merchantSuggestion,
+        categorySuggestion: v.categorySuggestion,
+        // Checked when the confirmed format and the validated model agree
+        // on amount and direction (they differ on payee, reference, ...).
+        amountChecked: ruleRaw.amountMinor == v.amountMinor && ruleRaw.direction == v.direction,
         reason: 'AI and your confirmed format disagree',
       );
     }

@@ -7,8 +7,9 @@
     "account": {"type": ["string", "null"]},
     "reference": {"type": ["string", "null"]},
     "counterparty": {"type": ["string", "null"]},
-    "merchant_name": {"type": ["string", "null"]}
+    "merchant_name": {"type": ["string", "null"]},
+    "category": {"enum": ["food", "groceries", "transport", "shopping", "bills", "subscriptions", "investments", "transfers", "income", "other", null]}
   },
-  "required": ["amount", "direction", "kind", "account", "reference", "counterparty", "merchant_name"],
+  "required": ["amount", "direction", "kind", "account", "reference", "counterparty", "merchant_name", "category"],
   "additionalProperties": false
 }

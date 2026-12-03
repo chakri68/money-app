@@ -1,6 +1,7 @@
+import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:material_ui/material_ui.dart';
 
-import 'app/shell.dart';
+import 'app/device_pages.dart';
 import 'app/theme.dart';
 import 'capture/ai_read.dart';
 import 'capture/capture_api.dart';
@@ -63,7 +64,11 @@ class MoneyApp extends StatelessWidget {
       theme: buildTheme(Brightness.light),
       darkTheme: buildTheme(Brightness.dark),
       themeMode: ThemeMode.system,
-      home: const AppShell(),
+      // Status and navigation bar icons readable on the page (no app bar on
+      // the main screens sets them).
+      builder: (context, child) =>
+          AnnotatedRegion<SystemUiOverlayStyle>(value: AppColors.of(context).systemBars, child: child!),
+      home: const DeviceShell(),
     );
   }
 }

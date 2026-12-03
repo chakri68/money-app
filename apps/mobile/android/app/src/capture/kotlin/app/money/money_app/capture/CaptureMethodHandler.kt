@@ -37,6 +37,7 @@ class CaptureMethodHandler(
         private val llmIo = Executors.newSingleThreadExecutor()
         const val PICK_MODEL_REQUEST = 4202
         private const val MAX_LIMIT = 5000
+        private const val MAX_MESSAGES = 100
         private const val MAX_HISTORY_DAYS = 730L
     }
 
@@ -164,6 +165,13 @@ class CaptureMethodHandler(
             }
 
             "events" -> background(result) { queue.events(call.limit()) }
+
+            "messages" -> background(result) {
+                val ids = (call.argument<List<Number>>("ids") ?: throw IllegalArgumentException("ids"))
+                    .map { it.toLong() }
+                require(ids.size <= MAX_MESSAGES) { "too many ids" }
+                queue.messages(ids)
+            }
 
             "llmModels" -> background(result) { LlmEngine.models(context) }
 

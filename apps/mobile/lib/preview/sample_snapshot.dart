@@ -96,6 +96,19 @@ MoneySnapshot sampleSnapshot() {
       category: Category.transfers,
       account: 'UPI ••2539',
     ),
+    // Friends paying back (T13): Asha's ₹300 settled her Zomato part by
+    // itself; Ravi's ₹500 matched none of his parts (a suggestion on his
+    // sheet). Both stay money received.
+    Txn(
+      id: samplePaybackSuggested,
+      at: DateTime(2026, 11, 23, 10, 5),
+      title: 'Ravi',
+      payee: '9876501234@okexample',
+      amountMinor: 50000,
+      credit: true,
+      category: Category.transfers,
+      account: 'UPI ••2539',
+    ),
     Txn(
       id: 'sample-6',
       at: ago(2, 18, 25),
@@ -126,6 +139,16 @@ MoneySnapshot sampleSnapshot() {
       amountMinor: 249900,
       category: Category.shopping,
       account: 'Card ••2391',
+    ),
+    Txn(
+      id: samplePaybackSettled,
+      at: DateTime(2026, 11, 20, 18, 20),
+      title: 'Asha',
+      payee: 'asha.sample@okexample',
+      amountMinor: 30000,
+      credit: true,
+      category: Category.transfers,
+      account: 'UPI ••2539',
     ),
     Txn(
       id: 'sample-9',
@@ -342,6 +365,11 @@ MoneySnapshot sampleSnapshot() {
     ],
   );
 }
+
+/// The sample credits from friends (T13): one settled a split, one is a
+/// suggestion.
+const samplePaybackSettled = 'sample-paid-1';
+const samplePaybackSuggested = 'sample-paid-2';
 
 /// The sample bill paid from the bank (and received by the card).
 const sampleBillPaidMinor = 845000;

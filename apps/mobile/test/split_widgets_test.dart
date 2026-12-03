@@ -1,6 +1,7 @@
 // All payments and names in this file are synthetic test data.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:money_app/app/paybacks.dart';
 import 'package:money_app/app/snapshot.dart';
 import 'package:money_app/app/people.dart';
 import 'package:money_app/app/split_actions.dart';
@@ -16,6 +17,8 @@ import 'package:money_app/preview/sample_source.dart';
 class FakeSplits implements SplitActions {
   @override
   People? get people => null;
+  @override
+  Paybacks? get paybacks => null;
 
   final saved = <(String, TxnSplit)>[];
   final deleted = <String>[];
@@ -28,7 +31,7 @@ class FakeSplits implements SplitActions {
   Future<void> deleteSplit(String txnId) async => deleted.add(txnId);
 
   @override
-  Future<void> settleShare(String txnId, String person, {required bool settled}) async =>
+  Future<void> settleShare(String txnId, String person, {required bool settled, int? personId}) async =>
       this.settled.add((txnId, person, settled));
 }
 

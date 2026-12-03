@@ -34,7 +34,8 @@ void main() {
 
     await t.tap(find.widgetWithText(ChoiceChip, 'Received'));
     await t.pumpAndSettle();
-    expect(find.text('Asha'), findsOneWidget);
+    // Asha sent money twice (one paid back her Zomato part, T13).
+    expect(find.text('Asha'), findsNWidgets(2));
     expect(find.text('Rapido'), findsNothing);
   });
 

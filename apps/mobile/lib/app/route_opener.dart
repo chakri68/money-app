@@ -170,6 +170,13 @@ class RouteOpener {
     final balance = data?.people
         .where((b) => b.personId == id || (b.personId == null && personKey(b.name) == personKey(person!.name)))
         .firstOrNull;
-    await showSplitsPerson(context, people: people, name: person.name, balance: balance, reminders: reminders);
+    await showSplitsPerson(
+      context,
+      people: people,
+      name: person.name,
+      balance: balance,
+      reminders: reminders,
+      paybacks: splits.paybacks,
+    );
   }
 }

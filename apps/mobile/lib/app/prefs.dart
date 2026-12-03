@@ -195,6 +195,11 @@ class Prefs extends ChangeNotifier {
 
   static const ownerNameMax = 50;
 
+  /// Auto-settle (T13): a friend's payment that matches one of their split
+  /// parts exactly settles it (with Undo). Off: it is only suggested on
+  /// their sheet.
+  static final autoSettle = Pref.flag('splits.autoSettle', true);
+
   static final _version = Pref<int>('version', 0, (v) => {'v': v}, (j) => switch (j) {
     {'v': final int v} => v,
     _ => 0,

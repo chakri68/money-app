@@ -101,14 +101,16 @@ enum NudgeKind {
     quietHours: false,
   ),
 
-  /// A split settled by a matching payment, with Undo (T13).
+  /// A split settled by a friend's matching payment, with Undo (T13,
+  /// `paybacks.dart`): once per payment.
   settled(
     label: 'Splits settled',
-    detail: 'When someone pays you back.',
+    detail: "When a friend's payment settles their split, with Undo.",
     lockScreen: 'A split was settled',
     dedupeFor: Duration(days: 30),
     rateLimit: 10,
     rateWindow: Duration(days: 1),
+    live: true,
   ),
 
   /// No backup in 30 days (T16).

@@ -31,7 +31,13 @@ class TxnRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final c = AppColors.of(context);
-    final meta = [hhmm(txn.at), ?txn.account, if (txn.transfer) 'Card bill'].join(' · ');
+    final meta = [
+      hhmm(txn.at),
+      // A friend's payment that settled their split (T13): still income.
+      if (txn.payback case final p?) 'Paid back · ${p.about}',
+      ?txn.account,
+      if (txn.transfer) 'Card bill',
+    ].join(' · ');
     return InkWell(
       onTap: onTap,
       onLongPress: onLongPress,

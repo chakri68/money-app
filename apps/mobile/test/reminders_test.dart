@@ -489,6 +489,15 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.byKey(const ValueKey('payto-remove')));
     await t.pumpAndSettle();
+    // Asked first (T13 nit): Cancel keeps it.
+    expect(find.text('Remove your UPI ID?'), findsOneWidget);
+    await t.tap(find.text('Cancel').last);
+    await t.pumpAndSettle();
+    expect(await prefs.read(Prefs.ownerUpiId), 'me@okexample');
+    await t.tap(find.byKey(const ValueKey('payto-remove')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('payto-remove-confirm')));
+    await t.pumpAndSettle();
     expect(find.text('Not set. Asked the first time you remind someone.'), findsOneWidget);
     expect(await prefs.read(Prefs.ownerUpiId), isNull);
     expect(await prefs.read(Prefs.ownerName), isNull);

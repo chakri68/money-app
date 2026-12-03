@@ -233,7 +233,8 @@ final class RemindersEntry extends JobEntry<RemindersState> {
     return card_bills.billNudges(c.cardBills, morning: morning, now: c.now);
   }
 
-  /// T12/T13: splits to remind or settled.
+  /// Splits to remind (auto-settle, T13, runs in the insights job instead:
+  /// `paybacks.dart`).
   List<Nudge> splitNudges(JobContext c) => const [];
 
   @override

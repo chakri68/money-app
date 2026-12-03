@@ -384,6 +384,14 @@ class _TxnSheetState extends State<TxnSheet> {
               child: RowGroup(
                 children: [
                   _Field(Icons.schedule, 'When', fullDateTime(txn.at)),
+                  // A friend's payment that settled their split (T13).
+                  if (txn.payback case final p?)
+                    _Field(
+                      Icons.handshake_outlined,
+                      'Paid back',
+                      p.about,
+                      detail: '${p.person} settled this. Still counted as money received.',
+                    ),
                   if (txn.account case final account?)
                     _Field(Icons.account_balance_outlined, 'Account', account)
                   else

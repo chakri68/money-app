@@ -31,6 +31,19 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   the Splits tab the row says "Reminded today". `money://splits/<id>`
   (`am start -d`) opens that person. Settings → Reminders changes or
   removes the UPI ID.
+- **Auto-settle on the phone** (T13): split a real payment with a friend
+  whose number is known (so their UPI id is), ask them to pay back their
+  exact part by UPI; within a minute of the bank SMS a "<Name> paid you
+  back ₹X" notification shows (lock screen: "A split was settled"), the
+  Splits row says "Paid back <date>", the credit in Activity "Paid back ·
+  <payment>", and Overview's spent and received are unchanged. Tap Undo on
+  the notification (also from the lock screen): the part is open again and
+  that payment never settles it again. Ask for a different amount: their
+  sheet shows "₹X from <Name> on <date>" with Settle… and Not for splits.
+  Turn Settings → Reminders → "Settle automatically…" off and check an
+  exact payback is only suggested. Record which UPI apps' credit SMS carry
+  the payer's UPI id (GPay, PhonePe, Paytm, BHIM): without it nothing can
+  match.
 - **A UPI QR image with a reminder** (T12 review I2): send a QR of the same
   `upi://pay` link as an image with the text (`ACTION_SEND` image/png with
   `EXTRA_TEXT`, a `FileProvider` URI with a read grant), since GPay,

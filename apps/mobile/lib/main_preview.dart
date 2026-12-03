@@ -10,12 +10,14 @@ import 'app/links.dart';
 import 'app/money_source.dart';
 import 'app/money_view.dart';
 import 'app/nudges/nudge_center.dart';
+import 'app/paybacks.dart';
 import 'app/prefs.dart';
 import 'app/route_focus.dart';
 import 'app/route_opener.dart';
 import 'app/routes.dart';
 import 'app/snapshot.dart' show Category;
 import 'app/shell.dart';
+import 'app/surfaces.dart';
 import 'app/theme.dart';
 import 'features/activity/transactions_page.dart';
 import 'features/activity/txn_sheet.dart';
@@ -27,6 +29,7 @@ import 'features/setup/first_run_page.dart';
 import 'features/splits/remind.dart';
 import 'features/splits/split_editor.dart';
 import 'features/splits/splits_page.dart';
+import 'preview/sample_nudge.dart';
 import 'preview/sample_settings.dart';
 import 'preview/sample_setup.dart';
 import 'preview/sample_source.dart';
@@ -106,7 +109,7 @@ class _PreviewAppState extends State<PreviewApp> {
   @override
   void initState() {
     super.initState();
-    // ?open=settings|txn|message|split|splitask|person|remind|add|entry|category|budget|budgetsheet|subscriptions|bill|billpaid
+    // ?open=settings|txn|message|split|splitask|person|payback|nudge|remind|add|entry|category|budget|budgetsheet|subscriptions|bill|billpaid
     // opens that page or sheet (screenshots).
     final open = Uri.base.queryParameters['open'];
     if (open != null) WidgetsBinding.instance.addPostFrameCallback((_) => _open(open));
@@ -145,6 +148,33 @@ class _PreviewAppState extends State<PreviewApp> {
         final asha = await _source.people.actions.personWithPhone('98765 43210', name: 'Asha');
         await _source.people.actions.addVpa(asha.id, '9876543210@ybl');
         if (context.mounted) await _opener(context, SplitsRoute(personId: '${asha.id}'));
+      case 'payback':
+        // Ravi's sheet: his ₹500 matched none of his splits (T13).
+        final ravi = (await _source.people.actions.allPeople()).firstWhere((p) => p.name == 'Ravi');
+        if (context.mounted) await _opener(context, SplitsRoute(personId: '${ravi.id}'));
+      case 'nudge':
+        // The settled notification (T13) for Asha's sample payment, and its
+        // lock-screen line.
+        final record = (await _source.paybacks.log.all()).values.firstWhere((r) => r.state == PaybackState.settled);
+        if (!context.mounted) return;
+        await showModalBottomSheet<void>(
+          context: context,
+          isScrollControlled: true,
+          elevation: 0,
+          builder: (_) => SheetFrame(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.xxl),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const SheetHandle(),
+                  SampleNudgeCard(settledNudge(record, now: _sampleNow)),
+                ],
+              ),
+            ),
+          ),
+        );
       case 'remind':
         // Ravi's sheet (money://splits/<id>), then Remind: the message, or
         // with ?upi=none the first-time question for the owner's UPI id.

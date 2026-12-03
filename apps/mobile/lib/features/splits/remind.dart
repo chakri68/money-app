@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
+import '../../app/paybacks.dart';
 import '../../app/people.dart';
 import '../../app/person_sheet.dart';
 import '../../app/prefs.dart';
@@ -10,21 +11,35 @@ import '../../app/shell.dart' show keepOnLink;
 import '../../app/snapshot.dart';
 import '../../app/surfaces.dart';
 import '../../app/theme.dart';
+import 'paybacks_card.dart';
 
 /// A person's sheet from the Splits tab (their row, or
 /// `money://splits/<id>`): the people sheet (F7) with their balance on top
-/// and, when they owe the owner, Remind ([showRemindSheet]).
+/// and, when they owe the owner, Remind ([showRemindSheet]); under it what
+/// their payments settled and their payments to settle ([PaybacksCard], T13).
 Future<PersonChange?> showSplitsPerson(
   BuildContext context, {
   required People people,
   required String name,
   PersonBalance? balance,
   Reminders? reminders,
+  Paybacks? paybacks,
 }) => showPersonSheet(
   context,
   people: people,
   name: name,
-  lead: balance == null ? null : (context, person) => BalanceCard(balance: balance, person: person, reminders: reminders),
+  lead: balance == null
+      ? null
+      : (context, person) => Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            BalanceCard(balance: balance, person: person, reminders: reminders),
+            if (paybacks != null && PaybacksCard.shows(balance)) ...[
+              const SizedBox(height: Space.md),
+              PaybacksCard(balance: balance, paybacks: paybacks),
+            ],
+          ],
+        ),
 );
 
 /// A person's balance with the owner and, when they owe, Remind; under it,
@@ -409,6 +424,40 @@ class _PayToFormState extends State<PayToForm> {
     }
   }
 
+  /// Forgets the UPI id, once the owner confirms; busy meanwhile.
+  Future<void> _remove() async {
+    final remove = widget.onRemove;
+    if (remove == null) return;
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Remove your UPI ID?'),
+        content: const Text('Reminders will ask for it again the next time you send one.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
+          TextButton(
+            key: const ValueKey('payto-remove-confirm'),
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (sure != true || !mounted) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await remove();
+    } on Object catch (e) {
+      debugPrint('UPI ID not removed: ${e.runtimeType}');
+      if (mounted) setState(() => _error = "Couldn't remove it. Try again.");
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
@@ -472,10 +521,10 @@ class _PayToFormState extends State<PayToForm> {
         Row(
           mainAxisAlignment: MainAxisAlignment.end,
           children: [
-            if (widget.onRemove case final remove?)
+            if (widget.onRemove != null)
               TextButton(
                 key: const ValueKey('payto-remove'),
-                onPressed: _busy ? null : remove,
+                onPressed: _busy ? null : _remove,
                 style: TextButton.styleFrom(foregroundColor: c.negative),
                 child: const Text('Remove'),
               ),
@@ -496,7 +545,8 @@ class _PayToFormState extends State<PayToForm> {
 }
 
 /// Settings → "Reminders": the owner's UPI id for reminders (T12), set or
-/// changed in a sheet.
+/// changed in a sheet, and whether a friend's payment settles their split
+/// by itself (T13, `Prefs.autoSettle`).
 class PayToSettingsSection extends StatelessWidget {
   const PayToSettingsSection({super.key, required this.prefs});
   final Prefs prefs;
@@ -508,10 +558,11 @@ class PayToSettingsSection extends StatelessWidget {
     return ListenableBuilder(
       listenable: prefs,
       builder: (context, _) => FutureBuilder(
-        future: Future.wait([prefs.read(Prefs.ownerUpiId), prefs.read(Prefs.ownerName)]),
+        future: Future.wait([prefs.read(Prefs.ownerUpiId), prefs.read(Prefs.ownerName), prefs.read(Prefs.autoSettle)]),
         builder: (context, snap) {
-          final vpa = snap.data?[0];
-          final name = snap.data?[1];
+          final vpa = snap.data?[0] as String?;
+          final name = snap.data?[1] as String?;
+          final auto = snap.data?[2] as bool? ?? Prefs.autoSettle.defaultValue;
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -539,6 +590,24 @@ class PayToSettingsSection extends StatelessWidget {
                     ),
                     Icon(Icons.chevron_right, color: c.muted),
                   ],
+                ),
+              ),
+              const SizedBox(height: Space.md),
+              Surface(
+                padding: const EdgeInsets.symmetric(horizontal: Space.xl, vertical: Space.xs),
+                child: SwitchListTile(
+                  key: const ValueKey('settings-autosettle'),
+                  contentPadding: EdgeInsets.zero,
+                  title: Text('Settle automatically when a friend pays back', style: t.titleSmall),
+                  subtitle: Text(
+                    auto
+                        ? 'A payment from their UPI ID that matches one split exactly settles it, with Undo. '
+                              'Anything else is only suggested on their page.'
+                        : 'Off: their payments are only suggested on their page.',
+                    style: t.bodySmall?.copyWith(color: c.muted),
+                  ),
+                  value: auto,
+                  onChanged: snap.hasData ? (on) => prefs.write(Prefs.autoSettle, on) : null,
                 ),
               ),
             ],

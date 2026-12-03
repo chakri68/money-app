@@ -16,6 +16,7 @@ import '../app/jobs/saved_insights.dart';
 import '../app/money_source.dart';
 import '../app/nudges/nudge_actions.dart';
 import '../app/nudges/nudge_center.dart';
+import '../app/paybacks.dart';
 import '../app/payee.dart';
 import '../app/payee_memory.dart';
 import '../app/people.dart';
@@ -65,6 +66,7 @@ Future<MoneySnapshot> snapshotFromLedger(
   List<SavedRecurrence> recurrences = const [],
   bool recurrencesSaved = true,
   Map<int, DateTime> remindedAt = const {},
+  Iterable<PaybackRecord> paybacks = const [],
 }) async {
   final today = DateTime(now.year, now.month, now.day);
   final posted = await ledger.postedBetween(since: trackFrom);
@@ -78,6 +80,8 @@ Future<MoneySnapshot> snapshotFromLedger(
   };
   final people = await ledger.people();
   final stored = {for (final x in await ledger.splits()) x.txnId: x};
+  // Friends' payments that settled shares, and suggestions (T13).
+  final paid = paybackMarks(paybacks, names: {for (final p in people) p.id: p.name});
   // Categories chosen for one payment (no payee), and payee memory for the
   // payees of the payments listed.
   final choices = await ledger.categoryChoices();
@@ -123,6 +127,7 @@ Future<MoneySnapshot> snapshotFromLedger(
         paysCard: paysCard,
         transfer: paysCard != null,
         split: txnSplitOf(stored[t.id]),
+        payback: paid.paidBack[t.id],
         entry: entry == null
             ? null
             : TxnEntry(id: entry.messageId, payee: entry.payee, accountId: entry.accountId, note: entry.note),
@@ -268,7 +273,12 @@ Future<MoneySnapshot> snapshotFromLedger(
     dailySpendMinor: figures.daily,
     upcoming: upcoming,
     coverage: null,
-    people: balancesOf(splitPayments, ids: {for (final p in people) app.personKey(p.name): p.id}, remindedAt: remindedAt),
+    people: balancesOf(
+      splitPayments,
+      ids: {for (final p in people) app.personKey(p.name): p.id},
+      remindedAt: remindedAt,
+      paybacks: paid,
+    ),
     knownPeople: [for (final p in people) p.name],
     txns: txns,
     review: review,
@@ -694,6 +704,7 @@ class LedgerMoneySource extends ChangeNotifier
     final budgets = await _budgets();
     final recurrences = await _recurrences();
     final reminded = await _remindedAt();
+    final paid = await _paybackRecords();
     return _read((store) async {
       final s = await snapshotFromLedger(
         store,
@@ -706,6 +717,7 @@ class LedgerMoneySource extends ChangeNotifier
         recurrences: recurrences ?? const [],
         recurrencesSaved: recurrences != null,
         remindedAt: reminded,
+        paybacks: paid,
       );
       // Upkeep, not long work: notes each listed payee's raw counterparty on
       // its profile, so a later change of display name still finds it
@@ -764,6 +776,30 @@ class LedgerMoneySource extends ChangeNotifier
       return const {};
     }
   }
+
+  /// What auto-settle decided per credit (T13); none when it cannot be read
+  /// (no "Paid back" labels or suggestions then).
+  Future<Iterable<PaybackRecord>> _paybackRecords() async {
+    try {
+      return (await PaybackLog(CaptureKeyValueStore(api)).all()).values;
+    } on Object catch (e) {
+      debugPrint('Paybacks not read: ${e.runtimeType}');
+      return const [];
+    }
+  }
+
+  /// Auto-settle (T13): friends' payments settling their shares, Undo and
+  /// the suggestions' answers, through this source's splits and people.
+  @override
+  late final Paybacks paybacks = Paybacks(
+    splits: this,
+    people: this,
+    log: PaybackLog(CaptureKeyValueStore(api)),
+    nudges: nudges,
+    taps: taps,
+    now: now,
+    onChanged: changed,
+  );
 
   /// Split reminders (T12): the owner's UPI id (Prefs), when each person
   /// was last reminded, and the share sheet; the screens reload after one
@@ -921,10 +957,12 @@ class LedgerMoneySource extends ChangeNotifier
   }
 
   @override
-  Future<void> settleShare(String txnId, String person, {required bool settled}) async {
+  Future<void> settleShare(String txnId, String person, {required bool settled, int? personId}) async {
     await _read((store) async {
       final key = personKey(person);
-      final share = (await store.split(txnId))?.shares.where((x) => personKey(x.person.name) == key).firstOrNull;
+      final share = (await store.split(txnId))?.shares
+          .where((x) => personId != null ? x.person.id == personId : personKey(x.person.name) == key)
+          .firstOrNull;
       if (share == null) throw StateError('no such share');
       await store.settleShare(txnId, share.person.id, settled: settled);
     });

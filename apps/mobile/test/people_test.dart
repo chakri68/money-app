@@ -4,6 +4,7 @@ import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:money_app/app/paybacks.dart';
 import 'package:money_app/app/people.dart';
 import 'package:money_app/app/person_chooser.dart';
 import 'package:money_app/app/person_sheet.dart';
@@ -39,6 +40,8 @@ class _Splits implements SplitActions {
   _Splits(this.people);
   @override
   final People? people;
+  @override
+  Paybacks? get paybacks => null;
   final saved = <TxnSplit>[];
 
   @override
@@ -46,7 +49,7 @@ class _Splits implements SplitActions {
   @override
   Future<void> deleteSplit(String txnId) async {}
   @override
-  Future<void> settleShare(String txnId, String person, {required bool settled}) async {}
+  Future<void> settleShare(String txnId, String person, {required bool settled, int? personId}) async {}
 }
 
 class _Api extends CaptureApi {

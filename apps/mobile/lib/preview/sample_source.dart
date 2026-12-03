@@ -10,6 +10,7 @@ import '../app/entry_actions.dart';
 import '../app/insights.dart' show AnomalyReason, MonthlyBudget, monthToDate, paymentsOf, personKey;
 import '../app/money_source.dart';
 import '../app/nudges/nudge.dart';
+import '../app/paybacks.dart';
 import '../app/payee.dart';
 import '../app/payee_memory.dart';
 import '../app/people.dart';
@@ -144,9 +145,58 @@ class SampleMoneySource extends ChangeNotifier
     onSent: notifyListeners,
   );
 
+  /// What auto-settle decided (T13), in memory: Asha's payment settled her
+  /// Zomato part, and Ravi's ₹500 matched none of his parts (a suggestion).
+  final _paybackStore = MemoryKeyValueStore();
+  Future<void>? _paybacksSeeded;
+
+  Future<void> _seedPaybacks() async {
+    final ids = {for (final p in await _book.allPeople()) p.name: p.id};
+    final at = sampleSnapshot().asOf;
+    _paybackStore.entries.addAll(
+      paybackStoreOf([
+        PaybackRecord(
+          creditId: samplePaybackSettled,
+          state: PaybackState.settled,
+          personId: ids['Asha']!,
+          person: 'Asha',
+          amountMinor: 30000,
+          creditAt: DateTime(2026, 11, 20, 18, 20),
+          txnIds: const ['sample-11'],
+          about: 'Zomato',
+          auto: true,
+          at: at,
+        ),
+        PaybackRecord(
+          creditId: samplePaybackSuggested,
+          state: PaybackState.suggested,
+          personId: ids['Ravi']!,
+          person: 'Ravi',
+          amountMinor: 50000,
+          creditAt: DateTime(2026, 11, 23, 10, 5),
+          at: at,
+        ),
+      ]).entries,
+    );
+  }
+
+  /// Auto-settle in the preview: Undo and the suggestions' answers change
+  /// the sample's splits in memory.
+  @override
+  late final Paybacks paybacks = Paybacks(
+    splits: this,
+    people: _book,
+    log: PaybackLog(_paybackStore),
+    now: () => sampleSnapshot().asOf,
+    onChanged: notifyListeners,
+  );
+
   @override
   Future<MoneySnapshot> load() => switch (state) {
-    SampleState.data => _readBudgets().then((b) async => _settled(sampleSnapshot(), b, await _people())),
+    SampleState.data => _readBudgets().then((b) async {
+      await (_paybacksSeeded ??= _seedPaybacks());
+      return _settled(sampleSnapshot(), b, await _people(), paybackMarks((await paybacks.log.all()).values));
+    }),
     SampleState.empty => Future.value(MoneySnapshot.empty(month: DateTime(2026, 11), trackedFrom: DateTime(2026, 11))),
     // Never loads: shows the loading card.
     SampleState.loading => Completer<MoneySnapshot>().future,
@@ -167,7 +217,12 @@ class SampleMoneySource extends ChangeNotifier
 
   /// [s] with the user's decisions applied: settled items leave review; "It's
   /// a payment" adds a transaction; "Not a payment" is listed as settled.
-  MoneySnapshot _settled(MoneySnapshot s, List<MonthlyBudget> budgets, (Map<String, int>, Map<int, DateTime>) people) {
+  MoneySnapshot _settled(
+    MoneySnapshot s,
+    List<MonthlyBudget> budgets,
+    (Map<String, int>, Map<int, DateTime>) people,
+    PaybackMarks marks,
+  ) {
     final items = {for (final i in s.review) i.id: i};
     final paid = [
       for (final MapEntry(:key, :value) in _decisions.entries)
@@ -179,7 +234,9 @@ class SampleMoneySource extends ChangeNotifier
     ];
     final txns = [
       for (final t in [...paid, ...entries, ...s.txns]..sort((a, b) => b.at.compareTo(a.at)))
-        _chosen(t.id != null && _splits.containsKey(t.id) ? t.withSplit(_splits[t.id]) : t),
+        _chosen(t.id != null && _splits.containsKey(t.id) ? t.withSplit(_splits[t.id]) : t).copyWith(
+          payback: t.id == null ? null : marks.paidBack[t.id],
+        ),
     ];
     // The sample month's figures plus what the preview added (payments
     // settled from review, entries by hand), by insights.
@@ -214,6 +271,7 @@ class SampleMoneySource extends ChangeNotifier
         [...txns.map((t) => t.splitPayment).nonNulls, ...orphans],
         ids: people.$1,
         remindedAt: people.$2,
+        paybacks: marks,
       ),
       knownPeople: names.toList(),
       txns: txns,
@@ -487,7 +545,7 @@ class SampleMoneySource extends ChangeNotifier
   }
 
   @override
-  Future<void> settleShare(String txnId, String person, {required bool settled}) async {
+  Future<void> settleShare(String txnId, String person, {required bool settled, int? personId}) async {
     final current = _splits.containsKey(txnId)
         ? _splits[txnId]
         : (sampleSnapshot().txns.where((t) => t.id == txnId).firstOrNull?.split ??
@@ -500,7 +558,7 @@ class SampleMoneySource extends ChangeNotifier
       yourWeight: current.yourWeight,
       shares: [
         for (final x in current.shares)
-          x.name == person
+          (personId != null && x.personId != null ? x.personId == personId : personKey(x.name) == personKey(person))
               ? SplitShare(x.name, x.amountMinor, weight: x.weight, settled: settled, personId: x.personId)
               : x,
       ],

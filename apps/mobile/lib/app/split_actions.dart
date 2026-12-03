@@ -1,3 +1,4 @@
+import 'paybacks.dart';
 import 'people.dart';
 import 'snapshot.dart';
 
@@ -16,10 +17,16 @@ abstract interface class SplitActions {
   Future<void> deleteSplit(String txnId);
 
   /// Marks [person]'s share of the split of [txnId] paid back, or open again
-  /// ([settled] false: undo).
-  Future<void> settleShare(String txnId, String person, {required bool settled});
+  /// ([settled] false: undo). [personId], when given, finds the share by the
+  /// remembered person instead (a person renamed since is still them).
+  /// Throws [StateError] when there is no such share.
+  Future<void> settleShare(String txnId, String person, {required bool settled, int? personId});
 
   /// The people foundation (F7) the split editor chooses people through
   /// (from contacts too); null: by name only.
   People? get people;
+
+  /// Friends' payments that settle their shares (T13): undo, and the
+  /// suggestions' answers; null: none.
+  Paybacks? get paybacks;
 }

@@ -124,6 +124,7 @@ class SplitsPage extends StatelessWidget {
                             name: p.name,
                             balance: p,
                             reminders: reminders,
+                            paybacks: actions!.paybacks,
                           ),
                     borderRadius: BorderRadius.circular(Radii.tile),
                     child: Row(
@@ -240,6 +241,24 @@ class _ShareRow extends StatefulWidget {
 class _ShareRowState extends State<_ShareRow> {
   var _busy = false;
 
+  /// Undo of a share a friend's payment settled (T13): reopens what that
+  /// payment settled, and it never settles it again.
+  Future<void> _undoPayback(String creditId) async {
+    final paybacks = widget.actions?.paybacks;
+    if (paybacks == null) return _settle(false);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    setState(() => _busy = true);
+    try {
+      await paybacks.undo(creditId);
+      messenger?.showSnackBar(const SnackBar(content: Text('Open again.')));
+    } on Object catch (e) {
+      debugPrint('Payback undo failed: ${e.runtimeType}');
+      messenger?.showSnackBar(const SnackBar(content: Text("Couldn't save that. Try again.")));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _settle(bool settled) async {
     final actions = widget.actions!;
     final messenger = ScaffoldMessenger.maybeOf(context);
@@ -282,7 +301,10 @@ class _ShareRowState extends State<_ShareRow> {
         : p.changed
         ? 'Amount changed'
         : null;
-    final meta = [if (at != null) shortDate(at), if (s.settled) 'Settled'].join(' · ');
+    final meta = [
+      if (at != null) shortDate(at),
+      if (s.settledBy case final by?) 'Paid back ${shortDate(by.at)}' else if (s.settled) 'Settled',
+    ].join(' · ');
     // Not counted in any balance: muted, and deleted rather than settled.
     final quiet = s.settled || p.orphaned;
     return InkWell(
@@ -333,7 +355,11 @@ class _ShareRowState extends State<_ShareRow> {
                 child: p.orphaned
                     ? TextButton(onPressed: widget.onOpen, child: const Text('Delete'))
                     : TextButton(
-                        onPressed: _busy ? null : () => _settle(!s.settled),
+                        onPressed: _busy
+                            ? null
+                            : s.settledBy != null
+                            ? () => _undoPayback(s.settledBy!.creditId)
+                            : () => _settle(!s.settled),
                         child: Text(s.settled ? 'Undo' : 'Settle'),
                       ),
               ),

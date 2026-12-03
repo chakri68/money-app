@@ -19,6 +19,7 @@ import '../app/jobs/saved_insights.dart';
 import '../app/nudges/nudge.dart';
 import '../app/nudges/nudge_actions.dart';
 import '../app/nudges/nudge_center.dart';
+import '../app/paybacks.dart';
 import '../app/snapshot.dart';
 import '../app/prefs.dart';
 import 'capture_api.dart';
@@ -78,6 +79,8 @@ Future<void> runAppJob(
         await _ask(api, store, s, center: center, jobs: jobs, now: clock());
         // A bill payment that posted takes its reminder back (T11).
         await _clearPaidBills(s, center, now: clock());
+        // A friend's payment settles their share (T13).
+        await _settlePaybacks(api, store, s, prefs: prefs, center: center, jobs: jobs, clock: clock);
       });
       // The widget's figure from what insights saved (chained update).
       await homeWidgetOf(api, prefs: prefs).publish();
@@ -96,12 +99,13 @@ Future<void> runAppJob(
         await withLedger(api, ledger, (store) async {
           // Without a ledger (it cannot be opened now) the taps wait.
           if (store == null) return;
-          final payees = LedgerMoneySource(api, ledger: store, jobs: jobs, nudges: center);
+          final payees = LedgerMoneySource(api, ledger: store, jobs: jobs, nudges: center, now: clock);
           await applyNudgeActions(
             inbox,
             center: center,
             handlers: {
               NudgeKind.billDue: BillPaidAnswers(payees),
+              NudgeKind.settled: PaybackUndoAnswers(payees.paybacks),
               NudgeKind.askCategory: AskCategoryAnswers(
                 payees,
                 choicesOf: (p) async => (await payeeChoicesOf(store, [p]))[p],
@@ -242,6 +246,26 @@ Future<void> _clearPaidBills(MoneySnapshot s, NudgeCenter center, {required Date
     } on Object catch (e) {
       debugPrint('Bill reminder not taken back: ${e.runtimeType}');
     }
+  }
+}
+
+/// Auto-settle (T13) over [s]: friends' recent payments settle their
+/// shares (exact matches, when `Prefs.autoSettle` is on) or become
+/// suggestions. Never fails the insights job; logs nothing about them.
+Future<void> _settlePaybacks(
+  CaptureApi api,
+  LedgerStore store,
+  MoneySnapshot s, {
+  required Prefs prefs,
+  required NudgeCenter center,
+  required JobScheduler jobs,
+  required DateTime Function() clock,
+}) async {
+  try {
+    final source = LedgerMoneySource(api, ledger: store, jobs: jobs, nudges: center, now: clock);
+    await source.paybacks.run(s, auto: await prefs.read(Prefs.autoSettle));
+  } on Object catch (e) {
+    debugPrint('Auto-settle failed: ${e.runtimeType}');
   }
 }
 

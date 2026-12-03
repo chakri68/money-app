@@ -64,6 +64,7 @@ class Txn {
     this.mandate = false,
     this.paysCard,
     this.transfer = false,
+    this.payback,
   });
 
   /// The ledger's transaction id (null in sample data).
@@ -128,12 +129,16 @@ class Txn {
   /// purchases were already counted.
   final bool transfer;
 
+  /// Money a friend sent that settled their part of a split (T13): still
+  /// income, labelled "Paid back · Dinner" in Activity.
+  final TxnPayback? payback;
+
   /// This transaction split as [split] (null: not split).
   Txn withSplit(TxnSplit? split) => copyWith(split: () => split);
 
   /// A copy with the given fields replaced ([split] is a thunk so null can
   /// be given).
-  Txn copyWith({TxnSplit? Function()? split, Category? category, bool? categoryChosen}) => Txn(
+  Txn copyWith({TxnSplit? Function()? split, Category? category, bool? categoryChosen, TxnPayback? payback}) => Txn(
     id: id,
     at: at,
     title: title,
@@ -153,6 +158,7 @@ class Txn {
     mandate: mandate,
     paysCard: paysCard,
     transfer: transfer,
+    payback: payback ?? this.payback,
   );
 
   /// The split as the Splits tab lists it (null when not split or without
@@ -317,14 +323,72 @@ class SplitPayment {
 
 /// One payment under a person on the Splits tab.
 class PersonShare {
-  const PersonShare({required this.payment, required this.amountMinor, required this.settled});
+  const PersonShare({required this.payment, required this.amountMinor, required this.settled, this.settledBy});
   final SplitPayment payment;
   final int amountMinor;
   final bool settled;
+
+  /// The friend's payment that settled it (T13), when one did: Undo
+  /// reopens it.
+  final SettledBy? settledBy;
+}
+
+/// Money a friend sent, as Activity labels it (T13): "Paid back · [about]".
+class TxnPayback {
+  const TxnPayback({required this.person, required this.about});
+
+  /// Who sent it.
+  final String person;
+
+  /// What it settled: a payment's title, or a few ("Dinner and Cab").
+  final String about;
+}
+
+/// A share settled by a friend's payment (T13): the credit [creditId] of
+/// [amountMinor] that came on [at].
+class SettledBy {
+  const SettledBy({required this.creditId, required this.at, required this.amountMinor});
+  final String creditId;
+  final DateTime at;
+  final int amountMinor;
+}
+
+/// Money from someone who owes the owner that matched none of their parts
+/// exactly (T13): never settled by itself; the person's sheet asks.
+class PaybackSuggestion {
+  const PaybackSuggestion({required this.creditId, required this.amountMinor, required this.at});
+  final String creditId;
+  final int amountMinor;
+  final DateTime at;
+}
+
+/// What auto-settle (T13, `paybacks.dart`) recorded, as the screens show it.
+class PaybackMarks {
+  const PaybackMarks({this.settledBy = const {}, this.suggestions = const {}, this.paidBack = const {}});
+
+  static const none = PaybackMarks();
+
+  /// By [settledKey] of the payment and the person.
+  final Map<String, SettledBy> settledBy;
+
+  /// By person id.
+  final Map<int, List<PaybackSuggestion>> suggestions;
+
+  /// By the credit's transaction id.
+  final Map<String, TxnPayback> paidBack;
+
+  static String settledKey(String txnId, int personId) => '$txnId|$personId';
 }
 
 class PersonBalance {
-  const PersonBalance(this.name, this.amountMinor, {this.payments = const [], this.personId, this.remindedAt});
+  const PersonBalance(
+    this.name,
+    this.amountMinor, {
+    this.payments = const [],
+    this.personId,
+    this.remindedAt,
+    this.suggestions = const [],
+  });
   final String name;
 
   /// The remembered person's id (F7), when known.
@@ -339,6 +403,10 @@ class PersonBalance {
 
   /// Their parts of split payments, newest first, settled ones included.
   final List<PersonShare> payments;
+
+  /// Money they sent that matched none of their parts exactly (T13), newest
+  /// first; only while they owe the owner.
+  final List<PaybackSuggestion> suggestions;
 }
 
 /// Each person's balance over [payments] (their open shares: owed to you for
@@ -347,18 +415,29 @@ class PersonBalance {
 /// then by name. Shares of orphaned splits are listed under the person but
 /// not counted. A person whose shares are all settled (or orphaned) is
 /// listed with 0. [ids] gives each remembered person's id by [personKey]
-/// of their name; [remindedAt], by id, when they were last reminded (T12).
+/// of their name; [remindedAt], by id, when they were last reminded (T12);
+/// [paybacks], the shares friends' payments settled and the suggestions
+/// (T13).
 List<PersonBalance> balancesOf(
   List<SplitPayment> payments, {
   Map<String, int> ids = const {},
   Map<int, DateTime> remindedAt = const {},
+  PaybackMarks paybacks = PaybackMarks.none,
 }) {
   final byKey = <String, (String, List<PersonShare>)>{};
   final ordered = [...payments]..sort((a, b) => (b.at ?? DateTime(0)).compareTo(a.at ?? DateTime(0)));
   for (final p in ordered) {
     for (final x in p.split.shares) {
       final (name, list) = byKey[personKey(x.name)] ??= (x.name, <PersonShare>[]);
-      list.add(PersonShare(payment: p, amountMinor: x.amountMinor, settled: x.settled));
+      final id = x.personId ?? ids[personKey(x.name)];
+      list.add(
+        PersonShare(
+          payment: p,
+          amountMinor: x.amountMinor,
+          settled: x.settled,
+          settledBy: x.settled && id != null ? paybacks.settledBy[PaybackMarks.settledKey(p.txnId, id)] : null,
+        ),
+      );
       byKey[personKey(x.name)] = (name, list);
     }
   }
@@ -376,6 +455,9 @@ List<PersonBalance> balancesOf(
         payments: list,
         personId: ids[key],
         remindedAt: ids[key] == null ? null : remindedAt[ids[key]],
+        suggestions: (amounts[key] ?? 0) > 0 && ids[key] != null
+            ? paybacks.suggestions[ids[key]] ?? const []
+            : const [],
       ),
   ];
   out.sort((a, b) {

@@ -1,6 +1,7 @@
 // All payments, payees and notes in this file are synthetic test data.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:money_app/app/paybacks.dart';
 import 'package:money_app/app/entry_actions.dart';
 import 'package:money_app/app/review_actions.dart';
 import 'package:money_app/app/snapshot.dart';
@@ -524,13 +525,15 @@ void main() {
 class _NoSplits implements SplitActions {
   @override
   People? get people => null;
+  @override
+  Paybacks? get paybacks => null;
 
   @override
   Future<void> saveSplit(String txnId, TxnSplit split) async {}
   @override
   Future<void> deleteSplit(String txnId) async {}
   @override
-  Future<void> settleShare(String txnId, String person, {required bool settled}) async {}
+  Future<void> settleShare(String txnId, String person, {required bool settled, int? personId}) async {}
 }
 
 class _Settle implements ReviewActions {

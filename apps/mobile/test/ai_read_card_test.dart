@@ -12,6 +12,7 @@ class CardApi extends JobApi {
   CardApi(this.jobs) : super(const []);
   List<Map> jobs;
   final starts = <(String, bool)>[];
+  bool accept = true;
   final cancels = <String>[];
 
   @override
@@ -20,7 +21,7 @@ class CardApi extends JobApi {
   @override
   Future<bool> aiJobStart(String kind, {bool now = false}) async {
     starts.add((kind, now));
-    return true;
+    return accept;
   }
 
   @override
@@ -68,6 +69,15 @@ void main() {
     expect(find.text('Read now'), findsNothing);
     await tester.tap(find.textContaining('Read $backlogThreshold messages'));
     expect(api.starts, [('read', false)]);
+    jobs.dispose();
+  });
+
+  testWidgets('Read now tells the user when the model is busy', (tester) async {
+    final api = CardApi([])..accept = false;
+    final jobs = await pump(tester, api, const ReadStats(10, 50));
+    await tester.tap(find.text('Read now'));
+    await tester.pump();
+    expect(find.textContaining('busy'), findsOneWidget);
     jobs.dispose();
   });
 }

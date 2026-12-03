@@ -31,7 +31,16 @@ class AiReadCard extends StatelessWidget {
     // ~8 s per message on a Pixel 8 GPU.
     final minutes = (left * 8 / 60).ceil();
     final readNow = TextButton(
-      onPressed: jobs.modelBusy ? null : () => jobs.start('read', now: true),
+      onPressed: jobs.modelBusy
+          ? null
+          : () async {
+              // False when the model lane is busy (e.g. a read just started).
+              if (!await jobs.start('read', now: true) && context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(content: Text('The model is busy; try again in a moment.')),
+                );
+              }
+            },
       child: const Text('Read now'),
     );
     return Card.outlined(

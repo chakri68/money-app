@@ -112,6 +112,10 @@ const backlogThreshold = 5;
 /// throttle.
 const backlogPause = Duration(milliseconds: 1500);
 
+/// A backlog re-plans after this many messages, so messages that arrive
+/// meanwhile (newest first) get to the front within about a minute and a half.
+const backlogRound = 10;
+
 /// A message captured live this recently is read at once even while a
 /// backlog waits (at most [backlogThreshold] of them per run).
 const liveWindow = Duration(hours: 1);
@@ -149,6 +153,24 @@ Future<void> runReadJob(
   await withLedger(api, ledger, (ledger) => _read(api, model, ledger, now: now, pause: pause, clock: clock));
 }
 
+/// Reads the live captures from the last [liveWindow] still to read (at most
+/// [backlogThreshold]), planned afresh: some may have arrived during the run.
+Future<void> _readFresh(
+  CaptureApi api,
+  String model,
+  DateTime Function() clock,
+  Future<void> Function(StoredEvent) readOne,
+) async {
+  final since = clock().subtract(liveWindow);
+  final todo = toRead(await api.events(), await loadReads(api), await loadRuleBook(api), model,
+      from: await loadTrackFrom(api));
+  final fresh = todo.where((e) => e.source == 'sms-live' && e.receivedAt.isAfter(since)).take(backlogThreshold);
+  for (final e in fresh) {
+    if (await api.jobCancelled()) return;
+    await readOne(e);
+  }
+}
+
 Future<void> _read(
   CaptureApi api,
   String model,
@@ -180,24 +202,18 @@ Future<void> _read(
       done++;
     }
 
-    for (var i = 0; i < todo.length; i++) {
+    // A backlog reads [backlogRound] messages, then plans again.
+    final round = backlog ? todo.take(backlogRound) : todo;
+    for (final e in round) {
       if (await api.jobCancelled()) return;
       // In use or off the charger (now, or since the last message): read only
       // fresh live captures, then wait again.
       if (backlog && !(await api.deviceState()).allowsBacklog) {
-        final since = clock().subtract(liveWindow);
-        final fresh = todo
-            .skip(i)
-            .where((e) => e.source == 'sms-live' && e.receivedAt.isAfter(since))
-            .take(backlogThreshold);
-        for (final e in fresh) {
-          if (await api.jobCancelled()) return;
-          await readOne(e);
-        }
+        await _readFresh(api, model, clock, readOne);
         await api.jobDefer();
         return;
       }
-      await readOne(todo[i]);
+      await readOne(e);
       if (backlog) await pause(backlogPause);
     }
   }

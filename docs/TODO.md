@@ -66,7 +66,8 @@ Then:
 
 Branch `track-from`:
 - Track from a date: import, read, record and count only from it; default start of this month, saved once; Activity row with three choices (`baddd09`); formats card and decisions follow the date (`571d0ce`)
-- Polite long reads: a backlog (> 5 to read) waits for charging and screen off, pauses between messages, stops when the screen comes on and resumes later; live reads at once; Read now on the AI reading card (this branch, commit "Backlog model reads wait for charging and screen off")
+- Polite long reads: a backlog (> 5 to read) waits for charging and screen off, pauses between messages, stops when the screen comes on and resumes later; live reads at once; Read now on the AI reading card (`2dafc63`)
+- Polite reads review fixes: charging = plugged and a 2-min minimum re-queue delay (no loop under Adaptive Charging), live SMS first during a backlog (re-plan every 10), model closed after model jobs, Read now says when busy (this commit: "Backlog reads: no re-queue loop, live SMS first, model released")
 
 Branch `multi-institution` ([ADR-004](architecture/adr-004-multi-institution-ledger.md)):
 - Region pack and institution registry; HDFC literals in data, signatures unchanged (golden test) (`38bf304`, `22cad9d`, `e6aa7ff`)

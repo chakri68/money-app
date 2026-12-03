@@ -43,9 +43,14 @@ import java.util.concurrent.TimeUnit
  * triggers: app start, after the queue worker, the Read button) has no
  * constraints; Dart reads a few messages at once, but a backlog only while
  * charging with the screen off, and otherwise calls `jobDefer`. The read is
- * then queued again as "backlog": it requires charging, and when the screen is
- * on it starts after [BACKLOG_RECHECK_MINUTES]; a screen-off receiver (while
- * the process lives) starts it at once. "now" (Read now) ignores the rules.
+ * then queued again as "backlog": it requires charging (plugged in) and starts
+ * after [requeueDelayMinutes]; a screen-off receiver (while the process lives)
+ * starts it at once. "now" (Read now) ignores the rules.
+ *
+ * A backlog run usually starts with the app in the background, where Android
+ * 12+ refuses a foreground service: it then runs as a plain job, without a
+ * notification, until the system stops it (about 10 minutes); WorkManager
+ * runs it again later and saved readings make it resume.
  */
 class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
 
@@ -60,6 +65,16 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
 
         /** A backlog read waiting while the screen is on looks again this often. */
         const val BACKLOG_RECHECK_MINUTES = 10L
+
+        /**
+         * Every re-queue waits at least this long, so a read that cannot run
+         * (e.g. the system and the job disagree on "charging") never loops.
+         */
+        const val REQUEUE_MIN_DELAY_MINUTES = 2L
+
+        /** Delay of a re-queued backlog read. The screen-off receiver skips it. */
+        fun requeueDelayMinutes(screenOn: Boolean): Long =
+            if (screenOn) BACKLOG_RECHECK_MINUTES else REQUEUE_MIN_DELAY_MINUTES
 
         /** Tag of a read waiting for charging and screen off. */
         const val WAITING_TAG = "mode:backlog"
@@ -132,7 +147,7 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
          * [BACKLOG_RECHECK_MINUTES] (or at screen off, see [watchScreenOff]).
          */
         private fun waitAgain(context: Context) {
-            val delay = if (screenOn(context)) BACKLOG_RECHECK_MINUTES else 0L
+            val delay = requeueDelayMinutes(screenOn(context))
             WorkManager.getInstance(context).enqueueUniqueWork(
                 unique("model"),
                 ExistingWorkPolicy.APPEND_OR_REPLACE,
@@ -174,11 +189,14 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
         fun screenOn(context: Context): Boolean =
             context.getSystemService(android.os.PowerManager::class.java)?.isInteractive ?: true
 
-        /** On a charger, as WorkManager's charging constraint sees it. */
+        /**
+         * Plugged in. Not the battery's "charging" status: the system's charging
+         * constraint also counts a plugged phone that holds its charge (Pixel
+         * Adaptive Charging, 80% limit), and the two must agree.
+         */
         fun charging(context: Context): Boolean {
             val i = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return false
-            val status = i.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
-            return status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
+            return i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
         }
 
         fun cancel(context: Context, kind: String) {
@@ -218,11 +236,14 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
             return Result.success()
         }
         progress[lane] = intArrayOf(0, 0)
-        try {
+        foreground = try {
             setForegroundAsync(foregroundInfo(0, 0)).get()
+            true
         } catch (e: Exception) {
-            // Still runs, just without the foreground guarantee.
+            // Still runs, as a plain job (e.g. a backlog read started in the
+            // background on Android 12+): the system may stop it after ~10 min.
             Log.w("MoneyLlm", "foreground refused: ${e.javaClass.simpleName}")
+            false
         }
 
         val done = CountDownLatch(1)
@@ -250,9 +271,12 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
             }
         }
 
-        // Dart polls isStopped between items, so a cancel ends within one item.
+        // Dart polls isStopped between items, so a cancel (or the system's
+        // timeout) ends within one item; that item is saved or read again later.
         val finished = done.await(6, TimeUnit.HOURS)
         main.post { engine?.destroy(); engine = null }
+        // Free the model's GPU memory and RAM until the next model job.
+        if (lane == "model") runCatching { LlmEngine.close() }
         Log.i("MoneyLlm", "job $kind finished=$finished stopped=$isStopped deferred=$deferred")
         if (finished && deferred && !isStopped) runCatching { waitAgain(applicationContext) }
         return if (finished) Result.success() else Result.retry()
@@ -262,6 +286,7 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
     private val lane get() = LANES.getValue(kind)
 
     @Volatile private var deferred = false
+    @Volatile private var foreground = false
 
     /** Called from Dart: a backlog read stopped to wait for charging and screen off. */
     fun defer() {
@@ -271,7 +296,7 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
     /** Called from Dart through the channel. */
     fun reportProgress(done: Int, total: Int) {
         progress[lane] = intArrayOf(done, total)
-        setForegroundAsync(foregroundInfo(done, total))
+        if (foreground) setForegroundAsync(foregroundInfo(done, total))
     }
 
     private fun foregroundInfo(done: Int, total: Int): ForegroundInfo {

@@ -95,15 +95,48 @@ void main() {
     expect(api.deviceChecks, 0);
   });
 
+  StoredEvent live(int id, DateTime at) => StoredEvent.fromMap({
+        'id': id,
+        'source': 'sms-live',
+        'receivedAt': at.millisecondsSinceEpoch,
+        'sender': 'VM-HDFCBK',
+        'body': upiA,
+        'result': observationJson(parseGenericSms(upiA), upiA),
+      });
+
+  List<int> readOrder(JobApi api) =>
+      [for (final k in api.store.keys) if (k.startsWith('read:')) int.parse(k.substring(5))];
+
+  test('a live SMS that arrives during a backlog run is read before the run waits again', () async {
+    final events = backlog(8);
+    final api = JobApi(events);
+    var checks = 0;
+    api.device = () {
+      if (++checks <= 3) return idle;
+      // Arrived while the 3rd message was being read; then the screen came on.
+      if (checks == 4) events.add(live(100, now.subtract(const Duration(seconds: 5))));
+      return inUse;
+    };
+    await run(api);
+    expect(readOrder(api), hasLength(4));
+    expect(readOrder(api).last, 100, reason: 'read before waiting again');
+    expect(api.defers, 1);
+  });
+
+  test('a backlog re-plans every round, so a new message goes to the front', () async {
+    final events = backlog(25);
+    final api = JobApi(events);
+    var checks = 0;
+    api.device = () {
+      if (++checks == 3) events.add(live(100, now));
+      return idle;
+    };
+    await run(api);
+    expect(api.proposeCalls, 26);
+    expect(readOrder(api).indexOf(100), backlogRound, reason: 'first in the next round');
+  });
+
   test('a new live SMS is read at once even while a backlog waits', () async {
-    StoredEvent live(int id, DateTime at) => StoredEvent.fromMap({
-          'id': id,
-          'source': 'sms-live',
-          'receivedAt': at.millisecondsSinceEpoch,
-          'sender': 'VM-HDFCBK',
-          'body': upiA,
-          'result': observationJson(parseGenericSms(upiA), upiA),
-        });
     final api = JobApi([
       ...backlog(8),
       live(100, now.subtract(const Duration(minutes: 2))),

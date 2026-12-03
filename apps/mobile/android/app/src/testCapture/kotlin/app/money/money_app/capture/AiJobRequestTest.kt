@@ -25,6 +25,13 @@ class AiJobRequestTest {
     }
 
     @Test
+    fun everyRequeueWaitsAtLeastTheMinimum() {
+        assertEquals(AiJobWorker.REQUEUE_MIN_DELAY_MINUTES, AiJobWorker.requeueDelayMinutes(screenOn = false))
+        assertEquals(AiJobWorker.BACKLOG_RECHECK_MINUTES, AiJobWorker.requeueDelayMinutes(screenOn = true))
+        assertTrue(AiJobWorker.REQUEUE_MIN_DELAY_MINUTES >= 2)
+    }
+
+    @Test
     fun liveReadNowAndOtherJobsRunUnconstrained() {
         for ((kind, mode) in listOf(
             "read" to AiJobWorker.MODE_AUTO,

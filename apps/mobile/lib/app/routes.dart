@@ -6,7 +6,7 @@
 ///
 /// Link forms (host = route name):
 /// - `money://add?dir=out|in[&cash=1]` (cash: the Cash account picked)
-/// - `money://txn/<id>`
+/// - `money://txn/<id>[?section=category]` (section: open that part of its sheet)
 /// - `money://review`, `money://review/<id>`
 /// - `money://split/<txnId>`
 /// - `money://splits`, `money://splits/<personId>`
@@ -57,7 +57,7 @@ sealed class AppRoute {
     final q = uri.queryParameters;
     return switch (uri.host) {
       'add' when arg == null => _add(q),
-      'txn' when arg != null => TxnRoute(arg),
+      'txn' when arg != null => _txn(arg, q['section']),
       'review' => ReviewRoute(id: arg),
       'split' when arg != null => SplitRoute(arg),
       'splits' => SplitsRoute(personId: arg),
@@ -92,6 +92,13 @@ sealed class AppRoute {
     };
     if (cash == null) return null;
     return AddRoute(direction: dir, cash: cash);
+  }
+
+  static AppRoute? _txn(String id, String? section) {
+    if (section == null) return TxnRoute(id);
+    final known = TxnSection.values.where((s) => s.name == section).firstOrNull;
+    // An unknown section opens the sheet as usual (an older build, a newer link).
+    return TxnRoute(id, section: known);
   }
 
   static AppRoute? _activity(Map<String, String> q) {
@@ -148,18 +155,26 @@ final class AddRoute extends AppRoute {
   int get hashCode => Object.hash('add', direction, cash);
 }
 
-/// One payment's detail sheet (the ledger's transaction id).
+/// A part of a payment's sheet a link may open at.
+enum TxnSection {
+  /// Its category picker (a question about the payment's category).
+  category,
+}
+
+/// One payment's detail sheet (the ledger's transaction id), optionally
+/// opened at [section].
 final class TxnRoute extends AppRoute {
-  const TxnRoute(this.id);
+  const TxnRoute(this.id, {this.section});
   final String id;
+  final TxnSection? section;
 
   @override
-  Uri _link() => AppRoute._uri('txn', arg: id);
+  Uri _link() => AppRoute._uri('txn', arg: id, query: {'section': ?section?.name});
 
   @override
-  bool operator ==(Object other) => other is TxnRoute && other.id == id;
+  bool operator ==(Object other) => other is TxnRoute && other.id == id && other.section == section;
   @override
-  int get hashCode => Object.hash('txn', id);
+  int get hashCode => Object.hash('txn', id, section);
 }
 
 /// The Review tab, optionally at one message (the ledger's message id).

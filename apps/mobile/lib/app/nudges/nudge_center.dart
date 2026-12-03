@@ -53,6 +53,8 @@ class ShownNudge {
     required this.showDetails,
     required this.priority,
     this.route,
+    this.tag,
+    this.actions = const [],
   });
   final int id;
   final NudgeKind kind;
@@ -67,6 +69,13 @@ class ShownNudge {
   /// A `money://` link, or null to open the app as it was.
   final String? route;
 
+  /// The nudge's tag: an action's tap carries it back (with the kind), so
+  /// the handler knows which nudge it answers.
+  final String? tag;
+
+  /// Its buttons (each a broadcast to the app's own receiver, never a link).
+  final List<NudgeAction> actions;
+
   Map<String, Object?> toMap() => {
     'id': id,
     'kind': kind.name,
@@ -76,6 +85,8 @@ class ShownNudge {
     'showDetails': showDetails,
     'priority': priority.name,
     'route': route,
+    'tag': tag,
+    'actions': [for (final a in actions) a.toJson()],
   };
 }
 
@@ -121,9 +132,10 @@ enum NudgeOutcome {
 ///    `staleAfter` is dropped instead.
 ///
 /// [cancel] takes a nudge back (shown or waiting), e.g. a question answered
-/// in the app. Actions on a notification (T7, T11, T13) never travel as
-/// `money://` links (any app can send one): they will come through the
-/// app's own non-exported receiver (decisions.md).
+/// in the app. Actions on a notification ([Nudge.actions]: T7, T11, T13)
+/// never travel as `money://` links (any app can send one): they come
+/// through the app's own non-exported receiver and the `nudgeAction` job
+/// (`nudge_actions.dart`, decisions.md "Nudge actions").
 ///
 /// The lock screen shows the kind's redacted line unless the user chose
 /// `Prefs.lockScreenDetails`. What was shown, and what waits, is kept per
@@ -202,6 +214,17 @@ class NudgeCenter {
       // Nothing shown, or no notifications in this build.
       debugPrint('Nudge cancel failed: ${e.runtimeType}');
     }
+  });
+
+  /// When the first nudge of [kind] held for quiet hours is due, or null
+  /// when none of that kind waits (a feature that posts one at a time, like
+  /// ask once, waits for it).
+  Future<DateTime?> heldUntil(NudgeKind kind) => _locked(() async {
+    DateTime? first;
+    for (final w in (await _load(kind)).$2.waiting) {
+      if (first == null || w.until.isBefore(first)) first = w.until;
+    }
+    return first;
   });
 
   /// Shows the nudges whose quiet hours have ended, or that the current
@@ -336,6 +359,8 @@ class NudgeCenter {
           showDetails: showDetails,
           priority: n.priority,
           route: n.route?.toUri().toString(),
+          tag: n.tag,
+          actions: n.actions,
         ),
       );
     } on Object {

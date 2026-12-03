@@ -19,7 +19,15 @@ enum JobKind {
   reminders(label: 'Reminder check'),
 
   /// Shows the nudges held for quiet hours when they end (`NudgeCenter`).
-  nudgeFlush(label: 'Held notifications');
+  nudgeFlush(label: 'Held notifications'),
+
+  /// Ask once (T7): the next new payee's category question, when the last
+  /// one's hour is up (the insights job asks the first itself).
+  ask(label: 'Next payment question'),
+
+  /// Applies the buttons tapped on notifications (`nudge_actions.dart`),
+  /// started by Kotlin's `NudgeActionReceiver`.
+  nudgeAction(label: 'Notification answers');
 
   // Never rename a value: the name is the Kotlin job kind and a store key
   // (`job:<name>`).

@@ -37,7 +37,9 @@ typedef TxnActionsBuilder = List<Widget> Function(BuildContext context, TxnDetai
 /// its split edited or deleted. Its category can be changed: with [payees]
 /// (payee memory) for its payee, with [entries] for a payment with no payee.
 /// With [entries] a payment entered by hand can be edited ([accounts] and
-/// [payeeMemory] feed the entry sheet) or deleted (with Undo).
+/// [payeeMemory] feed the entry sheet) or deleted (with Undo). With
+/// [openCategory] the category picker opens over it at once (a link from
+/// a question about the category).
 Future<void> showTxnSheet(
   BuildContext context,
   Txn txn, {
@@ -51,6 +53,7 @@ Future<void> showTxnSheet(
   PayeeMemory? payeeMemory,
   List<AccountChoice> accounts = const [],
   DateTime? trackedFrom,
+  bool openCategory = false,
 }) {
   // The sheet's route sits above the shell's PrivacyMode: carry it over so
   // amounts (and message text) stay blurred.
@@ -72,6 +75,7 @@ Future<void> showTxnSheet(
         payeeMemory: payeeMemory,
         accounts: accounts,
         trackedFrom: trackedFrom,
+        openCategory: openCategory,
       );
       return privacy == null ? sheet : PrivacyMode(notifier: privacy, child: sheet);
     },
@@ -93,6 +97,7 @@ class TxnSheet extends StatefulWidget {
     this.payeeMemory,
     this.accounts = const [],
     this.trackedFrom,
+    this.openCategory = false,
   });
   final Txn txn;
   final TxnDetailSource? details;
@@ -111,6 +116,9 @@ class TxnSheet extends StatefulWidget {
   final List<AccountChoice> accounts;
   final DateTime? trackedFrom;
 
+  /// Opens the category picker once the sheet is up.
+  final bool openCategory;
+
   @override
   State<TxnSheet> createState() => _TxnSheetState();
 }
@@ -122,6 +130,16 @@ class _TxnSheetState extends State<TxnSheet> {
   late Category _category = widget.txn.category;
   late bool _chosen = widget.txn.categoryChosen;
   var _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.openCategory) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _changeCategory(context);
+      });
+    }
+  }
 
   /// Where a category picked here is remembered: payee memory for its payee,
   /// else the payment alone; null when neither can be written.

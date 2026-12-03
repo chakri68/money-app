@@ -129,6 +129,8 @@ Map<String, String> sampleJobRuns(DateTime now) {
       (JobKind.digest, at(21, 0)),
       (JobKind.reminders, at(9, 0)),
       (JobKind.nudgeFlush, at(8, 0)),
+      (JobKind.ask, at(19, 15)),
+      (JobKind.nudgeAction, at(18, 20)),
     ])
       JobLog.keyOf(kind): jsonEncode(
         JobRun(kind: kind, period: dayKey(done), startedAt: done, finishedAt: done).toJson(),

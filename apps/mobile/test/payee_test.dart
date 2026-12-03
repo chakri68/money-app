@@ -95,4 +95,31 @@ void main() {
     expect(displayPayee('hnm.payu@icici', merchant: 'H&M'), 'H&M');
     expect(displayPayee('onemg.rzp@icici', merchant: '1mg'), '1mg');
   });
+
+  test('a business, as far as the app can tell (ask once asks only them)', () {
+    // The model names only businesses.
+    expect(looksLikeBusiness('rahul.sharma@okaxis', merchant: 'Acme Cafe'), isTrue);
+    for (final shop in [
+      'acmestyle.40912345@okicici',
+      'blinkit.rzp@okaxis',
+      'billing@streamco.com',
+      'ACME FOODS PVT LTD',
+      'PYU*ACMEFOODS BLR',
+      'ZENFOODSLTD',
+    ]) {
+      expect(looksLikeBusiness(shop), isTrue, reason: shop);
+    }
+    for (final maybePerson in [
+      'rahul.sharma@okaxis',
+      '9876543210@ybl',
+      'asha.9876543210@okhdfc',
+      'gpay-11234567@okbizaxis',
+      'friend@gmail.com',
+      'ASHA RAO',
+      null,
+      ' ',
+    ]) {
+      expect(looksLikeBusiness(maybePerson), isFalse, reason: maybePerson);
+    }
+  });
 }

@@ -37,12 +37,18 @@ object NudgeChannels {
     fun forKind(kind: String): NudgeChannel? = byKind[kind]
 }
 
+/** A button on a notification (Dart `NudgeAction`): what it does, its text. */
+data class NudgeButton(val id: String, val label: String)
+
 /**
  * One notification as `NudgeCenter` decided it (Dart `ShownNudge.toMap`),
- * validated: a known kind, bounded text, a link only when it is one of ours.
+ * validated: a known kind, bounded text, a link only when it is one of ours,
+ * at most [NudgeActions.MAX] buttons with valid ids (only with a tag, which
+ * a tap carries back).
  */
 data class NudgeRequest(
     val id: Int,
+    val kind: String,
     val channel: NudgeChannel,
     val title: String,
     val body: String,
@@ -50,17 +56,28 @@ data class NudgeRequest(
     val showDetails: Boolean,
     val high: Boolean,
     val route: String?,
+    val tag: String? = null,
+    val actions: List<NudgeButton> = emptyList(),
 ) {
     companion object {
         fun from(args: Map<*, *>): NudgeRequest {
             val kind = args["kind"] as? String ?: throw IllegalArgumentException("kind")
             val channel = NudgeChannels.forKind(kind) ?: throw IllegalArgumentException("unknown kind")
+            val tag = (args["tag"] as? String)?.takeIf(NudgeActions::validTag)
+            val actions = if (tag == null) emptyList() else (args["actions"] as? List<*>).orEmpty().mapNotNull {
+                val a = it as? Map<*, *> ?: return@mapNotNull null
+                val id = (a["id"] as? String)?.takeIf(NudgeActions::validAction) ?: return@mapNotNull null
+                val label = (a["label"] as? String)?.take(NudgeActions.MAX_LABEL)?.takeIf { l -> l.isNotBlank() }
+                    ?: return@mapNotNull null
+                NudgeButton(id, label)
+            }.take(NudgeActions.MAX)
             val title = (args["title"] as? String)?.take(80) ?: throw IllegalArgumentException("title")
             val body = (args["body"] as? String)?.take(200) ?: throw IllegalArgumentException("body")
             val lockScreen = (args["lockScreen"] as? String)?.take(80) ?: throw IllegalArgumentException("lockScreen")
             val id = (args["id"] as? Number)?.toInt() ?: throw IllegalArgumentException("id")
             return NudgeRequest(
                 id = id,
+                kind = kind,
                 channel = channel,
                 title = title,
                 body = body,
@@ -68,6 +85,8 @@ data class NudgeRequest(
                 showDetails = args["showDetails"] == true,
                 high = args["priority"] == "high",
                 route = (args["route"] as? String)?.takeIf(Links::isAppLink),
+                tag = tag,
+                actions = actions,
             )
         }
     }
@@ -76,7 +95,9 @@ data class NudgeRequest(
 /**
  * The only place that posts notifications (F3). Dart's `NudgeCenter`
  * decides what to show; this posts it on its kind's channel, with the
- * redacted lock-screen version and a tap that opens its `money://` link.
+ * redacted lock-screen version, a tap that opens its `money://` link, and
+ * its buttons, each an explicit broadcast to the app's own non-exported
+ * [NudgeActionReceiver] (never a link: [NudgeActions]).
  */
 object Notifier {
     fun cancel(context: Context, id: Int) {
@@ -121,7 +142,7 @@ object Notifier {
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle(r.lockScreen)
             .build()
-        val n = NotificationCompat.Builder(context, r.channel.id)
+        val b = NotificationCompat.Builder(context, r.channel.id)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle(r.title)
             .setContentText(r.body)
@@ -132,7 +153,8 @@ object Notifier {
             .setPriority(if (r.high) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
             .setContentIntent(tap)
             .setAutoCancel(true)
-            .build()
+        r.actions.forEachIndexed { i, a -> b.addAction(0, a.label, NudgeActions.pendingIntent(context, r, i, a)) }
+        val n = b.build()
         try {
             NotificationManagerCompat.from(context).notify(r.id, n)
         } catch (_: SecurityException) {

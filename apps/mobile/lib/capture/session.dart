@@ -23,7 +23,7 @@ import 'process_queue.dart';
 /// settings (F6, [JobPlanner]).
 class DeviceSession {
   DeviceSession({this.api = const CaptureApi(), LedgerMoneySource? source})
-    : source = source ?? LedgerMoneySource(api);
+    : source = source ?? LedgerMoneySource(api, nudges: nudgesOf(api));
 
   final CaptureApi api;
   final LedgerMoneySource source;

@@ -35,6 +35,41 @@ const maskedPayeePrefix = 'UPI ••';
 /// id (a person's, or a shared QR), not a real name.
 bool isMaskedPayee(String name) => name.startsWith(maskedPayeePrefix);
 
+/// The payee of a payment is a business (a shop, a service), not a person,
+/// as far as the app can tell; when it cannot tell, false. The model leads
+/// (ADR-003): it names every business ([merchant], its `merchant_name`) and
+/// never a private person, so a named merchant is a business. Without the
+/// model's name, only the [counterparty]'s shape says so: a UPI id with a
+/// gateway or store part (`acme.rzp@…`, `acme.40912345@…`), an email
+/// address at a brand's domain, or a company or card descriptor
+/// (`ACME FOODS PVT LTD`, `PYU*ACME`). A plain name or a personal UPI id
+/// (`rahul.sharma@…`, a phone number) may be a person: false. Ask once
+/// asks only about businesses (people are never asked).
+bool looksLikeBusiness(String? counterparty, {String? merchant}) {
+  if (merchant != null && merchant.trim().isNotEmpty) return true;
+  final s = counterparty?.trim().replaceFirst(RegExp(r'^vpa\s+', caseSensitive: false), '');
+  if (s == null || s.isEmpty) return false;
+  final at = s.indexOf('@');
+  if (at > 0 && !s.contains(' ')) {
+    final domain = s.substring(at + 1).toLowerCase().split('.');
+    if (domain.length > 1) {
+      // An email address: a brand's domain, not a mail host.
+      return !_mailHosts.contains(domain.first) && domain.first.length >= 3;
+    }
+    final segments = s.substring(0, at).toLowerCase().split(RegExp(r'[._\-/]')).where((p) => p.isNotEmpty).toList();
+    if (segments.length < 2 || upiGatewayPrefixes.contains(segments.first)) return false;
+    bool storeId(String p) => RegExp(r'^\d+$').hasMatch(p) && !RegExp(r'^(91)?[6-9]\d{9}$').hasMatch(p);
+    return RegExp(r'^[a-z]{3,}$').hasMatch(segments.first) &&
+        segments.skip(1).every((p) => storeId(p) || upiMarkers.contains(p));
+  }
+  if (s.contains('*')) return true;
+  final words = s.toLowerCase().split(RegExp(r'[\s.,]+'));
+  return words.any(_companyWords.contains) || words.any((w) => _gluedNoise.hasMatch(w));
+}
+
+/// Words only a company's name carries.
+const _companyWords = {'pvt', 'ltd', 'limited', 'private', 'llp', 'inc', 'llc', 'corp', 'corporation', 'company'};
+
 /// Kept as written when title-casing ALL CAPS names.
 const payeeAcronyms = {
   'ICCL', 'UPI', 'NEFT', 'IMPS', 'RTGS', 'SIP', 'EMI', 'ATM', 'HDFC', 'ICICI', 'SBI', 'IDFC', 'LIC', 'BSE', //

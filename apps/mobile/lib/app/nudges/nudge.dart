@@ -1,3 +1,5 @@
+import 'package:flutter/foundation.dart' show immutable;
+
 import '../routes.dart';
 
 /// What a notification is about. Each kind is one Android channel (Kotlin
@@ -19,15 +21,17 @@ enum NudgeKind {
     live: true,
   ),
 
-  /// "Swiggy Instamart → Groceries?" (T7).
+  /// "Swiggy Instamart → Groceries?" (T7, `ask_once.dart`): at most one an
+  /// hour, once per payee ever (payee memory's `askedCategoryAt`).
   askCategory(
     label: 'Questions about payments',
-    detail: 'A new payee to sort, once per payee.',
+    detail: 'A new shop in Other: pick its category from the notification.',
     lockScreen: 'A question about a payment',
     dedupeFor: Duration(days: 90),
     rateLimit: 1,
     rateWindow: Duration(hours: 1),
     staleAfter: Duration(days: 7),
+    live: true,
   ),
 
   /// 80% and 100% of a budget (T8).
@@ -151,6 +155,42 @@ enum NudgeKind {
 /// until they end. [high] may pop up on screen (Android priority).
 enum NudgePriority { low, normal, high }
 
+/// A button on a notification (decisions.md "Nudge actions"). A tap never
+/// travels as a `money://` link: Kotlin's non-exported `NudgeActionReceiver`
+/// stores `{kind, tag, action}` (`NudgeActionInbox`) and starts the
+/// `nudgeAction` job, which hands it to the kind's `NudgeActionHandler` and
+/// cancels the nudge. [id] says what to do (`cat:food`, later `paid`,
+/// `undo`): letters, digits and `:._-`, at most [maxId]; the handler reads
+/// it with the nudge's tag. [label] is the button's text.
+@immutable
+class NudgeAction {
+  NudgeAction(this.id, String label) : label = Nudge._cut(label, maxLabel) {
+    if (!_id.hasMatch(id)) throw ArgumentError.value(id, 'id');
+  }
+
+  /// Android shows at most three buttons.
+  static const maxActions = 3;
+  static const maxId = 40;
+  static const maxLabel = 24;
+  static final _id = RegExp(r'^[a-z0-9:._-]{1,40}$');
+
+  final String id;
+  final String label;
+
+  Map<String, Object?> toJson() => {'id': id, 'label': label};
+
+  /// Null when [j] is not an action this build reads.
+  static NudgeAction? fromJson(Object? j) => switch (j) {
+    {'id': final String id, 'label': final String label} when _id.hasMatch(id) => NudgeAction(id, label),
+    _ => null,
+  };
+
+  @override
+  bool operator ==(Object other) => other is NudgeAction && other.id == id && other.label == label;
+  @override
+  int get hashCode => Object.hash(id, label);
+}
+
 /// One notification a feature wants to show. Built by a feature (or a job)
 /// and handed to `NudgeCenter.post`, which decides whether and when it shows.
 /// [title] and [body] may name amounts and payees: the lock screen shows
@@ -165,14 +205,19 @@ class Nudge {
     this.route,
     this.priority = NudgePriority.normal,
     String? tag,
+    List<NudgeAction> actions = const [],
   }) : title = _cut(title, maxTitle),
        body = _cut(body, maxBody),
-       tag = tag ?? dedupeKey;
+       tag = _cut(tag ?? dedupeKey, maxTag),
+       actions = List.unmodifiable(actions.take(NudgeAction.maxActions));
 
   /// Longest title and body kept (stored while waiting, shown, and what
   /// Kotlin accepts).
   static const maxTitle = 80;
   static const maxBody = 200;
+
+  /// Longest tag kept (it rides in an action's intent).
+  static const maxTag = 200;
 
   static String _cut(String s, int max) => s.length <= max ? s : '${s.substring(0, max - 1)}…';
 
@@ -193,6 +238,10 @@ class Nudge {
   final NudgePriority priority;
   final DateTime createdAt;
 
+  /// Buttons on the notification (at most [NudgeAction.maxActions]); a tap
+  /// reaches the kind's `NudgeActionHandler` with [tag], never a screen.
+  final List<NudgeAction> actions;
+
   Map<String, Object?> toJson() => {
     'kind': kind.name,
     'title': title,
@@ -202,6 +251,7 @@ class Nudge {
     'tag': tag,
     'priority': priority.name,
     'at': createdAt.millisecondsSinceEpoch,
+    if (actions.isNotEmpty) 'actions': [for (final a in actions) a.toJson()],
   };
 
   /// Null when [j] is not a nudge this build knows.
@@ -222,6 +272,10 @@ class Nudge {
       priority: priority,
       createdAt: DateTime.fromMillisecondsSinceEpoch(at),
       route: route is String ? AppRoute.parseString(route) : null,
+      actions: [
+        if (j['actions'] case final List list)
+          for (final a in list) ?NudgeAction.fromJson(a),
+      ],
     );
   }
 }

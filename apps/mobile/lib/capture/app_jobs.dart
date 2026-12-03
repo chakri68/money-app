@@ -6,19 +6,27 @@ library;
 import 'package:flutter/foundation.dart';
 import 'package:money_storage/money_storage.dart';
 
+import '../app/ask_once.dart';
 import '../app/home_widget.dart';
 import '../app/insights.dart' show Payment, paymentsOf;
 import '../app/jobs/entries.dart';
 import '../app/jobs/job_kind.dart';
 import '../app/jobs/job_plan.dart';
 import '../app/jobs/job_runner.dart';
+import '../app/nudges/nudge.dart';
+import '../app/nudges/nudge_actions.dart';
 import '../app/nudges/nudge_center.dart';
+import '../app/snapshot.dart';
 import '../app/prefs.dart';
 import 'capture_api.dart';
 import 'capture_kv.dart';
 import 'ledger.dart';
 import 'ledger_snapshot.dart';
 import 'track_from.dart';
+
+/// How long taps on notification buttons wait when they could not be
+/// applied (the ledger could not be opened, a write failed).
+const nudgeActionRetry = Duration(minutes: 15);
 
 /// After a pass that changed the ledger (the queue worker, a read, apply):
 /// the insights job runs soon. Never throws (no job system in tests and the
@@ -56,17 +64,46 @@ Future<void> runAppJob(
   switch (kind) {
     case JobKind.nudgeFlush:
       await center.flush();
-      final now = clock();
-      await log.save(JobRun(kind: kind, period: dayKey(now), startedAt: now, finishedAt: now));
+      await _saveRun(log, kind, clock());
     case JobKind.insights:
-      await _withPayments(api, ledger, clock, (payments) async {
+      await _withSnapshot(api, ledger, clock, (s, store) async {
         await JobRunner(
           log: log,
           nudges: center,
-        ).run(const InsightsEntry(), await _context(prefs, log, clock(), payments));
+        ).run(const InsightsEntry(), await _context(prefs, log, clock(), paymentsOf(s.txns)));
+        // Ask once: a question about the newest new payee in Other.
+        await _ask(api, store, s, center: center, jobs: jobs, now: clock());
       });
       // The widget's figure from what insights saved (chained update).
       await homeWidgetOf(api, prefs: prefs).publish();
+    case JobKind.ask:
+      await _withSnapshot(
+        api,
+        ledger,
+        clock,
+        (s, store) => _ask(api, store, s, center: center, jobs: jobs, now: clock()),
+      );
+      await _saveRun(log, kind, clock());
+    case JobKind.nudgeAction:
+      final inbox = NudgeActionInbox(CaptureKeyValueStore(api));
+      await withLedger(api, ledger, (store) async {
+        // Without a ledger (it cannot be opened now) the taps wait.
+        if (store == null) return;
+        final payees = LedgerMoneySource(api, ledger: store, jobs: jobs, nudges: center);
+        final applied = await applyNudgeActions(
+          inbox,
+          center: center,
+          handlers: {NudgeKind.askCategory: AskCategoryAnswers(payees)},
+          now: clock(),
+        );
+        // Categories changed: saved insights follow.
+        if (applied > 0) await jobs.chain(JobKind.insights);
+      });
+      // Taps left (no ledger now, a write failed): tried again later.
+      if ((await inbox.pending()).taps.isNotEmpty) {
+        await jobs.schedule(JobKind.nudgeAction, clock().add(nudgeActionRetry));
+      }
+      await _saveRun(log, kind, clock());
     case JobKind.digest || JobKind.reminders:
       try {
         await _withPayments(api, ledger, clock, (payments) async {
@@ -103,10 +140,44 @@ Future<void> _withPayments(
   LedgerStore? ledger,
   DateTime Function() clock,
   Future<void> Function(List<Payment>) body,
+) => _withSnapshot(api, ledger, clock, (s, _) => body(paymentsOf(s.txns)));
+
+/// [_withPayments] with the whole snapshot (payee memory's stored choices
+/// too) and the open ledger.
+Future<void> _withSnapshot(
+  CaptureApi api,
+  LedgerStore? ledger,
+  DateTime Function() clock,
+  Future<void> Function(MoneySnapshot, LedgerStore) body,
 ) => withLedger(api, ledger, (ledger) async {
   if (ledger == null) return;
   final from = await loadTrackFrom(api, now: clock);
   await notePostedPayees(ledger, trackFrom: from);
   final s = await snapshotFromLedger(ledger, trackFrom: from, now: clock());
-  return body(paymentsOf(s.txns));
+  return body(s, ledger);
 });
+
+/// A run of a job with no period of its own (Settings shows when it ran).
+Future<void> _saveRun(JobLog log, JobKind kind, DateTime now) =>
+    log.save(JobRun(kind: kind, period: dayKey(now), startedAt: now, finishedAt: now));
+
+/// Ask once (T7) over [s]: never fails the job that runs it (insights'
+/// saved state and the widget come first); logs no payee.
+Future<void> _ask(
+  CaptureApi api,
+  LedgerStore store,
+  MoneySnapshot s, {
+  required NudgeCenter center,
+  required JobScheduler jobs,
+  required DateTime now,
+}) async {
+  try {
+    await AskOnce(
+      center: center,
+      payees: LedgerMoneySource(api, ledger: store, jobs: jobs, nudges: center),
+      jobs: jobs,
+    ).run(s.txns, s.payeeChoices, now: now);
+  } on Object catch (e) {
+    debugPrint('Ask once failed: ${e.runtimeType}');
+  }
+}

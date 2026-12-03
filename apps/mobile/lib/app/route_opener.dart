@@ -66,7 +66,7 @@ class RouteOpener {
           account: cash ? cashAccountId : null,
           now: now,
         );
-      case TxnRoute(:final id):
+      case TxnRoute(:final id, :final section):
         final data = await _data();
         final txn = data == null ? null : _txn(data, id);
         if (data == null || txn == null || !context.mounted) return;
@@ -82,6 +82,8 @@ class RouteOpener {
           payeeMemory: data.payees,
           accounts: data.accounts,
           trackedFrom: data.trackedFrom,
+          // A question about its category (ask once) opens the picker.
+          openCategory: section == TxnSection.category,
         );
       case SplitRoute(:final txnId):
         final data = await _data();

@@ -8,7 +8,9 @@
 /// Only the foundations use it directly: settings through `Prefs` (F5,
 /// `settings:`), the nudge log through `NudgeCenter` (F3, `nudge:`), job
 /// runs through `JobLog` (F6, `job:`), the home-screen widget's figure
-/// through `HomeWidget` (`widget:today`, from saved insights).
+/// through `HomeWidget` (`widget:today`, from saved insights), taps on
+/// notification buttons through `NudgeActionInbox` (`nudgeAction:`, written
+/// by Kotlin's receiver).
 abstract interface class KeyValueStore {
   /// Every entry whose key starts with [prefix].
   Future<Map<String, String>> read(String prefix);

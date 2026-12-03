@@ -55,6 +55,13 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/money_widget_info" />
         </receiver>
+        <!-- Nudge actions (decisions.md): a notification's buttons are
+             explicit broadcasts here. Not exported, no intent filter: only
+             the app's own PendingIntents reach it (never a money:// link).
+             Guarded by NudgeActionsTest. -->
+        <receiver
+            android:name=".capture.NudgeActionReceiver"
+            android:exported="false" />
         <service
             android:name=".quick.AddPaymentTile"
             android:exported="true"

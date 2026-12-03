@@ -137,6 +137,11 @@ void main() {
     links.open(const SettingsRoute(section: 'notifications'));
     await t.pumpAndSettle();
     expect(settings, ['notifications']);
+
+    // A question about its category (ask once) opens the picker over the payment.
+    links.open(const TxnRoute('sample-1', section: TxnSection.category));
+    await t.pumpAndSettle();
+    expect(find.text('For every payment to Swiggy.'), findsOneWidget);
   });
 
   testWidgets('money://add?dir=out&cash opens the add sheet spent, on Cash, at the amount with the keypad up', (t) async {

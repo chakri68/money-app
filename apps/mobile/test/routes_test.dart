@@ -14,6 +14,10 @@ void main() {
         'money://add?dir=out&cash=1',
       );
       expect(const TxnRoute('t-1').toUri().toString(), 'money://txn/t-1');
+      expect(
+        const TxnRoute('t-1', section: TxnSection.category).toUri().toString(),
+        'money://txn/t-1?section=category',
+      );
       expect(const ReviewRoute().toUri().toString(), 'money://review');
       expect(const SplitRoute('t 2').toUri().toString(), 'money://split/t%202');
       expect(const BudgetRoute().toUri().toString(), 'money://budget');
@@ -25,6 +29,12 @@ void main() {
     test('parse reads them back', () {
       expect(AppRoute.parseString('money://add?dir=in'), const AddRoute(direction: AddDirection.received));
       expect(AppRoute.parseString('money://txn/abc'), const TxnRoute('abc'));
+      expect(
+        AppRoute.parseString('money://txn/abc?section=category'),
+        const TxnRoute('abc', section: TxnSection.category),
+      );
+      // A section this build does not know opens the sheet as usual.
+      expect(AppRoute.parseString('money://txn/abc?section=receipt'), const TxnRoute('abc'));
       // The widget's and the shortcut's "Cash"; a bare flag reads the same.
       const cash = AddRoute(direction: AddDirection.spent, cash: true);
       expect(AppRoute.parseString('money://add?dir=out&cash=1'), cash);
@@ -66,16 +76,17 @@ void main() {
     test('round trip: parse(toUri(r)) == r for random routes, and parsing never throws', () {
       final rnd = Random(3);
       const chars = 'abcXYZ019-_.~ /?#&=%:@!é₹';
-      String id() => String.fromCharCodes(
-        List.generate(1 + rnd.nextInt(40), (_) => chars.codeUnitAt(rnd.nextInt(chars.length))),
-      ).replaceAll(RegExp(r'^\s+|\s+$'), 'x').replaceAll(RegExp(r'^\.{1,2}$'), 'dot');
+      String id() =>
+          String.fromCharCodes(List.generate(1 + rnd.nextInt(40), (_) => chars.codeUnitAt(rnd.nextInt(chars.length))))
+              .replaceAll(RegExp(r'^\s+|\s+$'), 'x')
+              .replaceAll(RegExp(r'^\.{1,2}$'), 'dot');
       String? maybe(String Function() f) => rnd.nextBool() ? f() : null;
       DateTime day() => DateTime(1990 + rnd.nextInt(80), 1 + rnd.nextInt(12), 1 + rnd.nextInt(31));
       const filters = ['digest', 'out', 'cat:food', 'a-b_c'];
       const sections = ['notifications', 'budgets', 'lock'];
       AppRoute route() => switch (rnd.nextInt(9)) {
         0 => AddRoute(direction: rnd.nextBool() ? null : AddDirection.values[rnd.nextInt(2)], cash: rnd.nextBool()),
-        1 => TxnRoute(id()),
+        1 => TxnRoute(id(), section: rnd.nextBool() ? TxnSection.category : null),
         2 => ReviewRoute(id: maybe(id)),
         3 => SplitRoute(id()),
         4 => SplitsRoute(personId: maybe(id)),

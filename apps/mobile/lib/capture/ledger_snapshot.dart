@@ -4,10 +4,12 @@ import 'package:money_ingestion/money_ingestion.dart';
 import 'package:money_reconciliation/money_reconciliation.dart';
 import 'package:money_storage/money_storage.dart';
 
+import '../app/ask_once.dart' show askAnswered;
 import '../app/entry_actions.dart';
 import '../app/insights.dart' show AnomalyReason, monthToDate, paymentsOf;
 import '../app/jobs/job_kind.dart';
 import '../app/money_source.dart';
+import '../app/nudges/nudge_center.dart';
 import '../app/payee.dart';
 import '../app/payee_memory.dart';
 import '../app/prefs.dart';
@@ -500,10 +502,14 @@ SettleKind settleKindOf(UserDecision d) => switch (d) {
 /// [changed] tells the screens to load again.
 class LedgerMoneySource extends ChangeNotifier
     implements MoneySource, TxnDetailSource, ReviewActions, MessageReader, SplitActions, EntryActions, PayeeActions {
-  LedgerMoneySource(this.api, {this.now = DateTime.now, this.ledger, JobScheduler? jobs})
+  LedgerMoneySource(this.api, {this.now = DateTime.now, this.ledger, JobScheduler? jobs, this.nudges})
     : jobs = jobs ?? CaptureJobScheduler(api);
   final CaptureApi api;
   final DateTime Function() now;
+
+  /// Takes back a question about a payee's category once the user chose
+  /// one (ask once, T7); null: none to take back (tests).
+  final NudgeCenter? nudges;
 
   /// Chains the insights job after a payment entered by hand or a Review
   /// decision changes the payments, so
@@ -723,6 +729,7 @@ class LedgerMoneySource extends ChangeNotifier
   @override
   Future<EntrySaved> addEntry(EntryInput input) async {
     final saved = await _read((store) => store.addManual(_manualInput(input)));
+    await _answered(input);
     await _rememberEntryAccount(input.accountId);
     await _paymentsChanged();
     return EntrySaved(saved.entry.messageId, inReview: saved.txnId == null);
@@ -731,6 +738,7 @@ class LedgerMoneySource extends ChangeNotifier
   @override
   Future<EntrySaved> editEntry(String entryId, EntryInput input) async {
     final saved = await _read((store) => store.editManual(_entryId(entryId), _manualInput(input)));
+    await _answered(input);
     await _paymentsChanged();
     return EntrySaved(saved.entry.messageId, inReview: saved.txnId == null, looksRecorded: saved.lookalikes.isNotEmpty);
   }
@@ -774,6 +782,7 @@ class LedgerMoneySource extends ChangeNotifier
     final change = await _read(
       (store) => store.setPayeeCategory(payeeKeyOf(payee), category?.name, payments: payments),
     );
+    if (nudges case final center?) await askAnswered(center, payee);
     changed();
     return () => _payeeWrite((store) => store.undoPayeeCategory(change));
   }
@@ -792,6 +801,14 @@ class LedgerMoneySource extends ChangeNotifier
   @override
   Future<void> setFine(PayeeRef payee, AnomalyReason reason, {required bool fine}) =>
       _payeeWrite((store) => store.setPayeeFine(payeeKeyOf(payee), reason.name, fine: fine));
+
+  /// An entry saved with a payee and a category chose that payee's
+  /// category: their question goes (ask once).
+  Future<void> _answered(EntryInput i) async {
+    final center = nudges;
+    final payee = PayeeRef.entered(i.payee, credit: i.credit);
+    if (center != null && payee != null && i.category != null) await askAnswered(center, payee);
+  }
 
   Future<void> _payeeWrite(Future<void> Function(LedgerStore) write) async {
     await _read(write);

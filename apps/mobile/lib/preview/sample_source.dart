@@ -209,6 +209,7 @@ class SampleMoneySource extends ChangeNotifier
     splits: this,
     people: _book,
     log: PaybackLog(_paybackStore),
+    groups: this,
     now: () => sampleSnapshot().asOf,
     onChanged: notifyListeners,
   );
@@ -872,7 +873,10 @@ class SampleMoneySource extends ChangeNotifier
 
   @override
   Future<String> saveExpense(int groupId, ExpenseDraft draft, {String? entryId}) async {
-    _open(groupId);
+    final g = _open(groupId);
+    if (!g.members.contains(draft.paidBy) || !draft.shares.every((x) => g.members.contains(x.personId))) {
+      throw const GroupProblem(GroupProblemKind.notMember);
+    }
     checkSplit(draft.totalMinor, SplitParts(draft.yourMinor, [for (final x in draft.shares) x.amountMinor]));
     final id = entryId ?? 'entry:${_nextEntry++}';
     final before = _splits[id];
@@ -906,11 +910,15 @@ class SampleMoneySource extends ChangeNotifier
     int? to,
     required int amountMinor,
     required DateTime at,
+    String? entryId,
   }) async {
+    if (entryId != null && _groupEntries.containsKey(entryId)) return entryId;
     _open(groupId);
     if (amountMinor <= 0 || from == to) throw ArgumentError('not a settle-up');
+    final g = _group(groupId);
+    if (![?from, ?to].every(g.members.contains)) throw const GroupProblem(GroupProblemKind.notMember);
     final names = {for (final p in await _book.allPeople()) p.id: p.name};
-    final id = 'entry:${_nextEntry++}';
+    final id = entryId ?? 'entry:${_nextEntry++}';
     _groupEntries[id] = _SampleEntry(groupId, GroupEntryKind.settlement, 'Settled up', at, from);
     _splits[id] = TxnSplit(
       totalMinor: amountMinor,
@@ -923,11 +931,58 @@ class SampleMoneySource extends ChangeNotifier
     return id;
   }
 
+  /// As the ledger: the parts that are still what was read are paid, the
+  /// rest is a settle-up (checked first, so nothing is half done).
   @override
-  Future<void> deleteGroupEntry(String entryId) async {
-    _groupEntries.remove(entryId);
+  Future<SettledLine> settleLine(
+    int groupId, {
+    int? from,
+    int? to,
+    required int amountMinor,
+    required DateTime at,
+    List<PartPay> parts = const [],
+  }) async {
+    _open(groupId);
+    if (amountMinor <= 0 || from == to) throw ArgumentError('not a settle-up');
+    final applied = <({String txnId, int personId, int appliedMinor, int paidAfter})>[];
+    for (final p in parts) {
+      final x = _share(p.txnId, '', p.personId).$2;
+      if (x.paidMinor != p.expectedPaid) continue;
+      final after = (x.paidMinor + p.deltaMinor).clamp(0, x.amountMinor).toInt();
+      if (after == x.paidMinor) continue;
+      _writeShare(p.txnId, '', p.personId, (_) => after, at: at);
+      applied.add((txnId: p.txnId, personId: p.personId, appliedMinor: after - x.paidMinor, paidAfter: after));
+    }
+    final rest = amountMinor - applied.fold<int>(0, (a, p) => a + p.appliedMinor);
+    final entry = rest > 0 ? await recordSettlement(groupId, from: from, to: to, amountMinor: rest, at: at) : null;
+    notifyListeners();
+    return SettledLine(parts: applied, entryId: entry, entryMinor: rest, amountMinor: amountMinor);
+  }
+
+  @override
+  Future<int> undoSettle(SettledLine settled) async {
+    var reverted = 0;
+    for (final p in settled.parts) {
+      final x = _share(p.txnId, '', p.personId).$2;
+      if (x.paidMinor != p.paidAfter) continue;
+      final after = (x.paidMinor - p.appliedMinor).clamp(0, x.amountMinor).toInt();
+      _writeShare(p.txnId, '', p.personId, (_) => after);
+      reverted += x.paidMinor - after;
+    }
+    if (settled.entryId case final id? when _groupEntries.containsKey(id)) {
+      reverted += _splits[id]?.totalMinor ?? 0;
+      await deleteGroupEntry(id);
+    }
+    notifyListeners();
+    return reverted;
+  }
+
+  @override
+  Future<bool> deleteGroupEntry(String entryId) async {
+    final had = _groupEntries.remove(entryId) != null;
     _splits.remove(entryId);
     notifyListeners();
+    return had;
   }
 
   /// When each share was settled (as storage keeps `settled_at`), by

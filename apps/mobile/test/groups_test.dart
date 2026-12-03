@@ -7,6 +7,7 @@ import 'package:money_app/app/budgets.dart';
 import 'package:money_app/app/groups.dart';
 import 'package:money_app/app/money_source.dart';
 import 'package:money_app/app/prefs.dart';
+import 'package:money_app/app/reminders.dart';
 import 'package:money_app/app/snapshot.dart';
 import 'package:money_app/app/theme.dart';
 import 'package:money_app/capture/capture_api.dart';
@@ -114,6 +115,40 @@ void main() {
       );
     });
 
+    test('the share text dates a trip of another year with its year', () {
+      final old = GroupView(
+        id: 2,
+        name: 'Goa trip',
+        startsOn: DateTime(2025, 12, 1),
+        endsOn: DateTime(2025, 12, 4),
+        members: trip.members,
+        entries: trip.entries,
+      );
+      expect(groupShareText(old, you: 'Kiran', now: DateTime(2026, 12, 4)), startsWith('Goa trip · 1–4 Dec 2025 · '));
+    });
+
+    test('Remind for a line never asks for more than they owe overall; each line is a choice', () {
+      final line = trip.figures.lines.firstWhere((l) => l.from == ravi);
+      expect(Groups.reminderFor(trip, line)!.amountMinor, 230000);
+      final net = Groups.reminderFor(trip, line, overallMinor: 50000)!;
+      expect((net.amountMinor, net.about, net.whole), (50000, netAbout, true));
+      expect(Groups.reminderFor(trip, line, overallMinor: -100), isNull);
+      final choices = reminderChoices(
+        const PersonBalance(
+          'Ravi',
+          300000,
+          groups: [
+            PersonGroupLine(groupId: 1, name: 'Goa trip', amountMinor: 230000),
+            PersonGroupLine(groupId: 2, name: 'Flat', amountMinor: 70000),
+          ],
+        ),
+      );
+      expect(
+        [for (final c in choices) (c.amountMinor, c.about, c.whole)],
+        [(300000, 'Goa trip and Flat', true), (230000, 'Goa trip', false), (70000, 'Flat', false)],
+      );
+    });
+
     test('balances: a payment in a group counts through its plan, loose ones person by person', () {
       final dinner = trip.entries.first;
       final loose = SplitPayment(
@@ -141,15 +176,6 @@ void main() {
       expect(a.loosePayments.map((x) => x.payment.txnId), ['cab']);
       expect(a.groups.single.amountMinor, -140000);
       expect(people.where((p) => p.name == 'Ravi'), isEmpty, reason: 'nothing between Ravi and you');
-    });
-
-    test('equal parts: the rest paise go to the payer, else to you', () {
-      String parts(({int yourMinor, Map<int, int> theirs})? p) => '${p?.yourMinor} ${p?.theirs}';
-      expect(parts(equalParts(1000, you: true, people: [1, 2], payer: 2)), '333 {1: 333, 2: 334}');
-      expect(parts(equalParts(1000, you: true, people: [1, 2])), '334 {1: 333, 2: 333}');
-      expect(parts(equalParts(1000, you: false, people: [1, 2], payer: 9)), '0 {1: 500, 2: 500}');
-      expect(parts(equalParts(1001, you: false, people: [1, 2])), '0 {1: 501, 2: 500}');
-      expect(equalParts(1000, you: false, people: const []), isNull);
     });
 
     test('payments to add: the owner\'s debits in the days, inclusive; transfers and credits never', () {
@@ -298,22 +324,25 @@ void main() {
       group = (await source.load()).group(id)!;
       expect(group.figures.lines.where((l) => l.from?.name == 'Asha' && l.youGet), isEmpty);
       expect(group.figures.people.firstWhere((p) => p.member?.name == 'Asha').netMinor, 1000);
-      await source.groups.undo(done);
+      expect(await source.groups.undo(done), 46666 + 1000, reason: 'says exactly what it took back');
       group = (await source.load()).group(id)!;
       expect(group.entries.where((e) => e.kind == GroupEntryKind.settlement), isEmpty);
       expect(group.figures.lines.firstWhere((l) => l.from?.name == 'Asha').amountMinor, 46666);
     });
 
-    test('T13 auto-settle still sees group shares (they stay the person\'s payments)', () async {
-      final (id, _) = await trip();
-      final dinner = await txnOf('sms:1');
-      await source.groups.actions.addPayments(id, [dinner]);
-      final s = await source.load();
-      final a = s.people.firstWhere((p) => p.name == 'Asha');
-      expect(a.payments.map((x) => x.payment.txnId), [dinner]);
-      expect(a.loosePayments, isEmpty);
-      expect(a.groups.single.amountMinor, 30000);
-    });
+    test(
+      'group shares stay the person\'s payments; the group\'s line is what is owed (matching: paybacks_test)',
+      () async {
+        final (id, _) = await trip();
+        final dinner = await txnOf('sms:1');
+        await source.groups.actions.addPayments(id, [dinner]);
+        final s = await source.load();
+        final a = s.people.firstWhere((p) => p.name == 'Asha');
+        expect(a.payments.map((x) => x.payment.txnId), [dinner]);
+        expect(a.loosePayments, isEmpty);
+        expect(a.groups.single.amountMinor, 30000);
+      },
+    );
   });
 
   group('screens (preview data)', () {
@@ -357,6 +386,7 @@ void main() {
       expect(find.text('Zoya pays you'), findsNothing);
       await t.tap(find.text('Undo'));
       await t.pumpAndSettle();
+      expect(find.text('Undone.'), findsOneWidget);
       await money.refresh();
       await t.pumpAndSettle();
       expect(find.text('Zoya pays you'), findsOneWidget);

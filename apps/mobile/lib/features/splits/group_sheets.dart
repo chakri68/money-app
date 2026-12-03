@@ -1,6 +1,6 @@
 import 'package:flutter/services.dart' show FilteringTextInputFormatter, LengthLimitingTextInputFormatter;
 import 'package:material_ui/material_ui.dart';
-import 'package:money_domain/money_domain.dart' show AmountOutOfRange, Money;
+import 'package:money_domain/money_domain.dart' show AmountOutOfRange, Money, equalParts;
 
 import '../../app/amount.dart';
 import '../../app/groups.dart';

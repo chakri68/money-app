@@ -839,6 +839,7 @@ class LedgerMoneySource extends ChangeNotifier
     log: PaybackLog(CaptureKeyValueStore(api)),
     nudges: nudges,
     taps: taps,
+    groups: this,
     now: now,
     onChanged: changed,
   );
@@ -1166,16 +1167,72 @@ class LedgerMoneySource extends ChangeNotifier
     int? to,
     required int amountMinor,
     required DateTime at,
+    String? entryId,
   }) async {
-    final e = await _group((s) => s.recordSettlement(groupId, from: from, to: to, amountMinor: amountMinor, at: at));
+    final e = await _group(
+      (s) => s.recordSettlement(groupId, from: from, to: to, amountMinor: amountMinor, at: at, entryId: entryId),
+    );
     changed();
     return e.txnId;
   }
 
   @override
-  Future<void> deleteGroupEntry(String entryId) async {
-    await _group((s) => s.deleteGroupEntry(entryId));
+  Future<SettledLine> settleLine(
+    int groupId, {
+    int? from,
+    int? to,
+    required int amountMinor,
+    required DateTime at,
+    List<PartPay> parts = const [],
+  }) async {
+    final done = await _group(
+      (s) => s.settleGroupLine(
+        groupId,
+        from: from,
+        to: to,
+        amountMinor: amountMinor,
+        at: at,
+        parts: [
+          for (final p in parts)
+            ShareApply(p.txnId, p.personId, deltaMinor: p.deltaMinor, expectedPaid: p.expectedPaid),
+        ],
+      ),
+    );
+    await _paymentsChanged();
+    return SettledLine(
+      parts: [
+        for (final p in done.parts)
+          (txnId: p.txnId, personId: p.personId, appliedMinor: p.appliedMinor, paidAfter: p.paidAfter),
+      ],
+      entryId: done.entryId,
+      entryMinor: done.entryMinor,
+      amountMinor: amountMinor,
+    );
+  }
+
+  @override
+  Future<int> undoSettle(SettledLine settled) async {
+    final reverted = await _group(
+      (s) => s.undoGroupSettle(
+        GroupSettled(
+          parts: [
+            for (final p in settled.parts)
+              ShareApplied(p.txnId, p.personId, appliedMinor: p.appliedMinor, paidAfter: p.paidAfter),
+          ],
+          entryId: settled.entryId,
+          entryMinor: settled.entryMinor,
+        ),
+      ),
+    );
+    await _paymentsChanged();
+    return reverted;
+  }
+
+  @override
+  Future<bool> deleteGroupEntry(String entryId) async {
+    final gone = await _group((s) => s.deleteGroupEntry(entryId));
     changed();
+    return gone;
   }
 
   /// A groups write; storage's conflict as the app's ([GroupProblem]:

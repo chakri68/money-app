@@ -1654,11 +1654,14 @@ final class LedgerStore {
   }
 
   /// Removes the split of [txnId] (its people stay remembered). False when
-  /// there was none.
+  /// there was none; [StateError] for a group entry (see
+  /// [deleteGroupEntry]).
   Future<bool> deleteSplit(String txnId) => _db.transaction(() async {
     await _writeLock();
     final old = await (_db.select(_db.splits)..where((r) => r.txnId.equals(txnId))).getSingleOrNull();
     if (old == null) return false;
+    // A group entry is deleteGroupEntry's (it is no split of a payment).
+    if (old.kind != null) throw StateError('a group entry, not a split');
     await (_db.delete(_db.splitShares)..where((r) => r.splitId.equals(old.id))).go();
     await (_db.delete(_db.splits)..where((r) => r.id.equals(old.id))).go();
     return true;
@@ -1967,18 +1970,23 @@ final class LedgerStore {
   /// that entry; else a new one). Never in the ledger, so never the owner's
   /// spend. What was paid of each share is kept (capped), as for a split.
   /// Throws [StateError] for no such group, entry or payer, [GroupConflict]
-  /// when the group is archived, [ArgumentError] for a blank title, and
+  /// when the group is archived or the payer or someone sharing it is no
+  /// member ([GroupConflictKind.notMember]), [ArgumentError] for a blank
+  /// title, and
   /// [InvalidSplit] when the parts do not add up exactly.
   Future<StoredSplit> saveExpense(int groupId, ExpenseInput input, {String? entryId}) => _db.transaction(() async {
     await _writeLock();
     final old = entryId == null ? null : await _entryRow(entryId, EntryKind.expense);
     if (old?.groupId != groupId) await _openGroup(groupId);
     if (await person(input.paidBy) == null) throw StateError('no such payer');
+    final members = await _memberIds(groupId);
+    if (!members.contains(input.paidBy)) throw const GroupConflict(GroupConflictKind.notMember);
     final title = input.title.trim().replaceAll(RegExp(r'\s+'), ' ');
     if (title.isEmpty || title.length > 80)
       throw ArgumentError.value(input.title, 'title', 'must be 1 to 80 characters');
     final now = _clock().millisecondsSinceEpoch;
     final personIds = await _sharePeople(input.shares, now);
+    if (!personIds.every(members.contains)) throw const GroupConflict(GroupConflictKind.notMember);
     checkSplit(input.totalMinor, SplitParts(input.yourMinor, [for (final s in input.shares) s.amountMinor]));
     final id = await _writeSplit(
       old,
@@ -2005,29 +2013,58 @@ final class LedgerStore {
 
   /// Records that [from] paid [to] back [amountMinor] at [at] in group
   /// [groupId] (null: the owner), settling up outside the ledger ("Ravi
-  /// paid Asha ₹300", "you paid Asha"); the plan counts it. Throws
-  /// [ArgumentError] when the amount is not above 0 or both are the same,
-  /// [StateError] for no such group or person, [GroupConflict] when the
-  /// group is archived.
+  /// paid Asha ₹300", "you paid Asha"); the plan counts it. With [entryId]
+  /// (`entry:…`) the entry gets that id, and a second call with it returns
+  /// the first entry (a retried write records once). Throws [ArgumentError]
+  /// when the amount is not above 0 or both are the same, [StateError] for
+  /// no such group or person, [GroupConflict] when the group is archived or
+  /// either is no member.
   Future<StoredSplit> recordSettlement(
     int groupId, {
     required int? from,
     required int? to,
     required int amountMinor,
     required DateTime at,
+    String? entryId,
   }) => _db.transaction(() async {
     await _writeLock();
+    return _entryNamed(
+      await _settlement(groupId, from: from, to: to, amountMinor: amountMinor, at: at, entryId: entryId),
+    );
+  });
+
+  /// The row id of a new settle-up (or of the one already named [entryId]).
+  Future<int> _settlement(
+    int groupId, {
+    required int? from,
+    required int? to,
+    required int amountMinor,
+    required DateTime at,
+    String? entryId,
+  }) async {
     if (amountMinor <= 0) throw ArgumentError.value(amountMinor, 'amountMinor', 'must be above 0');
     if (from == to) throw ArgumentError('a person cannot pay themselves');
+    if (entryId != null && !entryId.startsWith(groupEntryPrefix)) {
+      throw ArgumentError.value(entryId, 'entryId', 'not an entry id');
+    }
+    if (entryId != null) {
+      final had = await (_db.select(_db.splits)..where((r) => r.txnId.equals(entryId))).getSingleOrNull();
+      if (had != null) {
+        if (had.kind != EntryKind.settlement.name || had.groupId != groupId) throw StateError('another entry');
+        return had.id;
+      }
+    }
     await _openGroup(groupId);
+    final members = await _memberIds(groupId);
     for (final p in [?from, ?to]) {
       if (await person(p) == null) throw StateError('no such person');
+      if (!members.contains(p)) throw const GroupConflict(GroupConflictKind.notMember);
     }
     final now = _clock().millisecondsSinceEpoch;
-    final id = await _writeSplit(
+    return _writeSplit(
       null,
       SplitsCompanion(
-        txnId: Value('$groupEntryPrefix-new-$now'),
+        txnId: Value(entryId ?? '$groupEntryPrefix-new-$now'),
         totalMinor: Value(amountMinor),
         direction: Value(Direction.debit.name),
         method: Value(SplitMethod.amounts.name),
@@ -2042,8 +2079,83 @@ final class LedgerStore {
       [if (to != null) ShareInput('', amountMinor, personId: to)],
       [?to],
     );
-    return _entryNamed(id);
+  }
+
+  /// Settles a line of group [groupId]'s plan in one transaction: pays
+  /// [parts] (each only while what was paid of it is still what the caller
+  /// read: a part changed meanwhile takes nothing), then records what of
+  /// [amountMinor] they did not take as a settle-up from [from] to [to]
+  /// (null: the owner). Either all of it is written or nothing (a failure
+  /// rolls back). Throws as [recordSettlement]; [ArgumentError] when a part
+  /// is not [from]'s share of a payment in the group, or they take more
+  /// than [amountMinor].
+  Future<GroupSettled> settleGroupLine(
+    int groupId, {
+    required int? from,
+    required int? to,
+    required int amountMinor,
+    required DateTime at,
+    List<ShareApply> parts = const [],
+  }) => _db.transaction(() async {
+    await _writeLock();
+    if (amountMinor <= 0) throw ArgumentError.value(amountMinor, 'amountMinor', 'must be above 0');
+    await _openGroup(groupId);
+    if (parts.fold<int>(0, (a, p) => a + (p.deltaMinor > 0 ? p.deltaMinor : 0)) > amountMinor) {
+      throw ArgumentError.value(parts, 'parts', 'more than the amount');
+    }
+    final applied = <ShareApplied>[];
+    for (final p in parts) {
+      final split = await (_db.select(_db.splits)..where((r) => r.txnId.equals(p.txnId))).getSingleOrNull();
+      if (split == null || split.groupId != groupId || split.kind != null || p.personId != from || p.deltaMinor <= 0) {
+        throw ArgumentError.value(p.txnId, 'parts', 'not their share of a payment in the group');
+      }
+      final row = await _share(p.txnId, p.personId);
+      if (row.paidMinor != p.expectedPaid) continue;
+      final target = (row.paidMinor + p.deltaMinor).clamp(0, row.amountMinor);
+      if (target == row.paidMinor) continue;
+      await _writePaid(row, target, at: at);
+      applied.add(ShareApplied(p.txnId, p.personId, appliedMinor: target - row.paidMinor, paidAfter: target));
+    }
+    final rest = amountMinor - applied.fold<int>(0, (a, p) => a + p.appliedMinor);
+    final entry = rest > 0
+        ? await _entryNamed(await _settlement(groupId, from: from, to: to, amountMinor: rest, at: at))
+        : null;
+    return GroupSettled(parts: applied, entryId: entry?.txnId, entryMinor: rest);
   });
+
+  /// Takes back what [settleGroupLine] wrote, in one transaction: each part
+  /// only while what was paid of it is still what the settle left it at
+  /// (else it is someone else's now and stays), and the settle-up entry.
+  /// What was really taken back, in all (0: nothing).
+  Future<int> undoGroupSettle(GroupSettled settled) => _db.transaction(() async {
+    await _writeLock();
+    var reverted = 0;
+    for (final p in settled.parts) {
+      final SplitShareRow row;
+      try {
+        row = await _share(p.txnId, p.personId);
+      } on StateError {
+        continue;
+      }
+      if (row.paidMinor != p.paidAfter) continue;
+      final target = (row.paidMinor - p.appliedMinor).clamp(0, row.amountMinor).toInt();
+      await _writePaid(row, target);
+      reverted += row.paidMinor - target;
+    }
+    if (settled.entryId case final id?) {
+      final old = await (_db.select(_db.splits)..where((r) => r.txnId.equals(id))).getSingleOrNull();
+      if (old != null && old.kind == EntryKind.settlement.name) {
+        reverted += old.totalMinor;
+        await (_db.delete(_db.splitShares)..where((r) => r.splitId.equals(old.id))).go();
+        await (_db.delete(_db.splits)..where((r) => r.id.equals(old.id))).go();
+      }
+    }
+    return reverted;
+  });
+
+  Future<Set<int>> _memberIds(int groupId) async => {
+    for (final m in await (_db.select(_db.groupMembers)..where((m) => m.groupId.equals(groupId))).get()) m.personId,
+  };
 
   /// Deletes group entry [entryId] (an expense or a settle-up). False when
   /// there was none.

@@ -248,6 +248,89 @@ void main() {
       await expectLater(store.recordSettlement(g.id, from: 999, to: asha, amountMinor: 1, at: t0), throwsStateError);
     });
 
+    test(
+      'entries name members only; a retried settle-up with its id records once; deleteSplit leaves entries',
+      () async {
+        final g = await store.createGroup('Goa', members: [asha]);
+        final outsider = ravi;
+        Matcher notMember = throwsA(isA<GroupConflict>().having((e) => e.kind, 'kind', GroupConflictKind.notMember));
+        await expectLater(store.recordSettlement(g.id, from: outsider, to: null, amountMinor: 1, at: t0), notMember);
+        ExpenseInput hotel({required int paidBy, required int other}) => ExpenseInput(
+          title: 'Hotel',
+          at: t0,
+          totalMinor: 3000,
+          paidBy: paidBy,
+          yourMinor: 1000,
+          shares: [
+            ShareInput('', 1000, personId: asha),
+            ShareInput('', 1000, personId: other),
+          ],
+        );
+        await expectLater(store.saveExpense(g.id, hotel(paidBy: outsider, other: asha)), notMember);
+        await expectLater(store.saveExpense(g.id, hotel(paidBy: asha, other: outsider)), notMember);
+        final a = await store.recordSettlement(
+          g.id,
+          from: asha,
+          to: null,
+          amountMinor: 500,
+          at: t0,
+          entryId: 'entry:x',
+        );
+        final b = await store.recordSettlement(
+          g.id,
+          from: asha,
+          to: null,
+          amountMinor: 500,
+          at: t0,
+          entryId: 'entry:x',
+        );
+        expect((a.txnId, b.txnId), ('entry:x', 'entry:x'));
+        expect(await store.groupEntries(), hasLength(1));
+        await expectLater(store.deleteSplit('entry:x'), throwsStateError);
+        expect(await store.groupEntries(), hasLength(1));
+      },
+    );
+
+    test('a line settled in one go: parts paid while unchanged, the rest a settle-up; undone exactly', () async {
+      final g = await store.createGroup('Goa', members: [asha, ravi]);
+      final dinner = await pay('sms:1', 90000);
+      final cab = await pay('sms:2', 30000, hours: 1);
+      await store.addToGroup(g.id, [dinner, cab]);
+      // Asha owes 30000 + 10000; the cab part changed since it was read.
+      await store.payShare(cab, asha, 1000);
+      final done = await store.settleGroupLine(
+        g.id,
+        from: asha,
+        to: null,
+        amountMinor: 45000,
+        at: t0,
+        parts: [
+          ShareApply(dinner, asha, deltaMinor: 30000, expectedPaid: 0),
+          ShareApply(cab, asha, deltaMinor: 10000, expectedPaid: 0),
+        ],
+      );
+      expect([for (final p in done.parts) (p.txnId, p.appliedMinor, p.paidAfter)], [(dinner, 30000, 30000)]);
+      expect(done.entryMinor, 15000, reason: 'what the changed cab part did not take');
+      expect((await store.split(done.entryId!))!.yourMinor, 15000);
+      // A failing write rolls everything back.
+      await expectLater(
+        store.settleGroupLine(
+          g.id,
+          from: asha,
+          to: null,
+          amountMinor: 100,
+          at: t0,
+          parts: [ShareApply(cab, ravi, deltaMinor: 100, expectedPaid: 0)],
+        ),
+        throwsArgumentError,
+      );
+      expect(await store.groupEntries(), hasLength(1));
+      expect(await store.undoGroupSettle(done), 45000);
+      expect((await store.split(dinner))!.shares.firstWhere((x) => x.person.id == asha).paidMinor, 0);
+      expect(await store.groupEntries(), isEmpty);
+      expect(await store.undoGroupSettle(done), 0, reason: 'nothing left to take back');
+    });
+
     test('a member with parts stays; only an empty group is deleted', () async {
       final g = await store.createGroup('Goa', members: [asha, ravi]);
       await store.addToGroup(g.id, [await pay('sms:1', 1000)]);

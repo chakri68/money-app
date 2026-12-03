@@ -15,7 +15,8 @@ import java.net.URLEncoder
  * WhatsApp or WhatsApp Business), falling back to the share sheet when
  * neither is installed. The app sends nothing itself: the user sends from
  * the app opened. Also opens a UPI pay link in a UPI app the user picks
- * (`openUpi`, T14), never paying anything itself. No `<queries>` are needed
+ * (`openUpi`, T14: started directly, no UPI app is `NO_APP`), never paying
+ * anything itself. No `<queries>` are needed
  * (starting an activity is not limited by package visibility); nothing is
  * logged or stored here.
  */
@@ -72,13 +73,15 @@ object Share {
         raw?.takeIf { it.length <= MAX_LINK && it.startsWith("upi://pay?") && it.none { c -> c.isWhitespace() } }
 
     /**
-     * Opens [link] in a UPI app the user picks (T14: paying a friend back).
-     * The app pays nothing: the user checks and pays in that app.
+     * Opens [link] in a UPI app (T14: paying a friend back), started
+     * directly so Android asks which app when there are several, and no
+     * UPI app is an error the screen explains (a chooser would open empty
+     * instead). The app pays nothing: the user checks and pays in that app.
      */
     private fun openUpi(activity: Activity, link: String): Boolean {
-        val view = Intent(Intent.ACTION_VIEW, Uri.parse(link))
+        val view = Intent(Intent.ACTION_VIEW, Uri.parse(link)).addCategory(Intent.CATEGORY_BROWSABLE)
         return try {
-            activity.startActivity(Intent.createChooser(view, null))
+            activity.startActivity(view)
             true
         } catch (e: ActivityNotFoundException) {
             false

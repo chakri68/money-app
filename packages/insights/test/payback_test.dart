@@ -294,4 +294,46 @@ void main() {
       }
     });
   });
+
+  group('groups (T14)', () {
+    test('a group line paid exactly settles that line; parts of group payments are never matched one by one', () {
+      // Ravi's dinner part sits in a group whose plan netted it: only his
+      // line (₹400 in the trip) and his loose cab part (₹1,000) are owed.
+      final ps = [
+        pay('cab', d2, 200000, shares: [part('ravi', 100000)]),
+        credit('c1', d3, 100000),
+        credit('c2', d4, 40000),
+      ];
+      final out = matchPaybacks(
+        ps,
+        senders: {'c1': 'ravi', 'c2': 'ravi'},
+        groupLines: const [GroupLine(groupId: 'g1', personId: 'ravi', amountMinor: 40000)],
+      );
+      expect((out[0] as ExactPayback).paymentIds, ['cab']);
+      final g = out[1] as GroupPayback;
+      expect((g.creditId, g.groupId), ('c2', 'g1'));
+    });
+
+    test('a line is settled once; two lines with the amount are a suggestion naming the groups', () {
+      final ps = [credit('c1', d3, 40000), credit('c2', d4, 40000), credit('c3', d4.add(const Duration(hours: 1)), 5)];
+      final out = matchPaybacks(
+        ps,
+        senders: {'c1': 'ravi', 'c2': 'ravi', 'c3': 'ravi'},
+        groupLines: const [GroupLine(groupId: 'g1', personId: 'ravi', amountMinor: 40000)],
+      );
+      expect(out.map((m) => m.runtimeType), [GroupPayback], reason: 'settled by c1, Ravi owes nothing more');
+      final two =
+          matchPaybacks(
+                [credit('c', d3, 40000)],
+                senders: {'c': 'ravi'},
+                groupLines: const [
+                  GroupLine(groupId: 'g1', personId: 'ravi', amountMinor: 40000),
+                  GroupLine(groupId: 'g2', personId: 'ravi', amountMinor: 40000),
+                ],
+              ).single
+              as InexactPayback;
+      expect(two.owedMinor, 80000);
+      expect(two.groupIds, ['g1', 'g2']);
+    });
+  });
 }

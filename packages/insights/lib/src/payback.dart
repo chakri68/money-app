@@ -55,6 +55,34 @@ final class ExactPayback extends Payback {
   String toString() => 'ExactPayback($creditId → $paymentIds${whole ? ', whole' : ''})';
 }
 
+/// The credit pays exactly what [personId] pays you in a group's settle-up
+/// plan ([groupId], a [GroupLine]): it settles that line (their open parts
+/// of your payments in the group first, the rest a settle-up; the caller's).
+final class GroupPayback extends Payback {
+  const GroupPayback({
+    required super.creditId,
+    required super.personId,
+    required super.amountMinor,
+    required super.at,
+    required this.groupId,
+  });
+  final String groupId;
+
+  @override
+  String toString() => 'GroupPayback($creditId → group $groupId)';
+}
+
+/// What [personId] pays you in group [groupId]'s settle-up plan
+/// ([amountMinor] > 0): a payment from them can settle it. Parts of
+/// payments in a group are netted by its plan, so they are never matched
+/// one by one: the line is.
+final class GroupLine {
+  const GroupLine({required this.groupId, required this.personId, required this.amountMinor});
+  final String groupId;
+  final String personId;
+  final int amountMinor;
+}
+
 /// The credit is from someone who owes you, but matches neither what is open
 /// of one part nor their whole balance (a part payment, an overpayment, or
 /// money for something else): only a suggestion, never settled by itself
@@ -66,10 +94,16 @@ final class InexactPayback extends Payback {
     required super.amountMinor,
     required super.at,
     required this.owedMinor,
+    this.groupIds = const [],
   });
 
-  /// What they owed you before it (insights' balance, positive).
+  /// What they owed you before it (insights' balance with their group
+  /// lines, positive).
   final int owedMinor;
+
+  /// The groups where they pay you something (a [GroupLine] not settled by
+  /// an earlier credit), which the user may settle with it.
+  final List<String> groupIds;
 
   @override
   String toString() => 'InexactPayback($creditId, owed $owedMinor)';
@@ -90,22 +124,33 @@ final class InexactPayback extends Payback {
 ///   a part paid in part counts what is left) → [ExactPayback] of that
 ///   part; several with that amount → the oldest
 ///   ([ExactPayback.sameAmount]);
+/// * else exactly one of P's [groupLines] (what they pay you in a group's
+///   plan) with exactly the credit's amount, not settled by an earlier
+///   credit → [GroupPayback] (several: a suggestion);
 /// * else, when P owes you (balance > 0) exactly the credit's amount and
 ///   every open part between you (both ways) is from before the credit, with
 ///   nothing else between you (no payment P paid for) → [ExactPayback.whole]
 ///   of all those parts;
-/// * else, when P owes you anything → [InexactPayback] (a suggestion);
+/// * else, when P owes you anything (their balance and group lines) →
+///   [InexactPayback] (a suggestion, naming their groups);
 /// * else nothing (P owes you nothing: just money received).
 ///
-/// Ids must be unique in [payments]. Exact in paise; independent of input
-/// order.
+/// [payments] must not hold payments in a group (their parts are the
+/// group's, netted by its plan: [groupLines] stand for them). Ids must be
+/// unique in [payments]. Exact in paise; independent of input order.
 List<Payback> matchPaybacks(
   Iterable<Payment> payments, {
   required Map<String, String> senders,
   Set<String> skip = const {},
   DateTime? since,
+  Iterable<GroupLine> groupLines = const [],
 }) {
   final all = [...payments]..sort(byTime);
+  final lines = <String, List<GroupLine>>{};
+  for (final l in groupLines) {
+    if (l.amountMinor > 0) (lines[l.personId] ??= []).add(l);
+  }
+  final linesTaken = <(String, String)>{};
   final balance = balancesOf(all);
   // Open parts between you and each person, in payments you made or
   // received (oldest first).
@@ -134,7 +179,15 @@ List<Payback> matchPaybacks(
       for (final (p, s) in open[person] ?? const <(Payment, Share)>[])
         if (!taken.contains((p.id, person))) (p, s),
     ];
-    final owed = balance[person] ?? 0;
+    final openLines = [
+      for (final l in lines[person] ?? const <GroupLine>[])
+        if (!linesTaken.contains((l.groupId, person))) l,
+    ];
+    final sameLine = [
+      for (final l in openLines)
+        if (l.amountMinor == c.amountMinor) l,
+    ];
+    final owed = (balance[person] ?? 0) + openLines.fold<int>(0, (a, l) => a + l.amountMinor);
     final same = [
       for (final (p, s) in left)
         if (p.flow == MoneyFlow.spend && p.at.isBefore(c.at) && s.openMinor == c.amountMinor) p,
@@ -149,8 +202,16 @@ List<Payback> matchPaybacks(
         parts: {same.first.id: c.amountMinor},
         sameAmount: same.length,
       );
-    } else if (owed > 0 &&
-        owed == c.amountMinor &&
+    } else if (sameLine.length == 1) {
+      match = GroupPayback(
+        creditId: c.id,
+        personId: person,
+        amountMinor: c.amountMinor,
+        at: c.at,
+        groupId: sameLine.single.groupId,
+      );
+    } else if ((balance[person] ?? 0) > 0 &&
+        balance[person] == c.amountMinor &&
         left.isNotEmpty &&
         !paidByThem.contains(person) &&
         left.every((x) => x.$1.at.isBefore(c.at))) {
@@ -163,10 +224,18 @@ List<Payback> matchPaybacks(
         whole: true,
       );
     } else if (owed > 0) {
-      match = InexactPayback(creditId: c.id, personId: person, amountMinor: c.amountMinor, at: c.at, owedMinor: owed);
+      match = InexactPayback(
+        creditId: c.id,
+        personId: person,
+        amountMinor: c.amountMinor,
+        at: c.at,
+        owedMinor: owed,
+        groupIds: [for (final l in openLines) l.groupId],
+      );
     }
     if (match == null) continue;
     out.add(match);
+    if (match is GroupPayback) linesTaken.add((match.groupId, person));
     if (match is ExactPayback) {
       for (final id in match.paymentIds) {
         final (p, s) = left.firstWhere((x) => x.$1.id == id);

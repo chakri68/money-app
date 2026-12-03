@@ -64,6 +64,36 @@ final class ExpenseInput {
   final List<ShareInput> shares;
 }
 
+/// What a settle-up pays of one share: [deltaMinor] (negative: takes off)
+/// on [personId]'s share of [txnId], only while what was paid of it is
+/// still [expectedPaid] (compare-and-set).
+final class ShareApply {
+  const ShareApply(this.txnId, this.personId, {required this.deltaMinor, required this.expectedPaid});
+  final String txnId;
+  final int personId;
+  final int deltaMinor;
+  final int expectedPaid;
+}
+
+/// What one share took in a settle-up: [appliedMinor], leaving [paidAfter]
+/// paid of it.
+final class ShareApplied {
+  const ShareApplied(this.txnId, this.personId, {required this.appliedMinor, required this.paidAfter});
+  final String txnId;
+  final int personId;
+  final int appliedMinor;
+  final int paidAfter;
+}
+
+/// What [LedgerStore.settleGroupLine] wrote, in one transaction: the
+/// shares it paid and the settle-up entry for the rest (null: none).
+final class GroupSettled {
+  const GroupSettled({required this.parts, this.entryId, this.entryMinor = 0});
+  final List<ShareApplied> parts;
+  final String? entryId;
+  final int entryMinor;
+}
+
 /// A group write that would break what the ledger keeps true ([kind]);
 /// nothing was changed.
 final class GroupConflict implements Exception {
@@ -88,4 +118,7 @@ enum GroupConflictKind {
 
   /// The group has no members to split with.
   noMembers,
+
+  /// The person is not a member of the group.
+  notMember,
 }

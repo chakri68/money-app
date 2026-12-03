@@ -62,6 +62,13 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   payment's split editor pick the group (its members join). Merge two
   people where one part is settled and one not: it works and adds them.
   Archive a settled group. `am start -d money://splits/group/<id>` opens it.
+  Review fixes: Pay with no UPI app installed says "No UPI app to pay
+  with."; with several, Android asks which; record which apps refuse a
+  payment the link starts (pay by the copied UPI ID instead). A friend's
+  UPI payment equal to their line in a trip settles that line (nudge
+  "Settled what they owed in <trip>", Undo takes it all back); a payment
+  of another amount offers the trip line under Apply…; a trip settled with
+  Mark settled stays settled when the friend later pays a loose split.
 - **A UPI QR image with a reminder** (T12 review I2): send a QR of the same
   `upi://pay` link as an image with the text (`ACTION_SEND` image/png with
   `EXTRA_TEXT`, a `FileProvider` URI with a read grant), since GPay,

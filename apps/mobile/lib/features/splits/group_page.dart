@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
@@ -138,7 +139,7 @@ class _GroupScreenState extends State<GroupScreen> {
       debugPrint('Owner name not read: ${e.runtimeType}');
     }
     try {
-      await sharer.share(groupShareText(_g, you: you));
+      await sharer.share(groupShareText(_g, you: you, now: widget.data.asOf));
     } on ShareUnavailable {
       _say("Couldn't open an app to share with.");
     }
@@ -156,10 +157,23 @@ class _GroupScreenState extends State<GroupScreen> {
       who,
       action: SnackBarAction(
         label: 'Undo',
-        onPressed: () => widget.groups.undo(done).catchError((Object e) {
-          debugPrint('Settle undo failed: ${e.runtimeType}');
-        }),
+        onPressed: () => _undo(done),
       ),
+    );
+  }
+
+  /// Undo of a settle: says what it really took back (never a success it
+  /// did not do: a part paid again meanwhile stays).
+  Future<void> _undo(SettledLine done) async {
+    final reverted = await _write(() => widget.groups.undo(done));
+    if (reverted == null || !mounted) return;
+    _say(
+      reverted == done.amountMinor
+          ? 'Undone.'
+          : reverted == 0
+          ? 'Nothing to undo: it changed since.'
+          : 'Took back ${SplitReminder.rupees(reverted)} of ${SplitReminder.rupees(done.amountMinor)}; '
+                'the rest changed since.',
     );
   }
 
@@ -180,12 +194,18 @@ class _GroupScreenState extends State<GroupScreen> {
     final from = line.from;
     final person = from == null ? null : _people[from.personId];
     if (reminders == null || person == null) return;
+    final overall = widget.data.people.where((b) => b.personId == person.id).firstOrNull?.amountMinor;
+    final what = Groups.reminderFor(_g, line, overallMinor: overall ?? line.amountMinor);
+    if (what == null) {
+      _say("${person.name} owes you nothing overall: you owe them elsewhere.");
+      return;
+    }
     await showRemindSheet(
       context,
       reminders: reminders,
-      balance: PersonBalance(person.name, line.amountMinor, personId: person.id),
+      balance: PersonBalance(person.name, what.amountMinor, personId: person.id),
       person: person,
-      choices: [Groups.reminderFor(_g, line)],
+      choices: [what],
     );
   }
 
@@ -294,7 +314,7 @@ class _GroupScreenState extends State<GroupScreen> {
               : null,
           onRemove: open ? (m) => _write(() => widget.groups.actions.removeMember(g.id, m.personId)) : null,
         ),
-        SectionTitle(f.settled ? 'Settled' : 'Settle up'),
+        SectionTitle(f.settled ? 'Settled' : 'Settle up', key: const ValueKey('group-settle-title')),
         _SettleCard(
           group: g,
           busy: _busy,
@@ -560,6 +580,9 @@ class _SettleCard extends StatelessWidget {
               line: l,
               busy: busy,
               canPay: canPay && l.youPay && (people[l.to?.personId]?.vpas.isNotEmpty ?? false),
+              // Shown and copyable: some UPI apps refuse a payment a link
+              // starts; the UPI ID typed in pays the same.
+              vpa: l.youPay ? ([...?people[l.to?.personId]?.vpas]..sort()).firstOrNull : null,
               canRemind: canRemind && l.youGet && people[l.from?.personId] != null,
               onSettle: onSettle,
               onPay: onPay,
@@ -581,10 +604,14 @@ class _LineRow extends StatelessWidget {
     required this.onSettle,
     required this.onPay,
     required this.onRemind,
+    this.vpa,
   });
   final SettleLine line;
   final bool busy;
   final bool canPay;
+
+  /// The UPI ID the owner pays them at, when remembered.
+  final String? vpa;
   final bool canRemind;
   final Future<void> Function(SettleLine line)? onSettle;
   final Future<void> Function(SettleLine line) onPay;
@@ -629,6 +656,32 @@ class _LineRow extends StatelessWidget {
               Amount(l.amountMinor, paiseIfAny: true, credit: l.youGet, style: rowAmountStyle(context)),
             ],
           ),
+          if (vpa case final id?)
+            Padding(
+              padding: const EdgeInsets.only(left: Space.xl + Space.xxs),
+              child: Row(
+                children: [
+                  Flexible(
+                    child: SelectableText(
+                      'UPI: $id',
+                      key: const ValueKey('group-vpa'),
+                      style: t.bodySmall?.copyWith(color: c.muted),
+                      maxLines: 1,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Copy UPI ID',
+                    visualDensity: VisualDensity.compact,
+                    icon: Icon(Icons.copy, size: 16, color: c.muted),
+                    onPressed: () async {
+                      final messenger = ScaffoldMessenger.maybeOf(context);
+                      await Clipboard.setData(ClipboardData(text: id));
+                      messenger?.showSnackBar(const SnackBar(content: Text('UPI ID copied.')));
+                    },
+                  ),
+                ],
+              ),
+            ),
           if (onSettle != null) ...[
             const SizedBox(height: Space.xs),
             Wrap(

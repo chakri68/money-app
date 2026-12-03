@@ -21,6 +21,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart' show debugPrint, immutable;
 import 'package:money_domain/money_domain.dart' show vpasIn;
 
+import 'groups.dart' show GroupActions, GroupPart, PersonGroupLine, partsPaidBy;
 import 'insights.dart';
 import 'kv.dart';
 import 'nudges/nudge.dart';
@@ -98,6 +99,10 @@ class PaybackRecord {
     this.auto = false,
     this.leftMinor = 0,
     this.appliedAt,
+    this.groupId,
+    this.groupMinor = 0,
+    this.entryId,
+    this.entryMinor = 0,
     required this.at,
   });
 
@@ -138,6 +143,18 @@ class PaybackRecord {
   /// owns what was paid last.
   final DateTime? appliedAt;
 
+  /// The group whose line it pays (T14): [groupMinor] of it goes there,
+  /// to [parts] (their parts of the owner's payments in the group) first,
+  /// and the rest is a settle-up entry ([entryId], [entryMinor]).
+  final int? groupId;
+  final int groupMinor;
+  final String? entryId;
+  final int entryMinor;
+
+  /// The settle-up entry's id for this credit: one per credit, so a run
+  /// cut after writing it never writes a second.
+  String get groupEntryId => 'entry:payback:$creditId';
+
   /// When [state] was reached.
   final DateTime at;
 
@@ -158,6 +175,11 @@ class PaybackRecord {
     bool? whole,
     int? leftMinor,
     DateTime? appliedAt,
+    int? groupId,
+    int? groupMinor,
+    String? entryId,
+    int? entryMinor,
+    bool clearGroup = false,
     required DateTime at,
   }) => PaybackRecord(
     creditId: creditId,
@@ -173,6 +195,10 @@ class PaybackRecord {
     auto: auto,
     leftMinor: leftMinor ?? this.leftMinor,
     appliedAt: appliedAt ?? this.appliedAt,
+    groupId: clearGroup ? null : groupId ?? this.groupId,
+    groupMinor: clearGroup ? 0 : groupMinor ?? this.groupMinor,
+    entryId: clearGroup ? null : entryId ?? this.entryId,
+    entryMinor: clearGroup ? 0 : entryMinor ?? this.entryMinor,
     at: at,
   );
 
@@ -190,6 +216,10 @@ class PaybackRecord {
     'auto': auto,
     'left': leftMinor,
     'appliedAt': appliedAt?.millisecondsSinceEpoch,
+    if (groupId != null) 'group': groupId,
+    if (groupId != null) 'groupMinor': groupMinor,
+    if (entryId != null) 'entry': entryId,
+    if (entryId != null) 'entryMinor': entryMinor,
     'at': at.millisecondsSinceEpoch,
   };
 
@@ -230,6 +260,10 @@ class PaybackRecord {
           auto: j['auto'] == true,
           leftMinor: j['left'] is int ? j['left'] as int : 0,
           appliedAt: j['appliedAt'] is int ? DateTime.fromMillisecondsSinceEpoch(j['appliedAt'] as int) : null,
+          groupId: j['group'] is int ? j['group'] as int : null,
+          groupMinor: j['groupMinor'] is int ? j['groupMinor'] as int : 0,
+          entryId: j['entry'] is String ? j['entry'] as String : null,
+          entryMinor: j['entryMinor'] is int ? j['entryMinor'] as int : 0,
           at: DateTime.fromMillisecondsSinceEpoch(at),
         ),
         null => null,
@@ -312,6 +346,7 @@ PaybackMarks paybackMarks(Iterable<PaybackRecord> records, {Map<int, String> nam
   final settledBy = <String, SettledBy>{};
   final suggestions = <int, List<PaybackSuggestion>>{};
   final paidBack = <String, TxnPayback>{};
+  final inGroups = <int, List<GroupPaidBack>>{};
   for (final r in [...records]..sort(_byApplied)) {
     if (r.settles) {
       for (final part in r.parts) {
@@ -324,14 +359,20 @@ PaybackMarks paybackMarks(Iterable<PaybackRecord> records, {Map<int, String> nam
         );
       }
       paidBack[r.creditId] = TxnPayback(person: names[r.personId] ?? r.person, about: r.about, leftMinor: r.leftMinor);
+      if (r.groupId case final g?) {
+        (inGroups[r.personId] ??= []).add(
+          GroupPaidBack(creditId: r.creditId, groupId: g, about: r.about, amountMinor: r.groupMinor, at: r.creditAt),
+        );
+      }
     } else if (r.state == PaybackState.suggested) {
       (suggestions[r.personId] ??= []).add(
         PaybackSuggestion(
           creditId: r.creditId,
           amountMinor: r.amountMinor,
           at: r.creditAt,
-          matches: r.txnIds,
+          matches: r.groupId == null ? r.txnIds : const [],
           about: r.about,
+          groupId: r.groupId,
         ),
       );
     }
@@ -339,7 +380,7 @@ PaybackMarks paybackMarks(Iterable<PaybackRecord> records, {Map<int, String> nam
   for (final list in suggestions.values) {
     list.sort((a, b) => b.at.compareTo(a.at));
   }
-  return PaybackMarks(settledBy: settledBy, suggestions: suggestions, paidBack: paidBack);
+  return PaybackMarks(settledBy: settledBy, suggestions: suggestions, paidBack: paidBack, inGroups: inGroups);
 }
 
 /// "Dinner", "Dinner and Cab", "Dinner, Cab and 2 more".
@@ -365,7 +406,9 @@ const undoAction = 'undo';
 Nudge settledNudge(PaybackRecord r, {required DateTime now, DateTime? paidOn}) {
   final first = r.person.trim().split(RegExp(r'\s+')).first;
   final amount = SplitReminder.rupees(r.amountMinor);
-  final body = r.whole
+  final body = r.groupId != null
+      ? 'Settled what they owed in ${r.about}.'
+      : r.whole
       ? 'Settled everything they owed: ${r.about}.'
       : r.sameAmount > 1
       ? 'Settled ${r.about}${paidOn == null ? '' : ' (${_day(paidOn)})'}, the oldest of ${r.sameAmount} '
@@ -393,7 +436,7 @@ String paybackUndone(int revertedMinor) => revertedMinor > 0
 
 /// What applying a payment says: what it paid, and what was more than owed.
 String paybackApplied(PaybackRecord r) => [
-  'Applied ${SplitReminder.rupees(r.appliedMinor)} to ${r.about}.',
+  'Applied ${SplitReminder.rupees(r.groupId != null ? r.groupMinor : r.appliedMinor)} to ${r.about}.',
   if (r.leftMinor > 0) '${SplitReminder.rupees(r.leftMinor)} more than owed, kept as money received.',
 ].join(' ');
 
@@ -426,12 +469,18 @@ final class Paybacks {
     required this.log,
     this.nudges,
     this.taps,
+    this.groups,
     DateTime Function()? now,
     this.onChanged,
   }) : now = now ?? DateTime.now;
   final SplitActions splits;
   final PeopleActions people;
   final PaybackLog log;
+
+  /// Settle-up entries of groups (T14): a payment that settles a member's
+  /// line records what their parts did not take; null: group lines are
+  /// never matched.
+  final GroupActions? groups;
 
   /// Posts the settled nudge (the job) and takes it back on Undo.
   final NudgeCenter? nudges;
@@ -459,8 +508,11 @@ final class Paybacks {
     // What a run cut short left: its parts were (or are now) paid after
     // [s] was read, so [s] is brought up to date with them before matching.
     final paidSince = <(String, int), (int, int)>{};
+    // People a cut run paid for: their group lines in [s] are out of date.
+    final finished = <int>{};
     for (final r in records.values) {
       if (r.state != PaybackState.settling) continue;
+      finished.add(r.personId);
       final done = await _finish(r, s: s, post: true);
       if (done == null) continue;
       if (done.state == PaybackState.settled) settled++;
@@ -495,22 +547,66 @@ final class Paybacks {
       }
     }
     if (senders.isEmpty) return PaybackRun(settled: settled);
+    // Parts of payments in a group are the group's: its plan nets them, so
+    // only its lines (what each member pays the owner there) are matched.
     final splitPayments = {
       for (final b in s.people)
         for (final x in b.payments)
-          if (!x.payment.orphaned) x.payment.txnId: _paidSince(x.payment, paidSince),
+          if (!x.payment.orphaned && x.payment.split.groupId == null) x.payment.txnId: _paidSince(x.payment, paidSince),
+    };
+    final lines = {
+      if (groups != null)
+        for (final b in s.people)
+          if (b.personId == null || !finished.contains(b.personId))
+            for (final l in b.groups)
+              if (l.amountMinor > 0) (personKey(b.name), l.groupId): l,
     };
     final payments = [
       for (final p in splitPayments.values) splitPaymentOf(p),
       for (final t in credits)
         if (senders.containsKey(t.id)) paymentOf(t),
     ];
-    for (final m in matchPaybacks(payments, senders: senders, since: since)) {
+    final matches = matchPaybacks(
+      payments,
+      senders: senders,
+      since: since,
+      groupLines: [
+        for (final MapEntry(key: (who, id), value: l) in lines.entries)
+          GroupLine(groupId: '$id', personId: who, amountMinor: l.amountMinor),
+      ],
+    );
+    for (final m in matches) {
       final person = byKey[m.personId]!;
       final before = records[m.creditId];
       final exact = m is ExactPayback ? m : null;
+      final line = m is GroupPayback ? lines[(m.personId, int.parse(m.groupId))] : null;
       // A suggestion stays one until it matches exactly.
-      if (before != null && exact == null) continue;
+      if (before != null && exact == null && line == null) continue;
+      if (line != null) {
+        final record = _groupRecord(
+          PaybackRecord(
+            creditId: m.creditId,
+            state: auto ? PaybackState.settling : PaybackState.suggested,
+            personId: person.id,
+            person: person.name,
+            amountMinor: m.amountMinor,
+            creditAt: m.at,
+            auto: auto,
+            appliedAt: auto ? _ms(at) : null,
+            at: at,
+          ),
+          line,
+          plan: auto,
+        );
+        if (before != null && before.groupId == record.groupId && before.state == record.state) continue;
+        if (!await log.replace(before, record)) continue;
+        if (record.state == PaybackState.settling) {
+          if ((await _finish(record, s: s, post: true))?.state == PaybackState.settled) settled++;
+        } else if (before == null) {
+          suggested++;
+        }
+        continue;
+      }
       final share = {
         for (final id in exact?.paymentIds ?? const <String>[])
           id: splitPayments[id]!.split.shares.firstWhere((x) => personKey(x.name) == m.personId),
@@ -533,7 +629,12 @@ final class Paybacks {
         appliedAt: exact != null && auto ? _ms(at) : null,
         at: at,
       );
-      if (before != null && before.txnIds.join() == record.txnIds.join() && record.state == before.state) continue;
+      if (before != null &&
+          before.groupId == null &&
+          before.txnIds.join() == record.txnIds.join() &&
+          record.state == before.state) {
+        continue;
+      }
       // Someone else decided it first (another run, the user): theirs stands.
       if (!await log.replace(before, record)) continue;
       if (record.state == PaybackState.settling) {
@@ -544,6 +645,28 @@ final class Paybacks {
     }
     return PaybackRun(settled: settled, suggested: suggested);
   }
+
+  /// [r] paying [line] (what its sender pays the owner in a group): up to
+  /// the line's amount goes to the group, the rest is more than owed. With
+  /// [plan], the parts it pays now (their open parts there, oldest first);
+  /// a suggestion plans them when it is applied.
+  static PaybackRecord _groupRecord(PaybackRecord r, PersonGroupLine line, {required bool plan}) {
+    final toGroup = r.amountMinor < line.amountMinor ? r.amountMinor : line.amountMinor;
+    return r.copyWith(
+      groupId: line.groupId,
+      groupMinor: toGroup,
+      about: line.name,
+      whole: false,
+      leftMinor: r.amountMinor - toGroup,
+      parts: plan ? _plan(line.parts, toGroup) : const [],
+      at: r.at,
+    );
+  }
+
+  static List<PaybackPart> _plan(List<GroupPart> parts, int amountMinor) => [
+    for (final (x, take) in partsPaidBy(parts, amountMinor))
+      PaybackPart(x.txnId, appliedMinor: take, paidBefore: x.paidMinor),
+  ];
 
   /// [p] with what credits paid of it after the snapshot was read: by
   /// (txn, person id), what was paid before and what they added.
@@ -594,13 +717,42 @@ final class Paybacks {
     if (current == null || current.state != PaybackState.settling) {
       // Undone (or answered) while this ran: take back what this applied.
       await _takeBackParts(r.copyWith(parts: parts, at: r.at));
+      await _dropEntry(r);
       return null;
     }
-    if (applied == 0) {
-      final next = r.copyWith(state: PaybackState.suggested, parts: const [], about: '', whole: false, at: now());
-      return await log.replace(current, next) ? next : null;
+    var next = r.copyWith(state: PaybackState.settled, parts: parts, at: now());
+    // A group line: what its parts did not take is a settle-up in the group
+    // (one per credit, so a retry records it once).
+    final rest = r.groupMinor - applied;
+    final groups = this.groups;
+    if (r.groupId case final groupId? when rest > 0 && groups != null) {
+      try {
+        final id = await groups.recordSettlement(
+          groupId,
+          from: r.personId,
+          amountMinor: rest,
+          at: r.creditAt,
+          entryId: r.groupEntryId,
+        );
+        next = next.copyWith(entryId: id, entryMinor: rest, at: next.at);
+      } on Object catch (e) {
+        // Archived, or they left the group: the rest is money received.
+        debugPrint('Group settle-up not recorded: ${e.runtimeType}');
+        next = next.copyWith(groupMinor: applied, leftMinor: r.leftMinor + rest, at: next.at);
+      }
     }
-    final next = r.copyWith(state: PaybackState.settled, parts: parts, at: now());
+    if (applied == 0 && next.entryId == null) {
+      final back = r.copyWith(
+        state: PaybackState.suggested,
+        parts: const [],
+        about: '',
+        whole: false,
+        leftMinor: 0,
+        clearGroup: true,
+        at: now(),
+      );
+      return await log.replace(current, back) ? back : null;
+    }
     final nudges = this.nudges;
     if (post && nudges != null) {
       final paidOn = s?.people
@@ -616,9 +768,22 @@ final class Paybacks {
       }
     }
     if (await log.replace(current, next)) return next;
-    // Changed meanwhile (an Undo): its nudge goes.
+    // Changed meanwhile (an Undo): its nudge and settle-up go.
+    await _dropEntry(r);
     await _takeBack(r.creditId);
     return null;
+  }
+
+  /// Deletes [r]'s settle-up in its group, if it made one; whether it did.
+  Future<bool> _dropEntry(PaybackRecord r) async {
+    final groups = this.groups;
+    if (r.groupId == null || groups == null) return false;
+    try {
+      return await groups.deleteGroupEntry(r.entryId ?? r.groupEntryId);
+    } on Object catch (e) {
+      debugPrint('Group settle-up not taken back: ${e.runtimeType}');
+      return false;
+    }
   }
 
   /// Pays [part] of [r]'s sender's share; what was really applied.
@@ -780,6 +945,7 @@ final class Paybacks {
       final r = await log.read(creditId);
       if (r == null || !r.settles) break;
       reverted += await _takeBackParts(r);
+      if (await _dropEntry(r)) reverted += r.entryMinor;
       if (await log.replace(r, r.copyWith(state: PaybackState.undone, at: now()))) break;
     }
     await _takeBack(creditId);
@@ -830,6 +996,51 @@ final class Paybacks {
       at: now(),
     );
     // The record first: a share is never paid without one (and its Undo).
+    if (!await log.replace(r, next)) throw StateError('changed meanwhile');
+    final done = await _finish(next, post: false);
+    onChanged?.call();
+    if (done == null || done.state != PaybackState.settled) throw StateError('changed meanwhile');
+    return done;
+  }
+
+  /// A suggestion answered with a group line (T14): credit [creditId] pays
+  /// what its sender pays the owner in [line]'s group, up to the line's
+  /// amount: their open parts of the owner's payments there first (oldest
+  /// first, each only while what was paid of it is unchanged), the rest a
+  /// settle-up; anything over the line is noted as more than owed. Undo as
+  /// for any payback (it takes back both). Throws [StateError] when it is
+  /// no longer a suggestion or groups are not offered; the record as saved.
+  Future<PaybackRecord> settleInGroup(String creditId, {required PersonGroupLine line}) async {
+    if (groups == null) throw StateError('no groups');
+    if (line.amountMinor <= 0) throw ArgumentError.value(line.amountMinor, 'line', 'they owe nothing there');
+    final r = await log.read(creditId);
+    if (r == null || r.state != PaybackState.suggested) throw StateError('not a suggestion');
+    // What is paid of each part now (the snapshot may be older).
+    final fresh = <GroupPart>[];
+    for (final x in line.parts) {
+      try {
+        final c = await splits.payShare(x.txnId, x.name, 0, personId: x.personId);
+        if (c.openMinor > 0) {
+          fresh.add(
+            GroupPart(
+              txnId: x.txnId,
+              personId: x.personId,
+              name: x.name,
+              openMinor: c.openMinor,
+              paidMinor: c.paidMinor,
+              title: x.title,
+            ),
+          );
+        }
+      } on StateError {
+        continue; // Gone since: nothing to pay there.
+      }
+    }
+    final next = _groupRecord(
+      r.copyWith(state: PaybackState.settling, appliedAt: _ms(now()), at: now()),
+      PersonGroupLine(groupId: line.groupId, name: line.name, amountMinor: line.amountMinor, parts: fresh),
+      plan: true,
+    );
     if (!await log.replace(r, next)) throw StateError('changed meanwhile');
     final done = await _finish(next, post: false);
     onChanged?.call();

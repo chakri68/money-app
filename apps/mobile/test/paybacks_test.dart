@@ -10,6 +10,7 @@ import 'package:money_app/app/kv.dart';
 import 'package:money_app/app/nudges/nudge.dart';
 import 'package:money_app/app/nudges/nudge_actions.dart';
 import 'package:money_app/app/nudges/nudge_center.dart';
+import 'package:money_app/app/groups.dart';
 import 'package:money_app/app/paybacks.dart';
 import 'package:money_app/app/prefs.dart';
 import 'package:money_app/app/snapshot.dart';
@@ -737,5 +738,144 @@ void main() {
         }
       }
     });
+  });
+
+  group('groups (T14 review I1): a group\'s parts are its plan\'s, paid through its lines', () {
+    Future<int> id(String name) async => (await store.people()).firstWhere((p) => p.name == name).id;
+
+    test('a trip settled by Mark settled stays settled: a later equal payment pays the loose part', () async {
+      final txn = await dinner();
+      final ravi = await id('Ravi');
+      final asha = await id('Asha');
+      final g = await store.createGroup('Goa trip', members: [ravi, asha]);
+      await store.moveSplitToGroup(txn, g.id);
+      // Ravi paid the villa (₹6,000, three ways): the plan is Asha pays Ravi ₹3,000.
+      await store.saveExpense(
+        g.id,
+        ExpenseInput(
+          title: 'Villa',
+          at: DateTime(2026, 12, 1, 12),
+          totalMinor: 600000,
+          paidBy: ravi,
+          yourMinor: 200000,
+          shares: [
+            ShareInput('', 200000, personId: ravi),
+            ShareInput('', 200000, personId: asha),
+          ],
+        ),
+      );
+      var group = (await source().load()).group(g.id)!;
+      expect(
+        [for (final l in group.figures.lines) (l.from?.name, l.to?.name, l.amountMinor)],
+        [('Asha', 'Ravi', 300000)],
+      );
+      await source().groups.settle(group, group.figures.lines.single);
+      expect((await source().load()).group(g.id)!.figures.settled, isTrue);
+      expect((await raviShare(txn)).paidMinor, 0, reason: 'the plan netted it; the part is untouched');
+      // A loose cab part, then Ravi pays ₹1,000.
+      final cab = await post(200000, DateTime(2026, 12, 2, 9), 'Cab Co');
+      await store.saveSplit(
+        cab,
+        method: SplitMethod.amounts,
+        yourMinor: 100000,
+        shares: const [ShareInput('Ravi', 100000)],
+      );
+      await post(100000, DateTime(2026, 12, 3, 9), 'UPI-9876501234@ybl-RAVI', credit: true);
+      await insights();
+      expect((await raviShare(cab)).settled, isTrue);
+      expect((await raviShare(txn)).paidMinor, 0);
+      final s = await source().load();
+      group = s.group(g.id)!;
+      expect(group.figures.settled, isTrue, reason: 'the trip stays settled');
+      expect(s.people.where((p) => p.name == 'Ravi').map((p) => p.amountMinor), [0]);
+      expect(notifier.shown.single.body, 'Settled Cab Co. Not right? Undo.');
+    });
+
+    test('a payment equal to a line the plan routes through others settles that line; Undo takes back both', () async {
+      final txn = await dinner();
+      final ravi = await id('Ravi');
+      final asha = await id('Asha');
+      final g = await store.createGroup('Goa trip', members: [ravi, asha]);
+      await store.moveSplitToGroup(txn, g.id);
+      // Asha paid the hotel (₹1,200, three ways): Ravi pays you ₹1,400 (more
+      // than his ₹1,000 dinner part), Asha ₹200.
+      await store.saveExpense(
+        g.id,
+        ExpenseInput(
+          title: 'Hotel',
+          at: DateTime(2026, 12, 1, 12),
+          totalMinor: 120000,
+          paidBy: asha,
+          yourMinor: 40000,
+          shares: [
+            ShareInput('', 40000, personId: ravi),
+            ShareInput('', 40000, personId: asha),
+          ],
+        ),
+      );
+      var lines = {for (final l in (await source().load()).group(g.id)!.figures.lines) l.from!.name: l.amountMinor};
+      expect(lines, {'Ravi': 140000, 'Asha': 20000});
+      final credit = await post(140000, DateTime(2026, 12, 3, 9), 'UPI-9876501234@ybl-RAVI', credit: true);
+      await insights();
+      expect((await raviShare(txn)).settled, isTrue, reason: 'his dinner part first');
+      var s = await source().load();
+      lines = {for (final l in s.group(g.id)!.figures.lines) l.from!.name: l.amountMinor};
+      expect(lines, {'Asha': 20000}, reason: 'the ₹400 over his part is a settle-up');
+      final entry = s.group(g.id)!.entries.firstWhere((e) => e.kind == GroupEntryKind.settlement);
+      expect((entry.totalMinor, entry.paidBy?.name, entry.paidTo), (40000, 'Ravi', null));
+      expect(notifier.shown.single.body, 'Settled what they owed in Goa trip. Not right? Undo.');
+      final r = (await PaybackLog(CaptureKeyValueStore(api)).read(credit))!;
+      expect((r.groupId, r.groupMinor, r.entryId, r.entryMinor), (g.id, 140000, 'entry:payback:$credit', 40000));
+      // Run again: nothing more.
+      await insights();
+      expect(
+        (await source().load()).group(g.id)!.entries.where((e) => e.kind == GroupEntryKind.settlement),
+        hasLength(1),
+      );
+      expect(await source().paybacks.undo(credit), 140000);
+      s = await source().load();
+      expect((await raviShare(txn)).paidMinor, 0);
+      expect(s.group(g.id)!.entries.where((e) => e.kind == GroupEntryKind.settlement), isEmpty);
+      lines = {for (final l in s.group(g.id)!.figures.lines) l.from!.name: l.amountMinor};
+      expect(lines, {'Ravi': 140000, 'Asha': 20000});
+    });
+
+    test('an inexact payment from someone with a group line is a suggestion; applied to the line', () async {
+      final txn = await dinner();
+      final ravi = await id('Ravi');
+      final g = await store.createGroup('Goa trip', members: [ravi, await id('Asha')]);
+      await store.moveSplitToGroup(txn, g.id);
+      final credit = await post(30000, DateTime(2026, 12, 3, 9), 'UPI-9876501234@ybl-RAVI', credit: true);
+      await insights();
+      final s = await source().load();
+      final b = s.people.firstWhere((p) => p.name == 'Ravi');
+      expect(b.suggestions.single.creditId, credit);
+      final line = b.groups.single;
+      expect((line.amountMinor, line.parts.single.txnId), (100000, txn));
+      final done = await source().paybacks.settleInGroup(credit, line: line);
+      expect((done.groupMinor, done.entryId, done.leftMinor), (30000, null, 0));
+      expect((await raviShare(txn)).paidMinor, 30000);
+      expect(paybackApplied(done), 'Applied ₹300 to Goa trip.');
+    });
+  });
+
+  test('review merge probe: two credits on two people merged; each Undo takes back only its own', () async {
+    await store.personWithPhone('98765 04321', name: 'Asha');
+    final txn = await dinner();
+    final c1 = await post(100000, DateTime(2026, 12, 3, 9), 'UPI-9876501234@ybl-RAVI', credit: true);
+    final c2 = await post(40000, DateTime(2026, 12, 3, 10), 'UPI-9876504321@ybl-ASHA', credit: true);
+    await insights();
+    final src = source();
+    await src.paybacks.settleWith(c2, txnIds: [txn]);
+    final people = {for (final p in await store.people()) p.name: p.id};
+    await src.mergePeople(people['Asha']!, into: people['Ravi']!);
+    var share = (await store.split(txn))!.shares.single;
+    expect((share.amountMinor, share.paidMinor), (200000, 140000));
+    expect(await src.paybacks.undo(c1), 100000);
+    share = (await store.split(txn))!.shares.single;
+    expect(share.paidMinor, 40000);
+    expect(await src.paybacks.undo(c2), 40000);
+    share = (await store.split(txn))!.shares.single;
+    expect(share.paidMinor, 0);
   });
 }

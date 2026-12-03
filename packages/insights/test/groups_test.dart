@@ -155,4 +155,62 @@ void main() {
       expect(groupSummary(shuffled, me: me).transfers, s.transfers);
     }
   });
+
+  test('cash basis (ruling a): a group settled through ledger payments costs you exactly your share', () {
+    // Your spend and income are what left and reached your account: the
+    // payments you made or received in the group (in full), friends paying
+    // their parts back, and the plan's lines paid by UPI. Over a settled
+    // group, debits − credits is your share of everything: no double count.
+    final rnd = Random(7);
+    const people = ['asha', 'ravi', 'kabir'];
+    for (var i = 0; i < 400; i++) {
+      final payments = <Payment>[];
+      var debits = 0;
+      var credits = 0;
+      for (var j = 0; j < 1 + rnd.nextInt(6); j++) {
+        final amount = 1 + rnd.nextInt(300000);
+        final byYou = rnd.nextBool();
+        final income = byYou && rnd.nextInt(5) == 0;
+        var left = amount;
+        final shares = <Share>[];
+        for (final p in people) {
+          if (!rnd.nextBool() || left == 0) continue;
+          final part = rnd.nextInt(left + 1);
+          left -= part;
+          // Paid back through the ledger (only on your own payments).
+          final paid = byYou && rnd.nextInt(3) == 0 ? rnd.nextInt(part + 1) : 0;
+          shares.add(Share(personId: p, amountMinor: part, paidMinor: paid));
+          if (income) {
+            debits += paid;
+          } else {
+            credits += paid;
+          }
+        }
+        if (byYou) {
+          if (income) {
+            credits += amount;
+          } else {
+            debits += amount;
+          }
+        }
+        payments.add(
+          pay(
+            'p$j',
+            at.add(Duration(minutes: j)),
+            amount,
+            flow: income ? MoneyFlow.income : MoneyFlow.spend,
+            shares: shares,
+            paidBy: byYou ? null : people[rnd.nextInt(people.length)],
+          ),
+        );
+      }
+      final s = groupSummary(GroupPayments(payments), me: me);
+      // Your lines of the plan, paid by UPI.
+      for (final t in s.transfers) {
+        if (t.from == me) debits += t.amountMinor;
+        if (t.to == me) credits += t.amountMinor;
+      }
+      expect(debits - credits, s.shareMinor[me] ?? 0, reason: 'run $i');
+    }
+  });
 }

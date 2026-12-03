@@ -21,7 +21,9 @@ class PaybacksCard extends StatefulWidget {
 
   /// Whether [balance] has anything for this card.
   static bool shows(PersonBalance balance) =>
-      balance.suggestions.isNotEmpty || balance.payments.any((s) => s.settledBy != null);
+      balance.suggestions.isNotEmpty ||
+      balance.paidInGroups.isNotEmpty ||
+      balance.payments.any((s) => s.settledBy != null);
 
   @override
   State<PaybacksCard> createState() => _PaybacksCardState();
@@ -50,10 +52,17 @@ class _PaybacksCardState extends State<PaybacksCard> {
     }
   }
 
-  /// The parts a payment can pay: theirs, with something open, oldest first.
+  /// The parts a payment can pay: theirs in no group, with something open,
+  /// oldest first (a group's parts are paid through its line).
   List<PersonShare> get _open => [
-    for (final s in widget.balance.payments.reversed)
+    for (final s in widget.balance.loosePayments.reversed)
       if (!s.payment.orphaned && !s.payment.credit && s.openMinor > 0) s,
+  ];
+
+  /// What they pay the owner in each group (T14).
+  List<PersonGroupLine> get _lines => [
+    for (final l in widget.balance.groups)
+      if (l.amountMinor > 0) l,
   ];
 
   Map<String, String> get _titles => {for (final s in widget.balance.payments) s.payment.txnId: s.payment.title};
@@ -63,13 +72,21 @@ class _PaybacksCardState extends State<PaybacksCard> {
     () async => paybackApplied(await widget.paybacks.settleWith(x.creditId, txnIds: txnIds, titles: _titles)),
   );
 
+  Future<void> _inGroup(PaybackSuggestion x, PersonGroupLine line) =>
+      _answer(x.creditId, () async => paybackApplied(await widget.paybacks.settleInGroup(x.creditId, line: line)));
+
   Future<void> _choose(PaybackSuggestion x) async {
-    final chosen = await showDialog<List<PersonShare>>(
+    final chosen = await showDialog<Object>(
       context: context,
-      builder: (context) => _PartDialog(suggestion: x, open: _open),
+      builder: (context) => _PartDialog(suggestion: x, open: _open, lines: _lines),
     );
-    if (chosen == null || chosen.isEmpty || !mounted) return;
-    await _apply(x, [for (final s in chosen) s.payment.txnId]);
+    if (!mounted) return;
+    switch (chosen) {
+      case final PersonGroupLine line:
+        await _inGroup(x, line);
+      case final List<PersonShare> shares when shares.isNotEmpty:
+        await _apply(x, [for (final s in shares) s.payment.txnId]);
+    }
   }
 
   @override
@@ -82,7 +99,9 @@ class _PaybacksCardState extends State<PaybacksCard> {
     }
     final rows = [
       for (final x in widget.balance.suggestions) _suggestion(context, x),
-      for (final (by, shares) in settled.values) _settled(context, by, shares),
+      for (final (by, shares) in settled.values)
+        if (!widget.balance.paidInGroups.any((g) => g.creditId == by.creditId)) _settled(context, by, shares),
+      for (final g in widget.balance.paidInGroups) _inGroupRow(context, g),
     ];
     if (rows.isEmpty) return const SizedBox.shrink();
     return Surface(
@@ -118,11 +137,36 @@ class _PaybacksCardState extends State<PaybacksCard> {
     );
   }
 
+  /// A payment that settled their line in a group (T14), with Undo.
+  Widget _inGroupRow(BuildContext context, GroupPaidBack g) {
+    final c = AppColors.of(context);
+    final done = _done[g.creditId];
+    return _PaybackRow(
+      key: ValueKey('payback-${g.creditId}'),
+      icon: Icons.groups_2_outlined,
+      color: c.accent,
+      title: g.about,
+      amountMinor: g.amountMinor,
+      detail: done ?? 'Paid in the group by their payment on ${shortDate(g.at)}',
+      actions: [
+        if (done == null)
+          TextButton(
+            key: ValueKey('payback-undo-${g.creditId}'),
+            onPressed: _busy != null
+                ? null
+                : () => _answer(g.creditId, () async => paybackUndone(await widget.paybacks.undo(g.creditId))),
+            child: const Text('Undo'),
+          ),
+      ],
+    );
+  }
+
   Widget _suggestion(BuildContext context, PaybackSuggestion x) {
     final c = AppColors.of(context);
     final done = _done[x.creditId];
     final first = widget.balance.name.trim().split(RegExp(r'\s+')).first;
-    final exact = x.matches.isNotEmpty;
+    final exact = x.exact;
+    final line = _lines.where((l) => l.groupId == x.groupId).firstOrNull;
     return _PaybackRow(
       key: ValueKey('payback-${x.creditId}'),
       icon: Icons.payments_outlined,
@@ -141,16 +185,16 @@ class _PaybacksCardState extends State<PaybacksCard> {
                   }),
             child: const Text('Not for splits'),
           ),
-          if (exact)
+          if (exact && (x.groupId == null || line != null))
             FilledButton.tonal(
               key: ValueKey('payback-settle-${x.creditId}'),
-              onPressed: _busy != null ? null : () => _apply(x, x.matches),
+              onPressed: _busy != null ? null : () => line != null ? _inGroup(x, line) : _apply(x, x.matches),
               child: Text('Settle ${x.about}', maxLines: 1, overflow: TextOverflow.ellipsis),
             )
           else
             FilledButton.tonal(
               key: ValueKey('payback-settle-${x.creditId}'),
-              onPressed: _busy != null || _open.isEmpty ? null : () => _choose(x),
+              onPressed: _busy != null || (_open.isEmpty && _lines.isEmpty) ? null : () => _choose(x),
               child: const Text('Apply…'),
             ),
         ],
@@ -226,9 +270,12 @@ class _PaybackRow extends StatelessWidget {
 /// (oldest first). It pays what is open of each, never more than the
 /// payment; what is more than they owe stays money received.
 class _PartDialog extends StatelessWidget {
-  const _PartDialog({required this.suggestion, required this.open});
+  const _PartDialog({required this.suggestion, required this.open, this.lines = const []});
   final PaybackSuggestion suggestion;
   final List<PersonShare> open;
+
+  /// What they pay the owner in groups (T14): a line is paid as a whole.
+  final List<PersonGroupLine> lines;
 
   @override
   Widget build(BuildContext context) {
@@ -241,7 +288,7 @@ class _PartDialog extends StatelessWidget {
         : money > openMinor
         ? '${SplitReminder.rupees(money - openMinor)} more than owed'
         : 'Pays it exactly';
-    Widget option(String key, String title, String detail, int amount, List<PersonShare> pick) => SimpleDialogOption(
+    Widget option(String key, String title, String detail, int amount, Object pick) => SimpleDialogOption(
       key: ValueKey('payback-part-$key'),
       onPressed: () => Navigator.of(context).pop(pick),
       padding: const EdgeInsets.symmetric(horizontal: Space.xl, vertical: Space.md),
@@ -280,6 +327,8 @@ class _PartDialog extends StatelessWidget {
             [s],
           ),
         if (open.length > 1) option('all', 'Everything they owe', 'Oldest first · ${pays(all)}', all, open),
+        for (final l in lines)
+          option('group-${l.groupId}', l.name, 'What they owe in the group · ${pays(l.amountMinor)}', l.amountMinor, l),
         Align(
           alignment: Alignment.centerRight,
           child: Padding(

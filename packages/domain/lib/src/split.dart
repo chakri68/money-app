@@ -64,6 +64,33 @@ SplitParts splitEqually(int totalMinor, int others) {
   return SplitParts(totalMinor - each * others, List.filled(others, each));
 }
 
+/// [totalMinor] split equally between [people] (person ids; [you]: the
+/// owner too), exact in paise: each gets the floor, and the remainder paise
+/// go to [payer] (who paid never asks anyone for a rounding paisa; the
+/// owner's rule for splits, [splitEqually]). Null when nobody is in it or
+/// [totalMinor] is negative.
+({int yourMinor, Map<int, int> theirs})? equalParts(
+  int totalMinor, {
+  required bool you,
+  required List<int> people,
+  int? payer,
+}) {
+  final n = people.length + (you ? 1 : 0);
+  if (n == 0 || totalMinor < 0) return null;
+  final each = totalMinor ~/ n;
+  final rest = totalMinor - each * n;
+  final theirs = {for (final p in people) p: each};
+  var yours = you ? each : 0;
+  if (payer != null && theirs.containsKey(payer)) {
+    theirs[payer] = theirs[payer]! + rest;
+  } else if (you || people.isEmpty) {
+    yours += rest;
+  } else {
+    theirs[people.first] = theirs[people.first]! + rest;
+  }
+  return (yourMinor: yours, theirs: theirs);
+}
+
 /// [totalMinor] split by shares: you have [you] shares, the others [others].
 /// Each other person gets `floor(total * w / W)` (exact, BigInt), you get the
 /// rest, so you never get less than your proportion and at most

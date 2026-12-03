@@ -411,6 +411,7 @@ class PaybackSuggestion {
     required this.at,
     this.matches = const [],
     this.about = '',
+    this.groupId,
   });
   final String creditId;
   final int amountMinor;
@@ -420,11 +421,42 @@ class PaybackSuggestion {
   /// [about]; empty when it matches nothing exactly.
   final List<String> matches;
   final String about;
+
+  /// The group whose line it matches exactly (auto-settle off; T14), named
+  /// [about].
+  final int? groupId;
+
+  /// It matches something exactly (a part, their balance or a group line).
+  bool get exact => matches.isNotEmpty || groupId != null;
+}
+
+/// A friend's payment that settled their line in a group (T14): Undo on
+/// their sheet.
+class GroupPaidBack {
+  const GroupPaidBack({
+    required this.creditId,
+    required this.groupId,
+    required this.about,
+    required this.amountMinor,
+    required this.at,
+  });
+  final String creditId;
+  final int groupId;
+
+  /// The group's name.
+  final String about;
+  final int amountMinor;
+  final DateTime at;
 }
 
 /// What auto-settle (T13, `paybacks.dart`) recorded, as the screens show it.
 class PaybackMarks {
-  const PaybackMarks({this.settledBy = const {}, this.suggestions = const {}, this.paidBack = const {}});
+  const PaybackMarks({
+    this.settledBy = const {},
+    this.suggestions = const {},
+    this.paidBack = const {},
+    this.inGroups = const {},
+  });
 
   static const none = PaybackMarks();
 
@@ -436,6 +468,9 @@ class PaybackMarks {
 
   /// By the credit's transaction id.
   final Map<String, TxnPayback> paidBack;
+
+  /// Payments that settled a group line (T14), by person id.
+  final Map<int, List<GroupPaidBack>> inGroups;
 
   static String settledKey(String txnId, int personId) => '$txnId|$personId';
 }
@@ -449,8 +484,13 @@ class PersonBalance {
     this.remindedAt,
     this.suggestions = const [],
     this.groups = const [],
+    this.paidInGroups = const [],
   });
   final String name;
+
+  /// Their payments that settled their line in a group (T14; Undo on their
+  /// sheet).
+  final List<GroupPaidBack> paidInGroups;
 
   /// What they pay the owner (positive) or the owner pays them (negative)
   /// in each group, from its settle-up plan (T14); their parts of the
@@ -527,7 +567,16 @@ List<PersonBalance> balancesOf(
       names[m.key] = m.name;
     }
     for (final MapEntry(:key, :value) in yourLinesIn(g).entries) {
-      (lines[key] ??= []).add(PersonGroupLine(groupId: g.id, name: g.name, amountMinor: value));
+      final member = g.members.where((m) => m.key == key).firstOrNull;
+      (lines[key] ??= []).add(
+        PersonGroupLine(
+          groupId: g.id,
+          name: g.name,
+          amountMinor: value,
+          member: member,
+          parts: member == null || value <= 0 ? const [] : openPartsIn(g, member),
+        ),
+      );
       byKey.putIfAbsent(key, () => (names[key] ?? key, <PersonShare>[]));
     }
   }
@@ -555,6 +604,7 @@ List<PersonBalance> balancesOf(
                   ? paybacks.suggestions[ids[key]] ?? const []
                   : const [],
               groups: lines[key] ?? const [],
+              paidInGroups: ids[key] == null ? const [] : paybacks.inGroups[ids[key]] ?? const [],
             ),
         ]
         // Someone only in groups, with nothing between them and the owner there:

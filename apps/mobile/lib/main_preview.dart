@@ -246,8 +246,9 @@ class _PreviewAppState extends State<PreviewApp> {
         if (top == null || !top.mounted) return;
         switch (what) {
           case 'groupsettle':
-            if (_find(top, const ValueKey('group-settle')) case final settle?) {
-              await Scrollable.ensureVisible(settle, alignment: 0.05);
+            // Its title clear of the top bar.
+            if (_find(top, const ValueKey('group-settle-title')) case final title?) {
+              await Scrollable.ensureVisible(title, alignment: 0.08);
             }
           case 'groupadd':
             await showAddPayments(top, groups: _source.groups, group: trip, txns: data.txns, now: _sampleNow);

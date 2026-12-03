@@ -58,9 +58,9 @@ final class ReminderFor {
 
 /// What can be asked of [balance]'s person, when they owe the owner: the
 /// whole balance (insights' net) first, then each open part of a payment the
-/// owner made in no group (what is still owed of it; newest first), when
-/// there is more than one. A group counts by its settle-up line (T14),
-/// named by the group. When the owner also owes them (an open part of money
+/// owner made in no group (what is still owed of it; newest first) and
+/// each group line they pay (T14, named by the group), when there is more
+/// than one. A group counts by its settle-up line. When the owner also owes them (an open part of money
 /// received and split, or a group line the owner pays), only the net is
 /// offered, described as such: a single part could ask for more than they
 /// owe. None when they owe nothing.
@@ -88,9 +88,13 @@ List<ReminderFor> reminderChoices(PersonBalance balance) {
   };
   return [
     ReminderFor(amountMinor: balance.amountMinor, about: about, whole: true),
-    if (titles.length > 1)
+    if (titles.length > 1) ...[
       for (final s in theirs)
         ReminderFor(amountMinor: s.openMinor, about: s.payment.title, txnId: s.payment.txnId, whole: false),
+      // Each group by its line (T14).
+      for (final g in balance.groups)
+        if (g.amountMinor > 0) ReminderFor(amountMinor: g.amountMinor, about: g.name, whole: false),
+    ],
   ];
 }
 

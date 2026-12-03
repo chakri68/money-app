@@ -131,4 +131,14 @@ void main() {
       }
     });
   });
+
+  test('equal parts: the rest paise go to the payer, else to you, else the first person', () {
+    String parts(({int yourMinor, Map<int, int> theirs})? p) => '${p?.yourMinor} ${p?.theirs}';
+    expect(parts(equalParts(1000, you: true, people: [1, 2], payer: 2)), '333 {1: 333, 2: 334}');
+    expect(parts(equalParts(1000, you: true, people: [1, 2])), '334 {1: 333, 2: 333}');
+    expect(parts(equalParts(1000, you: false, people: [1, 2], payer: 9)), '0 {1: 500, 2: 500}');
+    expect(parts(equalParts(1001, you: false, people: [1, 2])), '0 {1: 501, 2: 500}');
+    expect(equalParts(1000, you: false, people: const []), isNull);
+    expect(equalParts(-1, you: true, people: const [1]), isNull);
+  });
 }

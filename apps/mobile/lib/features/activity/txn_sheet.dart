@@ -132,9 +132,25 @@ class _TxnSheetState extends State<TxnSheet> {
   late bool _chosen = widget.txn.categoryChosen;
   var _busy = false;
 
+  /// The name of the group the payment is in (T14), once read.
+  String? _groupName;
+
+  Future<void> _loadGroup() async {
+    final id = widget.txn.split?.groupId;
+    final groups = widget.splits?.groups;
+    if (id == null || groups == null) return;
+    try {
+      final name = (await groups.actions.openGroups()).where((g) => g.id == id).firstOrNull?.name;
+      if (mounted && name != null) setState(() => _groupName = name);
+    } on Object catch (e) {
+      debugPrint('Group not read: ${e.runtimeType}');
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    _loadGroup();
     if (widget.openCategory) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _changeCategory(context);
@@ -476,6 +492,7 @@ class _TxnSheetState extends State<TxnSheet> {
               _SplitSection(
                 txn: txn,
                 split: split,
+                groupName: _groupName,
                 onEdit: widget.splits == null || txn.id == null ? null : () => _editSplit(context),
               )
             else if (widget.splits != null && txn.id != null) ...[
@@ -688,16 +705,25 @@ class _DecisionRowState extends State<_DecisionRow> {
 /// The split of a transaction in its sheet: your part and each person's,
 /// with Edit.
 class _SplitSection extends StatelessWidget {
-  const _SplitSection({required this.txn, required this.split, this.onEdit});
+  const _SplitSection({required this.txn, required this.split, this.onEdit, this.groupName});
   final Txn txn;
   final TxnSplit split;
   final VoidCallback? onEdit;
+
+  /// The group it is in, when read (T14).
+  final String? groupName;
 
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final c = AppColors.of(context);
-    final open = txn.credit ? 'You owe' : 'Owes you';
+    // In a group a part is netted by the group's settle-up plan: what is
+    // owed is the group's line, not this part.
+    final open = split.groupId != null
+        ? 'In ${groupName ?? 'a group'}'
+        : txn.credit
+        ? 'You owe'
+        : 'Owes you';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [

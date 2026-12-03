@@ -6,6 +6,8 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
 
 ## Next
 
+- **Unusable-readings count is computed when Settings opens** (model-json re-review): it scans every reading; move the count into the read job's saved state before ledgers reach thousands of messages.
+
 - **Refunds read as "reversal"**: with the short prompt (2026-12-03) the
   self-test's one miss is "Rs.199.00 refunded to your ... Card" called a
   reversal (held for review, safe). Try a refund example within the prompt

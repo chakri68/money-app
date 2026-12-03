@@ -116,6 +116,8 @@ class _FixFormatPageState extends State<FixFormatPage> {
       if (Money.parse(text, 'INR').minor <= 0) return null;
     } on FormatException {
       return null;
+    } on AmountOutOfRange {
+      return null;
     }
     return FieldChoice(FieldSpan(start, ch.span.end), text);
   }

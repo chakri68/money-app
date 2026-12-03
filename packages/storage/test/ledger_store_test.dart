@@ -377,6 +377,20 @@ void main() {
     expect(s.linkedMessages, 3);
     expect(s.review, 1);
     expect(s.upcoming, 1);
+
+    // Track from a later date: rows before it stay stored but are not counted.
+    final later = await store.summary(since: t0.add(const Duration(hours: 12)));
+    expect(later.posted, 1);
+    expect(later.verified, 1);
+    expect(later.linkedMessages, 2);
+    expect(later.review, 0);
+    expect(later.upcoming, 0);
+    // The boundary itself counts (time >= since), once.
+    final atT0 = await store.summary(since: t0);
+    expect(atT0.posted, 2);
+    expect(atT0.review, 1);
+    expect(atT0.upcoming, 1);
+    expect((await store.txns()).length, 2, reason: 'nothing deleted');
     await store.close();
   });
 

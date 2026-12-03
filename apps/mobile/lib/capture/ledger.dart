@@ -8,6 +8,7 @@ import 'package:money_ingestion/money_ingestion.dart';
 import 'package:money_storage/money_storage.dart';
 
 import 'capture_api.dart';
+import 'track_from.dart';
 
 /// File name of the ledger in the app documents directory.
 const ledgerFileName = 'ledger.db';
@@ -86,15 +87,21 @@ Future<void> recordInLedger(LedgerStore? ledger, SourceMessage m, Observation o)
 ///   recorded again, so the review is re-decided against the current
 ///   transactions (a review links no evidence, so nothing else re-decides it);
 /// - else nothing is written (a read only), so the pass is cheap to repeat.
+/// Messages from before the track-from date [from] are skipped (their ledger
+/// rows, if any, stay but are not counted).
 /// [onItem] is called before each message with (done, total); returning true
 /// stops the pass. Returns how many messages were recorded.
 Future<int> reconcileAll(
   LedgerStore ledger,
   List<StoredEvent> events, {
+  required DateTime from,
   required Future<List<StoredEvent>> Function() fresh,
   Future<bool> Function(int done, int total)? onItem,
 }) async {
-  final ordered = [...events]..sort((a, b) {
+  final ordered = [
+    for (final e in events)
+      if (isTracked(e.message, from)) e,
+  ]..sort((a, b) {
       final t = a.sentAt.compareTo(b.sentAt);
       return t != 0 ? t : a.id.compareTo(b.id);
     });
@@ -147,11 +154,13 @@ Observation? _reading(StoredEvent e) {
 
 bool _same(Observation? a, Observation b) => a != null && jsonEncode(a.toJson()) == jsonEncode(b.toJson());
 
-/// The ledger's counts for the Activity screen (saved state only), or null
-/// when there is no ledger.
-Future<LedgerSummary?> loadLedgerSummary(CaptureApi api) => withLedger(api, null, (l) async {
+/// The ledger's counts for the Activity screen (saved state only), from the
+/// track-from date on, or null when there is no ledger. [ledger] if given
+/// (tests), else one opened for this call.
+Future<LedgerSummary?> loadLedgerSummary(CaptureApi api, {LedgerStore? ledger}) =>
+    withLedger(api, ledger, (l) async {
       try {
-        return await l?.summary();
+        return await l?.summary(since: await loadTrackFrom(api));
       } on Object catch (e) {
         debugPrint('MoneyLedger summary failed: ${e.runtimeType}');
         return null;

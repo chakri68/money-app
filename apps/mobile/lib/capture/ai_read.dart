@@ -6,6 +6,7 @@ import 'package:money_storage/money_storage.dart';
 import 'capture_api.dart';
 import 'formats.dart';
 import 'ledger.dart';
+import 'track_from.dart';
 
 /// ADR-003: the local model reads every money message. Each reading is saved
 /// under `read:<eventId>` as soon as it is made, and the message's stored
@@ -58,12 +59,20 @@ Observation readingFor(String body, RuleBook book, AiRead? read) =>
 
 /// Messages the model should (re-)read with [model]: those from a known
 /// institution first, then unlabelled senders, each newest first. Formats the
-/// user marked "not a payment" are skipped.
-List<StoredEvent> toRead(List<StoredEvent> events, Map<int, AiRead> reads, RuleBook book, String model) {
+/// user marked "not a payment" are skipped, and so are messages from before
+/// the track-from date [from] (kept, never read).
+List<StoredEvent> toRead(
+  List<StoredEvent> events,
+  Map<int, AiRead> reads,
+  RuleBook book,
+  String model, {
+  required DateTime from,
+}) {
   final known = <int, bool>{for (final e in events) e.id: e.message.institutionId != null};
   return [
     for (final e in events)
-      if (needsAiReading(e.body) &&
+      if (isTracked(e.message, from) &&
+          needsAiReading(e.body) &&
           !(reads[e.id]?.isCurrent(model) ?? false) &&
           book.match(e.body)?.$1.kind != RuleKind.ignore)
         e,
@@ -80,14 +89,22 @@ class ReadStats {
   int get left => total - read;
 }
 
-ReadStats readStats(List<StoredEvent> events, Map<int, AiRead> reads, RuleBook book, String? model) {
-  final money = events.where((e) => needsAiReading(e.body) && book.match(e.body)?.$1.kind != RuleKind.ignore);
+/// Read and to-read counts over the money messages from [from] on.
+ReadStats readStats(
+  List<StoredEvent> events,
+  Map<int, AiRead> reads,
+  RuleBook book,
+  String? model, {
+  required DateTime from,
+}) {
+  final money = events.where((e) =>
+      isTracked(e.message, from) && needsAiReading(e.body) && book.match(e.body)?.$1.kind != RuleKind.ignore);
   final read = model == null ? 0 : money.where((e) => reads[e.id]?.isCurrent(model) ?? false).length;
   return ReadStats(read, money.length);
 }
 
-/// Background job: the model reads every money message not yet read with the
-/// active model and prompt (in [toRead] order), saving each reading and the
+/// Background job: the model reads every money message from the track-from
+/// date on not yet read with the active model and prompt (in [toRead] order), saving each reading and the
 /// resulting observation as it goes, then recording it in the ledger
 /// ([ledger] if given, else one opened for this run). Picks up messages that
 /// arrive meanwhile.
@@ -102,9 +119,11 @@ Future<void> _read(CaptureApi api, String model, LedgerStore? ledger) async {
     final events = await api.events();
     final reads = await loadReads(api);
     final book = await loadRuleBook(api);
-    final todo = toRead(events, reads, book, model);
+    // Re-read each round: the user may move the date while the job runs.
+    final from = await loadTrackFrom(api);
+    final todo = toRead(events, reads, book, model, from: from);
     if (todo.isEmpty) break;
-    final total = readStats(events, reads, book, model).total;
+    final total = readStats(events, reads, book, model, from: from).total;
     var done = total - todo.length;
     for (final e in todo) {
       if (await api.jobCancelled()) return;
@@ -119,6 +138,6 @@ Future<void> _read(CaptureApi api, String model, LedgerStore? ledger) async {
     }
   }
   final events = await api.events();
-  final s = readStats(events, await loadReads(api), await loadRuleBook(api), model);
+  final s = readStats(events, await loadReads(api), await loadRuleBook(api), model, from: await loadTrackFrom(api));
   await api.jobProgress(s.total, s.total);
 }

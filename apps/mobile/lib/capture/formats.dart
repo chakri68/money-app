@@ -8,6 +8,7 @@ import 'package:money_storage/money_storage.dart';
 import 'ai_read.dart';
 import 'capture_api.dart';
 import 'ledger.dart';
+import 'track_from.dart';
 
 /// Messages sharing one format signature.
 class FormatCluster {
@@ -395,6 +396,9 @@ Future<void> _apply(CaptureApi api, bool verifiedOnly, LedgerStore? ledger) asyn
 
   // Every stored reading is recomputed from the model's reading (if any),
   // the current rules and the current parser code; only changes are written.
+  // All rows are kept current, but only those from the track-from date on
+  // are recorded in the ledger.
+  final from = await loadTrackFrom(api);
   final reads = await loadReads(api);
   final changes = <(StoredEvent, Observation)>[];
   for (final e in events) {
@@ -405,7 +409,7 @@ Future<void> _apply(CaptureApi api, bool verifiedOnly, LedgerStore? ledger) asyn
     }
   }
   // Progress covers both passes: rewritten readings, then the ledger.
-  final total = changes.length + (ledger == null ? 0 : events.length);
+  final total = changes.length + (ledger == null ? 0 : events.where((e) => isTracked(e.message, from)).length);
   for (var i = 0; i < changes.length; i++) {
     if (i % 25 == 0) {
       if (await api.jobCancelled()) return;
@@ -415,10 +419,10 @@ Future<void> _apply(CaptureApi api, bool verifiedOnly, LedgerStore? ledger) asyn
     await api.complete(e.id, status: 'processed', resultJson: observationJson(o, e.body));
     // The new reading is the current one: record it now, whatever its reader
     // (reconcile-all only backfills and never downgrades).
-    await recordInLedger(ledger, e.message, o);
+    if (isTracked(e.message, from)) await recordInLedger(ledger, e.message, o);
   }
   if (ledger != null) {
-    await reconcileAll(ledger, await api.events(), fresh: api.events, onItem: (i, n) async {
+    await reconcileAll(ledger, await api.events(), from: from, fresh: api.events, onItem: (i, n) async {
       if (i % 25 != 0) return false;
       if (await api.jobCancelled()) return true;
       await api.jobProgress(changes.length + i, total);

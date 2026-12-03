@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:money_app/capture/ai_read.dart';
 import 'package:money_app/capture/capture_api.dart';
 import 'package:money_app/capture/formats.dart';
+import 'package:money_app/capture/track_from.dart';
 import 'package:money_ingestion/money_ingestion.dart';
 
 import 'process_queue_test.dart' show FakeCaptureApi;
@@ -83,10 +84,17 @@ class JobApi extends FakeCaptureApi {
     store.remove(key);
   }
 
+  /// The "track from" setting the jobs see while none is saved in [store]:
+  /// by default every message counts (these tests date messages at the
+  /// epoch). Null: no setting, as on a fresh install.
+  String? defaultTrackFrom = trackFromJson(DateTime.fromMillisecondsSinceEpoch(0));
+
   @override
   Future<Map<String, String>> aiGet(String prefix) async => {
     for (final e in store.entries)
       if (e.key.startsWith(prefix)) e.key: e.value,
+    if (trackFromKey.startsWith(prefix) && !store.containsKey(trackFromKey) && defaultTrackFrom != null)
+      trackFromKey: defaultTrackFrom!,
   };
 
   Future<List<Observation>> observations() async => [
@@ -127,7 +135,7 @@ void main() {
       at(4, 'VM-UNKNWN', 20),
       at(5, 'AX-ICICIB-S', 5),
     ];
-    expect(toRead(events, const {}, RuleBook(), 'm').map((e) => e.id), [3, 2, 5, 1, 4]);
+    expect(toRead(events, const {}, RuleBook(), 'm', from: DateTime.fromMillisecondsSinceEpoch(0)).map((e) => e.id), [3, 2, 5, 1, 4]);
   });
 
   test('the read job gives the model each message\'s sender', () async {

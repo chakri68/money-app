@@ -12,6 +12,7 @@ import '../../capture/capture_api.dart';
 import '../../capture/formats.dart';
 import '../../capture/ledger.dart';
 import '../../capture/process_queue.dart';
+import '../../capture/track_from.dart';
 import 'ai_read_card.dart';
 import 'formats_card.dart';
 import 'model_card.dart';
@@ -35,6 +36,7 @@ class _ActivityPageState extends State<ActivityPage> {
   bool _hasModel = false;
   ReadStats _reads = const ReadStats(0, 0);
   String? _ledgerLine;
+  DateTime? _trackFrom;
   int _readRefreshedAt = 0;
   String? _message;
   bool _busy = false;
@@ -85,7 +87,8 @@ class _ActivityPageState extends State<ActivityPage> {
       final book = await loadRuleBook(widget.api);
       final models = await widget.api.llmModels();
       final model = models.where((m) => m.active).firstOrNull?.name;
-      final reads = readStats(events, await loadReads(widget.api), book, model);
+      final trackFrom = await loadTrackFrom(widget.api);
+      final reads = readStats(events, await loadReads(widget.api), book, model, from: trackFrom);
       final summary = await loadLedgerSummary(widget.api);
       final items = [
         for (final e in events)
@@ -100,6 +103,7 @@ class _ActivityPageState extends State<ActivityPage> {
         _rules = ruleSummaries(items, book);
         _hasModel = models.isNotEmpty;
         _reads = reads;
+        _trackFrom = trackFrom;
         _ledgerLine = summary == null ? null : ledgerSummaryLine(summary);
       });
       await _jobs.setFormats(formats);
@@ -129,6 +133,20 @@ class _ActivityPageState extends State<ActivityPage> {
       await _refresh();
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  /// Saves the new date. Moving it earlier imports the extra range (done by
+  /// Kotlin; the queue worker records it) and starts the apply job, which
+  /// records the stored messages that now count (ADR-002: the screen only
+  /// starts it).
+  Future<String?> _changeTrackFrom(DateTime to) async {
+    final c = await changeTrackFrom(widget.api, to);
+    if (!c.earlier) return 'Tracking from ${dayLabel(to)}';
+    await _jobs.requestApply();
+    final r = c.imported;
+    return r == null
+        ? 'Tracking from ${dayLabel(to)}'
+        : 'Tracking from ${dayLabel(to)} · imported ${r.added} new messages';
   }
 
   @override
@@ -173,13 +191,21 @@ class _ActivityPageState extends State<ActivityPage> {
                   onPressed: _busy
                       ? null
                       : () => _run(() async {
-                            final r = await widget.api.importHistory(days: 90);
+                            final r = await importTracked(widget.api);
                             return 'Scanned ${r.scanned} SMS · '
                                 '${r.candidates} from bank · ${r.added} new';
                           }),
-                  child: const Text('Import last 90 days'),
+                  child: Text(_trackFrom == null ? 'Import past messages' : 'Import since ${dayLabel(_trackFrom!)}'),
                 ),
             ]),
+            if (_trackFrom != null) ...[
+              const SizedBox(height: 12),
+              _TrackFromRow(
+                from: _trackFrom!,
+                enabled: !_busy,
+                onChoose: (c) => _run(() => _changeTrackFrom(trackFromFor(c, DateTime.now()))),
+              ),
+            ],
             if (_message != null) ...[
               const SizedBox(height: 8),
               Text(_message!, style: t.bodySmall),
@@ -208,6 +234,37 @@ class _ActivityPageState extends State<ActivityPage> {
           for (final (e, o) in _items.take(300)) _ObservationTile(event: e, obs: o),
         ],
       ),
+    );
+  }
+}
+
+/// "Track from" date and its choices. Messages before it are kept but not
+/// read, recorded or counted.
+class _TrackFromRow extends StatelessWidget {
+  const _TrackFromRow({required this.from, required this.enabled, required this.onChoose});
+  final DateTime from;
+  final bool enabled;
+  final ValueChanged<TrackFromChoice> onChoose;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final selected = choiceOf(from, DateTime.now());
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Track from ${dayLabel(from)}', style: t.titleSmall),
+        Text('Older messages are kept but not read or counted.', style: t.bodySmall),
+        const SizedBox(height: 8),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          for (final c in TrackFromChoice.values)
+            ChoiceChip(
+              label: Text(c.label),
+              selected: c == selected,
+              onSelected: enabled && c != selected ? (_) => onChoose(c) : null,
+            ),
+        ]),
+      ],
     );
   }
 }

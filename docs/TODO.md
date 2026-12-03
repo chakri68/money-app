@@ -14,6 +14,8 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   registry carries vocabulary for HDFC only).
 - **Check the ledger on the phone**: first open in the headless worker,
   "reconcile all" over the backlog, the Activity summary line.
+- **Check track-from on the phone**: the summary drops the 90-day backfill to this
+  month; moving the date earlier imports and records the range.
 - **Check the first upgrade start on the phone**: the legacy-reading rewrite and
   the ledger backfill run while the read job runs.
 - **OTP filter drops real transaction SMS** whose footer says "do not share" /
@@ -57,6 +59,9 @@ Then:
 - Open questions: see `spec.md` §10.
 
 ## Done
+
+Branch `track-from`:
+- Track from a date: import, read, record and count only from it; default start of this month, saved once; Activity row with three choices (commit "Track from a date: import, read and count only from it")
 
 Branch `multi-institution` ([ADR-004](architecture/adr-004-multi-institution-ledger.md)):
 - Region pack and institution registry; HDFC literals in data, signatures unchanged (golden test) (`38bf304`, `22cad9d`, `e6aa7ff`)

@@ -15,9 +15,11 @@ class CaptureApi {
   Future<bool> requestPermissions() async =>
       await _ch.invokeMethod<bool>('requestPermissions') ?? false;
 
-  Future<HistoryImport> importHistory({required int days}) async {
-    final m = await _ch
-        .invokeMapMethod<String, Object?>('importHistory', {'days': days});
+  /// Queues inbox SMS received at or after [since] (Kotlin bounds it to its
+  /// maximum history). See `importTracked`.
+  Future<HistoryImport> importHistory({required DateTime since}) async {
+    final m = await _ch.invokeMapMethod<String, Object?>(
+        'importHistory', {'since': since.millisecondsSinceEpoch});
     return HistoryImport(
       scanned: m?['scanned'] as int? ?? 0,
       candidates: m?['candidates'] as int? ?? 0,

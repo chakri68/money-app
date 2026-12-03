@@ -104,10 +104,13 @@ class CaptureMethodHandler(
             }
 
             "importHistory" -> background(result) {
-                val days = (call.argument<Int>("days") ?: 90).toLong()
-                require(days in 1..MAX_HISTORY_DAYS) { "days out of range" }
+                // The user's "track from" date (epoch millis), bounded to the
+                // last MAX_HISTORY_DAYS.
+                val since = call.argument<Number>("since")?.toLong() ?: throw IllegalArgumentException("since")
+                val now = System.currentTimeMillis()
+                require(since <= now) { "since in the future" }
                 require(granted(Manifest.permission.READ_SMS)) { "READ_SMS not granted" }
-                importHistory(queue, System.currentTimeMillis() - days * 86_400_000L)
+                importHistory(queue, since.coerceAtLeast(now - MAX_HISTORY_DAYS * 86_400_000L))
             }
 
             "scheduleProcessing" -> {

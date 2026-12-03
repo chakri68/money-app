@@ -330,16 +330,24 @@ final class LedgerStore {
     );
   }
 
-  Future<LedgerSummary> summary() async {
+  /// Counts for the home screen. With [since] (the user's "track from" date),
+  /// only transactions, reviews and upcoming items whose time is at or after
+  /// it count; older rows stay stored and are ignored.
+  Future<LedgerSummary> summary({DateTime? since}) async {
+    final from = since?.millisecondsSinceEpoch;
+    final t = from == null ? '' : 'AND t.occurred_at >= ?1';
+    // A review or upcoming item without a time (none today: every reading
+    // carries its message's time) always counts.
+    final o = from == null ? '' : 'AND (occurred_at IS NULL OR occurred_at >= ?1)';
     final row = await _db.customSelect('''
       SELECT
-        (SELECT count(*) FROM txns WHERE state = 'posted') AS posted,
-        (SELECT count(*) FROM txns WHERE state = 'posted' AND verified) AS verified,
+        (SELECT count(*) FROM txns t WHERE t.state = 'posted' $t) AS posted,
+        (SELECT count(*) FROM txns t WHERE t.state = 'posted' AND t.verified $t) AS verified,
         (SELECT count(DISTINCT e.message_id) FROM evidence e JOIN txns t ON t.id = e.txn_id
-           WHERE e.removed_at IS NULL AND t.state = 'posted') AS linked,
-        (SELECT count(*) FROM observations WHERE decision = 'review') AS review,
-        (SELECT count(*) FROM upcoming) AS upcoming
-    ''').getSingle();
+           WHERE e.removed_at IS NULL AND t.state = 'posted' $t) AS linked,
+        (SELECT count(*) FROM observations WHERE decision = 'review' $o) AS review,
+        (SELECT count(*) FROM upcoming WHERE 1 $o) AS upcoming
+    ''', variables: [if (from != null) Variable.withInt(from)]).getSingle();
     return LedgerSummary(
       posted: row.read<int>('posted'),
       verified: row.read<int>('verified'),

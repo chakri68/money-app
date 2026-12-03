@@ -12,7 +12,15 @@ abstract interface class EntryActions {
   Future<EntrySaved> addEntry(EntryInput input);
 
   /// Changes the entry [entryId] (`TxnEntry.id`) to [input].
-  Future<void> editEntry(String entryId, EntryInput input);
+  Future<EntrySaved> editEntry(String entryId, EntryInput input);
+
+  /// "Not the same payment": the entry [entryId], merged with a payment read
+  /// from a message, becomes its own payment again (a decision the ledger
+  /// keeps: re-reads do not merge them). [samePayment] undoes it.
+  Future<void> notSamePayment(String entryId);
+
+  /// "Same as": the entry [entryId] is the payment [txnId].
+  Future<void> samePayment(String entryId, String txnId);
 
   /// Deletes the entry [entryId]; [restoreEntry] undoes it.
   Future<void> deleteEntry(String entryId);
@@ -55,7 +63,7 @@ class EntryInput {
 
 /// What adding a payment by hand did.
 class EntrySaved {
-  const EntrySaved(this.entryId, {this.inReview = false});
+  const EntrySaved(this.entryId, {this.inReview = false, this.looksRecorded = false});
 
   /// The entry's id (`TxnEntry.id`), for Undo.
   final String entryId;
@@ -63,4 +71,8 @@ class EntrySaved {
   /// A payment recorded from a message may already be it: it waits on
   /// Review ("Same as" or "It's a payment") instead of being counted.
   final bool inReview;
+
+  /// After an edit: a recorded payment now looks like it (it may be counted
+  /// twice; an edit keeps its own payment).
+  final bool looksRecorded;
 }

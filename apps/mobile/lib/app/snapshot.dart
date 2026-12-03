@@ -84,12 +84,17 @@ class Txn {
   /// payment a message backs cannot be deleted, only settled on Review).
   bool get byHand => entry != null && source == TxnSource.manual;
 
+  /// An entry by hand and a message were merged into it: "Not the same
+  /// payment" splits them apart.
+  bool get merged => entry != null && source != TxnSource.manual;
+
   final String? _categoryKey;
 
   /// Where a category the user picks for it is remembered: its payee
-  /// (`payee:<name>`, every payment to or from them), or this payment alone
+  /// in this direction (`payee:debit:<name>`, every payment to them, or
+  /// `payee:credit:<name>`, every payment from them), or this payment alone
   /// (`txn:<id>`) when it has no payee. Null when it can be neither.
-  String? get categoryKey => _categoryKey ?? payeeCategoryKey(title);
+  String? get categoryKey => _categoryKey ?? payeeCategoryKey(title, credit: credit);
 
   /// [category] is the user's choice (not the model's or the keyword table's).
   final bool categoryChosen;
@@ -161,11 +166,12 @@ class AccountChoice {
   final String label; // "Cash", "HDFC Bank ••1234"
 }
 
-/// The category key of a payee (see [Txn.categoryKey]): its name trimmed,
-/// spaces collapsed, lower case; null when blank.
-String? payeeCategoryKey(String? payee) {
+/// The category key of a payee in one direction (see [Txn.categoryKey]):
+/// its name trimmed, spaces collapsed, lower case; null when blank. A refund
+/// from a shop and a payment to it are keyed apart.
+String? payeeCategoryKey(String? payee, {required bool credit}) {
   final k = payee?.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
-  return k == null || k.isEmpty ? null : 'payee:$k';
+  return k == null || k.isEmpty ? null : 'payee:${credit ? 'credit' : 'debit'}:$k';
 }
 
 class UpcomingCharge {
@@ -320,8 +326,13 @@ class ReviewItem {
     this.candidates = const [],
     this.decided = false,
     this.byHand = false,
+    this.maybeByHand = false,
     bool? canPost,
   }) : canPost = canPost ?? amountMinor != null;
+
+  /// A message that may be a payment the user entered by hand (which names
+  /// no account, or another): "Same as" it, or "Not the same" (its own).
+  final bool maybeByHand;
 
   /// A payment the user entered by hand (no message to show).
   final bool byHand;

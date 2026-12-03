@@ -129,7 +129,8 @@ sealed class UserDecision {
 }
 
 /// "It's a payment": its own transaction, never merged into another by
-/// reference or window. Posts only while the reading has an amount and a
+/// reference or window (a merge the app already made is undone: "Not the
+/// same payment"). Posts only while the reading has an amount and a
 /// direction; otherwise the message goes back to review
 /// ([reviewNoCheckedAmount]).
 final class ItsPayment extends UserDecision {
@@ -190,6 +191,12 @@ const reviewChosenPaymentDiffers = 'the payment you chose no longer matches';
 /// A payment entered by hand that a recorded payment (from a message) may
 /// already be: never merged without the user ("Same as" or "It's a payment").
 const reviewLooksRecorded = 'a payment like this is already recorded';
+
+/// A message whose only candidate is a payment entered by hand that names
+/// no account (or the message names none): attached only when both name the
+/// same account, else the user says ("Same as", or "It's a payment": not
+/// the same).
+const reviewMaybeEnteredByHand = 'it may be a payment you entered by hand';
 
 /// Confirmed rules and validated model readings; not the generic parser.
 bool isTrustedReader(String parser) => parser.startsWith('rule:') || parser.startsWith('ai:');
@@ -303,7 +310,9 @@ int _byTrust(Evidence a, Evidence b) {
 ///    by hand never window-matches (no message is about cash). A payment
 ///    entered by hand with candidates goes to [Review]
 ///    ([reviewLooksRecorded]), even with one: the user said it happened, so
-///    only they merge it.
+///    only they merge it. A message whose single candidate a hand entry
+///    backs attaches only when both name the same account (masks present
+///    and equal); otherwise [Review] ([reviewMaybeEnteredByHand]).
 Decision decide(
   String messageId,
   Observation o,
@@ -371,7 +380,11 @@ Decision _decideByUser(String messageId, Observation o, LedgerView view, UserDec
       return after(const Skip());
     case ItsPayment():
       if (!hasAmount) return after(const Review([], reviewNoCheckedAmount));
-      if (linked != null && othersAgree(linked.txnId)) return keep(linked.txnId);
+      // Its own transaction: a link the app made (a window or reference
+      // merge) is undone; one made under this decision is kept.
+      if (linked != null && linked.createdBy == EvidenceBy.user && othersAgree(linked.txnId)) {
+        return keep(linked.txnId);
+      }
       return after(const NewTxn());
     case SameAs(:final txnId):
       final chosen = without.liveEvidenceOf(txnId);
@@ -418,6 +431,8 @@ Decision _decideUnlinked(String messageId, Observation o, LedgerView view) {
   final source = sourceOf(messageId, o);
   final reach = statementWindow * 2;
   final candidates = <LedgerTxn>[];
+  // A candidate is a hand entry the message cannot be tied to by account.
+  var unsure = false;
   for (final t in view.postedNear(
     amountMinor: amount,
     direction: direction,
@@ -434,12 +449,24 @@ Decision _decideUnlinked(String messageId, Observation o, LedgerView view) {
       final et = e.observation.occurredAt;
       return w != null && et != null && at.difference(et).abs() <= w;
     });
-    if (near) candidates.add(t);
+    if (!near) continue;
+    candidates.add(t);
+    if (live.any((e) => e.source == MessageSource.manual && !_sameAccount(o, e.observation))) unsure = true;
   }
   if (candidates.isEmpty) return const NewTxn();
   if (source == MessageSource.manual) return Review(_ids(candidates), reviewLooksRecorded);
+  if (candidates.length == 1 && unsure) return Review(_ids(candidates), reviewMaybeEnteredByHand);
   if (candidates.length == 1) return Attach(candidates.single.id);
   return Review(_ids(candidates), reviewSeveralCandidates);
+}
+
+/// Both name an account and it is the same one (mask, and institution when
+/// both know it).
+bool _sameAccount(Observation a, Observation b) {
+  final ma = a.accountLast4?.trim();
+  final mb = b.accountLast4?.trim();
+  if (ma == null || mb == null || ma.isEmpty || ma != mb) return false;
+  return a.institutionId == null || b.institutionId == null || a.institutionId == b.institutionId;
 }
 
 List<String> _ids(Iterable<LedgerTxn> ts) => {for (final t in ts) t.id}.toList()..sort();

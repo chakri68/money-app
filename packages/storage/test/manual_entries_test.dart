@@ -149,12 +149,105 @@ void main() {
   });
 
   test('category choices: set, replace, forget', () async {
-    await store.chooseCategory('payee:corner shop', 'food');
-    await store.chooseCategory('payee:corner shop', 'groceries');
+    await store.chooseCategory('payee:debit:corner shop', 'food');
+    await store.chooseCategory('payee:debit:corner shop', 'groceries');
     await store.chooseCategory('txn:txn:9', 'bills');
-    expect(await store.categoryChoices(), {'payee:corner shop': 'groceries', 'txn:txn:9': 'bills'});
-    await store.chooseCategory('payee:corner shop', null);
+    expect(await store.categoryChoices(), {'payee:debit:corner shop': 'groceries', 'txn:txn:9': 'bills'});
+    await store.chooseCategory('payee:debit:corner shop', null);
     expect(await store.categoryChoices(), {'txn:txn:9': 'bills'});
+  });
+
+  test('a payee key from before directions reads as both, and splits on the first change', () async {
+    await store.chooseCategory('payee:swiggy', 'groceries'); // as stored by the first build
+    expect(await store.categoryChoices(), {'payee:debit:swiggy': 'groceries', 'payee:credit:swiggy': 'groceries'});
+    await store.chooseCategory('payee:credit:swiggy', null);
+    expect(await store.categoryChoices(), {'payee:debit:swiggy': 'groceries'});
+  });
+
+  test('two ₹200 payments: an entry with no account and an unrelated SMS stay two (review, Not the same)', () async {
+    final saved = await store.addManual(input(amount: 20000, account: null));
+    final o = reading(amount: 20000, at: t0.add(const Duration(hours: 8)));
+    expect(await store.record(message('sms:1', o), o), Review([saved.txnId!], reviewMaybeEnteredByHand));
+    expect(await store.posted(), hasLength(1));
+    expect((await store.inReview()).single.messageId, 'sms:1');
+    await store.settle('sms:1', const ItsPayment());
+    expect(await store.posted(), hasLength(2));
+    // A re-read keeps them apart.
+    await store.record(message('sms:1', o), o);
+    expect(await store.posted(), hasLength(2));
+  });
+
+  test('"Not the same payment" on an automatic merge, stored as the entry\'s decision', () async {
+    await sms('sms:0', amount: 100);
+    final saved = await store.addManual(input(account: card));
+    final id = await sms('sms:1');
+    expect(id, saved.txnId);
+    await store.settle(saved.entry.messageId, const ItsPayment());
+    final own = (await store.observation(saved.entry.messageId))!.txnId!;
+    expect(own, isNot(id));
+    expect((await store.manualEntry(saved.entry.id))!.txnId, own);
+    expect((await store.postedBetween()).firstWhere((p) => p.txn.id == own).byHandOnly, isTrue);
+    final o = reading();
+    await store.record(message('sms:1', o), o);
+    expect((await store.posted()).where((t) => t.amountMinor == 50000), hasLength(2));
+  });
+
+  test('an entry waiting on a payment that goes away is decided again', () async {
+    final id = await sms('sms:1');
+    final saved = await store.addManual(input(account: null));
+    expect(saved.txnId, isNull);
+    final gone = reading(status: ObservationStatus.ignored, kind: ObservationKind.other);
+    await store.record(message('sms:1', gone), gone);
+    expect((await store.txn(id))!.state, TxnState.void_);
+    expect(await store.inReview(), isEmpty);
+    final p = (await store.postedBetween()).single;
+    expect(p.manual!.id, saved.entry.id);
+    expect((await store.manualEntry(saved.entry.id))!.txnId, p.txn.id);
+  });
+
+  test('delete, its SMS comes, Undo, Same as: the split follows to the SMS payment', () async {
+    final saved = await store.addManual(input(account: null));
+    final old = saved.txnId!;
+    await store.saveSplit(old, method: SplitMethod.equal, yourMinor: 25000, shares: const [ShareInput('Asha', 25000)]);
+    await store.deleteManual(saved.entry.id);
+    final id = await sms('sms:1');
+    final back = await store.restoreManual(saved.entry.id);
+    expect(back.txnId, isNull);
+    await store.settle(saved.entry.messageId, SameAs(id));
+    expect((await store.split(id))!.shares.single.person.name, 'Asha');
+    expect((await store.manualEntry(saved.entry.id))!.txnId, id);
+  });
+
+  test('a category picked while entering is stored with it: payee key, or the entry itself', () async {
+    final a = await store.addManual(
+      ManualInput(
+        amountMinor: 100,
+        direction: Direction.debit,
+        occurredAt: _at,
+        payee: 'X',
+      ).withCategory('food', 'payee:debit:x'),
+    );
+    final b = await store.addManual(
+      ManualInput(amountMinor: 200, direction: Direction.debit, occurredAt: _at).withCategory('bills', null),
+    );
+    expect(a.txnId, isNotNull);
+    expect(await store.categoryChoices(), {'payee:debit:x': 'food', b.entry.messageId: 'bills'});
+  });
+
+  test('an edit that now looks like a recorded payment says so', () async {
+    final id = await sms('sms:1', amount: 70000);
+    final saved = await store.addManual(input());
+    final edited = await store.editManual(saved.entry.id, input(amount: 70000, account: null));
+    expect(edited.txnId, saved.txnId);
+    expect(edited.lookalikes, [id]);
+    expect((await store.editManual(saved.entry.id, input(amount: 70000))).lookalikes, isEmpty, reason: 'cash');
+  });
+
+  test('hand entries are not counted as linked messages', () async {
+    await store.addManual(input());
+    await sms('sms:1', amount: 3);
+    expect((await store.summary()).linkedMessages, 1);
+    expect((await store.summary()).posted, 2);
   });
 
   group('schema version 4', () {
@@ -178,7 +271,17 @@ void main() {
         raw.execute('DROP TABLE $t');
       }
       raw.execute('PRAGMA user_version = 3');
-      const tables = ['observations', 'accounts', 'txns', 'evidence', 'upcoming', 'user_decisions', 'people', 'splits'];
+      const tables = [
+        'observations',
+        'accounts',
+        'txns',
+        'evidence',
+        'upcoming',
+        'user_decisions',
+        'people',
+        'splits',
+        'split_shares',
+      ];
       final before = {
         for (final t in tables) t: raw.select('SELECT * FROM "$t" ORDER BY 1').map((r) => r.values.toString()).toList(),
       };
@@ -219,6 +322,35 @@ void main() {
     });
   });
 
+  test('two engines opening a version-3 ledger at once both upgrade it', () async {
+    final dir = Directory.systemTemp.createTempSync('manual_two');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final path = '${dir.path}/ledger.db';
+    for (var round = 0; round < 5; round++) {
+      final s = LedgerStore.open(NativeDatabase(File(path)), clock: () => fixedClock);
+      final o = reading(amount: 1000);
+      await s.record(message('sms:1', o), o);
+      await s.close();
+      final raw = sqlite3.open(path);
+      for (final t in ['manual_entries', 'category_choices']) {
+        raw.execute('DROP TABLE $t');
+      }
+      raw.execute('PRAGMA user_version = 3');
+      raw.close();
+      final stores = await Future.wait([
+        for (var i = 0; i < 2; i++)
+          LedgerStore.openReady(() => NativeDatabase.createInBackground(File(path), setup: _plainForTests)),
+      ]);
+      await Future.wait([stores[0].addManual(input()), stores[1].chooseCategory('payee:debit:a', 'food')]);
+      expect(await stores[1].categoryChoices(), {'payee:debit:a': 'food'}, reason: 'round $round');
+      expect((await stores[0].posted()), hasLength(2), reason: 'round $round');
+      for (final x in stores) {
+        await x.close();
+      }
+      File(path).deleteSync();
+    }
+  });
+
   test('migrations 3 → 4, 2 → 4 and 1 → 4 give exactly the version-4 schema', () async {
     final verifier = SchemaVerifier(GeneratedHelper());
     for (final from in [1, 2, 3]) {
@@ -228,4 +360,25 @@ void main() {
       await db.close();
     }
   });
+}
+
+final _at = DateTime.utc(2026, 11, 20, 10);
+
+extension on ManualInput {
+  ManualInput withCategory(String category, String? payeeKey) => ManualInput(
+    amountMinor: amountMinor,
+    direction: direction,
+    occurredAt: occurredAt,
+    payee: payee,
+    accountId: accountId,
+    note: note,
+    category: category,
+    payeeCategoryKey: payeeKey,
+  );
+}
+
+/// Test-only plaintext connection (production code always passes a key).
+void _plainForTests(Database db) {
+  db.execute('PRAGMA busy_timeout = 5000');
+  db.execute('PRAGMA journal_mode = WAL');
 }

@@ -67,9 +67,13 @@ Future<MoneySnapshot> snapshotFromLedger(
     final name = displayPayee(t.counterparty, merchant: p.merchant);
     // The user's choice (for this payment, else for its payee) wins; then
     // the model's category; the keyword table is the fallback.
-    final key = payeeCategoryKey(name) ?? txnCategoryKey(t.id);
-    final chosen = categoryNamed(choices[txnCategoryKey(t.id)] ?? choices[key]);
+    final key = payeeCategoryKey(name, credit: credit) ?? txnCategoryKey(t.id);
     final entry = p.manual;
+    // An entry's own choice (made without a payee) is keyed by the entry, so
+    // it survives review and Undo.
+    final chosen = categoryNamed(
+      choices[txnCategoryKey(t.id)] ?? (entry == null ? null : choices[entry.messageId]) ?? choices[key],
+    );
     txns.add(
       Txn(
         id: t.id,
@@ -222,10 +226,11 @@ Future<MoneySnapshot> snapshotFromLedger(
 /// The category stored as [name] (`Category.name`), if this build knows it.
 Category? categoryNamed(String? name) => Category.values.where((c) => c.name == name).firstOrNull;
 
-/// The category key of a payment entered with [payee] (as its `Txn.categoryKey`
-/// will be), else of transaction [txnId]; null with neither.
-String? entryCategoryKey(String? payee, String? txnId) =>
-    payeeCategoryKey(displayPayee(payee, merchant: payee)) ?? (txnId == null ? null : txnCategoryKey(txnId));
+/// The payee category key of a payment entered with [payee] (as its
+/// `Txn.categoryKey` will be); null without a payee (the store then keys the
+/// choice by the entry).
+String? entryCategoryKey(String? payee, {required bool credit}) =>
+    payeeCategoryKey(displayPayee(payee, merchant: payee), credit: credit);
 
 /// A stored split as the screens show it.
 TxnSplit? txnSplitOf(StoredSplit? s) => s == null
@@ -314,6 +319,10 @@ ReviewItem _reviewItem(ObservationRecord r, List<ReviewCandidate> candidates, {b
       'Already recorded?',
       'You added this by hand; a payment read from a message looks the same. Is it that one?',
     ),
+    reviewMaybeEnteredByHand => (
+      'Is this the payment you added by hand?',
+      'A message names a payment like one you entered, but they do not name the same account.',
+    ),
     _ => ('Needs a look', 'The app could not decide what this message is.'),
   };
   return ReviewItem(
@@ -328,6 +337,7 @@ ReviewItem _reviewItem(ObservationRecord r, List<ReviewCandidate> candidates, {b
     candidates: candidates,
     decided: decided,
     byHand: manualEntryId(r.messageId) != null,
+    maybeByHand: r.reason == reviewMaybeEnteredByHand,
   );
 }
 
@@ -592,21 +602,27 @@ class LedgerMoneySource extends ChangeNotifier
   /// the category they picked remembered, and reloads the screens.
   @override
   Future<EntrySaved> addEntry(EntryInput input) async {
-    final saved = await _read((store) async {
-      final saved = await store.addManual(_manualInput(input));
-      await _remember(store, input, saved.txnId);
-      return saved;
-    });
+    final saved = await _read((store) => store.addManual(_manualInput(input)));
     changed();
     return EntrySaved(saved.entry.messageId, inReview: saved.txnId == null);
   }
 
   @override
-  Future<void> editEntry(String entryId, EntryInput input) async {
-    await _read((store) async {
-      final saved = await store.editManual(_entryId(entryId), _manualInput(input));
-      await _remember(store, input, saved.txnId);
-    });
+  Future<EntrySaved> editEntry(String entryId, EntryInput input) async {
+    final saved = await _read((store) => store.editManual(_entryId(entryId), _manualInput(input)));
+    changed();
+    return EntrySaved(saved.entry.messageId, inReview: saved.txnId == null, looksRecorded: saved.lookalikes.isNotEmpty);
+  }
+
+  @override
+  Future<void> notSamePayment(String entryId) async {
+    await _read((store) => store.settle(entryId, const ItsPayment()));
+    changed();
+  }
+
+  @override
+  Future<void> samePayment(String entryId, String txnId) async {
+    await _read((store) => store.settle(entryId, SameAs(txnId)));
     changed();
   }
 
@@ -637,16 +653,10 @@ class LedgerMoneySource extends ChangeNotifier
     payee: i.payee,
     accountId: i.accountId,
     note: i.note,
+    // Remembered in the same write: for its payee, else for the entry.
+    category: i.category?.name,
+    payeeCategoryKey: entryCategoryKey(i.payee, credit: i.credit),
   );
-
-  /// The category the user picked when entering a payment: for its payee,
-  /// else for its transaction.
-  static Future<void> _remember(LedgerStore store, EntryInput input, String? txnId) async {
-    final category = input.category;
-    if (category == null) return;
-    final key = entryCategoryKey(input.payee, txnId);
-    if (key != null) await store.chooseCategory(key, category.name);
-  }
 
   /// The notes of the payments entered by hand among [evidence], by message id.
   static Future<Map<String, String>> _notes(LedgerStore store, List<Evidence> evidence) async => {

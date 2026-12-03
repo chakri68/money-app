@@ -27,6 +27,7 @@ class SplitsPage extends StatelessWidget {
     this.knownPeople = const [],
     this.entries,
     this.accounts = const [],
+    this.trackedFrom,
   });
   final List<PersonBalance> people;
 
@@ -42,6 +43,9 @@ class SplitsPage extends StatelessWidget {
   /// Change a category, edit or delete a payment entered by hand (its sheet).
   final EntryActions? entries;
   final List<AccountChoice> accounts;
+
+  /// The first day counted: payments entered by hand start there.
+  final DateTime? trackedFrom;
 
   @override
   Widget build(BuildContext context) {
@@ -150,6 +154,7 @@ class SplitsPage extends StatelessWidget {
         knownPeople: knownPeople,
         entries: entries,
         accounts: accounts,
+        trackedFrom: trackedFrom,
         txns: txns,
       );
       return;

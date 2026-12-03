@@ -75,6 +75,7 @@ class OverviewPage extends StatelessWidget {
     context,
     actions: entries!,
     accounts: data.accounts,
+    trackedFrom: data.trackedFrom,
     txns: data.txns,
     now: now == null ? null : () => now!,
   );
@@ -213,6 +214,7 @@ class OverviewPage extends StatelessWidget {
                           knownPeople: data.knownPeople,
                           entries: entries,
                           accounts: data.accounts,
+                          trackedFrom: data.trackedFrom,
                           txns: data.txns,
                         ),
                       ),

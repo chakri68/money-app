@@ -222,6 +222,7 @@ final class LedgerStore {
             ),
           );
     }
+    if (manualEntryId(messageId) case final entryId?) await _followEntry(entryId);
     return d;
   });
 
@@ -252,6 +253,10 @@ final class LedgerStore {
     );
     final d = run(mem);
     await _writeBack(messageId, ws, mem, newNs);
+    final voided = {
+      for (final t in mem.txns)
+        if (t.state == TxnState.void_ && ws.txns[t.id]?.state == TxnState.posted) t.id,
+    };
 
     final review = _finalDecision(d);
     await _db
@@ -266,7 +271,22 @@ final class LedgerStore {
             review: review is Review ? review : null,
           ),
         );
+    if (voided.isNotEmpty) await _refreshManualReviews(voided, now);
     return d;
+  }
+
+  /// Hand entries waiting in review on a transaction in [voided] are decided
+  /// again (no reconcile pass re-reads them: they are not messages).
+  Future<void> _refreshManualReviews(Set<String> voided, DateTime now) async {
+    final rows = await (_db.select(
+      _db.observations,
+    )..where((o) => o.decision.equals('review') & o.messageId.like('manual:%'))).get();
+    for (final r in rows) {
+      if (!_candidates(r.candidates).any(voided.contains)) continue;
+      final o = _record(r).observation;
+      await _decideAndApply(r.messageId, o, now, (mem) => mem.record(r.messageId, o, reader: manualReader));
+      if (manualEntryId(r.messageId) case final id?) await _followEntry(id);
+    }
   }
 
   static Decision _finalDecision(Decision d) => d is Detach ? _finalDecision(d.next) : d;
@@ -621,7 +641,7 @@ final class LedgerStore {
         (SELECT count(*) FROM txns t WHERE t.state = 'posted' $t) AS posted,
         (SELECT count(*) FROM txns t WHERE t.state = 'posted' AND t.verified $t) AS verified,
         (SELECT count(DISTINCT e.message_id) FROM evidence e JOIN txns t ON t.id = e.txn_id
-           WHERE e.removed_at IS NULL AND t.state = 'posted' $t) AS linked,
+           WHERE e.removed_at IS NULL AND t.state = 'posted' AND e.message_id NOT LIKE 'manual:%' $t) AS linked,
         (SELECT count(*) FROM observations WHERE decision = 'review' $o) AS review,
         (SELECT count(*) FROM upcoming WHERE 1 $o) AS upcoming
     ''',
@@ -708,22 +728,46 @@ final class LedgerStore {
     final o = await _manualReading(entry);
     await _db.into(_db.observations).insertOnConflictUpdate(_observationRow(messageId, o, now, decision: 'pending'));
     final d = await _decideAndApply(messageId, o, now, (mem) => mem.record(messageId, o, reader: manualReader));
-    final txnId = (await observation(messageId))?.txnId;
+    final txnId = await _followEntry(entryId);
+    entry = _manual(await (_db.select(_db.manualEntries)..where((m) => m.id.equals(entryId))).getSingle());
+    if (input?.category case final category?) {
+      await _choose(input!.payeeCategoryKey ?? messageId, category);
+    }
+    // An edit keeps its transaction whatever changed: say when a payment
+    // like it is already recorded (it may be counted twice).
+    final lookalikes = <String>[];
+    if (id != null && input != null && txnId != null && input.accountId != cashAccountId) {
+      for (final t in await postedMatching(
+        amountMinor: input.amountMinor,
+        direction: input.direction,
+        from: input.occurredAt.subtract(manualWindow),
+        to: input.occurredAt.add(manualWindow),
+      )) {
+        if (t.id != txnId) lookalikes.add(t.id);
+      }
+    }
+    return ManualSaved(entry: entry, decision: d, txnId: txnId, lookalikes: lookalikes);
+  });
 
-    // Posted again under a new id (undo of a delete): what the user hung on
-    // the old, now void, transaction follows it.
-    final old = before.txnId;
+  /// Keeps entry [entryId]'s last transaction current, and when it is now
+  /// linked to another transaction while the old one is void (undo of a
+  /// delete, "Same as" after one), moves what the user hung on the old one
+  /// (split, category) to it. Returns the transaction it is linked to now.
+  Future<String?> _followEntry(int entryId) async {
+    final row = await (_db.select(_db.manualEntries)..where((m) => m.id.equals(entryId))).getSingleOrNull();
+    if (row == null) return null;
+    final txnId = (await observation(manualMessageId(entryId)))?.txnId;
+    final old = row.txnId;
     if (txnId != null && old != null && old != txnId && (await txn(old))?.state == TxnState.void_) {
       await _carryOver(old, txnId);
     }
-    if (txnId != null && txnId != before.txnId) {
+    if (txnId != null && txnId != old) {
       await (_db.update(
         _db.manualEntries,
       )..where((m) => m.id.equals(entryId))).write(ManualEntriesCompanion(txnId: Value(txnId)));
-      entry = _manual(await (_db.select(_db.manualEntries)..where((m) => m.id.equals(entryId))).getSingle());
     }
-    return ManualSaved(entry: entry, decision: d, txnId: txnId);
-  });
+    return txnId;
+  }
 
   Future<void> _checkManual(ManualInput i) async {
     if (i.amountMinor <= 0) throw ArgumentError.value(i.amountMinor, 'amountMinor', 'must be above zero');
@@ -789,15 +833,57 @@ final class LedgerStore {
 
   // --- Categories the user chose (correction memory) -----------------------
 
-  /// The categories the user chose, by key (`payee:<name key>` or
-  /// `txn:<id>`, the app's keys).
-  Future<Map<String, String>> categoryChoices() async => {
-    for (final r in await _db.select(_db.categoryChoices).get()) r.key: r.category,
-  };
+  /// The categories the user chose, by key (the app's keys:
+  /// `payee:debit:<name key>`, `payee:credit:<name key>`, `txn:<id>`, or a
+  /// hand entry's message id). A key stored before payee keys had a
+  /// direction (`payee:<name key>`) is read as both directions, unless that
+  /// direction has its own choice.
+  Future<Map<String, String>> categoryChoices() async {
+    final out = <String, String>{};
+    final legacy = <String, String>{};
+    for (final r in await _db.select(_db.categoryChoices).get()) {
+      if (legacyPayeeKey(r.key) case final name?) {
+        legacy[name] = r.category;
+      } else {
+        out[r.key] = r.category;
+      }
+    }
+    for (final MapEntry(key: name, value: c) in legacy.entries) {
+      out.putIfAbsent('payee:debit:$name', () => c);
+      out.putIfAbsent('payee:credit:$name', () => c);
+    }
+    return out;
+  }
 
   /// Remembers [category] for [key] (null forgets it: undo).
   Future<void> chooseCategory(String key, String? category) => _db.transaction(() async {
     await _writeLock();
+    await _choose(key, category);
+  });
+
+  Future<void> _choose(String key, String? category) async {
+    // A key from before directions: it becomes one per direction first, so
+    // this choice (or forgetting it) touches only [key]'s direction.
+    final m = RegExp(r'^payee:(debit|credit):(.*)$').firstMatch(key);
+    if (m != null) {
+      final legacyKey = 'payee:${m.group(2)}';
+      final old = await (_db.select(_db.categoryChoices)..where((r) => r.key.equals(legacyKey))).getSingleOrNull();
+      if (old != null) {
+        for (final d in ['debit', 'credit']) {
+          await _db
+              .into(_db.categoryChoices)
+              .insert(
+                CategoryChoicesCompanion.insert(
+                  key: 'payee:$d:${m.group(2)}',
+                  category: old.category,
+                  updatedAt: old.updatedAt,
+                ),
+                mode: InsertMode.insertOrIgnore,
+              );
+        }
+        await (_db.delete(_db.categoryChoices)..where((r) => r.key.equals(legacyKey))).go();
+      }
+    }
     if (category == null) {
       await (_db.delete(_db.categoryChoices)..where((r) => r.key.equals(key))).go();
     } else {
@@ -807,7 +893,7 @@ final class LedgerStore {
             CategoryChoicesCompanion.insert(key: key, category: category, updatedAt: _clock().millisecondsSinceEpoch),
           );
     }
-  });
+  }
 
   // --- Splits (the user's own records; no record or reconcile pass touches
   // them) ------------------------------------------------------------------
@@ -1026,6 +1112,14 @@ Evidence _evidence(EvidenceRow r) => Evidence(
 /// The category key of one transaction (`txn:<id>`); payee keys are the
 /// app's.
 String txnCategoryKey(String txnId) => 'txn:$txnId';
+
+/// The payee name key in a category key stored before payee keys had a
+/// direction (`payee:<name key>`), else null.
+String? legacyPayeeKey(String key) {
+  if (!key.startsWith('payee:')) return null;
+  final rest = key.substring('payee:'.length);
+  return rest.startsWith('debit:') || rest.startsWith('credit:') ? null : rest;
+}
 
 String? _blankNull(String? s) {
   final t = s?.trim();

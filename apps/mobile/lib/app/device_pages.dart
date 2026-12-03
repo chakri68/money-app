@@ -124,6 +124,7 @@ class _DeviceShellState extends State<DeviceShell> {
           knownPeople: data.knownPeople,
           entries: _session.source,
           accounts: data.accounts,
+          trackedFrom: data.trackedFrom,
         ),
       ),
       MoneyView(
@@ -138,6 +139,7 @@ class _DeviceShellState extends State<DeviceShell> {
           knownPeople: data.knownPeople,
           entries: _session.source,
           accounts: data.accounts,
+          trackedFrom: data.trackedFrom,
         ),
       ),
       MoneyView(

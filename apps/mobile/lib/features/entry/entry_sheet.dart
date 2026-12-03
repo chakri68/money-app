@@ -19,19 +19,22 @@ Widget addPaymentButton(VoidCallback onPressed) => IconButton.filledTonal(
 );
 
 /// What the entry sheet did.
-enum EntryEdit { added, inReview, saved }
+enum EntryEdit { added, inReview, saved, savedLooksRecorded }
 
 /// Opens the sheet to enter a payment by hand (spec §3, manual quick entry):
 /// the amount on a keypad first, then optionally spent or received, payee,
 /// category, when, account and a note. A quick cash expense is the amount
 /// and Save. With [editing] (a `Txn.byHand` payment) the sheet changes it.
 /// [accounts] are offered (cash first); [txns] give payee suggestions and
-/// each payee's category as last shown. Shows a snackbar for the outcome
+/// each payee's category as last shown; the date is between [trackedFrom]
+/// (a payment before it would never be counted or shown) and now. Shows a
+/// snackbar for the outcome
 /// (Undo deletes a payment just added).
 Future<EntryEdit?> showEntrySheet(
   BuildContext context, {
   required EntryActions actions,
   List<AccountChoice> accounts = const [],
+  DateTime? trackedFrom,
   List<Txn> txns = const [],
   Txn? editing,
   DateTime Function()? now,
@@ -44,7 +47,14 @@ Future<EntryEdit?> showEntrySheet(
     useSafeArea: true,
     elevation: 0,
     builder: (_) {
-      final sheet = EntrySheet(actions: actions, accounts: accounts, txns: txns, editing: editing, now: now);
+      final sheet = EntrySheet(
+        actions: actions,
+        accounts: accounts,
+        trackedFrom: trackedFrom,
+        txns: txns,
+        editing: editing,
+        now: now,
+      );
       return privacy == null ? sheet : PrivacyMode(notifier: privacy, child: sheet);
     },
   );
@@ -64,6 +74,9 @@ Future<EntryEdit?> showEntrySheet(
       content: Text('Saved. A payment like it is already recorded: settle it on Review.'),
     ),
     EntryEdit.saved => const SnackBar(content: Text('Payment updated.')),
+    EntryEdit.savedLooksRecorded => const SnackBar(
+      content: Text('Payment updated. A payment like it is already recorded: it may be counted twice.'),
+    ),
   });
   return what;
 }
@@ -77,6 +90,9 @@ Future<void> _quietly(Future<void> Function() write, String what) async {
   }
 }
 
+/// [at], or [now] when [at] is later (a payment cannot be in the future).
+DateTime clampEntryTime(DateTime at, {required DateTime now}) => at.isAfter(now) ? now : at;
+
 /// The most digits before the decimal point (₹99,99,99,999).
 const _maxRupeeDigits = 9;
 
@@ -86,12 +102,14 @@ class EntrySheet extends StatefulWidget {
     super.key,
     required this.actions,
     this.accounts = const [],
+    this.trackedFrom,
     this.txns = const [],
     this.editing,
     this.now,
   });
   final EntryActions actions;
   final List<AccountChoice> accounts;
+  final DateTime? trackedFrom;
   final List<Txn> txns;
   final Txn? editing;
   final DateTime Function()? now;
@@ -182,7 +200,7 @@ class _EntrySheetState extends State<EntrySheet> {
   /// the keyword table's.
   Category get _auto {
     if (_credit) return Category.income;
-    final key = payeeCategoryKey(_payee.text);
+    final key = payeeCategoryKey(_payee.text, credit: _credit);
     if (key != null) {
       for (final t in widget.txns) {
         if (t.categoryKey == key && t.credit == _credit) return t.category;
@@ -201,19 +219,29 @@ class _EntrySheetState extends State<EntrySheet> {
       if (k != Category.income && k != Category.other) k,
   ];
 
+  /// The first day a payment can be on: Track-from (the app counts and
+  /// shows nothing before it), else five years back.
+  DateTime get _firstDay {
+    final now = (widget.now ?? DateTime.now)();
+    final from = widget.trackedFrom;
+    final first = from == null ? DateTime(now.year - 5) : DateTime(from.year, from.month, from.day);
+    return first.isAfter(now) ? DateTime(now.year, now.month, now.day) : first;
+  }
+
   Future<void> _pickWhen() async {
     final now = (widget.now ?? DateTime.now)();
+    final first = _firstDay;
     final day = await showDatePicker(
       context: context,
-      initialDate: _at,
-      firstDate: DateTime(now.year - 5),
+      initialDate: _at.isBefore(first) ? first : (_at.isAfter(now) ? now : _at),
+      firstDate: first,
       lastDate: now,
     );
     if (day == null || !mounted) return;
     final time = await showTimePicker(context: context, initialTime: TimeOfDay.fromDateTime(_at));
     if (!mounted) return;
     final t = time ?? TimeOfDay.fromDateTime(_at);
-    setState(() => _at = DateTime(day.year, day.month, day.day, t.hour, t.minute));
+    setState(() => _at = clampEntryTime(DateTime(day.year, day.month, day.day, t.hour, t.minute), now: now));
   }
 
   Future<void> _save() async {
@@ -238,8 +266,10 @@ class _EntrySheetState extends State<EntrySheet> {
     );
     try {
       if (old?.entry case final entry?) {
-        await widget.actions.editEntry(entry.id, input);
-        if (mounted) Navigator.of(context).pop((EntryEdit.saved, entry.id));
+        final saved = await widget.actions.editEntry(entry.id, input);
+        if (mounted) {
+          Navigator.of(context).pop((saved.looksRecorded ? EntryEdit.savedLooksRecorded : EntryEdit.saved, entry.id));
+        }
       } else {
         final saved = await widget.actions.addEntry(input);
         if (mounted) {
@@ -264,7 +294,7 @@ class _EntrySheetState extends State<EntrySheet> {
     return [
       for (final t in widget.txns)
         if (t.categoryKey != null &&
-            t.categoryKey == payeeCategoryKey(t.title) &&
+            t.categoryKey == payeeCategoryKey(t.title, credit: t.credit) &&
             t.title.toLowerCase() != typed &&
             (typed.isEmpty || t.title.toLowerCase().contains(typed)) &&
             seen.add(t.title.toLowerCase()))

@@ -14,6 +14,8 @@ final class ManualInput {
     this.payee,
     this.accountId,
     this.note,
+    this.category,
+    this.payeeCategoryKey,
   });
 
   /// Above zero.
@@ -29,6 +31,12 @@ final class ManualInput {
 
   /// Blank is none.
   final String? note;
+
+  /// A category the user picked (`Category.name`), remembered in the same
+  /// database transaction: for [payeeCategoryKey], or without one for the
+  /// entry itself (its message id, a key that survives delete and Undo).
+  final String? category;
+  final String? payeeCategoryKey;
 }
 
 /// A stored payment entered by hand.
@@ -69,11 +77,16 @@ final class ManualEntry {
 
 /// What saving an entry did.
 final class ManualSaved {
-  const ManualSaved({required this.entry, required this.decision, this.txnId});
+  const ManualSaved({required this.entry, required this.decision, this.txnId, this.lookalikes = const []});
   final ManualEntry entry;
   final Decision decision;
 
   /// The transaction it is linked to now; null when it waits in review (a
   /// recorded payment may already be it) or was deleted.
   final String? txnId;
+
+  /// After an edit: other posted payments with its amount and direction
+  /// near its time (an edit keeps its own transaction, so it may now be
+  /// counted twice).
+  final List<String> lookalikes;
 }

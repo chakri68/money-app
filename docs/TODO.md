@@ -40,16 +40,20 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
 - **Check adding payments by hand on the phone**: add, edit, delete and Undo,
   a category change, on the real ledger (the first open after the update runs
   the 3 → 4 migration in the UI or a headless engine); an SMS arriving after a
-  hand entry with the card attaches to it; an entry after its SMS waits on Review.
+  hand entry with the card attaches to it (and "Not the same payment" splits
+  them); with "Other account" it asks on Review; an entry after its SMS waits on
+  Review; the Spent/Received and split-method selection is visible in both themes.
 - **Ledger on the core flavor**: manual entries are core's main source, but core
   has no ledger yet (decisions.md, UI). Needs the Keystore key code in the main
   source set, `ledgerKey`/`ledgerDirectory` in the core bridge, a load path
   without the capture channel (Track-from, model state) and a first run without
   the SMS steps; then core shows the "+".
-- **Undo a merge the app made with a hand entry**: an SMS that auto-attached to a
-  payment entered by hand cannot be taken apart from the app (as for two
-  messages today). A "Not the same payment" on the sheet would store a user
-  decision for the message.
+- **Undo a merge of two messages**: "Not the same payment" exists for a hand
+  entry merged with a message; two messages the app merged by window still
+  cannot be taken apart from the app.
+- **Payee category keys follow display names**: a cleanup-rule change detaches
+  the user's choices (decisions.md, Ledger). Store the raw counterparty with
+  each choice so a later version can re-key.
 - **Quick entry from the home screen**: widget and quick-settings tile (spec §3).
 - **Snackbars with Undo stay until dismissed** (Flutter's default for a snackbar
   with an action): Review, Splits and sheet ones queue up; the hand-entry ones
@@ -153,6 +157,7 @@ Branch `real-ui`:
 - Split a payment with people (owner: "Allow splits from activity too"): from the transaction sheet or a long press on an Activity row; people added by name and remembered; equally, by amounts or by shares, exact in paise with the remainder yours (`packages/domain` `split.dart`, property tests); stored in the ledger (`people`, `splits`, `split_shares`, schema 3, Drift step 2 → 3 tested on a version-2 file); survives re-reads, orphaned (kept, marked) when its payment is voided; Splits tab with balances, payments per person, Settle and Undo; edit and delete from the sheet; Overview "₹X owed to you" beside the full spend; preview sample people and splits (`4eca46a`)
 - Split review fixes: orphaned splits listed but not counted; a too-large amount is explained, not thrown; no ₹0 parts; settling takes the write lock; orphan copy covers a re-read with another amount; typed amounts survive a method switch; "owed to you, all time" (`1f6b925`)
 - Add payments by hand and change a category (owner: "We need option to add expense and all too"): "+" on Activity and Overview → keypad-first sheet (spent/received, payee, category, when, account with Cash default, note; amount + Save for cash); a hand entry is ledger evidence of source kind `manual` (`manual_entries`, schema 4, Drift step 3 → 4) decided by `decide()`: a later SMS attaches (single candidate, 12 h), an entry after its SMS waits on Review with Same as, cash never matches; edit keeps the id, delete is a revision with Undo (split and category carried over); category chosen from the sheet is remembered per payee in `category_choices` and wins on Overview, Activity and search; core keeps "No ledger in this build" (no "+"); split editor: a person just added in Amounts mode is not called out at ₹0 until typed (`01f6751`)
+- Hand entry review fixes: an SMS attaches to a hand entry only when both name the same account, else Review ("Is this the payment you added by hand?", Same as / Not the same); "Not the same payment" on a merged payment (the entry's ItsPayment decision; Undo = Same as); a hand entry in review is decided again when its candidate is voided; Undo after a delete carries the split over on Same as too; category stored in the same write as the entry (by the entry without a payee); payee category keyed by direction (old keys read as both, split on first change); an edit that now looks like a recorded payment says so; the date between Track-from and now, no future time; selected segments inverted like chips; hand entries not counted as linked messages (`HASH`)
 
 Branch `track-from`:
 - Track from a date: import, read, record and count only from it; default start of this month, saved once; Activity row with three choices (`baddd09`); formats card and decisions follow the date (`571d0ce`)

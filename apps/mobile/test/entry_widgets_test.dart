@@ -2,6 +2,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:money_app/app/entry_actions.dart';
+import 'package:money_app/app/review_actions.dart';
 import 'package:money_app/app/snapshot.dart';
 import 'package:money_app/app/split_actions.dart';
 import 'package:money_app/app/surfaces.dart';
@@ -9,6 +10,7 @@ import 'package:money_app/app/theme.dart';
 import 'package:money_app/features/activity/txn_row.dart';
 import 'package:money_app/features/activity/txn_sheet.dart';
 import 'package:money_app/features/entry/entry_sheet.dart';
+import 'package:money_app/features/review/review_page.dart';
 import 'package:money_app/features/splits/split_editor.dart';
 import 'package:money_app/main_preview.dart';
 import 'package:money_app/preview/sample_source.dart';
@@ -24,7 +26,16 @@ class FakeEntries implements EntryActions {
   }
 
   @override
-  Future<void> editEntry(String entryId, EntryInput input) async {}
+  Future<EntrySaved> editEntry(String entryId, EntryInput input) async => EntrySaved(entryId);
+
+  final notSame = <String>[];
+  final same = <(String, String)>[];
+
+  @override
+  Future<void> notSamePayment(String entryId) async => notSame.add(entryId);
+
+  @override
+  Future<void> samePayment(String entryId, String txnId) async => same.add((entryId, txnId));
 
   @override
   Future<void> deleteEntry(String entryId) async {}
@@ -348,6 +359,159 @@ void main() {
     expect(find.text('Cash'), findsOneWidget);
     expect(find.byKey(const ValueKey('txn-edit')), findsOneWidget);
   });
+
+  Widget opener(Widget Function(BuildContext) open, {Brightness b = Brightness.dark}) => MaterialApp(
+    theme: buildTheme(b),
+    home: Scaffold(
+      body: Builder(
+        builder: (context) => TextButton(onPressed: () => open(context), child: const Text('open')),
+      ),
+    ),
+  );
+
+  for (final b in Brightness.values) {
+    testWidgets('the selected segment stands out ($b), like a selected chip', (t) async {
+      phone(t);
+      await t.pumpWidget(
+        opener((context) {
+          showEntrySheet(context, actions: FakeEntries(), now: () => DateTime(2026, 12, 3, 9));
+          return const SizedBox();
+        }, b: b),
+      );
+      await t.tap(find.text('open'));
+      await t.pumpAndSettle();
+      Color? fill(String label) {
+        final m = t.widget<Material>(find.ancestor(of: find.text(label), matching: find.byType(Material)).first);
+        return m.color;
+      }
+
+      Color? ink(String label) =>
+          t.widget<RichText>(find.descendant(of: find.text(label), matching: find.byType(RichText))).text.style?.color;
+      final c = AppColors.of(t.element(find.text('Spent')));
+      expect(fill('Spent'), c.text);
+      expect(ink('Spent'), c.background);
+      expect(fill('Received'), isNot(c.text));
+      expect(ink('Received'), c.text);
+      await t.tap(find.text('Received'));
+      await t.pumpAndSettle();
+      expect(fill('Received'), c.text);
+      expect(fill('Spent'), isNot(c.text));
+    });
+  }
+
+  testWidgets('the date starts at Track-from and ends today; a later time today becomes now', (t) async {
+    phone(t);
+    await t.pumpWidget(
+      opener((context) {
+        showEntrySheet(
+          context,
+          actions: FakeEntries(),
+          trackedFrom: DateTime(2026, 12),
+          now: () => DateTime(2026, 12, 3, 9),
+        );
+        return const SizedBox();
+      }),
+    );
+    await t.tap(find.text('open'));
+    await t.pumpAndSettle();
+    await t.ensureVisible(find.byKey(const ValueKey('entry-when')));
+    await t.tap(find.byKey(const ValueKey('entry-when')));
+    await t.pumpAndSettle();
+    final picker = t.widget<DatePickerDialog>(find.byType(DatePickerDialog));
+    expect(picker.firstDate, DateTime(2026, 12));
+    expect(picker.lastDate, DateTime(2026, 12, 3));
+    final now = DateTime(2026, 12, 3, 9);
+    expect(clampEntryTime(DateTime(2026, 12, 3, 22), now: now), now);
+    expect(clampEntryTime(DateTime(2026, 12, 2, 22), now: now), DateTime(2026, 12, 2, 22));
+  });
+
+  testWidgets('"Not the same payment" on a merged payment, with Undo', (t) async {
+    phone(t);
+    final fake = FakeEntries();
+    final txn = Txn(
+      id: 'txn:4',
+      at: DateTime(2026, 12, 3, 9),
+      title: 'Bakery',
+      amountMinor: 12300,
+      category: Category.food,
+      source: TxnSource.rule,
+      entry: const TxnEntry(id: 'manual:2', payee: 'Bakery'),
+    );
+    await t.pumpWidget(
+      opener((context) {
+        showTxnSheet(context, txn, entries: fake);
+        return const SizedBox();
+      }),
+    );
+    await t.tap(find.text('open'));
+    await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey('txn-edit')), findsNothing);
+    await t.ensureVisible(find.byKey(const ValueKey('txn-not-same')));
+    await t.tap(find.byKey(const ValueKey('txn-not-same')));
+    await t.pumpAndSettle();
+    expect(fake.notSame, ['manual:2']);
+    expect(find.text('Kept as two payments.'), findsOneWidget);
+    await t.tap(find.text('Undo'));
+    await t.pumpAndSettle();
+    expect(fake.same, [('manual:2', 'txn:4')]);
+  });
+
+  testWidgets('a message that may be a payment added by hand: Same, or Not the same', (t) async {
+    phone(t);
+    final settled = <Settlement>[];
+    await t.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(
+          body: ReviewPage(
+            items: [
+              ReviewItem(
+                id: 'sms:3',
+                kind: ReviewKind.check,
+                title: 'Is this the payment you added by hand?',
+                detail: 'Bakery.',
+                amountMinor: 12300,
+                maybeByHand: true,
+                candidates: [
+                  ReviewCandidate(txnId: 'txn:4', title: 'Bakery', at: DateTime(2026, 12, 3, 9), amountMinor: 12300),
+                ],
+              ),
+            ],
+            actions: _Settle(settled),
+          ),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(find.text('The payment you added:'), findsOneWidget);
+    expect(find.text("It's a payment"), findsNothing);
+    await t.tap(find.text('Not the same'));
+    await t.pumpAndSettle();
+    expect(settled.single.kind, SettleKind.payment);
+  });
+
+  testWidgets('the split editor: parts above the payment are said even while a person is untyped', (t) async {
+    phone(t);
+    final txn = Txn(id: 't1', at: DateTime(2026, 12, 3), title: 'Dinner', amountMinor: 90000, category: Category.food);
+    await t.pumpWidget(
+      opener((context) {
+        showSplitEditor(context, txn, actions: _NoSplits());
+        return const SizedBox();
+      }),
+    );
+    await t.tap(find.text('open'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Amounts'));
+    await t.pumpAndSettle();
+    for (final name in ['Asha', 'Ravi']) {
+      await t.enterText(find.byType(TextField).first, name);
+      await t.testTextInput.receiveAction(TextInputAction.done);
+      await t.pumpAndSettle();
+    }
+    await t.enterText(find.byKey(const ValueKey('amount-Asha')), '1000');
+    await t.pump();
+    expect(find.textContaining('more than the payment'), findsOneWidget);
+  });
 }
 
 class _NoSplits implements SplitActions {
@@ -357,4 +521,13 @@ class _NoSplits implements SplitActions {
   Future<void> deleteSplit(String txnId) async {}
   @override
   Future<void> settleShare(String txnId, String person, {required bool settled}) async {}
+}
+
+class _Settle implements ReviewActions {
+  _Settle(this.settled);
+  final List<Settlement> settled;
+  @override
+  Future<void> settle(String messageId, Settlement settlement) async => settled.add(settlement);
+  @override
+  Future<void> undo(String messageId) async {}
 }

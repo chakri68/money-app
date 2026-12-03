@@ -140,8 +140,8 @@ void main() {
     final swiggy = s.txns.where((t) => t.title == 'Swiggy').toList();
     expect(swiggy, hasLength(2));
     expect(swiggy.first.category, Category.food);
-    expect(swiggy.first.categoryKey, 'payee:swiggy');
-    await source.chooseCategory('payee:swiggy', Category.groceries);
+    expect(swiggy.first.categoryKey, 'payee:debit:swiggy');
+    await source.chooseCategory('payee:debit:swiggy', Category.groceries);
     await source.addEntry(cash(30000, payee: 'Swiggy', at: DateTime(2026, 12, 13, 9)));
     s = await source.load();
     final all = s.txns.where((t) => t.title == 'Swiggy').toList();
@@ -149,7 +149,7 @@ void main() {
     expect(all.map((t) => t.category).toSet(), {Category.groceries});
     expect(all.every((t) => t.categoryChosen), isTrue);
     expect(s.spendByCategory[Category.groceries], 64800 + 50000 + 30000);
-    await source.chooseCategory('payee:swiggy', null);
+    await source.chooseCategory('payee:debit:swiggy', null);
     s = await source.load();
     expect(s.txns.where((t) => t.title == 'Swiggy').map((t) => t.category).toSet(), {Category.food});
   });
@@ -162,6 +162,89 @@ void main() {
     final unnamed = s.txns.firstWhere((t) => t.amountMinor == 2000);
     expect(unnamed.category, Category.bills);
     expect(unnamed.categoryKey, 'txn:${unnamed.id}');
-    expect((await store.categoryChoices())['payee:corner store'], 'groceries');
+    expect((await store.categoryChoices())['payee:debit:corner store'], 'groceries');
   });
+
+  test('a payee category is kept per direction: a refund from Swiggy is not Swiggy spend', () async {
+    await rec(
+      'sms:9',
+      reading(amount: 20000, at: DateTime(2026, 12, 14, 21), payee: 'Swiggy', direction: Direction.credit),
+    );
+    var s = await source.load();
+    final refund = s.txns.firstWhere((t) => t.credit && t.title == 'Swiggy');
+    expect(refund.categoryKey, 'payee:credit:swiggy');
+    await source.chooseCategory(refund.categoryKey!, Category.transfers);
+    s = await source.load();
+    expect(s.txns.where((t) => !t.credit && t.title == 'Swiggy').map((t) => t.category).toSet(), {Category.food});
+    expect(s.txns.firstWhere((t) => t.credit && t.title == 'Swiggy').category, Category.transfers);
+    expect(s.spendByCategory[Category.food], 64800 + 50000);
+  });
+
+  test('an entry with no account and an SMS like it: asked on Review, "Not the same" keeps two', () async {
+    await source.addEntry(cash(12300, payee: 'Bakery').withAccount(null));
+    await rec('sms:3', reading(amount: 12300, at: DateTime(2026, 12, 15, 11), payee: 'bakery@upi'));
+    var s = await source.load();
+    final item = s.review.single;
+    expect(item.title, 'Is this the payment you added by hand?');
+    expect(item.maybeByHand, isTrue);
+    expect(item.candidates, hasLength(1));
+    await source.settle(item.id!, const Settlement.payment());
+    s = await source.load();
+    expect(s.review, isEmpty);
+    expect(s.txns.where((t) => t.amountMinor == 12300), hasLength(2));
+  });
+
+  test('"Not the same payment" on a merged payment keeps two, and Undo merges them again', () async {
+    final card = (await source.load()).accounts.firstWhere((a) => a.id != cashAccountId).id;
+    await source.addEntry(
+      EntryInput(amountMinor: 12300, credit: false, at: DateTime(2026, 12, 15, 10), payee: 'Bakery', accountId: card),
+    );
+    await rec('sms:3', reading(amount: 12300, at: DateTime(2026, 12, 15, 10, 2), payee: 'bakery@upi'));
+    var merged = (await source.load()).txns.where((t) => t.amountMinor == 12300).single;
+    expect(merged.merged, isTrue);
+    await source.notSamePayment(merged.entry!.id);
+    var s = await source.load();
+    final two = s.txns.where((t) => t.amountMinor == 12300).toList();
+    expect(two, hasLength(2));
+    expect(two.where((t) => t.byHand), hasLength(1));
+    expect(two.any((t) => t.merged), isFalse);
+    // A re-read of the SMS keeps them apart.
+    await rec('sms:3', reading(amount: 12300, at: DateTime(2026, 12, 15, 10, 2), payee: 'bakery@upi'));
+    expect((await source.load()).txns.where((t) => t.amountMinor == 12300), hasLength(2));
+    await source.samePayment(merged.entry!.id, merged.id!);
+    s = await source.load();
+    merged = s.txns.where((t) => t.amountMinor == 12300).single;
+    expect(merged.merged, isTrue);
+  });
+
+  test('a category picked for an entry with no payee survives review', () async {
+    await rec('sms:3', reading(amount: 2000, at: DateTime(2026, 12, 15, 9, 5)));
+    final saved = await source.addEntry(cash(2000, category: Category.bills).withAccount(null));
+    expect(saved.inReview, isTrue);
+    final item = (await source.load()).review.single;
+    await source.settle(item.id!, Settlement.sameAs(item.candidates.single.txnId));
+    final t = (await source.load()).txns.where((t) => t.amountMinor == 2000).single;
+    expect(t.category, Category.bills);
+  });
+
+  test('an edit that now looks like a recorded payment says so', () async {
+    final saved = await source.addEntry(cash(1000, payee: 'Tea'));
+    final edited = await source.editEntry(
+      saved.entryId,
+      EntryInput(amountMinor: 50000, credit: false, at: DateTime(2026, 12, 12, 9, 30), payee: 'Tea'),
+    );
+    expect(edited.looksRecorded, isTrue);
+  });
+}
+
+extension on EntryInput {
+  EntryInput withAccount(String? accountId) => EntryInput(
+    amountMinor: amountMinor,
+    credit: credit,
+    at: at,
+    payee: payee,
+    accountId: accountId,
+    note: note,
+    category: category,
+  );
 }

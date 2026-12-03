@@ -168,7 +168,7 @@ class SampleMoneySource extends ChangeNotifier
       source: TxnSource.manual,
       verified: false,
       entry: TxnEntry(id: id, payee: i.payee, accountId: i.accountId, note: i.note),
-      categoryKey: payeeCategoryKey(name) ?? 'txn:entry-$id',
+      categoryKey: payeeCategoryKey(name, credit: i.credit) ?? 'txn:entry-$id',
     );
   }
 
@@ -182,12 +182,20 @@ class SampleMoneySource extends ChangeNotifier
   }
 
   @override
-  Future<void> editEntry(String entryId, EntryInput input) async {
+  Future<EntrySaved> editEntry(String entryId, EntryInput input) async {
     if (!_entries.containsKey(entryId)) throw StateError('no such entry');
     _entries[entryId] = (input, false);
     _remember(input, entryId);
     notifyListeners();
+    return EntrySaved(entryId);
   }
+
+  // Sample entries are never merged with a message.
+  @override
+  Future<void> notSamePayment(String entryId) async {}
+
+  @override
+  Future<void> samePayment(String entryId, String txnId) async {}
 
   void _remember(EntryInput input, String id) {
     final category = input.category;

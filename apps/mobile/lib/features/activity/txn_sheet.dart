@@ -46,6 +46,7 @@ Future<void> showTxnSheet(
   List<String> knownPeople = const [],
   EntryActions? entries,
   List<AccountChoice> accounts = const [],
+  DateTime? trackedFrom,
   List<Txn> txns = const [],
 }) {
   // The sheet's route sits above the shell's PrivacyMode: carry it over so
@@ -65,6 +66,7 @@ Future<void> showTxnSheet(
         knownPeople: knownPeople,
         entries: entries,
         accounts: accounts,
+        trackedFrom: trackedFrom,
         txns: txns,
       );
       return privacy == null ? sheet : PrivacyMode(notifier: privacy, child: sheet);
@@ -84,6 +86,7 @@ class TxnSheet extends StatefulWidget {
     this.knownPeople = const [],
     this.entries,
     this.accounts = const [],
+    this.trackedFrom,
     this.txns = const [],
   });
   final Txn txn;
@@ -97,6 +100,7 @@ class TxnSheet extends StatefulWidget {
   /// Change the category; edit or delete a payment entered by hand.
   final EntryActions? entries;
   final List<AccountChoice> accounts;
+  final DateTime? trackedFrom;
   final List<Txn> txns;
 
   @override
@@ -166,6 +170,7 @@ class _TxnSheetState extends State<TxnSheet> {
       context,
       actions: widget.entries!,
       accounts: widget.accounts,
+      trackedFrom: widget.trackedFrom,
       txns: widget.txns,
       editing: widget.txn.copyWith(category: _category, categoryChosen: _chosen),
     );
@@ -204,6 +209,46 @@ class _TxnSheetState extends State<TxnSheet> {
             }
           },
         ),
+      ),
+    );
+  }
+
+  /// "Not the same payment": the entry by hand merged into this payment
+  /// becomes its own again (a decision the ledger keeps); Undo merges them.
+  Future<void> _notSame(BuildContext context) async {
+    final entries = widget.entries!;
+    final id = widget.txn.entry!.id;
+    final txnId = widget.txn.id;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final navigator = Navigator.of(context);
+    setState(() => _busy = true);
+    try {
+      await entries.notSamePayment(id);
+    } on Object catch (e) {
+      debugPrint('Not the same failed: ${e.runtimeType}');
+      if (mounted) setState(() => _busy = false);
+      messenger?.showSnackBar(const SnackBar(content: Text("Couldn't separate them. Try again.")));
+      return;
+    }
+    if (navigator.mounted) navigator.pop();
+    messenger?.showSnackBar(
+      SnackBar(
+        content: const Text('Kept as two payments.'),
+        // Goes after a while like any snackbar (one with an action stays by default).
+        persist: false,
+        duration: const Duration(seconds: 6),
+        action: txnId == null
+            ? null
+            : SnackBarAction(
+                label: 'Undo',
+                onPressed: () async {
+                  try {
+                    await entries.samePayment(id, txnId);
+                  } on Object catch (e) {
+                    debugPrint('Not the same undo failed: ${e.runtimeType}');
+                  }
+                },
+              ),
       ),
     );
   }
@@ -351,6 +396,17 @@ class _TxnSheetState extends State<TxnSheet> {
                     ),
                   ),
                 ],
+              ),
+            ],
+            // A payment entered by hand that the app merged with one read
+            // from a message: the user can say they are two.
+            if (txn.merged && widget.entries != null) ...[
+              const SizedBox(height: Space.lg),
+              OutlinedButton.icon(
+                key: const ValueKey('txn-not-same'),
+                onPressed: _busy ? null : () => _notSame(context),
+                icon: const Icon(Icons.call_split),
+                label: const Text('Not the same payment'),
               ),
             ],
             if (txn.split case final split?)

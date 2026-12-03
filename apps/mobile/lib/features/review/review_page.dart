@@ -229,7 +229,10 @@ class _ReviewCardState extends State<_ReviewCard> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text('Same as one of these?', style: labelStyle(context)),
+                    Text(
+                      item.maybeByHand ? 'The payment you added:' : 'Same as one of these?',
+                      style: labelStyle(context),
+                    ),
                     const SizedBox(height: Space.sm),
                     for (final c in item.candidates)
                       _CandidateRow(
@@ -259,8 +262,13 @@ class _ReviewCardState extends State<_ReviewCard> {
                   // amount it did not read.
                   if (item.amountMinor != null)
                     FilledButton(
-                      onPressed: _busy ? null : () => _settle(const Settlement.payment(), 'Recorded as a payment.'),
-                      child: const Text("It's a payment"),
+                      onPressed: _busy
+                          ? null
+                          : () => _settle(
+                              const Settlement.payment(),
+                              item.maybeByHand ? 'Kept as two payments.' : 'Recorded as a payment.',
+                            ),
+                      child: Text(item.maybeByHand ? 'Not the same' : "It's a payment"),
                     ),
                 ],
               ),

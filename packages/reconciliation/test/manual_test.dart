@@ -57,13 +57,46 @@ void main() {
       expect(l.txn(id)!.verified, isTrue);
     });
 
-    test('an entry without an account attaches too; another card does not', () {
+    test('an entry without an account, or an SMS without one: review, never merged unasked', () {
       final l = MemoryLedger();
       rec(l, 'manual:1', entry(account: null));
-      expect(rec(l, 'sms:1', reading()), Attach(l.posted.single.id));
+      final id = l.posted.single.id;
+      expect(rec(l, 'sms:1', reading()), Review([id], reviewMaybeEnteredByHand));
+      expect(l.posted, hasLength(1));
+      // "Same as" merges; the user said so.
+      expect(l.settle('sms:1', SameAs(id), reading(), reader: 'rule:r1'), Attach(id));
+      final m = MemoryLedger();
+      rec(m, 'manual:1', entry());
+      expect(rec(m, 'sms:1', reading(account: null)), Review([m.posted.single.id], reviewMaybeEnteredByHand));
+      // "It's a payment" (not the same): two payments.
+      expect(m.settle('sms:1', const ItsPayment(), reading(account: null), reader: 'rule:r1'), const NewTxn());
+      expect(m.posted, hasLength(2));
+    });
+
+    test('another card does not attach', () {
       final m = MemoryLedger();
       rec(m, 'manual:1', entry(account: '9999'));
       expect(rec(m, 'sms:1', reading()), const NewTxn());
+    });
+
+    test('"Not the same payment" splits an automatic merge apart, and stays apart', () {
+      final l = MemoryLedger();
+      rec(l, 'manual:1', entry());
+      final id = l.posted.single.id;
+      expect(rec(l, 'sms:1', reading()), Attach(id));
+      final d = l.settle('manual:1', const ItsPayment(), entry(), reader: manualReader);
+      expect(d, isA<Detach>());
+      expect(l.posted, hasLength(2));
+      expect(liveOf(l, id), ['sms:1']);
+      final own = l.liveEvidenceFor('manual:1')!.txnId;
+      expect(liveOf(l, own), ['manual:1']);
+      // Re-reads and reconcile-all keep them apart.
+      expect(rec(l, 'sms:1', reading()), const Skip());
+      expect(rec(l, 'sms:1', reading(parser: 'ai:g')), KeepAndRefresh(id));
+      expect(rec(l, 'manual:1', entry()), const Skip());
+      expect(l.posted, hasLength(2));
+      // Undo: the entry is decided again and asks (an SMS payment is there).
+      expect(l.settle('manual:1', null, entry(), reader: manualReader), Detach(own, Review([id], reviewLooksRecorded)));
     });
 
     test('outside the window: two payments', () {

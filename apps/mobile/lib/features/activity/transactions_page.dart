@@ -27,6 +27,7 @@ class TransactionsPage extends StatefulWidget {
     this.knownPeople = const [],
     this.entries,
     this.accounts = const [],
+    this.trackedFrom,
   });
   final List<Txn> txns;
   final DateTime? now;
@@ -49,6 +50,9 @@ class TransactionsPage extends StatefulWidget {
 
   /// What a payment entered by hand can name (cash first).
   final List<AccountChoice> accounts;
+
+  /// The first day counted: payments entered by hand start there.
+  final DateTime? trackedFrom;
 
   @override
   State<TransactionsPage> createState() => _TransactionsPageState();
@@ -88,6 +92,7 @@ class _TransactionsPageState extends State<TransactionsPage> {
     context,
     actions: widget.entries!,
     accounts: widget.accounts,
+    trackedFrom: widget.trackedFrom,
     txns: widget.txns,
     now: widget.now == null ? null : () => widget.now!,
   );
@@ -245,6 +250,7 @@ class _TransactionsPageState extends State<TransactionsPage> {
                               knownPeople: widget.knownPeople,
                               entries: widget.entries,
                               accounts: widget.accounts,
+                              trackedFrom: widget.trackedFrom,
                               txns: widget.txns,
                             ),
                             onLongPress: widget.splits == null || tx.id == null ? null : () => _split(context, tx),

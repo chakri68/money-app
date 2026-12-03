@@ -364,6 +364,22 @@ ThemeData buildTheme(Brightness brightness) {
       showCheckmark: false,
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
     ),
+    // Like the chips: the selected segment is an inverted pill (Material's
+    // default, secondaryContainer = raised, is invisible on a sheet).
+    segmentedButtonTheme: SegmentedButtonThemeData(
+      style: ButtonStyle(
+        shape: WidgetStatePropertyAll(pill),
+        side: WidgetStateBorderSide.resolveWith(
+          (s) => s.contains(WidgetState.selected) ? BorderSide(color: c.text) : hairline,
+        ),
+        backgroundColor: WidgetStateColor.resolveWith(
+          (s) => s.contains(WidgetState.selected) ? c.text : Colors.transparent,
+        ),
+        foregroundColor: WidgetStateColor.resolveWith((s) => s.contains(WidgetState.selected) ? c.background : c.text),
+        iconColor: WidgetStateColor.resolveWith((s) => s.contains(WidgetState.selected) ? c.background : c.text),
+        textStyle: WidgetStatePropertyAll(text.labelLarge?.copyWith(fontWeight: FontWeight.w500)),
+      ),
+    ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: c.card,

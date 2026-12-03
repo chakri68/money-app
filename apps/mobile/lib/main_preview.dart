@@ -88,7 +88,14 @@ class _PreviewAppState extends State<PreviewApp> {
         final txn = data.txns.firstWhere((t) => t.split != null, orElse: () => data.txns.first);
         showSplitEditor(context, txn, actions: _source, knownPeople: data.knownPeople);
       case 'add':
-        showEntrySheet(context, actions: _source, accounts: data.accounts, txns: data.txns, now: () => _sampleNow);
+        showEntrySheet(
+          context,
+          actions: _source,
+          accounts: data.accounts,
+          trackedFrom: data.trackedFrom,
+          txns: data.txns,
+          now: () => _sampleNow,
+        );
       case 'entry' || 'category':
         // A payment entered by hand (Edit, Delete), or a payee's category.
         final txn = what == 'entry' ? data.txns.firstWhere((t) => t.byHand) : data.txns.first;
@@ -101,6 +108,7 @@ class _PreviewAppState extends State<PreviewApp> {
           knownPeople: data.knownPeople,
           entries: _source,
           accounts: data.accounts,
+          trackedFrom: data.trackedFrom,
           txns: data.txns,
         );
         if (what == 'category') {
@@ -199,6 +207,7 @@ class _PreviewAppState extends State<PreviewApp> {
                     knownPeople: data.knownPeople,
                     entries: _source,
                     accounts: data.accounts,
+                    trackedFrom: data.trackedFrom,
                   ),
                 ),
                 MoneyView(
@@ -213,6 +222,7 @@ class _PreviewAppState extends State<PreviewApp> {
                     knownPeople: data.knownPeople,
                     entries: _source,
                     accounts: data.accounts,
+                    trackedFrom: data.trackedFrom,
                   ),
                 ),
                 MoneyView(

@@ -1,18 +1,27 @@
 /// How a payee is named on screen. Display only: stored readings, matching
 /// and format signatures keep the raw counterparty.
 ///
-/// The model's or parser's merchant suggestion comes first, then the
-/// counterparty, each cleaned; the first that gives a name wins. Cleaning:
+/// The model names the payee (ADR-003: its `merchant_name`, validated as
+/// grounded in the counterparty) and that name wins. This cleanup is for the
+/// rest: messages with no model reading (no model installed, confirmed
+/// formats, the basic parser), a person's UPI id (masked when it is a phone
+/// number), and light tidying of the model's name. Cleaning:
 /// - drops a "VPA " prefix and card-network '*' separators
 ///   ("ANTHROPIC* CLAUDE SUB" → "Anthropic Claude");
-/// - a business UPI id gives its brand (`blinkit.rzp@…` → "Blinkit"); a
-///   personal-looking one (masked `*4321@…`, or mostly digits like
-///   `q100200300@ybl`) a short masked id ("UPI ••0300");
-/// - title-cases ALL CAPS, keeping known acronyms ("ICCL Groww AutoPay");
-///   mixed case is the payee's own spelling and is kept;
-/// - drops trailing company and subscription noise (Pvt, Ltd, Sub, Com);
-/// - never returns a reference-shaped string (a mandate UMN, a UTR, a long
-///   run of digits and hex): null instead, so the caller says what it is.
+/// - a business UPI id gives its brand (`blinkit.rzp@…`, a store id
+///   `shopname.12345678@…` → "Westside"); a person's gives their name
+///   (`rahul.sharma@…` → "Rahul Sharma"); a masked or phone-number id a short
+///   masked id ("UPI ••0300"); an email address its domain's brand
+///   (`billing@netflix.com` → "Netflix");
+/// - title-cases ALL CAPS and all lower case, keeping known acronyms
+///   ("ICCL Groww AutoPay"); mixed case is the payee's own spelling and is
+///   kept;
+/// - drops trailing company and subscription noise (Pvt, Ltd, Sub, Com),
+///   also glued on ("Zomatoltd" → "Zomato");
+/// - drops reference-shaped words (a mandate UMN, a UTR, a long run of
+///   digits and hex) and keeps the rest when a word of 3+ letters is left
+///   ("PAYTM 9876543210" → "Paytm"); else null, so the caller says what it
+///   is.
 String? displayPayee(String? counterparty, {String? merchant}) {
   for (final s in [merchant, counterparty]) {
     final d = _clean(s);
@@ -45,56 +54,119 @@ const _noise = {
   'com',
 };
 
+/// Company suffixes sometimes glued to a name ("ZOMATOLTD").
+final _gluedNoise = RegExp(r'^(.{3,}?)(pvtltd|privatelimited|limited|private|ltd)$', caseSensitive: false);
+
+/// Parts of a UPI id that name a payment gateway or a store, not a payee
+/// (`blinkit.rzp@…`, `swiggy.stores@…`).
+const upiMarkers = {
+  'rzp', 'razorpay', 'payu', 'pyu', 'cashfree', 'cf', 'billdesk', 'paytm', 'phonepe', 'bharatpe', 'ccavenue', //
+  'juspay', 'easebuzz', 'pinelabs', 'ezetap', 'stores', 'store', 'merchant', 'pos', 'pay', 'upi', 'online',
+  'marketplace', 'retail', 'payments',
+};
+
+/// Mail hosts: the local part of an address there names a person.
+const _mailHosts = {'gmail', 'yahoo', 'outlook', 'hotmail', 'icloud', 'rediffmail', 'live', 'protonmail', 'ymail'};
+
 final _space = RegExp(r'\s+');
-final _referenceWord = RegExp(r'^(umn|umrn|utr|rrn|ref|txn|txnid)\b', caseSensitive: false);
+final _referenceWord = RegExp(r'^(umn|umrn|utr|rrn|ref|txn|txnid)$', caseSensitive: false);
 
 String? _clean(String? raw) {
   if (raw == null) return null;
   var s = raw.replaceAll(_space, ' ').trim().replaceFirst(RegExp(r'^vpa\s+', caseSensitive: false), '');
-  if (s.isEmpty || _isReference(s)) return null;
+  if (s.isEmpty) return null;
   final at = s.indexOf('@');
-  if (at > 0 && !s.substring(0, at).contains(' ')) return _fromVpa(s.substring(0, at));
-  s = s.replaceAll('*', ' ').replaceAll(_space, ' ').trim();
+  if (at > 0 && !s.substring(0, at).contains(' ') && !s.substring(at).contains(' ')) {
+    return _fromAddress(s.substring(0, at), s.substring(at + 1));
+  }
+  s = s.replaceAll(RegExp(r'[*:#]'), ' ').replaceAll(_space, ' ').trim();
   final words = s.split(' ');
+  // A leading UMN/UTR/Ref word and reference-shaped words are not a name.
+  if (words.length > 1 && _referenceWord.hasMatch(words.first)) words.removeAt(0);
+  words.removeWhere(_isReference);
+  if (!words.any((w) => RegExp(r'[A-Za-z]{3}').hasMatch(w))) return null;
   while (words.length > 1 && _noise.contains(words.last.toLowerCase().replaceAll('.', ''))) {
     words.removeLast();
   }
-  s = words.join(' ').replaceAll(RegExp(r'^[\s\-.,]+|[\s\-.,]+$'), '');
+  s = _unglue(words.join(' ').replaceAll(RegExp(r'^[\s\-.,]+|[\s\-.,]+$'), ''));
   if (s.isEmpty) return null;
-  return _allCaps(s) ? _titleCase(s) : s;
+  return _allCaps(s) || _allLower(s) ? _titleCase(s) : s;
 }
 
-bool _isReference(String s) {
-  if (_referenceWord.hasMatch(s)) return true;
-  if (s.contains('@')) return false;
-  final compact = s.replaceAll(RegExp(r'[\s….]'), '');
+/// A reference-shaped word: 8+ letters and digits, 40% or more digits.
+bool _isReference(String w) {
+  final compact = w.replaceAll(RegExp(r'[….]'), '');
   if (compact.length < 8 || !RegExp(r'^[A-Za-z0-9]+$').hasMatch(compact)) return false;
   final digits = compact.replaceAll(RegExp(r'\D'), '').length;
   return digits * 5 >= compact.length * 2;
 }
 
-/// The brand of a business UPI id's local part, else a short masked id.
-String _fromVpa(String local) {
-  final masked = local.startsWith('*');
-  final l = local.replaceAll('*', '');
-  final digits = l.replaceAll(RegExp(r'\D'), '');
-  if (!masked && digits.length < 6) {
-    final first = l.split(RegExp(r'[._\-]')).first;
-    final brand = RegExp(r'^[A-Za-z]+').stringMatch(first) ?? '';
-    if (brand.length >= 3) return brand[0].toUpperCase() + brand.substring(1).toLowerCase();
-  }
-  final tail = digits.length >= 4 ? digits.substring(digits.length - 4) : l.substring(l.length < 4 ? 0 : l.length - 4);
-  return 'UPI ••$tail';
+/// "Zomatoltd" → "Zomato" (what is left keeps 3+ letters).
+String _unglue(String s) {
+  final words = s.split(' ');
+  final m = _gluedNoise.firstMatch(words.last);
+  if (m != null && RegExp(r'[A-Za-z]{3}').hasMatch(m.group(1)!)) words[words.length - 1] = m.group(1)!;
+  return words.join(' ');
 }
 
+/// A UPI id ([domain] has no dot) or an email address.
+String _fromAddress(String local, String domain) {
+  final labels = domain.toLowerCase().split('.');
+  if (labels.length > 1) {
+    // An email address: its domain's brand, unless it is a mail host.
+    const tlds = {'com', 'in', 'co', 'net', 'org', 'io', 'app', 'mail', 'email', 'www'};
+    final brand = labels.lastWhere((l) => !tlds.contains(l), orElse: () => '');
+    if (brand.length >= 3 && !_mailHosts.contains(brand)) return _capitalise(brand);
+  }
+  return _fromVpa(local.substring(local.lastIndexOf('/') + 1));
+}
+
+/// A UPI id's local part as a name: a business's brand, a person's name, or
+/// a short masked id when it is masked or a phone number.
+String _fromVpa(String local) {
+  final masked = local.contains('*');
+  final l = local.replaceAll('*', '');
+  final digits = l.replaceAll(RegExp(r'\D'), '');
+  final tail = digits.length >= 4 ? digits.substring(digits.length - 4) : l.substring(l.length < 4 ? 0 : l.length - 4);
+  final short = 'UPI ••$tail';
+  if (masked || l.isEmpty) return short;
+  final segments = l.toLowerCase().split(RegExp(r'[._\-]')).where((p) => p.isNotEmpty).toList();
+  if (segments.isEmpty) return short;
+  final first = segments.first;
+  // A brand followed by a store id (digits, but not a phone number) or a
+  // gateway marker.
+  bool storeId(String p) => RegExp(r'^\d+$').hasMatch(p) && !RegExp(r'^(91)?[6-9]\d{9}$').hasMatch(p);
+  if (RegExp(r'^[a-z]{3,}$').hasMatch(first) &&
+      segments.length > 1 &&
+      segments.skip(1).every((p) => storeId(p) || upiMarkers.contains(p))) {
+    return _capitalise(_unglue(first));
+  }
+  // Mostly digits: a phone number or an account-like id.
+  final letters = l.replaceAll(RegExp(r'[^A-Za-z]'), '').length;
+  if (digits.length >= 6 && digits.length >= letters) return short;
+  // Otherwise the letter runs as words ("rahul.sharma" → "Rahul Sharma",
+  // "acmefood21" → "Acmefood").
+  final words = [
+    for (final p in segments)
+      if (RegExp(r'^[a-z]+').stringMatch(p) case final w? when w.length >= 2 && !upiMarkers.contains(w)) w,
+  ];
+  if (words.isEmpty || words.join().length < 3) return short;
+  return words.map((w) => _capitalise(_unglue(w))).join(' ');
+}
+
+String _capitalise(String w) => w.isEmpty ? w : w[0].toUpperCase() + w.substring(1).toLowerCase();
+
 bool _allCaps(String s) => RegExp(r'[A-Z].*[A-Z]').hasMatch(s) && !RegExp(r'[a-z]').hasMatch(s);
+
+bool _allLower(String s) => RegExp(r'[a-z]').hasMatch(s) && !RegExp(r'[A-Z]').hasMatch(s);
 
 String _titleCase(String s) => s
     .split(' ')
     .map((w) {
-      if (payeeAcronyms.contains(w) || RegExp(r'\d').hasMatch(w)) return w;
-      final spelled = _spelled[w];
+      final upper = w.toUpperCase();
+      if (payeeAcronyms.contains(upper) || RegExp(r'\d').hasMatch(w)) return payeeAcronyms.contains(upper) ? upper : w;
+      final spelled = _spelled[upper];
       if (spelled != null) return spelled;
-      return w.isEmpty ? w : w[0] + w.substring(1).toLowerCase();
+      return w.isEmpty ? w : w[0].toUpperCase() + w.substring(1).toLowerCase();
     })
     .join(' ');

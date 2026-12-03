@@ -115,7 +115,7 @@ void main() {
 
   test('transactions newest first, with category, account, reader and id', () async {
     final s = await snapshotFromLedger(store, trackFrom: DateTime(2026, 10), now: now);
-    expect([for (final t in s.txns) t.title], ['zepto', 'Cafe', 'Uber India', 'Swiggy', 'Acme Payroll', 'Uber']);
+    expect([for (final t in s.txns) t.title], ['Zepto', 'Cafe', 'Uber India', 'Swiggy', 'Acme Payroll', 'Uber']);
     final swiggy = s.txns.firstWhere((t) => t.title == 'Swiggy');
     expect(swiggy.payee, 'SWIGGY', reason: 'the raw counterparty, for the sheet');
     expect(swiggy.category, Category.food);
@@ -139,7 +139,7 @@ void main() {
     expect(s.spentMinor, 23400 + 100);
     expect(s.incomeMinor, 0);
     expect(s.spentLastMonthMinor, isNull);
-    expect([for (final t in s.txns) t.title], ['zepto', 'Cafe']);
+    expect([for (final t in s.txns) t.title], ['Zepto', 'Cafe']);
     expect(s.dailySpendMinor[2], 0);
 
     // Last month only partly tracked: no comparison either.
@@ -217,6 +217,73 @@ void main() {
     expect([for (final u in s.upcoming) u.title], ['AutoPay', 'YouTube']);
     // Stored readings keep the raw counterparty.
     expect((await store.observation('sms:1'))!.observation.counterparty, 'blinkit.rzp@testbank');
+  });
+
+  test("the model's name and category win; the cleanup and keyword table are the fallback", () async {
+    final store = LedgerStore.open(NativeDatabase.memory());
+    addTearDown(store.close);
+    Future<void> rec(String id, Observation o) => store.record(message(id, o), o);
+    Observation model(Observation o, {String? merchant, String? category}) =>
+        Observation.fromJson({...o.toJson(), 'merchantSuggestion': merchant, 'categorySuggestion': ?category});
+    final d = DateTime(2026, 12, 10, 9);
+    // A store payment to a store-id UPI id (the shape of the owner's case).
+    await rec(
+      'sms:1',
+      model(
+        reading(amount: 234000, at: d, parser: 'ai:g', payee: 'trendwear.40961234@hdfcbank'),
+        merchant: 'Trendwear',
+        category: 'shopping',
+      ),
+    );
+    // The model's pick beats the table ("swiggy" is food there).
+    await rec(
+      'sms:2',
+      model(
+        reading(amount: 200, at: d.add(const Duration(hours: 1)), parser: 'ai:g', payee: 'SWIGGY INSTAMART'),
+        category: 'groceries',
+      ),
+    );
+    // The model said "other": the table decides.
+    await rec(
+      'sms:3',
+      model(
+        reading(amount: 300, at: d.add(const Duration(hours: 2)), parser: 'ai:g', payee: 'swiggy.stores@axb'),
+        merchant: 'Swiggy',
+        category: 'other',
+      ),
+    );
+    // No model reading: the cleanup names it, the table picks.
+    await rec('sms:4', reading(amount: 400, at: d.add(const Duration(hours: 3)), payee: 'acmestore.40961235@okaxis'));
+    // Upcoming items with no name: by what they are.
+    await rec(
+      'sms:5',
+      reading(
+        amount: 500,
+        at: DateTime(2026, 12, 13, 9),
+        kind: ObservationKind.upcoming,
+        payee: 'UMRN 9988776655443322',
+      ),
+    );
+    await rec('sms:6', reading(amount: 600, at: DateTime(2026, 12, 13, 10), kind: ObservationKind.upcoming));
+    final s = await snapshotFromLedger(store, trackFrom: DateTime(2026, 12), now: now);
+    Txn txn(int amount) => s.txns.firstWhere((t) => t.amountMinor == amount);
+    expect(txn(234000).title, 'Trendwear');
+    expect(txn(234000).category, Category.shopping);
+    expect(txn(234000).merchant, 'Trendwear');
+    expect(txn(200).category, Category.groceries);
+    expect(txn(300).title, 'Swiggy');
+    expect(txn(300).category, Category.food);
+    expect(txn(400).title, 'Acmestore');
+    expect(txn(400).category, Category.other);
+    expect([for (final u in s.upcoming) u.title], ['Payment due', 'AutoPay']);
+  });
+
+  test('upcoming items with no name: AutoPay for a mandate, Card bill from a card issuer, else Payment due', () {
+    expect(upcomingFallbackTitle('UMN 0123456789ab1234'), 'AutoPay');
+    expect(upcomingFallbackTitle('E-Mandate 77'), 'AutoPay');
+    expect(upcomingFallbackTitle(null, institutionId: 'sbicard'), 'Card bill');
+    expect(upcomingFallbackTitle(null, institutionId: 'hdfc'), 'Payment due');
+    expect(upcomingFallbackTitle(null), 'Payment due');
   });
 
   test('review items: the ledger\'s, tracked only', () async {

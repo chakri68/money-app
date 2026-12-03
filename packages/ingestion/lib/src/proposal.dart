@@ -15,6 +15,22 @@ import 'template.dart';
 
 enum Field { amount, account, reference, counterparty }
 
+/// The categories a model may pick for a reading (the prompt lists them; the
+/// app's category list has the same names). Display only: never evidence,
+/// never matched on.
+const readingCategories = [
+  'food',
+  'groceries',
+  'transport',
+  'shopping',
+  'bills',
+  'subscriptions',
+  'investments',
+  'transfers',
+  'income',
+  'other',
+];
+
 /// Raw proposal as returned by a model: strings copied from the message.
 final class FieldProposal {
   final String? amount;
@@ -31,6 +47,9 @@ final class FieldProposal {
   /// evidence: never used for matching until the user confirms it.
   final String? merchantName;
 
+  /// The model's category, one of [readingCategories] (display only).
+  final String? category;
+
   const FieldProposal({
     this.amount,
     this.direction,
@@ -39,6 +58,7 @@ final class FieldProposal {
     this.reference,
     this.counterparty,
     this.merchantName,
+    this.category,
   });
 
   factory FieldProposal.fromJson(Map<String, Object?> j) {
@@ -57,6 +77,7 @@ final class FieldProposal {
       reference: s('reference'),
       counterparty: s('counterparty'),
       merchantName: s('merchant_name') ?? s('merchantName'),
+      category: s('category')?.toLowerCase(),
     );
   }
 }
@@ -310,7 +331,8 @@ ValidatedProposal validateProposal(
     dropped.add('counterparty');
   }
 
-  // Display name must be grounded in the accepted counterparty text.
+  // Display name (display only, never matched on): grounded in the accepted
+  // counterparty text, letters and digits compared.
   final name = p.merchantName;
   final merchant = name != null &&
           counterparty != null &&
@@ -320,6 +342,10 @@ ValidatedProposal validateProposal(
       ? name
       : null;
   if (name != null && merchant == null) dropped.add('merchant_name');
+
+  // Category: display only, kept when it is one of the list.
+  final category = readingCategories.contains(p.category) ? p.category : null;
+  if (p.category != null && category == null) dropped.add('category');
 
   return ValidatedProposal(
     Observation(
@@ -334,6 +360,7 @@ ValidatedProposal validateProposal(
       reference: reference,
       counterparty: counterparty,
       merchantSuggestion: merchant,
+      categorySuggestion: category,
     ),
     spans,
     dropped,

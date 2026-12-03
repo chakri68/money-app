@@ -47,6 +47,16 @@ void main() {
       expect([for (final p in all) p.merchant], [null, 'Model Shop']);
     });
 
+    test("a transaction's category: the model's suggestion, when one gave it", () async {
+      Observation cat(Observation o, String? category) =>
+          Observation.fromJson({...o.toJson(), 'categorySuggestion': category});
+      await rec('sms:1', reading(parser: genericParserId, reference: 'R1', at: h(0)));
+      await rec('sms:2', cat(reading(parser: 'ai:g', reference: 'R1', at: h(0)), 'shopping'));
+      await rec('sms:3', cat(reading(amount: 700, at: h(2)), null));
+      final all = await store.postedBetween();
+      expect([for (final p in all) p.category], [null, 'shopping']);
+    });
+
     test('a voided transaction is not listed; a removed reader is not either', () async {
       await rec('sms:1', reading(amount: 100, at: h(0)));
       // The same message re-read as a failed payment: its txn has no live evidence.

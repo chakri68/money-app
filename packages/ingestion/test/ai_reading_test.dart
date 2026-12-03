@@ -7,13 +7,15 @@ const sent =
     'UPI Mandate:\nSent Rs.299.00\nfrom HDFC Bank A/c 4455\nTo Streamly Media\n02/12/26\n'
     'Ref 523498761234\nNot You? Call 18002586161';
 
-FieldProposal ai({String kind = 'transaction', String payee = 'Streamly Media'}) => FieldProposal(
+FieldProposal ai({String kind = 'transaction', String payee = 'Streamly Media', String? category}) => FieldProposal(
   amount: '299.00',
   direction: 'debit',
   kind: kind,
   account: '4455',
   reference: '523498761234',
   counterparty: payee,
+  merchantName: payee,
+  category: category,
 );
 
 TemplateRule ruleFor(String body, {String payee = 'Streamly Media'}) {
@@ -54,6 +56,10 @@ void main() {
     expect(resolveReading(sent, RuleBook([ruleFor(sent)]), ai: ai()).status, ObservationStatus.parsed);
     // They agree on amount and direction: the amount counts as checked.
     expect(o.amountChecked, isTrue);
+    // The model's display fields stay on the held reading.
+    final named = resolveReading(sent, RuleBook([ruleFor(sent)]), ai: ai(payee: 'Media', category: 'subscriptions'));
+    expect(named.merchantSuggestion, 'Media');
+    expect(named.categorySuggestion, 'subscriptions');
   });
 
   test('a reading that fails validation falls back to a confirmed rule', () {

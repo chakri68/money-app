@@ -6,6 +6,19 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
 
 ## Next
 
+- **Re-read old messages so they get the model's names and categories**:
+  messages read before the prompt asked for `merchant_name` for every business
+  and a `category` keep the old reading (e.g. a store payment shown as
+  "UPI ••5678"). The prompt hash changed, so the read job re-reads the tracked
+  range on the charger with the screen off (~6.5 s a message); check on the
+  phone that it finishes and the names and categories appear. If it is too
+  slow, add a re-read that refreshes only the display fields, or a "Read
+  again" on one transaction (no mass re-read job was added in the 2026-12-03
+  fix round).
+- **Check the model's names and categories on the phone**: run the self-test
+  (23 cases now, with a store-id UPI name and categories) and look at
+  Activity: how often the model names a business, how often its category
+  differs from the keyword table, and whether it ever names a person.
 - **Own-account transfers and card bill payments on the ledger** (card → PayZapp
   wallet → merchant must not count twice; a card bill payment is not spend).
   Also income: Overview counts **every credit as income** today (refunds,
@@ -70,7 +83,7 @@ Then:
    stays the raw payee. Cash rides stay unmatched. Then food/shopping receipts.
 3. **Check the first full AI reading run** over the tracked range (messages
    since the Track-from date, read on the charger with the screen off):
-   how many end in review, and why (the self-test has 21 cases now; re-run it
+   how many end in review, and why (the self-test has 23 cases now; re-run it
    on the phone after this branch).
 4. **Live notifications from the model**: a new SMS is notified from the instant
    parse; update or delay it until the model's reading (a few seconds).
@@ -108,7 +121,8 @@ Branch `real-ui`:
 - Review fixes: the device shell test waits for loads (no flaky `pumpAndSettle` under the spinner); the basic parser's amount-less "not a completed" holds are held back, not counted; format items not counted (`1d1f345`)
 - First-run setup for new installs: SMS permission (denied: go on, Settings later) → Track from (three choices) → import with the count → local model (picker, or skip) → done; every step skippable, Back and system back go one step back; `settings:setup` in the capture key-value store; an existing install (Track-from saved or stored messages) is marked done without the flow; the session starts after setup; preview `?state=firstrun` (`3346e88`)
 - Readable payees and categories; sheet polish: display names (`displayPayee`: merchant suggestion first, brand from a business UPI id, "UPI ••1234" for personal ones, ALL CAPS title-cased with acronyms kept, card '*' and Pvt/Ltd/Sub noise dropped, never a reference such as a mandate UMN; Upcoming falls back to "AutoPay"); raw counterparty under the name in the sheet; subscriptions and rent categories; one `sms:` id helper in ingestion; per-row catch in Kotlin `messages` and a channel test; one sign convention (debits unsigned, credits "+"); institution as the message tile heading; setup: Start always opens the app, the saved Track-from date shows after a restart (`3ab1047`)
-- Restyle (the owner rejected the glass look): design tokens in `lib/app/theme.dart` (`AppColors` light/dark, emerald accent, muted red, muted category set, `Space`, `Radii`, tabular hero amount); solid `Surface` cards with hairline borders; frosted glass only on the floating tab bar, the top bar once a page scrolls under it and bottom sheets (`lib/app/surfaces.dart`, `glass.dart` and the gradient backdrop gone); Overview hero number with Income and Left/Over by stat tiles; inverted filter pills; light and dark follow the system; preview `?open=settings|txn|message` for screenshots (commit `Restyle: solid surfaces, emerald accent, glass only on floating chrome`)
+- Restyle (the owner rejected the glass look): design tokens in `lib/app/theme.dart` (`AppColors` light/dark, emerald accent, muted red, muted category set, `Space`, `Radii`, tabular hero amount); solid `Surface` cards with hairline borders; frosted glass only on the floating tab bar, the top bar once a page scrolls under it and bottom sheets (`lib/app/surfaces.dart`, `glass.dart` and the gradient backdrop gone); Overview hero number with Income and Left/Over by stat tiles; inverted filter pills; light and dark follow the system; preview `?open=settings|txn|message` for screenshots (`f9abc5d`)
+- The model names payees and picks categories (owner's call): the prompt asks for `merchant_name` for every business (from a UPI id, card descriptor or company name; null only for a person) and a `category` from the app's list; both validated lightly and display only (`Observation.categorySuggestion`, `PostedTxn.category`); the model's name and category win, `displayPayee` and the keyword table are the fallback. Payee cleanup: store-id UPI ids give the brand, a person's id their name, email addresses their domain, reference words dropped per word, glued Ltd dropped, lower case capitalised; Upcoming "AutoPay" only for mandates, else "Card bill"/"Payment due"; "claude" no longer a UPI prefix, clothes and electronics stores are shopping; search matches the raw payee and the name; the sheet's Account row says "<Bank> credit card"/"account" without last 4 digits (commit `Model names payees and picks categories; payee, search, upcoming and account fixes`)
 
 Branch `track-from`:
 - Track from a date: import, read, record and count only from it; default start of this month, saved once; Activity row with three choices (`baddd09`); formats card and decisions follow the date (`571d0ce`)

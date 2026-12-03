@@ -41,6 +41,7 @@ class Txn {
     this.splitWith = const [],
     this.verified = true,
     this.payee,
+    this.merchant,
   });
 
   /// The ledger's transaction id (null in sample data).
@@ -50,8 +51,11 @@ class Txn {
   /// The payee's name for display (`displayPayee`).
   final String title;
 
-  /// The counterparty as the message wrote it (detail sheet), if any.
+  /// The counterparty as the message wrote it (detail sheet, search), if any.
   final String? payee;
+
+  /// The name the model (or a confirmed format) suggested, if any (search).
+  final String? merchant;
   final int amountMinor;
   final bool credit;
   final Category category;

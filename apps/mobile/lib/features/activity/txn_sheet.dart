@@ -138,7 +138,18 @@ class _TxnSheetState extends State<TxnSheet> {
               child: RowGroup(
                 children: [
                   _Field(Icons.schedule, 'When', fullDateTime(txn.at)),
-                  _Field(Icons.account_balance_outlined, 'Account', txn.account ?? 'Not named'),
+                  if (txn.account case final account?)
+                    _Field(Icons.account_balance_outlined, 'Account', account)
+                  else
+                    // No last 4 digits: what the messages call it, once loaded.
+                    FutureBuilder<TxnDetail>(
+                      future: _detail,
+                      builder: (context, snap) => _Field(
+                        Icons.account_balance_outlined,
+                        'Account',
+                        accountFromMessages(snap.data?.messages ?? const []) ?? 'Not named',
+                      ),
+                    ),
                   _Field(txn.category.icon, 'Category', txn.category.label),
                   _Field(Icons.auto_awesome_outlined, 'Read by', readerLabel(txn.source)),
                   _Field(

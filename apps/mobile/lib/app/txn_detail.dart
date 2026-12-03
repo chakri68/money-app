@@ -96,3 +96,32 @@ String readerLabel(TxnSource s) => switch (s) {
   TxnSource.manual => 'Entered by you',
   TxnSource.statement => 'Statement',
 };
+
+final _creditCard = RegExp(r'\bcredit\s*card\b', caseSensitive: false);
+final _debitCard = RegExp(r'\bdebit\s*card\b', caseSensitive: false);
+final _card = RegExp(r'\bcard\b', caseSensitive: false);
+final _bankAccount = RegExp(r'\b(a/c|acct|account)\b', caseSensitive: false);
+
+/// The account a transaction's messages name when they give no last 4
+/// digits: "HDFC Bank credit card", "Test Bank account" (display only, from
+/// the message text on screen). Null when none names a card or an account.
+String? accountFromMessages(List<LinkedMessage> messages) {
+  for (final m in messages) {
+    final body = m.body;
+    if (body == null) continue;
+    final kind = _creditCard.hasMatch(body)
+        ? 'credit card'
+        : _debitCard.hasMatch(body)
+        ? 'debit card'
+        : _card.hasMatch(body)
+        ? 'card'
+        : _bankAccount.hasMatch(body)
+        ? 'account'
+        : null;
+    if (kind == null) continue;
+    final name = m.institution;
+    if (name != null) return '$name $kind';
+    return kind == 'account' ? 'Bank account' : kind[0].toUpperCase() + kind.substring(1);
+  }
+  return null;
+}

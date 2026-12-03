@@ -65,9 +65,11 @@ Future<MoneySnapshot> snapshotFromLedger(
         at: at,
         title: displayPayee(t.counterparty, merchant: p.merchant) ?? (credit ? 'Money received' : 'Payment'),
         payee: t.counterparty,
+        merchant: p.merchant,
         amountMinor: t.amountMinor,
         credit: credit,
-        category: categoryOf([?p.merchant, ?t.counterparty].join(' '), credit: credit),
+        // The model's category wins; the keyword table is the fallback.
+        category: categoryOf([?p.merchant, ?t.counterparty].join(' '), credit: credit, suggested: p.category),
         account: accountLabel(p.account),
         source: sourceOf(p.readers),
         verified: t.verified,
@@ -92,7 +94,9 @@ Future<MoneySnapshot> snapshotFromLedger(
     for (final u in upcomingItems)
       UpcomingCharge(
         // A mandate reminder often names only its UMN: never shown as a name.
-        title: displayPayee(u.counterparty, merchant: upcomingMerchants[u.messageId]) ?? 'AutoPay',
+        title:
+            displayPayee(u.counterparty, merchant: upcomingMerchants[u.messageId]) ??
+            upcomingFallbackTitle(u.counterparty, institutionId: u.institutionId),
         amountMinor: u.amountMinor,
         noticed: u.occurredAt?.toLocal() ?? now,
         via: institutionName(u.institutionId) ?? 'Reminder',
@@ -167,6 +171,18 @@ DateTime sameTimeLastMonth(DateTime now) {
 }
 
 DateTime _later(DateTime a, DateTime b) => a.isAfter(b) ? a : b;
+
+final _mandateShaped = RegExp(r'^\s*(umn|umrn)\b|mandate|autopay|auto pay|standing instruction', caseSensitive: false);
+
+/// An upcoming item's title when it names no payee: "AutoPay" for a mandate
+/// (a UMN/UMRN counterparty, or mandate/AutoPay wording in it), "Card bill"
+/// from a card issuer, else "Payment due".
+String upcomingFallbackTitle(String? counterparty, {String? institutionId}) {
+  if (counterparty != null && _mandateShaped.hasMatch(counterparty)) return 'AutoPay';
+  final type = institutions.where((i) => i.id == institutionId).firstOrNull?.type;
+  if (type == InstitutionType.card) return 'Card bill';
+  return 'Payment due';
+}
 
 String? institutionName(String? id) => id == null ? null : institutions.where((i) => i.id == id).firstOrNull?.name;
 

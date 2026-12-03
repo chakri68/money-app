@@ -117,6 +117,42 @@ void main() {
       expect(find.widgetWithText(ChoiceChip, 'Spent'), findsOneWidget);
     });
 
+    testWidgets('Activity search matches the raw payee and the suggested name too', (t) async {
+      final txns = [
+        Txn(
+          at: DateTime(2026, 12, 3, 10),
+          title: 'Ravi Kumar',
+          payee: 'ravi.kumar@ybl',
+          amountMinor: 25000,
+          category: Category.transfers,
+        ),
+        Txn(
+          at: DateTime(2026, 12, 3, 11),
+          title: 'Acme Store',
+          payee: 'ACME*RETAIL 0042',
+          merchant: 'Mybank Mart',
+          amountMinor: 40000,
+          category: Category.shopping,
+        ),
+      ];
+      await show(t, TransactionsPage(txns: txns, now: DateTime(2026, 12, 3, 22)));
+      Future<void> search(String q) async {
+        await t.enterText(find.byType(TextField), q);
+        await t.pumpAndSettle();
+      }
+
+      await search('ybl');
+      expect(find.text('Ravi Kumar'), findsOneWidget);
+      expect(find.text('Acme Store'), findsNothing);
+      await search('mybank');
+      expect(find.text('Acme Store'), findsOneWidget);
+      expect(find.text('Ravi Kumar'), findsNothing);
+      await search('retail');
+      expect(find.text('Acme Store'), findsOneWidget);
+      await search('nothing like it');
+      expect(find.text('Nothing matches.'), findsOneWidget);
+    });
+
     testWidgets('Overview shows coverage when there is one', (t) async {
       await show(t, OverviewPage(data: sampleSnapshot()));
       expect(find.text('Coverage'), findsOneWidget);

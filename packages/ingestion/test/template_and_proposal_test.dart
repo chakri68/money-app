@@ -152,6 +152,49 @@ void main() {
       expect(v.dropped, contains('merchant_name'));
     });
 
+    test('a store-id UPI id is named from its letters; the category is display only', () {
+      const body =
+          'Sent Rs.900.00\nFrom HDFC Bank A/C *1111\nTo trendwear.40961234@hdfcbank\nOn 02/12/26\nRef 534512349876';
+      FieldProposal p({String? name, String? category}) => FieldProposal(
+        amount: '900.00',
+        direction: 'debit',
+        kind: 'transaction',
+        account: '1111',
+        reference: '534512349876',
+        counterparty: 'trendwear.40961234@hdfcbank',
+        merchantName: name,
+        category: category,
+      );
+      final v = validateProposal(
+        body,
+        p(name: 'Trendwear', category: 'shopping'),
+        parserId: 'ai:t',
+      );
+      expect(v.observation.merchantSuggestion, 'Trendwear');
+      expect(v.observation.categorySuggestion, 'shopping');
+      expect(v.dropped, isEmpty);
+      // FieldProposal lower-cases the category; an unknown one is dropped,
+      // and neither changes what is posted.
+      final upper = validateProposal(
+        body,
+        FieldProposal.fromJson({...?_json(p()), 'category': 'Shopping'}),
+        parserId: 'ai:t',
+      );
+      expect(upper.observation.categorySuggestion, 'shopping');
+      final odd = validateProposal(
+        body,
+        p(name: 'Trend Wear', category: 'fashion'),
+        parserId: 'ai:t',
+      );
+      expect(odd.observation.categorySuggestion, isNull);
+      expect(odd.observation.merchantSuggestion, 'Trend Wear');
+      expect(odd.dropped, ['category']);
+      expect(odd.observation.movesMoney, isTrue);
+      expect(odd.observation.amountMinor, v.observation.amountMinor);
+      // A name that is not in the counterparty is still dropped.
+      expect(validateProposal(body, p(name: 'Westwear'), parserId: 'ai:t').observation.merchantSuggestion, isNull);
+    });
+
     test('model alone saying failed on a completed payment goes to review', () {
       final v = validateProposal(
         upiA,
@@ -450,3 +493,12 @@ void main() {
     });
   });
 }
+
+Map<String, Object?>? _json(FieldProposal p) => {
+  'amount': p.amount,
+  'direction': p.direction,
+  'kind': p.kind,
+  'account': p.account,
+  'reference': p.reference,
+  'counterparty': p.counterparty,
+};

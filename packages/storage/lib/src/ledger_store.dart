@@ -97,7 +97,11 @@ final class PostedTxn {
   /// else the model, else the parser), for display; null when none does.
   final String? merchant;
 
-  const PostedTxn({required this.txn, this.account, this.readers = const [], this.merchant});
+  /// The category its most trusted live reading suggests (the model's, one
+  /// of `readingCategories`), for display; null when none does.
+  final String? category;
+
+  const PostedTxn({required this.txn, this.account, this.readers = const [], this.merchant, this.category});
 }
 
 /// Stored name of [d]; a [Detach] is named after what followed it.
@@ -427,13 +431,15 @@ final class LedgerStore {
     final ids = {for (final r in rows) r.id};
     final readers = <String, Set<String>>{};
     final merchants = <String, (int, String)>{};
+    final categories = <String, (int, String)>{};
     for (final e in await (_db.select(
       _db.evidenceRows,
     )..where((e) => e.txnId.isIn(ids) & e.removedAt.isNull())).get()) {
       (readers[e.txnId] ??= {}).add(e.reader);
-      final m = _merchantOf(e.observation);
+      final (m, c) = _displayOf(e.observation);
       final rank = _readerRank(e.reader);
       if (m != null && (merchants[e.txnId]?.$1 ?? -1) < rank) merchants[e.txnId] = (rank, m);
+      if (c != null && (categories[e.txnId]?.$1 ?? -1) < rank) categories[e.txnId] = (rank, c);
     }
     final accountIds = {for (final r in rows) ?r.accountId};
     final accounts = {
@@ -447,6 +453,7 @@ final class LedgerStore {
           account: accounts[r.accountId],
           readers: (readers[r.id]?.toList() ?? <String>[])..sort(),
           merchant: merchants[r.id]?.$2,
+          category: categories[r.id]?.$2,
         ),
     ];
   }
@@ -458,7 +465,7 @@ final class LedgerStore {
     if (ids.isEmpty) return const {};
     return {
       for (final r in await (_db.select(_db.observations)..where((o) => o.messageId.isIn(ids))).get())
-        if (_merchantOf(r.json) case final m?) r.messageId: m,
+        if (_displayOf(r.json).$1 case final m?) r.messageId: m,
     };
   }
 
@@ -748,13 +755,15 @@ final class _WorkingSet {
   }
 }
 
-/// A reading's merchant suggestion (non-blank), from its stored JSON.
-String? _merchantOf(String json) {
+/// A reading's merchant and category suggestions (non-blank), from its
+/// stored JSON.
+(String?, String?) _displayOf(String json) {
   try {
-    final m = (jsonDecode(json) as Map<String, Object?>)['merchantSuggestion'];
-    return m is String && m.trim().isNotEmpty ? m.trim() : null;
+    final j = jsonDecode(json) as Map<String, Object?>;
+    String? text(Object? v) => v is String && v.trim().isNotEmpty ? v.trim() : null;
+    return (text(j['merchantSuggestion']), text(j['categorySuggestion']));
   } on FormatException {
-    return null;
+    return (null, null);
   }
 }
 

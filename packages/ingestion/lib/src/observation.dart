@@ -53,6 +53,10 @@ final class Observation {
 
   /// Model-suggested display name; shown, never matched on until confirmed.
   final String? merchantSuggestion;
+
+  /// Model-suggested category (one of `readingCategories`); display only,
+  /// never used for matching or signatures. Null in readings from before it.
+  final String? categorySuggestion;
   final String? reason;
 
   /// When the event happened: the message's sentAt (dates in the text are
@@ -82,6 +86,7 @@ final class Observation {
     this.reference,
     this.counterparty,
     this.merchantSuggestion,
+    this.categorySuggestion,
     this.reason,
     this.occurredAt,
     this.institutionId,
@@ -109,6 +114,7 @@ final class Observation {
         reference: reference,
         counterparty: counterparty,
         merchantSuggestion: merchantSuggestion,
+        categorySuggestion: categorySuggestion,
         reason: reason,
         occurredAt: occurredAt,
         institutionId: institutionId,
@@ -116,8 +122,9 @@ final class Observation {
         amountChecked: _amountChecked,
       );
 
-  /// `amountChecked` is written only when it differs from its default, so
-  /// readings stored before it existed encode the same as before.
+  /// `amountChecked` is written only when it differs from its default, and
+  /// `categorySuggestion` only when set, so readings stored before they
+  /// existed encode the same as before.
   Map<String, Object?> toJson() => {
         'status': status.name,
         'parser': parser,
@@ -129,6 +136,7 @@ final class Observation {
         'reference': reference,
         'counterparty': counterparty,
         'merchantSuggestion': merchantSuggestion,
+        'categorySuggestion': ?categorySuggestion,
         'reason': reason,
         'occurredAt': occurredAt?.millisecondsSinceEpoch,
         'institutionId': institutionId,
@@ -155,6 +163,7 @@ final class Observation {
       reference: j['reference'] as String?,
       counterparty: j['counterparty'] as String?,
       merchantSuggestion: j['merchantSuggestion'] as String?,
+      categorySuggestion: j['categorySuggestion'] as String?,
       reason: reason,
       occurredAt: occurredAt == null ? null : DateTime.fromMillisecondsSinceEpoch(occurredAt),
       institutionId: j['institutionId'] as String?,

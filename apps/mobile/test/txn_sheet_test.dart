@@ -130,7 +130,27 @@ void main() {
     expect(inSheet(find.text('Received')), findsOneWidget);
     expect(inSheet(find.text('Your format')), findsOneWidget);
     expect(inSheet(find.text('Verified')), findsWidgets);
-    expect(inSheet(find.text('Not named')), findsOneWidget);
+    // No last 4 digits: the linked message names a card.
+    expect(inSheet(find.text('Test Bank card')), findsOneWidget);
+    expect(inSheet(find.text('Not named')), findsNothing);
+  });
+
+  test('an account named only by kind, from the messages', () {
+    LinkedMessage sms(String? text, {String? institution = 'Test Bank'}) => LinkedMessage(
+      sender: 'XX-TESTBK',
+      institution: institution,
+      kind: MessageKind.sms,
+      reader: TxnSource.ai,
+      body: text,
+    );
+    expect(accountFromMessages([sms('Rs.20 spent on your Test Bank Credit Card at SHOP')]), 'Test Bank credit card');
+    expect(accountFromMessages([sms('Rs.20 debited via Debit Card at SHOP')]), 'Test Bank debit card');
+    expect(accountFromMessages([sms('Rs.20 debited from your A/c for SHOP')]), 'Test Bank account');
+    expect(accountFromMessages([sms('Rs.20 debited from your account', institution: null)]), 'Bank account');
+    expect(accountFromMessages([sms('Rs.20 spent on credit card', institution: null)]), 'Credit card');
+    // Gone or silent messages: nothing to say.
+    expect(accountFromMessages([sms(null), sms('Rs.20 paid to SHOP')]), isNull);
+    expect(accountFromMessages(const []), isNull);
   });
 
   testWidgets("tapping a row in Overview's Recent opens the sheet", (t) async {

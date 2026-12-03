@@ -42,9 +42,10 @@ class _TransactionsPageState extends State<TransactionsPage> {
 
   bool _keep(Txn t) {
     final q = _query.trim().toLowerCase();
+    // The name shown, its category, and the payee as the message wrote it
+    // (a UPI id or bank name) and the suggested name.
     if (q.isNotEmpty &&
-        !t.title.toLowerCase().contains(q) &&
-        !t.category.label.toLowerCase().contains(q)) {
+        ![t.title, t.category.label, ?t.payee, ?t.merchant].any((s) => s.toLowerCase().contains(q))) {
       return false;
     }
     return switch (_filter) {

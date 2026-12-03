@@ -293,4 +293,26 @@ void main() {
     expect(o.status, ObservationStatus.ignored);
     expect(o.kind, ObservationKind.other);
   });
+
+  test('categorySuggestion round-trips and is written only when set', () {
+    const o = Observation(
+      status: ObservationStatus.parsed,
+      parser: 'ai:t',
+      amountMinor: 100,
+      categorySuggestion: 'food',
+    );
+    expect(Observation.fromJson(o.toJson()).categorySuggestion, 'food');
+    expect(o.withContext(institutionId: 'hdfc').categorySuggestion, 'food');
+    const old = Observation(status: ObservationStatus.parsed, parser: 'ai:t', amountMinor: 100);
+    expect(old.toJson().containsKey('categorySuggestion'), isFalse);
+    // JSON stored before the field existed still loads.
+    final legacy = Observation.fromJson({
+      'status': 'parsed',
+      'parser': 'ai:t',
+      'amountMinor': 100,
+      'merchantSuggestion': 'Acme',
+    });
+    expect(legacy.categorySuggestion, isNull);
+    expect(legacy.merchantSuggestion, 'Acme');
+  });
 }

@@ -81,8 +81,14 @@ EvalResult scoreOutput(EvalCase c, String raw, {String parserId = 'llm:eval'}) {
   }
   final misses = <String>[];
   final got = o.toJson();
-  for (final f in ['accountLast4', 'reference', 'counterparty']) {
+  for (final f in ['accountLast4', 'reference', 'counterparty', 'categorySuggestion']) {
     if (c.expect.containsKey(f) && got[f] != c.expect[f]) misses.add(f);
+  }
+  // A display name is right when its letters and digits match ("Acme Style"
+  // for "ACMESTYLE").
+  String? key(Object? s) => s is String ? s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '') : null;
+  if (c.expect.containsKey('merchantSuggestion') && key(got['merchantSuggestion']) != key(c.expect['merchantSuggestion'])) {
+    misses.add('merchantSuggestion');
   }
   return EvalResult(c, EvalOutcome.correct, v, misses);
 }

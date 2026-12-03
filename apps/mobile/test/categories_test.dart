@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:money_ingestion/money_ingestion.dart' show readingCategories;
 import 'package:money_app/app/categories.dart';
 import 'package:money_app/app/snapshot.dart';
 
@@ -56,6 +57,52 @@ void main() {
     expect(debit('sipwala@okaxis'), Category.other);
     // Not without an '@'.
     expect(debit('uberindia'), Category.other);
+  });
+
+  test("the model's category wins for a debit; the table is the fallback", () {
+    expect(categoryOf('ACME MART', credit: false, suggested: 'groceries'), Category.groceries);
+    // The model wins over the table.
+    expect(categoryOf('SWIGGY', credit: false, suggested: 'groceries'), Category.groceries);
+    // "other", "income", unknown or no pick: the table decides.
+    expect(categoryOf('SWIGGY', credit: false, suggested: 'other'), Category.food);
+    expect(categoryOf('SWIGGY', credit: false, suggested: 'income'), Category.food);
+    expect(categoryOf('SWIGGY', credit: false, suggested: 'fashion'), Category.food);
+    expect(categoryOf(null, credit: false, suggested: 'transfers'), Category.transfers);
+    // Credits stay income.
+    expect(categoryOf('Acme Labs', credit: true, suggested: 'shopping'), Category.income);
+  });
+
+  test('the model picks from the same names as the app', () {
+    expect([for (final c in Category.values) c.name], readingCategories);
+  });
+
+  test('clothes, home and electronics stores are shopping', () {
+    for (final p in [
+      'westside.40961234@hdfcbank',
+      'WESTSIDE',
+      'ZARA INDIA',
+      'H&M',
+      'hnm.payu@icici',
+      'PANTALOONS',
+      'Lifestyle International',
+      'RELIANCE TRENDS',
+      'UNIQLO',
+      'MAX FASHION',
+      'Max Retail',
+      'DECATHLON SPORTS',
+      'IKEA',
+      'CROMA',
+      'Reliance Digital',
+    ]) {
+      expect(debit(p), Category.shopping, reason: p);
+    }
+    expect(debit('MAX HOSPITAL'), Category.other, reason: '"max" alone is not a store');
+  });
+
+  test('"claude" is a whole word only, never a UPI id prefix', () {
+    expect(debit('claudelle@okaxis'), Category.other);
+    expect(debit('Claude Pro'), Category.subscriptions);
+    expect(debit('anthropic.pbc@axis'), Category.subscriptions);
   });
 
   test('whole words only: no match inside another word', () {

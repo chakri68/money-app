@@ -228,9 +228,10 @@ final class LedgerStore {
 
   /// "Not the same payment": hand entry [entryId], merged with the messages
   /// of its transaction, becomes its own payment (It's a payment). A message
-  /// the user put on that transaction ("Same as" it) keeps it, now as It's a
-  /// payment: its "Same as" would follow the entry away, or ask again, on its
-  /// next read. One write. Returns those messages, for [rejoinManual].
+  /// the user put on that transaction ("Same as" it) and still on it keeps
+  /// it, now as It's a payment: its "Same as" would follow the entry away, or
+  /// ask again, on its next read. One in review keeps its "Same as". One
+  /// write. Returns those messages, for [rejoinManual].
   Future<List<String>> separateManual(int entryId) => _db.transaction(() async {
     await _writeLock();
     final messageId = manualMessageId(entryId);
@@ -243,6 +244,9 @@ final class LedgerStore {
                 ..where((r) => r.messageId.equals(messageId).not()))
               .get();
       for (final r in rows) {
+        // Only a message on that payment now: one waiting in review keeps
+        // its "Same as" and asks again.
+        if ((await observation(r.messageId))?.txnId != txnId) continue;
         await (_db.update(_db.userDecisions)..where((x) => x.messageId.equals(r.messageId))).write(
           UserDecisionsCompanion(
             decision: Value(const ItsPayment().name),
@@ -322,7 +326,29 @@ final class LedgerStore {
           ),
         );
     if (voided.isNotEmpty) await _refreshManualReviews(voided, now);
+    final detached = {
+      for (Decision x = d; x is Detach; x = x.next)
+        if (!voided.contains(x.txnId)) x.txnId,
+    };
+    if (detached.isNotEmpty) await _refreshManualLinks(messageId, detached, now);
     return d;
+  }
+
+  /// Hand entries still on a transaction in [detached] (which [messageId]
+  /// just left) are decided again: no reconcile pass re-reads them, and an
+  /// entry the user put "Same as" that message's payment no longer matches
+  /// it (it goes to review rather than count the payment twice).
+  Future<void> _refreshManualLinks(String messageId, Set<String> detached, DateTime now) async {
+    final rows =
+        await (_db.select(_db.observations)
+              ..where((o) => o.messageId.like('manual:%') & o.txnId.isIn(detached))
+              ..where((o) => o.messageId.equals(messageId).not()))
+            .get();
+    for (final r in rows) {
+      final o = _record(r).observation;
+      await _decideAndApply(r.messageId, o, now, (mem) => mem.record(r.messageId, o, reader: manualReader));
+      if (manualEntryId(r.messageId) case final id?) await _followEntry(id);
+    }
   }
 
   /// Hand entries waiting in review on a transaction in [voided] are decided

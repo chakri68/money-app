@@ -232,10 +232,16 @@ abstract final class Radii {
 }
 
 /// A page's list padding: the side margin, clear of what floats on top (the
-/// status bar, a top bar) and below (the tab bar), as the scaffold reports.
+/// status bar, a top bar) and below (the tab bar), as the scaffold reports,
+/// and of the system bars and cutouts at the sides (landscape).
 EdgeInsets pagePadding(BuildContext context, {double top = Space.sm}) {
   final insets = MediaQuery.paddingOf(context);
-  return EdgeInsets.fromLTRB(Space.page, insets.top + top, Space.page, insets.bottom + Space.xxl);
+  return EdgeInsets.fromLTRB(
+    insets.left + Space.page,
+    insets.top + top,
+    insets.right + Space.page,
+    insets.bottom + Space.xxl,
+  );
 }
 
 /// A list row's amount (Activity, Review): one size everywhere.

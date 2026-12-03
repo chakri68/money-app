@@ -2,7 +2,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:money_app/app/money_source.dart';
 import 'package:money_app/app/money_view.dart';
+import 'package:money_app/app/shell.dart';
 import 'package:money_app/app/snapshot.dart';
+import 'package:money_app/app/surfaces.dart';
 import 'package:money_app/app/theme.dart';
 import 'package:money_app/features/activity/transactions_page.dart';
 import 'package:money_app/features/overview/overview_page.dart';
@@ -226,6 +228,40 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('Track from 1 Sep 2026'), findsOneWidget);
     });
+  });
+
+  testWidgets('landscape: the gear, the page and the tab bar stay clear of a side system bar', (t) async {
+    // A phone on its side: the system navigation bar takes 48 dp on the right.
+    t.view.physicalSize = const Size(915 * 2, 412 * 2);
+    t.view.devicePixelRatio = 2;
+    t.view.padding = const FakeViewPadding(top: 24 * 2, right: 48 * 2);
+    t.view.viewPadding = const FakeViewPadding(top: 24 * 2, right: 48 * 2);
+    addTearDown(t.view.reset);
+    var opened = 0;
+    await t.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: AppShell(
+          pages: (go) => [
+            OverviewPage(data: sampleSnapshot(), onSettings: () => opened++),
+            const SizedBox(),
+            const SizedBox(),
+            const SizedBox(),
+          ],
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    const clear = 915 - 48.0;
+    final gear = find.byTooltip('Settings');
+    expect(t.getRect(gear).right, lessThanOrEqualTo(clear - Space.page));
+    expect(t.getRect(find.text('Spent this month')).left, greaterThanOrEqualTo(Space.page));
+    final tabs = t.getRect(find.byType(FrostedNavBar).first);
+    final review = find.descendant(of: find.byType(FrostedNavBar), matching: find.byIcon(Icons.inbox_outlined));
+    expect(t.getRect(review).right, lessThanOrEqualTo(clear - Space.page));
+    expect(tabs.left, 0, reason: 'the bar spans the width; its pill is inset');
+    await t.tap(gear);
+    expect(opened, 1);
   });
 
   group('MoneyView states', () {

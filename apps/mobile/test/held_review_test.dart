@@ -201,6 +201,54 @@ void main() {
     expect(await source.message('sms:999'), isNull);
   });
 
+  test('a checked amount with no direction cannot post; settled anyway, it says the direction is unclear', () async {
+    final o = held(
+      'direction unclear',
+      direction: null,
+      checked: true,
+      parser: genericParserId,
+      at: DateTime(2026, 12, 15, 9),
+    );
+    await store.record(message('sms:27', o), o);
+    final source = LedgerMoneySource(_Api(), now: () => now, ledger: store);
+    var item = (await source.load()).review.firstWhere((r) => r.id == 'sms:27');
+    expect((item.title, item.amountMinor, item.canPost), ('Direction unclear', 30000, false));
+    expect(item.candidates, isEmpty);
+    // An older build could still send It's a payment: nothing posts, and the
+    // reason is the direction, not the amount.
+    await source.settle('sms:27', const Settlement.payment());
+    item = (await source.load()).review.firstWhere((r) => r.id == 'sms:27');
+    expect((item.title, item.decided, item.canPost), ('Direction unclear', true, false));
+    expect(item.detail, contains('paid or received'));
+    expect(item.detail, isNot(contains('no amount checked')));
+  });
+
+  testWidgets("a direction-less checked hold: amount shown, It's a payment not offered", (t) async {
+    t.view.physicalSize = const Size(412 * 2, 915 * 2);
+    t.view.devicePixelRatio = 2;
+    addTearDown(t.view.reset);
+    const item = ReviewItem(
+      id: 'sms:27',
+      kind: ReviewKind.check,
+      title: 'Direction unclear',
+      detail: 'Held shop. Paid or received? The message does not say clearly.',
+      amountMinor: 30000,
+      canPost: false,
+    );
+    await t.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Scaffold(
+          body: ReviewPage(items: const [item], actions: _NoActions()),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(find.text('₹300.00'), findsOneWidget);
+    expect(find.text("It's a payment"), findsNothing);
+    expect(find.text('Not a payment'), findsOneWidget);
+  });
+
   testWidgets('Review card: Show message opens the text; waiting items are apart and settleable', (t) async {
     t.view.physicalSize = const Size(412 * 2, 915 * 2);
     t.view.devicePixelRatio = 2;

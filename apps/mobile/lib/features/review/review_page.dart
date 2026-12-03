@@ -258,9 +258,9 @@ class _ReviewCardState extends State<_ReviewCard> {
                     onPressed: _busy ? null : () => _settle(const Settlement.notPayment(), 'Marked as not a payment.'),
                     child: const Text('Not a payment'),
                   ),
-                  // Never offered without an amount: the app does not post an
-                  // amount it did not read.
-                  if (item.amountMinor != null)
+                  // Offered only when it can post: a checked amount and a
+                  // direction. The app does not post what it did not read.
+                  if (item.canPost)
                     FilledButton(
                       onPressed: _busy
                           ? null

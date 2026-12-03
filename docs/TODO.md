@@ -34,15 +34,22 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
 - **Check settling review items on the phone** (a write from the UI engine
   while a headless job writes; a "Not a payment" survives the next read and
   apply job), and how many held readings the owner's ledger shows on Review.
-- **Check splits on the phone**: split, edit, settle and delete on the real
-  ledger (the first open after the update runs the 2 → 3 migration in the UI
-  or a headless engine); the split survives the next read and apply job.
-- **Check adding payments by hand on the phone**: add, edit, delete and Undo,
-  a category change, on the real ledger (the first open after the update runs
-  the 3 → 4 migration in the UI or a headless engine); an SMS arriving after a
-  hand entry with the card attaches to it (and "Not the same payment" splits
-  them); with "Other account" it asks on Review; an entry after its SMS waits on
-  Review; the Spent/Received and split-method selection is visible in both themes.
+- **Spent or Received for a direction-unclear hold**: a held reading with a
+  checked amount and no direction ("direction unclear") offers only Not a
+  payment and Show message on Review (It's a payment cannot post it). Let the
+  user say which it was, stored as the decision, so it can post.
+- **Check splits on the phone**: the 2 → 3 upgrade on the real ledger, the
+  Splits empty state and the long-press editor were checked on 2026-12-03.
+  Left: split, edit, settle and delete on the real ledger; the split survives
+  the next read and apply job.
+- **Check adding payments by hand on the phone**: the 3 → 4 upgrade on the
+  real ledger, quick add (a cash entry counted) and delete, and the Spent
+  selection in dark were checked on 2026-12-03. Left: edit and Undo, a
+  category change; an SMS arriving after a hand entry with the card attaches
+  to it (and "Not the same payment" splits them); with "Other account" it asks
+  on Review; an entry after its SMS waits on Review; the selections in the
+  light theme; the landscape insets fix (the gear clear of a side navigation
+  bar).
 - **Ledger on the core flavor**: manual entries are core's main source, but core
   has no ledger yet (decisions.md, UI). Needs the Keystore key code in the main
   source set, `ledgerKey`/`ledgerDirectory` in the core bridge, a load path
@@ -66,7 +73,8 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   message is detached from a transaction (re-read, decision change), the other
   messages still linked to it are not re-decided (same for automatic and
   user links), so one left alone may now match another payment: possible
-  double count until it is read again.
+  double count until it is read again. Hand entries left on it are re-decided
+  at once (they are never read again).
 - **Words and phrases for non-HDFC institutions from real messages** (the
   registry carries vocabulary for HDFC only).
 - **Check the ledger on the phone**: first open in the headless worker,
@@ -95,12 +103,11 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
 
 Then:
 
-1. **The real UI on the phone, on the ledger** (branch `real-ui`; see Done; the
-   glass look was replaced by solid surfaces on 2026-12-03):
-   - Overview: spend this month, upcoming charges, coverage meter, from the ledger.
-   - Activity: the real transaction list from the ledger (one row per payment,
-     its messages underneath); job and format cards move to a settings page.
-   - Mobbin pass on the designs first; screens only read saved state (ADR-002).
+1. **Coverage meter on Overview**: the snapshot's coverage is null (no
+   "how much of your spending the app sees" figure yet); define it from the
+   ledger (e.g. accounts and sources seen this month) and show it. (The real
+   UI on the ledger is done, see Done; the Mobbin pass was dropped: the solid
+   surfaces look was chosen on 2026-12-03.)
 2. **Ride receipts name driver payments** (owner, 2026-12-03: Rapido/Uber rides
    paid by UPI straight to the driver show as a personal UPI id). Email capture
    over IMAP (Gmail app password, on the phone only, spec §3 P1) for ride

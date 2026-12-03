@@ -299,7 +299,14 @@ TxnSource sourceOf(List<String> readers) {
 ReviewItem _reviewItem(ObservationRecord r, List<ReviewCandidate> candidates, {bool decided = false}) {
   final o = r.observation;
   final n = candidates.length;
+  // A checked amount with no direction: the amount is not the problem.
+  final noDirection = o.amountChecked && o.amountMinor != null && o.direction == null;
   final (title, why) = switch (r.reason) {
+    reviewNoCheckedAmount when noDirection => (
+      'Direction unclear',
+      'You settled it, but the message does not say whether it was paid or received. '
+          'Nothing is recorded until a reading does.',
+    ),
     reviewSameReferenceConflict => (
       'Same reference, different amount',
       'It names the reference of a recorded payment, but the amount or direction differs.',
@@ -489,7 +496,9 @@ class LedgerMoneySource extends ChangeNotifier
     }
     if (ids.isEmpty) return const {};
     final out = <String, String>{};
-    for (final q in await api.messages(ids.keys.toList())) {
+    // The queue serves at most [maxLinkedMessages] per call; the rest keep
+    // their fallback titles.
+    for (final q in await api.messages(ids.keys.take(maxLinkedMessages).toList())) {
       final m = ids[q.id];
       if (m != null) out[m] = q.body;
     }

@@ -36,7 +36,7 @@ Code reads these instead of literals. India only; no multi-currency.
 
 **Journal, observation, ledger.** Raw messages stay only in the Kotlin queue.
 `SourceMessage` is the source-neutral message (sms, email, statement,
-notification). `Observation` (was `SmsObservation`) adds `kind` (`transaction |
+notification, manual: a payment the user entered by hand, `manual:<id>`). `Observation` (was `SmsObservation`) adds `kind` (`transaction |
 upcoming | failed | reversal | balance | other`), `occurredAt` (the message's
 sent time), `institutionId` and `source`. Status keeps its meaning (is the
 reading trustworthy). Old stored JSON loads: `not a completed transaction`
@@ -69,6 +69,17 @@ returns `skip` (already linked), `newTxn`, `attach(txnId)`, `upcoming` or
 - Windows are named constants: sms/email 30 min, any/statement 3 days.
 - One candidate attaches, several go to review, none makes a new transaction.
 - Accounts are created on first sight from (institution, mask).
+
+**Manual evidence** (2026-12-03). A payment entered by hand is a reading of
+source kind `manual` by reader `manual`, decided by `decide()` like any message
+(decisions.md, "Payments entered by hand are ledger evidence" and the rows
+after it). It matches within a **12 h** window (`manualWindow`; statements keep
+3 days), never when it is cash. An SMS attaches to a hand entry only as the
+single candidate **naming the same account**; otherwise it goes to review
+(`reviewMaybeEnteredByHand`). A hand entry made after its message's payment is
+posted always goes to review (`reviewLooksRecorded`): only the user merges it
+(Same as). A hand entry is never read again, so when a message leaves its
+transaction the hand entries left on it are decided again at once.
 
 **Stable ids on re-read.** When a message's observation changes (model reading
 replacing the parser's, a prompt change, rule confirm or undo), the message is

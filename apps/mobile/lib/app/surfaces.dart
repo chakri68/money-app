@@ -102,13 +102,15 @@ class TopBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = AppColors.of(context);
-    final top = MediaQuery.paddingOf(context).top;
+    final insets = MediaQuery.paddingOf(context);
+    final top = insets.top;
     final scrolled = offset > 4;
     final showTitle = title != null && (alwaysTitle || offset > 56);
     final bar = SizedBox(
       height: top + height,
       child: Padding(
-        padding: EdgeInsets.only(top: top),
+        // Clear of the status bar, and of side system bars in landscape.
+        padding: EdgeInsets.only(top: top, left: insets.left, right: insets.right),
         child: Row(
           children: [
             if (leading != null) leading! else const SizedBox(width: Space.page),
@@ -168,61 +170,70 @@ class FrostedNavBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = AppColors.of(context);
     final t = Theme.of(context).textTheme;
+    // The side margin past any side system bar (landscape).
+    final insets = MediaQuery.paddingOf(context);
     return SafeArea(
       top: false,
-      minimum: const EdgeInsets.fromLTRB(Space.page, 0, Space.page, Space.md),
-      child: DecoratedBox(
-        // A soft lift so the bar reads as floating over solid content.
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(Radii.pill),
-          boxShadow: [
-            BoxShadow(color: c.shadow, blurRadius: 24, offset: const Offset(0, 8)),
-          ],
-        ),
-        child: Frosted(
-          borderRadius: BorderRadius.circular(Radii.pill),
-          child: Padding(
-            padding: const EdgeInsets.all(6),
-            child: Row(
-              children: [
-                for (final (i, (icon, selected, label)) in items.indexed)
-                  Expanded(
-                    child: Semantics(
-                      button: true,
-                      selected: i == index,
-                      label: label,
-                      child: InkWell(
-                        customBorder: const StadiumBorder(),
-                        onTap: () => onSelect(i),
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 200),
-                          curve: Curves.easeOutCubic,
-                          padding: const EdgeInsets.symmetric(vertical: 7),
-                          decoration: ShapeDecoration(
-                            shape: const StadiumBorder(),
-                            color: i == index ? c.accentSoft : Colors.transparent,
-                          ),
-                          child: ExcludeSemantics(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(i == index ? selected : icon, size: 22, color: i == index ? c.onAccentSoft : c.muted),
-                                const SizedBox(height: 2),
-                                Text(
-                                  label,
-                                  style: t.labelSmall?.copyWith(
+      left: false,
+      right: false,
+      minimum: const EdgeInsets.only(bottom: Space.md),
+      child: Padding(
+        padding: EdgeInsets.only(left: insets.left + Space.page, right: insets.right + Space.page),
+        child: DecoratedBox(
+          // A soft lift so the bar reads as floating over solid content.
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(Radii.pill),
+            boxShadow: [BoxShadow(color: c.shadow, blurRadius: 24, offset: const Offset(0, 8))],
+          ),
+          child: Frosted(
+            borderRadius: BorderRadius.circular(Radii.pill),
+            child: Padding(
+              padding: const EdgeInsets.all(6),
+              child: Row(
+                children: [
+                  for (final (i, (icon, selected, label)) in items.indexed)
+                    Expanded(
+                      child: Semantics(
+                        button: true,
+                        selected: i == index,
+                        label: label,
+                        child: InkWell(
+                          customBorder: const StadiumBorder(),
+                          onTap: () => onSelect(i),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 200),
+                            curve: Curves.easeOutCubic,
+                            padding: const EdgeInsets.symmetric(vertical: 7),
+                            decoration: ShapeDecoration(
+                              shape: const StadiumBorder(),
+                              color: i == index ? c.accentSoft : Colors.transparent,
+                            ),
+                            child: ExcludeSemantics(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    i == index ? selected : icon,
+                                    size: 22,
                                     color: i == index ? c.onAccentSoft : c.muted,
-                                    fontWeight: i == index ? FontWeight.w700 : FontWeight.w500,
                                   ),
-                                ),
-                              ],
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    label,
+                                    style: t.labelSmall?.copyWith(
+                                      color: i == index ? c.onAccentSoft : c.muted,
+                                      fontWeight: i == index ? FontWeight.w700 : FontWeight.w500,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

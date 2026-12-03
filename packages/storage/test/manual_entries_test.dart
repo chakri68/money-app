@@ -223,6 +223,58 @@ void main() {
     },
   );
 
+  test('Same as an SMS payment, then the SMS reads another amount: not counted twice, the entry asks again', () async {
+    final t1 = await sms('sms:1');
+    final cash = await store.addManual(input(amount: 50000, payee: 'Other shop')); // unrelated
+    final saved = await store.addManual(input(account: null));
+    expect(saved.decision, Review([t1], reviewLooksRecorded));
+    expect(await store.settle(saved.entry.messageId, SameAs(t1)), Attach(t1));
+    expect(await store.posted(), hasLength(2));
+
+    // A re-read gives the SMS another checked amount: it leaves T1.
+    final again = reading(amount: 60000);
+    await store.record(message('sms:1', again), again);
+    final t3 = (await store.observation('sms:1'))!.txnId!;
+    expect(t3, isNot(t1));
+
+    final posted = await store.posted();
+    expect({for (final t in posted) t.id}, {cash.txnId, t3}, reason: 'the entry no longer backs T1 on its own');
+    expect((await store.txn(t1))!.state, TxnState.void_);
+    final r = (await store.inReview()).single;
+    expect(r.messageId, saved.entry.messageId);
+    expect(r.reason, reviewChosenPaymentDiffers);
+    expect((await store.observation(saved.entry.messageId))!.txnId, isNull);
+    expect(await store.userDecision(saved.entry.messageId), SameAs(t1), reason: 'the decision stands; it asks again');
+  });
+
+  test('an entry merged by the app stays when the SMS leaves its payment', () async {
+    await sms('sms:0', amount: 100); // makes the card account known
+    final saved = await store.addManual(input(account: card));
+    final id = await sms('sms:1', at: t0.add(const Duration(hours: 1)));
+    expect(id, saved.txnId);
+    final again = reading(amount: 60000, at: t0.add(const Duration(hours: 1)));
+    await store.record(message('sms:1', again), again);
+    expect((await store.observation(saved.entry.messageId))!.txnId, saved.txnId);
+    expect((await store.txn(saved.txnId!))!.state, TxnState.posted);
+    expect(await store.inReview(), isEmpty);
+  });
+
+  test('"Not the same payment" leaves a "Same as" message in review alone', () async {
+    final saved = await store.addManual(input(amount: 20000, account: null));
+    final t = saved.txnId!;
+    final o = reading(amount: 20000, at: t0.add(const Duration(hours: 2)));
+    await store.record(message('sms:1', o), o);
+    await store.settle('sms:1', SameAs(t));
+    // A re-read with another amount: the SMS waits in review, off the payment.
+    final other = reading(amount: 30000, at: t0.add(const Duration(hours: 2)));
+    await store.record(message('sms:1', other), other);
+    expect((await store.observation('sms:1'))!.txnId, isNull);
+    expect((await store.inReview()).single.messageId, 'sms:1');
+    expect(await store.separateManual(saved.entry.id), isEmpty);
+    expect(await store.userDecision('sms:1'), SameAs(t));
+    expect(await store.posted(), hasLength(1));
+  });
+
   test('an entry waiting on a payment that goes away is decided again', () async {
     final id = await sms('sms:1');
     final saved = await store.addManual(input(account: null));

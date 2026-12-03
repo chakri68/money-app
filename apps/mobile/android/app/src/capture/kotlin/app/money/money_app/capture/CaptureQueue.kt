@@ -88,6 +88,42 @@ class CaptureQueue private constructor(context: Context) :
         )
     }
 
+    /**
+     * Compare-and-set: writes [json] under [key] only if its value is still
+     * [expected] (null: no entry), in one transaction (and one at a time in
+     * this process, where every engine lives). False when another writer
+     * changed it first: the caller reads again and retries. Values are
+     * compared decrypted (each write has a fresh IV).
+     */
+    @Synchronized
+    fun aiUpdate(key: String, expected: String?, json: String): Boolean {
+        require(key.length in 1..128 && json.length < 20_000) { "bad ai entry" }
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val current = db.rawQuery("SELECT iv, json FROM ai_store WHERE key = ?", arrayOf(key)).use { c ->
+                if (c.moveToFirst()) String(KeystoreCrypto.decrypt(c.getBlob(0), c.getBlob(1))) else null
+            }
+            if (current != expected) return false
+            val sealed = KeystoreCrypto.encrypt(json.toByteArray())
+            db.insertWithOnConflict(
+                "ai_store",
+                null,
+                ContentValues().apply {
+                    put("key", key)
+                    put("iv", sealed.iv)
+                    put("json", sealed.ciphertext)
+                    put("updated_at", System.currentTimeMillis())
+                },
+                SQLiteDatabase.CONFLICT_REPLACE,
+            )
+            db.setTransactionSuccessful()
+            return true
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun aiDelete(key: String) {
         writableDatabase.delete("ai_store", "key = ?", arrayOf(key))
     }

@@ -2,6 +2,7 @@ import 'dart:ui' show PointerDeviceKind;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'app/jobs/job_runner.dart';
 import 'app/kv.dart';
 import 'app/links.dart';
 import 'app/money_source.dart';
@@ -61,7 +62,7 @@ class _PreviewAppState extends State<PreviewApp> {
   late final _money = MoneyModel(_source);
 
   // Settings and notifications in memory: nothing is stored or shown.
-  final _kv = MemoryKeyValueStore();
+  final _kv = MemoryKeyValueStore(sampleJobRuns(_sampleNow));
   late final _prefs = Prefs(_kv);
   late final _nudges = NudgeCenter(prefs: _prefs, store: _kv, notifier: MemoryNudgeNotifier(), interactive: true);
 
@@ -159,7 +160,13 @@ class _PreviewAppState extends State<PreviewApp> {
 
   void _openSettings(BuildContext context, {String? section}) => Navigator.of(context).push(
     MaterialPageRoute<void>(
-      builder: (_) => SampleSettingsPage(themeMode: _mode, prefs: _prefs, nudges: _nudges, section: section),
+      builder: (_) => SampleSettingsPage(
+        themeMode: _mode,
+        prefs: _prefs,
+        nudges: _nudges,
+        jobs: JobLog(_kv),
+        section: section,
+      ),
     ),
   );
 

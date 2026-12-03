@@ -6,12 +6,20 @@
 /// encrypted. Values are JSON, under 20 000 characters.
 ///
 /// Only the foundations use it directly: settings through `Prefs` (F5,
-/// `settings:`), the nudge log through `NudgeCenter` (F3, `nudge:`).
+/// `settings:`), the nudge log through `NudgeCenter` (F3, `nudge:`), job
+/// runs through `JobLog` (F6, `job:`).
 abstract interface class KeyValueStore {
   /// Every entry whose key starts with [prefix].
   Future<Map<String, String>> read(String prefix);
   Future<void> write(String key, String json);
   Future<void> delete(String key);
+
+  /// Compare-and-set: writes [json] under [key] only if its value is still
+  /// [expected] (null: no entry), atomically across engines (one SQLite
+  /// transaction on the phone). False when another writer changed it first:
+  /// read again and retry. For values several engines read, change and
+  /// write back (the nudge log).
+  Future<bool> update(String key, String? expected, String json);
 }
 
 /// [KeyValueStore] in memory (the preview, tests).
@@ -30,4 +38,11 @@ class MemoryKeyValueStore implements KeyValueStore {
 
   @override
   Future<void> delete(String key) async => entries.remove(key);
+
+  @override
+  Future<bool> update(String key, String? expected, String json) async {
+    if (entries[key] != expected) return false;
+    entries[key] = json;
+    return true;
+  }
 }

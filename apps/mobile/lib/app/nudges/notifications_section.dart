@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../jobs/job_kind.dart';
+import '../jobs/job_runner.dart';
 import '../prefs.dart';
 import '../settings_frame.dart';
 import '../theme.dart';
@@ -10,11 +12,14 @@ import 'nudge_center.dart';
 /// allowed, a toggle per kind that a feature posts, quiet hours and what the
 /// lock screen shows. Reads and writes only through [Prefs] and asks for the
 /// permission only through [NudgeCenter], in context: when a toggle is
-/// turned on or "Turn on" is tapped, never when the page opens.
+/// turned on or "Turn on" is tapped, never when the page opens. With [jobs],
+/// one line per background check (F6) says when it last ran (saved state:
+/// nothing here runs them).
 class NotificationsSection extends StatefulWidget {
-  const NotificationsSection({super.key, required this.prefs, required this.nudges});
+  const NotificationsSection({super.key, required this.prefs, required this.nudges, this.jobs});
   final Prefs prefs;
   final NudgeCenter nudges;
+  final JobLog? jobs;
 
   @override
   State<NotificationsSection> createState() => _NotificationsSectionState();
@@ -23,6 +28,7 @@ class NotificationsSection extends StatefulWidget {
 class _NotificationsSectionState extends State<NotificationsSection> {
   PrefValues? _values;
   NotifyPermission? _permission;
+  Map<JobKind, JobRun> _runs = const {};
   late final AppLifecycleListener _lifecycle;
 
   @override
@@ -45,15 +51,26 @@ class _NotificationsSectionState extends State<NotificationsSection> {
     try {
       final values = await widget.prefs.readAll();
       final permission = await widget.nudges.permission();
+      final runs = await _jobRuns();
       if (mounted) {
         setState(() {
           _values = values;
           _permission = permission;
+          _runs = runs;
         });
       }
     } on Object catch (e) {
       debugPrint('Notification settings unreadable: ${e.runtimeType}');
       if (mounted) setState(() => _permission = NotifyPermission.unsupported);
+    }
+  }
+
+  Future<Map<JobKind, JobRun>> _jobRuns() async {
+    try {
+      return await widget.jobs?.all() ?? const {};
+    } on Object catch (e) {
+      debugPrint('Job runs unreadable: ${e.runtimeType}');
+      return const {};
     }
   }
 
@@ -147,7 +164,7 @@ class _NotificationsSectionState extends State<NotificationsSection> {
           contentPadding: EdgeInsets.zero,
           title: const Text('Quiet hours'),
           subtitle: Text(
-            'Other alerts are held until after quiet hours. Payments and unusual charges still show.',
+            'Other alerts are held until quiet hours end. Payments and unusual charges still show.',
             style: t.bodySmall?.copyWith(color: muted),
           ),
           value: quiet.on,
@@ -179,7 +196,30 @@ class _NotificationsSectionState extends State<NotificationsSection> {
           value: values.get(Prefs.lockScreenDetails),
           onChanged: (on) => _write(Prefs.lockScreenDetails, on),
         ),
+        if (widget.jobs != null) ...[
+          const Divider(height: Space.xxl),
+          Text('Background checks', style: t.titleSmall),
+          const SizedBox(height: Space.sm),
+          for (final kind in JobKind.values)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: Space.xs),
+              child: Row(
+                children: [
+                  Expanded(child: Text(kind.label, style: t.bodyMedium)),
+                  const SizedBox(width: Space.md),
+                  Text(_lastRun(_runs[kind], time), style: t.bodySmall?.copyWith(color: muted)),
+                ],
+              ),
+            ),
+        ],
       ],
     );
+  }
+
+  String _lastRun(JobRun? run, String Function(int minute) time) {
+    if (run == null) return 'Not run yet';
+    final at = (run.finishedAt ?? run.startedAt).toLocal();
+    final when = '${MaterialLocalizations.of(context).formatShortMonthDay(at)}, ${time(at.hour * 60 + at.minute)}';
+    return run.finished ? 'Last run $when' : 'Started $when';
   }
 }

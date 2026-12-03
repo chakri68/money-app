@@ -1,5 +1,10 @@
+import 'dart:convert';
+
 import 'package:material_ui/material_ui.dart';
 
+import '../app/jobs/job_kind.dart';
+import '../app/jobs/job_plan.dart';
+import '../app/jobs/job_runner.dart';
 import '../app/nudges/notifications_section.dart';
 import '../app/nudges/nudge_center.dart';
 import '../app/prefs.dart';
@@ -9,7 +14,14 @@ import '../app/settings_frame.dart';
 /// The Settings page with made-up state, from the capture-free pieces (the
 /// device page, `lib/features/settings/`, reaches capture and the ledger).
 class SampleSettingsPage extends StatefulWidget {
-  const SampleSettingsPage({super.key, this.themeMode, required this.prefs, required this.nudges, this.section});
+  const SampleSettingsPage({
+    super.key,
+    this.themeMode,
+    required this.prefs,
+    required this.nudges,
+    this.jobs,
+    this.section,
+  });
 
   /// The preview's theme, switched here at phone width (preview only).
   final ValueNotifier<ThemeMode>? themeMode;
@@ -17,6 +29,9 @@ class SampleSettingsPage extends StatefulWidget {
   /// In-memory settings and a sample notifier (nothing is shown).
   final Prefs prefs;
   final NudgeCenter nudges;
+
+  /// Made-up last runs of the background checks ([sampleJobRuns]).
+  final JobLog? jobs;
 
   /// Scrolled to this section on open.
   final String? section;
@@ -81,7 +96,7 @@ class _SampleSettingsPageState extends State<SampleSettingsPage> {
             ),
           ],
         ),
-        NotificationsSection(key: _notifications, prefs: widget.prefs, nudges: widget.nudges),
+        NotificationsSection(key: _notifications, prefs: widget.prefs, nudges: widget.nudges, jobs: widget.jobs),
         SettingsSection(
           'Reading',
           children: [
@@ -102,4 +117,21 @@ class _SampleSettingsPageState extends State<SampleSettingsPage> {
       ],
     );
   }
+}
+
+/// Made-up last runs of the background checks on the evening of [now]
+/// (preview only), as entries of the in-memory store.
+Map<String, String> sampleJobRuns(DateTime now) {
+  DateTime at(int h, int m) => DateTime(now.year, now.month, now.day, h, m);
+  return {
+    for (final (kind, done) in [
+      (JobKind.insights, at(20, 42)),
+      (JobKind.digest, at(21, 0)),
+      (JobKind.reminders, at(9, 0)),
+      (JobKind.nudgeFlush, at(8, 0)),
+    ])
+      JobLog.keyOf(kind): jsonEncode(
+        JobRun(kind: kind, period: dayKey(done), startedAt: done, finishedAt: done).toJson(),
+      ),
+  };
 }

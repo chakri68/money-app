@@ -1,30 +1,63 @@
 // All nudges in this file are synthetic.
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:money_app/app/jobs/job_kind.dart';
 import 'package:money_app/app/kv.dart';
 import 'package:money_app/app/nudges/nudge.dart';
 import 'package:money_app/app/nudges/nudge_center.dart';
 import 'package:money_app/app/prefs.dart';
 import 'package:money_app/app/routes.dart';
 
+/// A store where each engine's compare-and-set waits until [engines] of
+/// them have read and decided: their read-modify-writes interleave (each
+/// read happens before the other's write), as two engines can on the phone.
+class InterleavingStore extends MemoryKeyValueStore {
+  InterleavingStore({this.armed = true});
+
+  /// Off: writes go straight through (until [arm]).
+  bool armed;
+  var _arrived = 0;
+  final _all = Completer<void>();
+  var conflicts = 0;
+
+  void arm() => armed = true;
+
+  @override
+  Future<bool> update(String key, String? expected, String json) async {
+    if (armed) {
+      if (!_all.isCompleted && ++_arrived >= 2) _all.complete();
+      await _all.future;
+    }
+    final ok = await super.update(key, expected, json);
+    if (!ok) conflicts++;
+    return ok;
+  }
+}
+
 class Rig {
-  Rig({NotifyPermission state = NotifyPermission.granted, this.interactive = false, DateTime? at})
+  Rig({NotifyPermission state = NotifyPermission.granted, this.interactive = false, DateTime? at, MemoryKeyValueStore? kv})
     : notifier = MemoryNudgeNotifier(state: state),
+      kv = kv ?? MemoryKeyValueStore(),
       now = at ?? DateTime(2026, 12, 3, 12);
-  final kv = MemoryKeyValueStore();
+  final MemoryKeyValueStore kv;
   late final prefs = Prefs(kv);
   final MemoryNudgeNotifier notifier;
   final bool interactive;
+  final jobs = MemoryJobScheduler();
   DateTime now;
   late final center = NudgeCenter(
     prefs: prefs,
     store: kv,
     notifier: notifier,
     interactive: interactive,
+    jobs: jobs,
     now: () => now,
   );
 
   /// Another engine (a headless job) over the same store.
-  NudgeCenter other() => NudgeCenter(prefs: Prefs(kv), store: kv, notifier: notifier, now: () => now);
+  NudgeCenter other({NudgeNotifier? notifier}) =>
+      NudgeCenter(prefs: Prefs(kv), store: kv, notifier: notifier ?? this.notifier, jobs: jobs, now: () => now);
 
   Nudge nudge(
     String key, {
@@ -216,6 +249,95 @@ void main() {
     expect(await r.center.flush(), 0);
   });
 
+  group('across engines (compare-and-set)', () {
+    test('two engines changing one log at the same time both keep their change', () async {
+      final store = InterleavingStore();
+      final r = Rig(kv: store);
+      final both = await Future.wait([r.center.post(r.nudge('ui')), r.other().post(r.nudge('job'))]);
+      expect(both, [NudgeOutcome.shown, NudgeOutcome.shown]);
+      expect(store.conflicts, greaterThan(0), reason: 'the writes really interleaved');
+      // Both are in the shared log: neither shows again.
+      expect(await r.center.post(r.nudge('job')), NudgeOutcome.duplicate);
+      expect(await r.other().post(r.nudge('ui')), NudgeOutcome.duplicate);
+    });
+
+    test('one nudge posted by two engines at the same time shows once', () async {
+      final r = Rig(kv: InterleavingStore());
+      final both = await Future.wait([r.center.post(r.nudge('same')), r.other().post(r.nudge('same'))]);
+      expect(both.where((o) => o == NudgeOutcome.shown), hasLength(1));
+      expect(both, contains(NudgeOutcome.duplicate));
+      expect(r.notifier.shown, hasLength(1));
+    });
+
+    test('a flush and a deferral at the same time: nothing lost, nothing shown twice', () async {
+      final store = InterleavingStore(armed: false);
+      final r = Rig(kv: store, at: DateTime(2026, 12, 3, 23));
+      expect(await r.center.post(r.nudge('held')), NudgeOutcome.deferred);
+      final r2 = Rig(kv: store, at: DateTime(2026, 12, 4, 8, 30));
+      store.arm();
+      // The flush (morning, another engine) and a new deferral (this one,
+      // still at night) read the log before either writes.
+      await Future.wait([r2.center.flush(), r.center.post(r.nudge('late'))]);
+      expect(store.conflicts, greaterThan(0));
+      expect(r2.notifier.shown.map((s) => s.title), hasLength(1), reason: 'the held one, once');
+      r2.now = DateTime(2026, 12, 4, 8, 31);
+      await r2.center.flush();
+      expect(r2.notifier.shown, hasLength(2), reason: 'the late one survived the flush');
+      expect(await r2.center.flush(), 0);
+    });
+
+    test('a nudge whose showing fails is not recorded, so it may be posted again', () async {
+      final r = Rig();
+      final failing = _FailingNotifier();
+      await expectLater(r.other(notifier: failing).post(r.nudge('k')), throwsStateError);
+      expect(await r.center.post(r.nudge('k')), NudgeOutcome.shown);
+    });
+  });
+
+  group('scheduled flush', () {
+    test('a deferral schedules the flush job for when quiet hours end', () async {
+      final r = Rig(at: DateTime(2026, 12, 3, 23, 15));
+      expect(r.jobs.scheduled, isEmpty);
+      await r.center.post(r.nudge('held'));
+      expect(r.jobs.scheduled[JobKind.nudgeFlush], DateTime(2026, 12, 4, 8));
+      // Quiet hours moved: a later deferral still keeps the first one due.
+      await r.prefs.write(Prefs.quietHours, const QuietHours(startMinute: 22 * 60, endMinute: 9 * 60));
+      await r.center.post(r.nudge('later', kind: NudgeKind.renewal));
+      expect(r.jobs.scheduled[JobKind.nudgeFlush], DateTime(2026, 12, 4, 8), reason: 'the first waiting one');
+    });
+
+    test('a flush with nudges still waiting schedules the next one', () async {
+      final r = Rig(at: DateTime(2026, 12, 3, 23, 15));
+      await r.center.post(r.nudge('a'));
+      await r.prefs.write(Prefs.quietHours, const QuietHours(startMinute: 22 * 60, endMinute: 9 * 60));
+      await r.center.post(r.nudge('b', kind: NudgeKind.renewal));
+      await r.prefs.write(Prefs.quietHours, const QuietHours());
+      r.jobs.scheduled.clear();
+      r.now = DateTime(2026, 12, 4, 8, 1);
+      expect(await r.center.flush(), 1);
+      expect(r.jobs.scheduled[JobKind.nudgeFlush], DateTime(2026, 12, 4, 9));
+      r.jobs.scheduled.clear();
+      r.now = DateTime(2026, 12, 4, 9);
+      expect(await r.center.flush(), 1);
+      expect(r.jobs.scheduled, isEmpty, reason: 'nothing waits');
+    });
+
+    test('a nudge held past its kind\'s staleAfter is dropped, not shown', () async {
+      final r = Rig(at: DateTime(2026, 12, 3, 23));
+      expect(await r.center.post(r.nudge('d', kind: NudgeKind.digest)), NudgeOutcome.deferred);
+      expect(await r.center.post(r.nudge('b')), NudgeOutcome.deferred);
+      // The phone was off for two days.
+      r.now = DateTime(2026, 12, 5, 12);
+      expect(await r.center.flush(), 0);
+      expect(r.notifier.shown, isEmpty);
+
+      final fresh = Rig(at: DateTime(2026, 12, 3, 23));
+      await fresh.center.post(fresh.nudge('d', kind: NudgeKind.digest));
+      fresh.now = DateTime(2026, 12, 4, 8);
+      expect(await fresh.center.flush(), 1, reason: 'last night\'s summary still shows in the morning');
+    });
+  });
+
   test('title and body are cut when the nudge is built (so waiting ones stay small)', () {
     final n = Rig().nudge('k', title: 'x' * 500);
     expect(n.title.length, Nudge.maxTitle);
@@ -229,4 +351,9 @@ void main() {
     expect(a, greaterThanOrEqualTo(0));
     expect(a, lessThan(1 << 31));
   });
+}
+
+class _FailingNotifier extends MemoryNudgeNotifier {
+  @override
+  Future<void> show(ShownNudge n) async => throw StateError('no notification service');
 }

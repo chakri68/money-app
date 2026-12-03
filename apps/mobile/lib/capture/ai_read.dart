@@ -7,6 +7,7 @@ import 'package:money_storage/money_storage.dart';
 import 'capture_api.dart';
 import 'formats.dart';
 import 'ledger.dart';
+import 'ledger_snapshot.dart' show notePostedPayees;
 import 'track_from.dart';
 
 /// ADR-003: the local model reads every money message. Each reading is saved
@@ -142,7 +143,13 @@ Future<void> _sleep(Duration d) => Future<void>.delayed(d);
 /// ([liveWindow]), then asks to be queued again ([CaptureApi.jobDefer]) and
 /// ends; saved readings make the next run resume. [now] ("Read now") skips
 /// these rules.
-Future<void> runReadJob(
+///
+/// Before it re-reads a message read before (a new prompt or model), the
+/// payee memory upkeep runs (`notePostedPayees`), so a re-read that renames
+/// a payee keeps the user's choice even if the app was not opened since an
+/// upgrade. Returns whether it recorded any reading (the ledger may have
+/// changed: the caller chains the insights job).
+Future<bool> runReadJob(
   CaptureApi api, {
   LedgerStore? ledger,
   bool now = false,
@@ -150,8 +157,8 @@ Future<void> runReadJob(
   DateTime Function() clock = DateTime.now,
 }) async {
   final model = await activeModelName(api);
-  if (model == null) return;
-  await withLedger(api, ledger, (ledger) => _read(api, model, ledger, now: now, pause: pause, clock: clock));
+  if (model == null) return false;
+  return withLedger(api, ledger, (ledger) => _read(api, model, ledger, now: now, pause: pause, clock: clock));
 }
 
 /// A read run ends after this many messages in a row fail (an exception from
@@ -181,7 +188,7 @@ Future<void> _readFresh(
   }
 }
 
-Future<void> _read(
+Future<bool> _read(
   CaptureApi api,
   String model,
   LedgerStore? ledger, {
@@ -193,6 +200,7 @@ Future<void> _read(
   final skipped = <int>{};
   var failures = 0;
   var readAny = false;
+  var payeesNoted = false;
   while (true) {
     final events = await api.events();
     final reads = await loadReads(api);
@@ -201,6 +209,11 @@ Future<void> _read(
     final from = await loadTrackFrom(api);
     final todo = toRead(events, reads, book, model, from: from).where((e) => !skipped.contains(e.id)).toList();
     if (todo.isEmpty) break;
+    // A re-read may rename payees: note their raw keys first (once a run).
+    if (ledger != null && !payeesNoted && todo.any((e) => reads.containsKey(e.id))) {
+      payeesNoted = true;
+      await notePostedPayees(ledger, trackFrom: from);
+    }
     final total = readStats(events, reads, book, model, from: from).total;
     var done = total - todo.length;
     final backlog = readPace(todo.length, now: now) == ReadPace.backlog;
@@ -230,19 +243,19 @@ Future<void> _read(
     // A backlog reads [backlogRound] messages, then plans again.
     final round = backlog ? todo.take(backlogRound) : todo;
     for (final e in round) {
-      if (await api.jobCancelled()) return;
+      if (await api.jobCancelled()) return readAny;
       // In use or off the charger (now, or since the last message): read only
       // fresh live captures, then wait again.
       if (backlog && !(await api.deviceState()).allowsBacklog) {
         await _readFresh(api, model, clock, skipped, readOne);
         await api.jobDefer();
-        return;
+        return readAny;
       }
       if (!await readOne(e)) {
         // Give up for now. A backlog that made progress waits again (at
         // least REQUEUE_MIN_DELAY_MINUTES); otherwise the next trigger retries.
         if (backlog && readAny) await api.jobDefer();
-        return;
+        return readAny;
       }
       if (backlog) await pause(backlogPause);
     }
@@ -250,4 +263,5 @@ Future<void> _read(
   final events = await api.events();
   final s = readStats(events, await loadReads(api), await loadRuleBook(api), model, from: await loadTrackFrom(api));
   await api.jobProgress(s.total, s.total);
+  return readAny;
 }

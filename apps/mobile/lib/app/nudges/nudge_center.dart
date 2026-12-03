@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import '../jobs/job_kind.dart';
 import '../kv.dart';
 import '../prefs.dart';
 import 'nudge.dart';
@@ -113,9 +114,11 @@ enum NudgeOutcome {
 ///    once); [flush] (app start or resume) and headless engines never ask.
 ///    Without it the nudge is dropped quietly, never held;
 /// 5. quiet hours (`Prefs.quietHours`, for kinds they apply to): low
-///    priority is dropped, the rest wait until they end and show at the next
-///    [flush] (app start or resume, a job's end; a scheduled flush at the
-///    end of quiet hours is T4's).
+///    priority is dropped, the rest wait until they end: a deferral
+///    schedules the `nudgeFlush` job ([JobScheduler]) for when the first
+///    waiting nudge is due, and [flush] (that job, app start or resume, the
+///    queue worker's end) shows them. One held past its kind's
+///    `staleAfter` is dropped instead.
 ///
 /// [cancel] takes a nudge back (shown or waiting), e.g. a question answered
 /// in the app. Actions on a notification (T7, T11, T13) never travel as
@@ -125,19 +128,29 @@ enum NudgeOutcome {
 /// The lock screen shows the kind's redacted line unless the user chose
 /// `Prefs.lockScreenDetails`. What was shown, and what waits, is kept per
 /// kind in the encrypted key-value store under `nudge:<kind>`, so every
-/// engine sees the same history. Calls run one at a time.
+/// engine sees the same history. Calls run one at a time in an engine;
+/// across engines (the UI, the queue worker, the jobs) every change to a
+/// log is a compare-and-set (`KeyValueStore.update`) retried from a fresh
+/// read, so no engine's change is lost. A nudge is recorded as shown before
+/// it is shown (so two engines never both show it); if showing throws, the
+/// record is taken back.
 class NudgeCenter {
   NudgeCenter({
     required this.prefs,
     required this._store,
     required this.notifier,
     this.interactive = false,
+    this.jobs,
     DateTime Function()? now,
   }) : _now = now ?? DateTime.now;
 
   final Prefs prefs;
   final KeyValueStore _store;
   final NudgeNotifier notifier;
+
+  /// Schedules the flush when a nudge is held (null: nothing scheduled; it
+  /// shows at the next app start or job end).
+  final JobScheduler? jobs;
 
   /// The UI engine: may show the permission dialog.
   final bool interactive;
@@ -148,6 +161,11 @@ class NudgeCenter {
   /// Bounds on what one kind's log keeps (the store caps a value's size).
   static const _maxSent = 100;
   static const _maxWaiting = 10;
+
+  /// Compare-and-set attempts before a change gives up (other engines kept
+  /// changing the same log meanwhile).
+  @visibleForTesting
+  static const maxAttempts = 8;
 
   /// The call running now, if any. Idle, nothing is awaited (no future is
   /// kept across calls: a test's fake-async zone must not hold the next one).
@@ -173,10 +191,11 @@ class NudgeCenter {
   /// Removes the nudge of [kind] with [tag]: from the screen, and from what
   /// waits for quiet hours to end. Its dedupe entry stays (it was shown).
   Future<void> cancel(NudgeKind kind, String tag) => _locked(() async {
-    final log = await _load(kind);
-    final before = log.waiting.length;
-    log.waiting.removeWhere((w) => w.nudge.tag == tag);
-    if (log.waiting.length != before) await _save(kind, log);
+    await _update(kind, (log) {
+      final before = log.waiting.length;
+      log.waiting.removeWhere((w) => w.nudge.tag == tag);
+      return (null, log.waiting.length != before);
+    });
     try {
       await notifier.cancel(notificationId(kind, tag));
     } on Object catch (e) {
@@ -186,23 +205,51 @@ class NudgeCenter {
   });
 
   /// Shows the nudges whose quiet hours have ended (each decided again: a
-  /// kind turned off meanwhile stays quiet). Returns how many were shown.
+  /// kind turned off meanwhile stays quiet; one held past its kind's
+  /// `staleAfter` is dropped). Returns how many were shown. If some still
+  /// wait, the flush job is scheduled for the first of them.
   Future<int> flush() => _locked(() async {
     final now = _now();
     var shown = 0;
     for (final kind in NudgeKind.values) {
-      final log = await _load(kind);
-      final due = [for (final w in log.waiting) if (!w.until.isAfter(now)) w];
-      if (due.isEmpty) continue;
-      log.waiting.removeWhere(due.contains);
-      await _save(kind, log);
+      final due = await _update(kind, (log) {
+        final due = [for (final w in log.waiting) if (!w.until.isAfter(now)) w];
+        log.waiting.removeWhere(due.contains);
+        return (due, due.isNotEmpty);
+      });
       for (final w in due) {
+        if (now.difference(w.nudge.createdAt) > kind.staleAfter) continue;
         // Never asks: a flush runs at app start and in jobs.
         if (await _post(w.nudge, mayAsk: false) == NudgeOutcome.shown) shown++;
       }
     }
+    await _scheduleFlush();
     return shown;
   });
+
+  /// When the first waiting nudge (any kind) is due, or null if none waits.
+  Future<DateTime?> _nextDue() async {
+    DateTime? next;
+    for (final kind in NudgeKind.values) {
+      for (final w in (await _load(kind)).$2.waiting) {
+        if (next == null || w.until.isBefore(next)) next = w.until;
+      }
+    }
+    return next;
+  }
+
+  /// Schedules the flush job for the first waiting nudge (unique: it
+  /// replaces a pending one). Never throws: the next app start flushes too.
+  Future<void> _scheduleFlush() async {
+    final jobs = this.jobs;
+    if (jobs == null) return;
+    try {
+      final next = await _nextDue();
+      if (next != null) await jobs.schedule(JobKind.nudgeFlush, next);
+    } on Object catch (e) {
+      debugPrint('Nudge flush not scheduled: ${e.runtimeType}');
+    }
+  }
 
   Future<NotifyPermission> permission() => _permission();
 
@@ -242,42 +289,75 @@ class NudgeCenter {
   Future<NudgeOutcome> _post(Nudge n, {required bool mayAsk}) async {
     final now = _now();
     if (!await prefs.read(Prefs.nudgeOn(n.kind))) return NudgeOutcome.off;
-    final log = await _load(n.kind);
-    log.prune(n.kind, now);
+    // A first look, so the permission is never asked for a nudge that
+    // would be dropped anyway; decided again below on a fresh read.
+    final early = _check(n, (await _load(n.kind)).$2..prune(n.kind, now), now);
+    if (early != null) return early;
+    var p = await _permission();
+    if (p == NotifyPermission.denied && mayAsk) p = await askPermission();
+    // Not held for later either: it could never show.
+    if (p != NotifyPermission.granted) return NudgeOutcome.noPermission;
+    final quiet = await prefs.read(Prefs.quietHours);
+    final hold = n.kind.quietHours && quiet.contains(now);
+    if (hold && n.priority == NudgePriority.low) return NudgeOutcome.droppedQuiet;
+    final showDetails = await prefs.read(Prefs.lockScreenDetails);
+
+    final outcome = await _update(n.kind, (log) {
+      log.prune(n.kind, now);
+      if (_check(n, log, now) case final dropped?) return (dropped, false);
+      if (hold) {
+        log.waiting.add(_Waiting(n, quiet.endAfter(now)));
+        if (log.waiting.length > _maxWaiting) log.waiting.removeAt(0);
+        return (NudgeOutcome.deferred, true);
+      }
+      // Recorded before it is shown, so another engine never shows it too.
+      log.sent[n.dedupeKey] = now;
+      log.shown.add(now);
+      return (NudgeOutcome.shown, true);
+    });
+    if (outcome == NudgeOutcome.deferred) await _scheduleFlush();
+    if (outcome != NudgeOutcome.shown) return outcome;
+    try {
+      await notifier.show(
+        ShownNudge(
+          id: notificationId(n.kind, n.tag),
+          kind: n.kind,
+          title: n.title,
+          body: n.body,
+          lockScreen: n.kind.lockScreen,
+          showDetails: showDetails,
+          priority: n.priority,
+          route: n.route?.toUri().toString(),
+        ),
+      );
+    } on Object {
+      // Not shown: take the record back, so it may be posted again.
+      // As stored: to the millisecond.
+      final at = now.millisecondsSinceEpoch;
+      await _update(n.kind, (log) {
+        final mine = log.sent[n.dedupeKey]?.millisecondsSinceEpoch == at;
+        if (mine) {
+          log.sent.remove(n.dedupeKey);
+          final i = log.shown.indexWhere((t) => t.millisecondsSinceEpoch == at);
+          if (i >= 0) log.shown.removeAt(i);
+        }
+        return (null, mine);
+      });
+      rethrow;
+    }
+    return outcome;
+  }
+
+  /// Why [n] cannot show given [log] at [now] (a duplicate, over the rate
+  /// limit), or null.
+  NudgeOutcome? _check(Nudge n, _Log log, DateTime now) {
     final sentAt = log.sent[n.dedupeKey];
     if ((sentAt != null && now.difference(sentAt) < n.kind.dedupeFor) ||
         log.waiting.any((w) => w.nudge.dedupeKey == n.dedupeKey)) {
       return NudgeOutcome.duplicate;
     }
     if (log.shown.length >= n.kind.rateLimit) return NudgeOutcome.rateLimited;
-    var p = await _permission();
-    if (p == NotifyPermission.denied && mayAsk) p = await askPermission();
-    // Not held for later either: it could never show.
-    if (p != NotifyPermission.granted) return NudgeOutcome.noPermission;
-    final quiet = await prefs.read(Prefs.quietHours);
-    if (n.kind.quietHours && quiet.contains(now)) {
-      if (n.priority == NudgePriority.low) return NudgeOutcome.droppedQuiet;
-      log.waiting.add(_Waiting(n, quiet.endAfter(now)));
-      if (log.waiting.length > _maxWaiting) log.waiting.removeAt(0);
-      await _save(n.kind, log);
-      return NudgeOutcome.deferred;
-    }
-    await notifier.show(
-      ShownNudge(
-        id: notificationId(n.kind, n.tag),
-        kind: n.kind,
-        title: n.title,
-        body: n.body,
-        lockScreen: n.kind.lockScreen,
-        showDetails: await prefs.read(Prefs.lockScreenDetails),
-        priority: n.priority,
-        route: n.route?.toUri().toString(),
-      ),
-    );
-    log.sent[n.dedupeKey] = now;
-    log.shown.add(now);
-    await _save(n.kind, log);
-    return NudgeOutcome.shown;
+    return null;
   }
 
   static const _requestTimeout = Duration(minutes: 2);
@@ -292,19 +372,34 @@ class NudgeCenter {
     return h & 0x7fffffff;
   }
 
-  Future<_Log> _load(NudgeKind kind) async {
+  /// [kind]'s log and the stored text it was read from (null: none yet),
+  /// which a change compares against.
+  Future<(String?, _Log)> _load(NudgeKind kind) async {
     final key = '$_prefix${kind.name}';
+    final stored = (await _store.read(key))[key];
+    if (stored == null) return (null, _Log());
     try {
-      final stored = (await _store.read(key))[key];
-      return stored == null ? _Log() : _Log.fromJson(jsonDecode(stored) as Map<String, Object?>);
+      return (stored, _Log.fromJson(jsonDecode(stored) as Map<String, Object?>));
     } on FormatException {
-      return _Log();
+      return (stored, _Log());
     } on TypeError {
-      return _Log();
+      return (stored, _Log());
     }
   }
 
-  Future<void> _save(NudgeKind kind, _Log log) => _store.write('$_prefix${kind.name}', jsonEncode(log.toJson()));
+  /// Reads [kind]'s log, lets [change] decide and change it (returning its
+  /// result and whether it changed the log), and writes it back only if no
+  /// other engine wrote it meanwhile; else does it all again on a fresh
+  /// read. [change] must only change the log it is given.
+  Future<T> _update<T>(NudgeKind kind, (T, bool) Function(_Log log) change) async {
+    final key = '$_prefix${kind.name}';
+    for (var attempt = 0; attempt < maxAttempts; attempt++) {
+      final (stored, log) = await _load(kind);
+      final (result, changed) = change(log);
+      if (!changed || await _store.update(key, stored, jsonEncode(log.toJson()))) return result;
+    }
+    throw StateError('nudge log kept changing');
+  }
 }
 
 class _Waiting {

@@ -8,6 +8,7 @@ import 'package:money_storage/money_storage.dart';
 import 'ai_read.dart';
 import 'capture_api.dart';
 import 'ledger.dart';
+import 'ledger_snapshot.dart' show notePostedPayees;
 import 'track_from.dart';
 
 /// Messages sharing one format signature.
@@ -359,11 +360,13 @@ Future<void> runFormatsJob(CaptureApi api) async {
 /// verified format. Then reconciles the ledger with every stored reading
 /// ([reconcileAll]; [ledger] if given, else one opened for this run), which
 /// also records what a failed or missing ledger write left out. Idempotent;
-/// an interrupted run is finished by the next.
-Future<void> runApplyJob(CaptureApi api, {bool verifiedOnly = false, LedgerStore? ledger}) =>
+/// an interrupted run is finished by the next. Rewrites may rename payees,
+/// so payee memory's upkeep (`notePostedPayees`) runs before them. Returns
+/// whether it recorded anything (the caller chains the insights job).
+Future<bool> runApplyJob(CaptureApi api, {bool verifiedOnly = false, LedgerStore? ledger}) =>
     withLedger(api, ledger, (ledger) => _apply(api, verifiedOnly, ledger));
 
-Future<void> _apply(CaptureApi api, bool verifiedOnly, LedgerStore? ledger) async {
+Future<bool> _apply(CaptureApi api, bool verifiedOnly, LedgerStore? ledger) async {
   if (verifiedOnly) {
     final formats = unconfirmedFormats(await api.events(), await loadRuleBook(api));
     final proposals = await loadProposals(api, formats);
@@ -414,21 +417,26 @@ Future<void> _apply(CaptureApi api, bool verifiedOnly, LedgerStore? ledger) asyn
       changes.add((e, next));
     }
   }
+  if (ledger != null && changes.isNotEmpty) await notePostedPayees(ledger, trackFrom: from);
   // Progress covers both passes: rewritten readings, then the ledger.
   final total = changes.length + (ledger == null ? 0 : events.where((e) => isTracked(e.message, from)).length);
+  var recorded = 0;
   for (var i = 0; i < changes.length; i++) {
     if (i % 25 == 0) {
-      if (await api.jobCancelled()) return;
+      if (await api.jobCancelled()) return recorded > 0;
       await api.jobProgress(i, total);
     }
     final (e, o) = changes[i];
     await api.complete(e.id, status: 'processed', resultJson: observationJson(o, e.body));
     // The new reading is the current one: record it now, whatever its reader
     // (reconcile-all only backfills and never downgrades).
-    if (isTracked(e.message, from)) await recordInLedger(ledger, e.message, o);
+    if (isTracked(e.message, from)) {
+      await recordInLedger(ledger, e.message, o);
+      recorded++;
+    }
   }
   if (ledger != null) {
-    await reconcileAll(ledger, await api.events(), from: from, fresh: api.events, onItem: (i, n) async {
+    recorded += await reconcileAll(ledger, await api.events(), from: from, fresh: api.events, onItem: (i, n) async {
       if (i % 25 != 0) return false;
       if (await api.jobCancelled()) return true;
       await api.jobProgress(changes.length + i, total);
@@ -436,6 +444,7 @@ Future<void> _apply(CaptureApi api, bool verifiedOnly, LedgerStore? ledger) asyn
     });
   }
   await api.jobProgress(total, total);
+  return ledger != null && recorded > 0;
 }
 
 Future<void> runSelfTestJob(CaptureApi api) async {

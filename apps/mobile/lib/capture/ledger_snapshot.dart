@@ -53,19 +53,15 @@ Future<MoneySnapshot> snapshotFromLedger(
   // Categories chosen for one payment (no payee), and payee memory for the
   // payees of the payments listed.
   final choices = await ledger.categoryChoices();
-  String? nameOf(PostedTxn p) => displayPayee(p.txn.counterparty, merchant: p.merchant);
-  final payeeChoices = await payeeChoicesOf(ledger, [
-    for (final p in posted)
-      ?PayeeRef.named(nameOf(p), credit: p.txn.direction == Direction.credit, raw: p.txn.counterparty),
-  ]);
+  final payeeChoices = await payeeChoicesOf(ledger, [for (final p in posted) ?payeeRefOf(p)]);
 
   final txns = <Txn>[];
   for (final p in posted) {
     final t = p.txn;
     final at = t.occurredAt.toLocal();
     final credit = t.direction == Direction.credit;
-    final name = nameOf(p);
-    final payee = PayeeRef.named(name, credit: credit, raw: t.counterparty);
+    final name = _nameOf(p);
+    final payee = payeeRefOf(p);
     final entry = p.manual;
     // The user's choice (for this payment, else for its payee) wins; then
     // the model's category; the keyword table is the fallback. An entry's
@@ -247,6 +243,32 @@ Future<Map<PayeeRef, PayeeChoices>> payeeChoicesOf(LedgerStore ledger, Iterable<
 }
 
 /// [p] as the ledger keys it.
+String? _nameOf(PostedTxn p) => displayPayee(p.txn.counterparty, merchant: p.merchant);
+
+/// The payee memory key of a posted payment, as the screens list it (from
+/// its derived name, never a display-name override), or null without a
+/// payee.
+PayeeRef? payeeRefOf(PostedTxn p) =>
+    PayeeRef.named(_nameOf(p), credit: p.txn.direction == Direction.credit, raw: p.txn.counterparty);
+
+/// Payee memory upkeep: notes the raw counterparty of each posted payment
+/// from [trackFrom] on on the profile stored under its name
+/// (`notePayeeRawKeys`: writes only what is missing), so a later change of
+/// display name still finds the user's choice. The app's load does it; a
+/// job that may rename payees (a model re-read, the apply job) does it
+/// first, so choices moved from schema 4 (no raw key) survive a re-read
+/// that runs before the app is opened. Never throws; logs no content.
+Future<void> notePostedPayees(LedgerStore ledger, {required DateTime trackFrom}) async {
+  try {
+    await ledger.notePayeeRawKeys([
+      for (final p in await ledger.postedBetween(since: trackFrom))
+        if (payeeRefOf(p) case final r?) payeeKeyOf(r),
+    ]);
+  } on Object catch (e) {
+    debugPrint('Payee raw keys not noted: ${e.runtimeType}');
+  }
+}
+
 PayeeKey payeeKeyOf(PayeeRef p) => PayeeKey(p.credit ? Direction.credit : Direction.debit, p.key, raw: p.raw);
 
 /// A stored profile as payee memory reads it (a category or reason this

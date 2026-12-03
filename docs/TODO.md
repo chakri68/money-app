@@ -128,11 +128,11 @@ Then:
 5. **Payee quality**: HDFC writes some UPI IDs with a space instead of '@'
    ("me10000001 mairtel"); show them as one VPA. PayZapp wallet debits name
    the wallet as the payee.
-6. **Deliver nudges held for quiet hours on time** (T4, from the T3 review):
-   schedule a one-off WorkManager flush at `QuietHours.endAfter` whenever a
-   nudge is deferred; today they show at the next app open or SMS worker run.
-   Also make the `nudge:<kind>` log safe across engines (compare-and-set in
-   the Kotlin store, or one posting job) before jobs post nudges.
+6. **Check the light jobs on the phone** (T4): a nudge held overnight shows
+   at the end of quiet hours (`nudgeFlush`); the digest and reminders runs
+   appear in Settings → Notifications → Background checks at about their
+   time (inexact under Doze; note how late); `job:insights` is saved after a
+   read; a reboot keeps the scheduled runs.
 7. **Check links and notifications on the phone** (T3): a warm tap on a
    new-payment notification shows one shell on Activity (or Review); a cold
    tap; the permission dialog from Settings → Notifications; the channels.

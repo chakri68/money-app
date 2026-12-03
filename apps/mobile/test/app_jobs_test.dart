@@ -1,0 +1,166 @@
+// All messages, readings, payees and amounts in this file are synthetic test data.
+import 'dart:convert';
+
+import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:money_app/app/jobs/job_kind.dart';
+import 'package:money_app/app/jobs/job_runner.dart';
+import 'package:money_app/app/kv.dart';
+import 'package:money_app/app/nudges/nudge.dart';
+import 'package:money_app/app/nudges/nudge_center.dart';
+import 'package:money_app/app/payee.dart';
+import 'package:money_app/app/payee_memory.dart';
+import 'package:money_app/app/prefs.dart';
+import 'package:money_app/capture/ai_read.dart';
+import 'package:money_app/capture/app_jobs.dart';
+import 'package:money_app/capture/capture_api.dart';
+import 'package:money_app/capture/capture_kv.dart';
+import 'package:money_ingestion/money_ingestion.dart';
+import 'package:money_storage/money_storage.dart';
+
+import 'formats_test.dart' show JobApi, stored, upiA;
+import 'ledger_snapshot_test.dart' show message, reading;
+
+/// The capture channel's store, in memory (no platform: no ledger of its
+/// own, no job system).
+class _Api extends CaptureApi {
+  final kv = MemoryKeyValueStore({Prefs.trackFrom.key: Prefs.trackFrom.encode(DateTime(2026, 8))!});
+
+  @override
+  Future<Map<String, String>> aiGet(String prefix) => kv.read(prefix);
+
+  @override
+  Future<void> aiPut(String key, String json) => kv.write(key, json);
+
+  @override
+  Future<bool> aiUpdate(String key, String? expected, String json) => kv.update(key, expected, json);
+}
+
+void main() {
+  driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+  late LedgerStore store;
+  late _Api api;
+  late MemoryJobScheduler jobs;
+  late NudgeCenter nudges;
+  var now = DateTime(2026, 12, 15, 21, 0, 20);
+
+  setUp(() async {
+    store = LedgerStore.open(NativeDatabase.memory());
+    for (var m = 8; m <= 11; m++) {
+      final o = reading(amount: 64900, at: DateTime(2026, m, 5, 10), payee: 'Streamco');
+      await store.record(message('sms:$m', o), o);
+    }
+    api = _Api();
+    jobs = MemoryJobScheduler();
+    nudges = NudgeCenter(prefs: prefsOf(api), store: api.kv, notifier: MemoryNudgeNotifier(), jobs: jobs);
+    now = DateTime(2026, 12, 15, 21, 0, 20);
+  });
+  tearDown(() => store.close());
+
+  Future<void> run(JobKind kind, {bool withLedger = true}) =>
+      runAppJob(api, kind, ledger: withLedger ? store : null, clock: () => now, scheduler: jobs, nudges: nudges);
+
+  JobLog log() => JobLog(api.kv);
+
+  test('insights: recurrences from the ledger saved for the screens; a rerun with nothing new is a no-op', () async {
+    await run(JobKind.insights);
+    final saved = (await log().insights())!;
+    expect(saved.computedAt, now);
+    final r = saved.recurrences.single;
+    expect((r.payeeKey, r.currentMinor, r.count, r.nextAt), ('streamco', 64900, 4, DateTime(2026, 12, 5, 10)));
+
+    final first = now;
+    now = now.add(const Duration(minutes: 30));
+    await run(JobKind.insights);
+    expect((await log().insights())!.computedAt, first, reason: 'same ledger, same day');
+
+    final o = reading(amount: 64900, at: DateTime(2026, 12, 15, 10), payee: 'Streamco');
+    await store.record(message('sms:12', o), o);
+    await run(JobKind.insights);
+    final after = (await log().insights())!;
+    expect(after.computedAt, now);
+    expect((after.recurrences.single.count, after.recurrences.single.nextAt), (5, DateTime(2027, 1, 15, 10)));
+  });
+
+  test('insights without a ledger (cannot open it now) keeps what was saved', () async {
+    await run(JobKind.insights);
+    final saved = (await log().insights())!.computedAt;
+    now = now.add(const Duration(days: 1));
+    await run(JobKind.insights, withLedger: false);
+    expect((await log().insights())!.computedAt, saved);
+  });
+
+  test('digest: runs once for its time and schedules the next one, from the settings', () async {
+    await run(JobKind.digest);
+    final r = (await log().last(JobKind.digest))!;
+    expect((r.period, r.finished), ('2026-12-15', true));
+    expect(jobs.scheduled[JobKind.digest], DateTime(2026, 12, 16, 21));
+    expect(jobs.scheduled[JobKind.reminders], DateTime(2026, 12, 16, 9));
+
+    // The user moved the digest to 22:00 while tomorrow's run was queued
+    // for 21:00 (it ran anyway): nothing is due at 21:00, and the run
+    // schedules the next one at the new time.
+    await prefsOf(api).write(Prefs.digest, const DigestSchedule(minute: 22 * 60));
+    now = DateTime(2026, 12, 16, 21, 0, 5);
+    await run(JobKind.digest);
+    expect((await log().last(JobKind.digest))!.period, '2026-12-15', reason: 'nothing due at 21:00 now');
+    expect(jobs.scheduled[JobKind.digest], DateTime(2026, 12, 16, 22));
+  });
+
+  test('the digest turned off: its run is not scheduled again', () async {
+    await prefsOf(api).write(Prefs.nudgeOn(NudgeKind.digest), false);
+    await run(JobKind.digest);
+    expect(jobs.scheduled.containsKey(JobKind.digest), isFalse);
+  });
+
+  test('nudge flush: shows what waited and records its run', () async {
+    await run(JobKind.nudgeFlush);
+    expect((await log().last(JobKind.nudgeFlush))!.finished, isTrue);
+  });
+
+  test('N1: a re-read notes payee raw keys first, so a choice moved from schema 4 survives a rename', () async {
+    // A payment to a payee whose category was chosen before schema 5: the
+    // profile is under the display name, with no raw key (as the 4 → 5 step
+    // leaves it), and the app has not been opened since the upgrade.
+    const raw = 'acmefoods.4471@okbank';
+    final o = reading(amount: 9900, at: DateTime(2026, 12, 10, 12), payee: raw);
+    await store.record(message(smsMessageId(1), o), o);
+    final ref = PayeeRef.named(displayPayee(raw), credit: false, raw: raw)!;
+    final key = PayeeKey(Direction.debit, ref.key);
+    await store.setPayeeCategory(key, 'shopping');
+    expect((await store.payeeProfile(key))!.rawKeys, isEmpty);
+
+    // The message was read before, with an older prompt: the job re-reads it.
+    final job = _NotingApi([stored(1, upiA)], store, key);
+    job.store[readKey(1)] = jsonEncode(const AiRead(raw: '{}', model: 'm.litertlm', prompt: 'older', ms: 1).toJson());
+    expect(await runReadJob(job, ledger: store), isTrue, reason: 'it recorded the re-read: insights is chained');
+    expect(job.rawKeysAtFirstRead, {ref.raw}, reason: 'noted before the model read anything');
+  });
+
+  test('N1: a first read (nothing read before) needs no upkeep', () async {
+    final key = PayeeKey(Direction.debit, 'nobody');
+    final job = _NotingApi([stored(1, upiA)], store, key);
+    await runReadJob(job, ledger: store);
+    expect(job.rawKeysAtFirstRead, isNull);
+  });
+}
+
+/// A read job's channel that looks at payee memory when the model is first
+/// asked to read.
+class _NotingApi extends JobApi {
+  _NotingApi(super.base, this.ledger, this.key);
+  final LedgerStore ledger;
+  final PayeeKey key;
+  Set<String>? rawKeysAtFirstRead;
+  var _asked = false;
+
+  @override
+  Future<({String raw, int ms})> llmPropose(String system, String message) async {
+    if (!_asked) {
+      _asked = true;
+      rawKeysAtFirstRead = (await ledger.payeeProfile(key))?.rawKeys;
+    }
+    return super.llmPropose(system, message);
+  }
+}

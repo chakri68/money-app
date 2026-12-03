@@ -152,9 +152,24 @@ class CaptureApi {
   /// for charging and screen off (see AiJobWorker).
   Future<void> jobDefer() => _ch.invokeMethod('jobDefer');
 
+  /// Light jobs (F6: insights, digest, reminders, nudgeFlush; see
+  /// `JobScheduler`): runs [kind] at [at] (inexact: WorkManager), or, with
+  /// no [at], soon after a short delay (several calls in that delay make one
+  /// run). Replaces a pending one; while one runs, queues one after it.
+  Future<void> jobSchedule(String kind, {DateTime? at}) =>
+      _ch.invokeMethod('jobSchedule', {'kind': kind, 'at': at?.millisecondsSinceEpoch});
+
+  /// Drops a pending light job of [kind] (a running one finishes).
+  Future<void> jobUnschedule(String kind) => _ch.invokeMethod('jobUnschedule', {'kind': kind});
+
   Future<void> aiPut(String key, String json) => _ch.invokeMethod('aiPut', {'key': key, 'json': json});
 
   Future<void> aiDelete(String key) => _ch.invokeMethod('aiDelete', {'key': key});
+
+  /// Compare-and-set in one SQLite transaction (`KeyValueStore.update`):
+  /// writes [json] only if [key] still holds [expected] (null: absent).
+  Future<bool> aiUpdate(String key, String? expected, String json) async =>
+      await _ch.invokeMethod<bool>('aiUpdate', {'key': key, 'expected': expected, 'json': json}) ?? false;
 
   Future<Map<String, String>> aiGet(String prefix) async =>
       await _ch.invokeMapMethod<String, String>('aiGet', {'prefix': prefix}) ?? const {};

@@ -1,9 +1,12 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../app/jobs/job_plan.dart';
+import '../app/jobs/job_runner.dart';
 import '../app/nudges/nudge_center.dart';
 import '../app/prefs.dart';
 import 'ai_jobs.dart';
+import 'app_jobs.dart';
 import 'capture_api.dart';
 import 'capture_kv.dart';
 import 'ledger_snapshot.dart';
@@ -15,7 +18,9 @@ import 'process_queue.dart';
 /// on start and resume, when a job that writes readings or the ledger ends,
 /// and every 10 messages the model reads. Starting the apply job once per app
 /// start lives here (it was on the old Activity screen), so it runs whether
-/// or not Settings is ever opened. Starts and watches jobs only (ADR-002).
+/// or not Settings is ever opened. Starts and watches jobs only (ADR-002);
+/// keeps the scheduled light jobs (digest, reminders) in line with the
+/// settings (F6, [JobPlanner]).
 class DeviceSession {
   DeviceSession({this.api = const CaptureApi(), LedgerMoneySource? source})
     : source = source ?? LedgerMoneySource(api);
@@ -28,6 +33,11 @@ class DeviceSession {
   late final Prefs prefs = prefsOf(api);
   late final NudgeCenter nudges = nudgesOf(api, prefs: prefs, interactive: true);
   late final AiJobs jobs = AiJobs(api, onFinished: jobFinished)..addListener(_onJobs);
+
+  /// The light jobs' last runs (Settings shows them).
+  late final JobLog jobLog = JobLog(CaptureKeyValueStore(api));
+  late final JobPlanner _planner = JobPlanner(CaptureJobScheduler(api), log: jobLog);
+  VoidCallback? _unwatchPrefs;
 
   /// The app is in the foreground. Job-driven refreshes are skipped while it
   /// is not; [catchUp] on resume reloads (set by `DeviceShell`).
@@ -50,6 +60,12 @@ class DeviceSession {
         if (!_applyRequested) {
           _applyRequested = true;
           await jobs.requestApply();
+          // Once per app start too: the digest and reminders scheduled from
+          // the settings (and again whenever they change), and insights
+          // brought up to date with edits made in the app (a no-op when
+          // nothing changed).
+          await _planJobs();
+          await ledgerChanged(api);
         }
         // Nudges held for quiet hours that have ended.
         await nudges.flush();
@@ -60,6 +76,15 @@ class DeviceSession {
       debugPrint('MoneySession catch-up failed: ${e.code}');
     }
     source.changed();
+  }
+
+  Future<void> _planJobs() async {
+    try {
+      await _planner.apply(JobPlan.of(await prefs.readAll()));
+    } on Object catch (e) {
+      debugPrint('Jobs not scheduled: ${e.runtimeType}');
+    }
+    _unwatchPrefs ??= _planner.watch(prefs);
   }
 
   /// A job ended (called by [jobs]).
@@ -83,6 +108,7 @@ class DeviceSession {
   }
 
   void dispose() {
+    _unwatchPrefs?.call();
     jobs.dispose();
     source.dispose();
   }

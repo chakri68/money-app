@@ -1,5 +1,9 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:money_app/app/jobs/job_kind.dart';
+import 'package:money_app/app/jobs/job_runner.dart';
 import 'package:money_app/app/kv.dart';
 import 'package:money_app/app/nudges/notifications_section.dart';
 import 'package:money_app/app/nudges/nudge.dart';
@@ -8,11 +12,15 @@ import 'package:money_app/app/prefs.dart';
 import 'package:money_app/app/theme.dart';
 
 void main() {
-  Future<(Prefs, MemoryNudgeNotifier)> show(WidgetTester t, {NotifyPermission state = NotifyPermission.granted}) async {
-    t.view.physicalSize = const Size(412 * 2, 1400 * 2);
+  Future<(Prefs, MemoryNudgeNotifier)> show(
+    WidgetTester t, {
+    NotifyPermission state = NotifyPermission.granted,
+    MemoryKeyValueStore? store,
+  }) async {
+    t.view.physicalSize = const Size(412 * 2, 1600 * 2);
     t.view.devicePixelRatio = 2;
     addTearDown(t.view.reset);
-    final kv = MemoryKeyValueStore();
+    final kv = store ?? MemoryKeyValueStore();
     final prefs = Prefs(kv);
     final notifier = MemoryNudgeNotifier(state: state);
     final center = NudgeCenter(prefs: prefs, store: kv, notifier: notifier, interactive: true);
@@ -20,7 +28,7 @@ void main() {
       MaterialApp(
         theme: buildTheme(Brightness.dark),
         home: Scaffold(
-          body: ListView(children: [NotificationsSection(prefs: prefs, nudges: center)]),
+          body: ListView(children: [NotificationsSection(prefs: prefs, nudges: center, jobs: JobLog(kv))]),
         ),
       ),
     );
@@ -74,6 +82,25 @@ void main() {
     await prefs.write(Prefs.lockScreenDetails, false);
     await t.pumpAndSettle();
     expect(find.text('Allowed'), findsOneWidget);
+  });
+
+  testWidgets('quiet hours say held nudges show when they end; each background check says when it last ran', (t) async {
+    final done = DateTime(2026, 12, 3, 21);
+    await show(
+      t,
+      store: MemoryKeyValueStore({
+        JobLog.keyOf(JobKind.digest): jsonEncode(
+          JobRun(kind: JobKind.digest, period: '2026-12-03', startedAt: done, finishedAt: done).toJson(),
+        ),
+      }),
+    );
+    expect(find.textContaining('held until quiet hours end'), findsOneWidget);
+    for (final k in JobKind.values) {
+      expect(find.text(k.label), findsOneWidget, reason: k.name);
+    }
+    expect(find.text('Last run Dec 3, 9:00 PM'), findsOneWidget);
+    expect(find.text('Not run yet'), findsNWidgets(JobKind.values.length - 1));
+    expect(find.byType(ElevatedButton), findsNothing, reason: 'nothing here runs them');
   });
 
   testWidgets('a build without notifications says so', (t) async {

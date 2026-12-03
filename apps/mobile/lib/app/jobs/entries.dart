@@ -1,0 +1,153 @@
+import 'dart:convert';
+
+import '../insights.dart';
+import '../nudges/nudge.dart';
+import '../prefs.dart';
+import 'job_kind.dart';
+import 'job_plan.dart';
+import 'job_runner.dart';
+import 'saved_insights.dart';
+
+/// The light jobs' entries (F6): one small typed function per kind, from
+/// saved state to saved state and nudges. The plumbing (when they run,
+/// saving, resuming, posting once) is `JobRunner`'s and the job system's;
+/// features fill in the hooks marked with their task.
+
+// --- insights ---------------------------------------------------------------
+
+/// Recomputes recurrences (and, from T8 and T17, budget state and anomalies)
+/// from the ledger's payments. Its period is the day and a fingerprint of
+/// what it reads (payments and the settings it uses), so it reruns exactly
+/// when the ledger changed (or a day passed: "lapsed" and "next" move) and
+/// is a no-op otherwise.
+final class InsightsEntry extends JobEntry<SavedInsights> {
+  const InsightsEntry();
+
+  @override
+  JobKind get kind => JobKind.insights;
+
+  @override
+  String periodOf(JobContext c) => '${dayKey(c.now)}:${fingerprint(c)}';
+
+  @override
+  JobStep<SavedInsights> run(JobContext c, SavedInsights? saved) {
+    final recurrences = findRecurrences(c.payments, now: c.now);
+    final next = SavedInsights(
+      computedAt: c.now,
+      recurrences: [for (final r in recurrences.take(SavedInsights.maxRecurrences)) SavedRecurrence.of(r)],
+    );
+    return JobStep(next, nudges: [...budgetNudges(c, c.insights, next), ...unusualNudges(c, next)]);
+  }
+
+  /// T8: budget state from `Prefs.budgets` and alerts for thresholds newly
+  /// crossed (compare [before]). Empty until then.
+  List<Nudge> budgetNudges(JobContext c, SavedInsights? before, SavedInsights now) => const [];
+
+  /// T17: anomaly reasons for new payments and alerts for high scores.
+  /// Empty until then.
+  List<Nudge> unusualNudges(JobContext c, SavedInsights now) => const [];
+
+  @override
+  Object? encode(SavedInsights state) => state.toJson();
+
+  @override
+  SavedInsights? decode(Object? json) => SavedInsights.fromJson(json);
+
+  /// FNV-1a (32 bits) over the payments in id order and the settings the
+  /// job reads: equal inputs, equal period.
+  static String fingerprint(JobContext c) {
+    final ps = [...c.payments]..sort((a, b) => a.id.compareTo(b.id));
+    final text = StringBuffer()
+      ..write(c.prefs.get(Prefs.budgets).map((b) => b.toJson()).toList())
+      ..write(c.prefs.get(Prefs.alertThresholds));
+    for (final p in ps) {
+      text.write(
+        '|${p.id},${p.at.millisecondsSinceEpoch},${p.amountMinor},${p.flow.name},${p.category},'
+        '${p.payeeKey},${p.payee},${p.mandate}',
+      );
+    }
+    var h = 0x811c9dc5;
+    for (final b in utf8.encode(text.toString())) {
+      h = ((h ^ b) * 0x01000193) & 0xffffffff;
+    }
+    return h.toRadixString(16).padLeft(8, '0');
+  }
+}
+
+// --- digest -----------------------------------------------------------------
+
+/// What the digest saved for one period (T9 adds what it summarised).
+final class DigestState {
+  const DigestState();
+}
+
+/// The spending summary at the time in `Prefs.digest`. Its period is that
+/// time's date (`2026-12-03`); a run more than [digestLateBy] after it does
+/// nothing. T9 fills in [digestNudges].
+final class DigestEntry extends JobEntry<DigestState> {
+  const DigestEntry();
+
+  @override
+  JobKind get kind => JobKind.digest;
+
+  @override
+  String? periodOf(JobContext c) => switch (dueDigestAt(c.prefs.get(Prefs.digest), c.now)) {
+    final at? => dayKey(at),
+    null => null,
+  };
+
+  @override
+  JobStep<DigestState> run(JobContext c, DigestState? saved) => JobStep(const DigestState(), nudges: digestNudges(c));
+
+  /// T9: the day's (or week's) figures from `digestOf`, quiet when nothing
+  /// happened. Empty until then.
+  List<Nudge> digestNudges(JobContext c) => const [];
+
+  @override
+  Object? encode(DigestState state) => const <String, Object?>{};
+
+  @override
+  DigestState decode(Object? json) => const DigestState();
+}
+
+// --- reminders --------------------------------------------------------------
+
+/// What the reminders saved for one morning (T10–T12 add theirs).
+final class RemindersState {
+  const RemindersState();
+}
+
+/// Each morning at [remindersMinute]: renewals due (T10, from the saved
+/// recurrences), card bills due (T11) and split reminders (T12). Its period
+/// is the morning's date.
+final class RemindersEntry extends JobEntry<RemindersState> {
+  const RemindersEntry();
+
+  @override
+  JobKind get kind => JobKind.reminders;
+
+  @override
+  String? periodOf(JobContext c) => switch (dueRemindersAt(c.now)) {
+    final at? => dayKey(at),
+    null => null,
+  };
+
+  @override
+  JobStep<RemindersState> run(JobContext c, RemindersState? saved) =>
+      JobStep(const RemindersState(), nudges: [...renewalNudges(c), ...billNudges(c), ...splitNudges(c)]);
+
+  /// T10: a heads-up two days before an expected renewal (`c.insights`).
+  List<Nudge> renewalNudges(JobContext c) => const [];
+
+  /// T11: three days before a card bill is due.
+  List<Nudge> billNudges(JobContext c) => const [];
+
+  /// T12/T13: splits to remind or settled.
+  List<Nudge> splitNudges(JobContext c) => const [];
+
+  @override
+  Object? encode(RemindersState state) => const <String, Object?>{};
+
+  @override
+  RemindersState decode(Object? json) => const RemindersState();
+}

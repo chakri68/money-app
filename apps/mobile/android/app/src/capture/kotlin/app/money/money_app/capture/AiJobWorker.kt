@@ -51,6 +51,12 @@ import java.util.concurrent.TimeUnit
  * 12+ refuses a foreground service: it then runs as a plain job, without a
  * notification, until the system stops it (about 10 minutes); WorkManager
  * runs it again later and saved readings make it resume.
+ *
+ * Light jobs (F6, [LIGHT]: insights, digest, reminders, nudgeFlush) run here
+ * too, each in its own lane (unique work per kind): seconds of Dart over
+ * saved state, no model, no foreground notification, no constraints. They
+ * are scheduled with [schedule] (a time, or "soon" for a chained insights
+ * run) and never started by a screen.
  */
 class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
 
@@ -89,10 +95,29 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
             "selftest" to "model",
             "apply" to "rules",
             "applyVerified" to "rules",
+            // Light jobs (F6): one lane each, so a scheduled one never
+            // blocks another. Names are Dart's `JobKind`.
+            "insights" to "insights",
+            "digest" to "digest",
+            "reminders" to "reminders",
+            "nudgeFlush" to "nudgeFlush",
         )
         val KINDS = LANES.keys
 
+        /** Light jobs: no foreground notification, no model, run at a time. */
+        val LIGHT = setOf("insights", "digest", "reminders", "nudgeFlush")
+
+        /** A chained insights run waits this long, so a burst of passes makes one run. */
+        const val CHAIN_DELAY_SECONDS = 10L
+
+        /** A light job is never scheduled further ahead than this. */
+        const val MAX_SCHEDULE_DAYS = 8L
+
         private fun unique(lane: String) = "money.ai.$lane"
+
+        /** The unique work name of [kind]'s lane. */
+        fun uniqueName(kind: String): String =
+            unique(LANES[kind] ?: throw IllegalArgumentException("unknown job"))
         private fun notificationId(lane: String) = if (lane == "model") 7301 else 7302
 
         /** lane -> (done, total) as last reported by Dart. */
@@ -204,19 +229,85 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
             WorkManager.getInstance(context).cancelUniqueWork(unique(lane))
         }
 
+        /** The work request of light [kind], starting after [delayMillis]. */
+        fun lightRequest(kind: String, delayMillis: Long): OneTimeWorkRequest {
+            require(kind in LIGHT) { "not a light job" }
+            val b = OneTimeWorkRequestBuilder<AiJobWorker>()
+                .setInputData(Data.Builder().putString(KIND, kind).putString(MODE, MODE_AUTO).build())
+                .addTag("kind:$kind")
+            if (delayMillis > 0) b.setInitialDelay(delayMillis, TimeUnit.MILLISECONDS)
+            return b.build()
+        }
+
+        /**
+         * How to enqueue a light job given the states of its unique work, or
+         * null to leave it: while one runs, a new one is queued after it
+         * (APPEND_OR_REPLACE: a job scheduling its own next run, or a change
+         * during a run, is not lost), unless one is queued after it already
+         * (a scheduled job finds nothing due if its time moved, and schedules
+         * the right one); a pending one is replaced (its time changed), except
+         * that a chained run ([soon]) leaves a pending one, which will see the
+         * change.
+         */
+        fun enqueuePolicy(states: Collection<WorkInfo.State>, soon: Boolean): ExistingWorkPolicy? {
+            val running = WorkInfo.State.RUNNING in states
+            val pending = WorkInfo.State.ENQUEUED in states || WorkInfo.State.BLOCKED in states
+            return when {
+                running && pending -> null
+                running -> ExistingWorkPolicy.APPEND_OR_REPLACE
+                pending && soon -> null
+                else -> ExistingWorkPolicy.REPLACE
+            }
+        }
+
+        /**
+         * Schedules light [kind] at [atMillis] (epoch; past: now), or, with
+         * null, soon ([CHAIN_DELAY_SECONDS]). WorkManager's timing is
+         * inexact (Doze may hold it to a maintenance window); pending work
+         * survives a reboot. Blocking: call off the main thread.
+         */
+        fun schedule(context: Context, kind: String, atMillis: Long?) {
+            require(kind in LIGHT) { "not a light job" }
+            val now = System.currentTimeMillis()
+            require(atMillis == null || atMillis <= now + TimeUnit.DAYS.toMillis(MAX_SCHEDULE_DAYS)) { "too far ahead" }
+            val delay = atMillis?.let { (it - now).coerceAtLeast(0) } ?: TimeUnit.SECONDS.toMillis(CHAIN_DELAY_SECONDS)
+            val wm = WorkManager.getInstance(context)
+            val name = uniqueName(kind)
+            val states = wm.getWorkInfosForUniqueWork(name).get().map { it.state }
+            val policy = enqueuePolicy(states, soon = atMillis == null) ?: return
+            wm.enqueueUniqueWork(name, policy, lightRequest(kind, delay))
+        }
+
+        /** Drops a pending run of light [kind]; a running one finishes. */
+        fun unschedule(context: Context, kind: String) {
+            require(kind in LIGHT) { "not a light job" }
+            val wm = WorkManager.getInstance(context)
+            wm.getWorkInfosForUniqueWork(uniqueName(kind)).get()
+                .filter { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED }
+                .forEach { wm.cancelWorkById(it.id) }
+        }
+
         private fun active(context: Context, lane: String): WorkInfo? =
             WorkManager.getInstance(context).getWorkInfosForUniqueWork(unique(lane)).get()
                 .firstOrNull { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.RUNNING }
+
+        private fun running(context: Context, lane: String): WorkInfo? =
+            WorkManager.getInstance(context).getWorkInfosForUniqueWork(unique(lane)).get()
+                .firstOrNull { it.state == WorkInfo.State.RUNNING }
 
         private val WorkInfo.kind get() = tags.firstOrNull { it.startsWith("kind:") }?.removePrefix("kind:")
 
         /** A read queued to wait for charging and screen off. */
         private val WorkInfo.waiting get() = state == WorkInfo.State.ENQUEUED && WAITING_TAG in tags
 
-        /** Running/queued jobs: [{kind, done, total, waiting}]. */
+        /**
+         * Running/queued jobs: [{kind, done, total, waiting}]. A light job
+         * counts only while it runs: one scheduled for tonight is not busy.
+         */
         fun status(context: Context): List<Map<String, Any?>> =
             LANES.values.toSet().mapNotNull { lane ->
-                val w = active(context, lane) ?: return@mapNotNull null
+                val w = (if (lane in LIGHT) running(context, lane) else active(context, lane))
+                    ?: return@mapNotNull null
                 val kind = w.kind ?: return@mapNotNull null
                 val p = progress[lane] ?: intArrayOf(0, 0)
                 mapOf("kind" to kind, "done" to p[0], "total" to p[1], "waiting" to w.waiting)
@@ -236,7 +327,8 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
             return Result.success()
         }
         progress[lane] = intArrayOf(0, 0)
-        foreground = try {
+        // A light job takes seconds: no notification.
+        foreground = kind !in LIGHT && try {
             setForegroundAsync(foregroundInfo(0, 0)).get()
             true
         } catch (e: Exception) {

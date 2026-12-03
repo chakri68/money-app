@@ -1,0 +1,61 @@
+/// Jobs (F6, ADR-002, ADR-005): the light job kinds that features fill in,
+/// and the one way to schedule them. They run in the app's one job system
+/// (Kotlin `AiJobWorker`, a headless engine running `aiJobMain(kind)`), next
+/// to the model and rules jobs; there is no second scheduler.
+library;
+
+/// A light job: seconds of Dart over saved state, no model, no foreground
+/// notification. Each is idempotent per period and saves as it goes
+/// (`JobRunner`); nudges go through `NudgeCenter` only.
+enum JobKind {
+  /// Recurrences, budget state and anomalies from the ledger, saved for the
+  /// screens (`SavedInsights`). Chained after a pass that changed the ledger.
+  insights(label: 'Recurring payments'),
+
+  /// The spending summary, at the time in `Prefs.digest` (T9 fills it in).
+  digest(label: 'Summary check'),
+
+  /// Renewals, card bills and splits due, each morning (T10–T12 fill it in).
+  reminders(label: 'Reminder check'),
+
+  /// Shows the nudges held for quiet hours when they end (`NudgeCenter`).
+  nudgeFlush(label: 'Held notifications');
+
+  // Never rename a value: the name is the Kotlin job kind and a store key
+  // (`job:<name>`).
+  const JobKind({required this.label});
+
+  /// Its line in Settings → Notifications.
+  final String label;
+}
+
+/// The one way to schedule a light job (device: `CaptureJobScheduler` over
+/// WorkManager; tests and the preview: [MemoryJobScheduler]). Times are
+/// inexact: WorkManager may run a job later (Doze), never much earlier;
+/// pending work survives a reboot.
+abstract interface class JobScheduler {
+  /// Runs [kind] at [at] (now if past), replacing a pending run of it.
+  Future<void> schedule(JobKind kind, DateTime at);
+
+  /// Runs [kind] soon (after a few seconds, so a burst of changes makes one
+  /// run): a pass that changed the ledger chains [JobKind.insights].
+  Future<void> chain(JobKind kind);
+
+  /// Drops a pending run of [kind] (its kind of nudge was turned off).
+  Future<void> cancel(JobKind kind);
+}
+
+/// [JobScheduler] in memory: what was scheduled, chained and cancelled.
+class MemoryJobScheduler implements JobScheduler {
+  final scheduled = <JobKind, DateTime>{};
+  final chained = <JobKind>[];
+
+  @override
+  Future<void> schedule(JobKind kind, DateTime at) async => scheduled[kind] = at;
+
+  @override
+  Future<void> chain(JobKind kind) async => chained.add(kind);
+
+  @override
+  Future<void> cancel(JobKind kind) async => scheduled.remove(kind);
+}

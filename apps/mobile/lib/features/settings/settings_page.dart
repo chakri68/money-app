@@ -220,7 +220,12 @@ class _SettingsPageState extends State<SettingsPage> {
             Text(_message!, style: t.bodySmall),
           ],
         ]),
-        NotificationsSection(key: _notifications, prefs: widget.session.prefs, nudges: widget.session.nudges),
+        NotificationsSection(
+          key: _notifications,
+          prefs: widget.session.prefs,
+          nudges: widget.session.nudges,
+          jobs: widget.session.jobLog,
+        ),
         if (s != null && s.supported) ...[
           const SectionTitle('Reading'),
           ModelCard(api: _api, jobs: _jobs, onChanged: _refresh),

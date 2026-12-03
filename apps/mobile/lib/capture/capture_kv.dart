@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 
+import '../app/jobs/job_kind.dart';
 import '../app/kv.dart';
 import '../app/nudges/nudge_center.dart';
 import '../app/prefs.dart';
@@ -19,6 +20,9 @@ class CaptureKeyValueStore implements KeyValueStore {
 
   @override
   Future<void> delete(String key) => api.aiDelete(key);
+
+  @override
+  Future<bool> update(String key, String? expected, String json) => api.aiUpdate(key, expected, json);
 }
 
 /// The phone's settings (F5) over [api]'s store: one [Prefs] per api in an
@@ -28,13 +32,34 @@ Prefs prefsOf(CaptureApi api) => _prefs[api] ??= Prefs(CaptureKeyValueStore(api)
 final _prefs = Expando<Prefs>('prefs');
 
 /// The phone's [NudgeCenter] (F3): the UI engine's is [interactive] (it may
-/// ask for the permission); a headless job's is not.
+/// ask for the permission); a headless job's is not. A held nudge schedules
+/// the flush job ([CaptureJobScheduler]).
 NudgeCenter nudgesOf(CaptureApi api, {Prefs? prefs, bool interactive = false}) => NudgeCenter(
   prefs: prefs ?? prefsOf(api),
   store: CaptureKeyValueStore(api),
   notifier: CaptureNotifier(api),
   interactive: interactive,
+  jobs: CaptureJobScheduler(api),
 );
+
+/// [JobScheduler] over the capture channel (Kotlin `AiJobWorker.schedule`:
+/// unique work per kind; replaces a pending run, queues one after a running
+/// one). The core build has no jobs: calls fail with UNSUPPORTED and the
+/// callers log it.
+class CaptureJobScheduler implements JobScheduler {
+  const CaptureJobScheduler(this.api);
+  final CaptureApi api;
+
+  @override
+  Future<void> schedule(JobKind kind, DateTime at) => api.jobSchedule(kind.name, at: at);
+
+  @override
+  Future<void> chain(JobKind kind) => api.jobSchedule(kind.name);
+
+  @override
+  Future<void> cancel(JobKind kind) => api.jobUnschedule(kind.name);
+}
+
 
 /// Kotlin's `Notifier` over the capture channel. The core build answers
 /// UNSUPPORTED: it has no notifications.

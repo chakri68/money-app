@@ -47,6 +47,14 @@ message, 70+ formats), so this is not an edge case.
 - Verified on a Pixel 8: progress continued while dozing; after `kill -9` the
   job restarted in 16 s and resumed at 20/73; after reinstall it resumed at 24/73.
 
+- Light jobs (F6, 2026-12-03, ADR-005): `insights`, `digest`, `reminders`
+  and `nudgeFlush` run in the same `AiJobWorker`, a lane each, without a
+  foreground notification. They are scheduled (a time, or "soon" after a
+  ledger change) rather than started by a screen, so their unique work is
+  replaced when pending and appended when running instead of `KEEP`
+  (decisions.md, Shared foundations). Their bodies are typed entries run by
+  `JobRunner`, which saves as it goes and never posts a nudge twice.
+
 ## Rules for new code
 
 - Do not start long work from `initState`, a button handler, or a

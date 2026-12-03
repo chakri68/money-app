@@ -27,6 +27,7 @@ enum NudgeKind {
     dedupeFor: Duration(days: 90),
     rateLimit: 1,
     rateWindow: Duration(hours: 1),
+    staleAfter: Duration(days: 7),
   ),
 
   /// 80% and 100% of a budget (T8).
@@ -47,6 +48,8 @@ enum NudgeKind {
     dedupeFor: Duration(hours: 20),
     rateLimit: 1,
     rateWindow: Duration(hours: 20),
+    // Tonight's summary is still worth reading in the morning; not later.
+    staleAfter: Duration(hours: 12),
   ),
 
   /// A subscription or mandate due soon (T10).
@@ -99,6 +102,7 @@ enum NudgeKind {
     dedupeFor: Duration(days: 7),
     rateLimit: 1,
     rateWindow: Duration(days: 1),
+    staleAfter: Duration(days: 7),
   );
 
   // Never rename a value: the name is a storage and platform key
@@ -112,6 +116,7 @@ enum NudgeKind {
     required this.rateWindow,
     this.quietHours = true,
     this.live = false,
+    this.staleAfter = const Duration(days: 1),
   });
 
   /// Its name in Settings.
@@ -132,6 +137,10 @@ enum NudgeKind {
 
   /// Quiet hours hold it until they end (low priority: drop it).
   final bool quietHours;
+
+  /// A nudge held for quiet hours longer than this after it was made is
+  /// dropped when they end, not shown (a summary two days old is noise).
+  final Duration staleAfter;
 
   /// A feature posts it already (its toggle shows in Settings). Each later
   /// task sets this when its feature lands.

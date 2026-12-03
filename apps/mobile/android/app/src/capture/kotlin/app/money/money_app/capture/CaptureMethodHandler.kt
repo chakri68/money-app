@@ -269,6 +269,21 @@ class CaptureMethodHandler(
 
             "aiJobStatus" -> background(result) { AiJobWorker.status(context) }
 
+            // Light jobs (F6): scheduled by Dart's JobScheduler, never run by a screen.
+            "jobSchedule" -> background(result) {
+                AiJobWorker.schedule(
+                    context,
+                    call.argument<String>("kind") ?: throw IllegalArgumentException("kind"),
+                    call.argument<Number>("at")?.toLong(),
+                )
+                null
+            }
+
+            "jobUnschedule" -> background(result) {
+                AiJobWorker.unschedule(context, call.argument<String>("kind") ?: throw IllegalArgumentException("kind"))
+                null
+            }
+
             // Only meaningful inside a job's engine.
             "jobProgress" -> {
                 job?.reportProgress(call.argument<Int>("done") ?: 0, call.argument<Int>("total") ?: 0)
@@ -292,6 +307,14 @@ class CaptureMethodHandler(
                     call.argument<String>("json") ?: throw IllegalArgumentException("json"),
                 )
                 null
+            }
+
+            "aiUpdate" -> background(result) {
+                queue.aiUpdate(
+                    call.argument<String>("key") ?: throw IllegalArgumentException("key"),
+                    call.argument<String>("expected"),
+                    call.argument<String>("json") ?: throw IllegalArgumentException("json"),
+                )
             }
 
             "aiDelete" -> background(result) {

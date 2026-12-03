@@ -17,7 +17,7 @@ void main() {
     expect(find.text('November'), findsOneWidget);
     expect(find.text('Spent this month'), findsOneWidget);
     expect(find.text('Upcoming'), findsOneWidget);
-    expect(find.text('4 things to check'), findsOneWidget);
+    expect(find.text('3 things to check'), findsOneWidget);
   });
 
   testWidgets('"See all" opens Activity; filters narrow the list', (t) async {

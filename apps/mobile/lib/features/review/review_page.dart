@@ -38,13 +38,15 @@ class ReviewPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
-    final todo = items.where(toCheck).toList();
+    final count = items.where(toCheck).length;
+    // Format items are listed with them but not counted (see toCheck).
+    final todo = items.where((i) => toCheck(i) || i.kind == ReviewKind.format).toList();
     final waiting = items.where((i) => i.kind == ReviewKind.waiting).toList();
     final held = items.where((i) => i.kind == ReviewKind.held).toList();
     Widget card(ReviewItem i) => _ReviewCard(
       i,
       key: ValueKey('review-${i.id ?? i.title}'),
-      actions: i.id != null && (i.kind == ReviewKind.check || i.kind == ReviewKind.waiting) ? actions : null,
+      actions: i.id != null && i.kind != ReviewKind.format ? actions : null,
       messages: i.id == null ? null : messages,
       onCheck: onCheck == null ? null : () => onCheck!(i),
     );
@@ -54,7 +56,7 @@ class ReviewPage extends StatelessWidget {
         Text('Review', style: t.headlineMedium?.copyWith(fontWeight: FontWeight.w600)),
         const SizedBox(height: 4),
         Text(
-          todo.isEmpty ? 'All clear.' : '${todo.length} to check · about ${todo.length * 10} s in all',
+          count == 0 ? 'All clear.' : '$count to check · about ${count * 10} s in all',
           style: t.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
         ),
         const SizedBox(height: 12),
@@ -79,7 +81,8 @@ class ReviewPage extends StatelessWidget {
         ],
         if (held.isNotEmpty) ...[
           const SectionTitle('Held back, no action needed'),
-          for (final i in held) ...[_ReviewCard(i), const SizedBox(height: 10)],
+          // Show message and Not a payment only (no checked amount: nothing to post or match).
+          for (final i in held) ...[card(i), const SizedBox(height: 10)],
         ],
         if (settled.isNotEmpty) ...[
           const SectionTitle('Not payments (settled by you)'),

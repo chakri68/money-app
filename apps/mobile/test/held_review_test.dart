@@ -2,6 +2,7 @@
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:money_app/app/glass.dart';
 import 'package:money_app/app/review_actions.dart';
 import 'package:money_app/app/snapshot.dart';
 import 'package:money_app/app/theme.dart';
@@ -53,7 +54,7 @@ class _Api extends CaptureApi {
 
 Observation held(
   String reason, {
-  int amount = 30000,
+  int? amount = 30000,
   Direction? direction = Direction.debit,
   bool? checked,
   String parser = 'ai:g',
@@ -120,6 +121,47 @@ void main() {
     expect(s.review.firstWhere((r) => r.id == 'sms:21').kind, ReviewKind.check, reason: 'the model read it');
   });
 
+  test('amount-less "not a completed" parser holds are held back, not counted, with or without a model', () async {
+    // A reminder the basic parser saw no amount in; another with an amount.
+    await store.record(
+      message(
+        'sms:25',
+        held(
+          'not a completed transaction (reminder)',
+          amount: null,
+          direction: null,
+          parser: genericParserId,
+          at: DateTime(2026, 12, 15, 9),
+        ),
+      ),
+      held(
+        'not a completed transaction (reminder)',
+        amount: null,
+        direction: null,
+        parser: genericParserId,
+        at: DateTime(2026, 12, 15, 9),
+      ),
+    );
+    final withAmount = held(
+      'not a completed transaction (failed)',
+      parser: genericParserId,
+      at: DateTime(2026, 12, 15, 10),
+    );
+    await store.record(message('sms:26', withAmount), withAmount);
+    for (final model in [false, true]) {
+      final s = await LedgerMoneySource(
+        _Api(model: model),
+        now: () => now,
+        ledger: store,
+      ).load();
+      final reminder = s.review.firstWhere((r) => r.id == 'sms:25');
+      expect(reminder.kind, ReviewKind.held, reason: 'model: $model');
+      expect(reminder.title, 'Maybe not completed');
+      expect(s.review.where(toCheck).map((r) => r.id), isNot(contains('sms:25')));
+      expect(s.review.firstWhere((r) => r.id == 'sms:26').kind, model ? ReviewKind.waiting : ReviewKind.check);
+    }
+  });
+
   test("It's a payment posts only a checked amount; Not a payment is settled; a parsed re-read keeps both", () async {
     final source = LedgerMoneySource(_Api(), now: () => now, ledger: store);
     await source.settle('sms:21', const Settlement.payment());
@@ -172,6 +214,9 @@ void main() {
         amountMinor: 30000,
       ),
       ReviewItem(id: 'sms:23', kind: ReviewKind.waiting, title: 'Several amounts', detail: 'd'),
+      ReviewItem(id: 'sms:25', kind: ReviewKind.held, title: 'Maybe not completed', detail: 'd'),
+      // Listed, not counted (until format items come from real data).
+      ReviewItem(kind: ReviewKind.format, title: 'Confirm a format', detail: 'd'),
     ];
     await t.pumpWidget(
       MaterialApp(
@@ -184,9 +229,17 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('1 to check · about 10 s in all'), findsOneWidget);
     expect(find.text('Waiting for the model'), findsOneWidget);
-    expect(find.text('Not a payment'), findsNWidgets(2));
+    expect(find.text('Confirm a format'), findsOneWidget);
+    expect(find.text('Held back, no action needed'), findsOneWidget);
+    final heldCard = find.ancestor(of: find.text('Maybe not completed'), matching: find.byType(Glass)).first;
+    await t.ensureVisible(heldCard);
+    await t.pumpAndSettle();
+    expect(find.descendant(of: heldCard, matching: find.text('Show message')), findsOneWidget);
+    expect(find.descendant(of: heldCard, matching: find.text('Not a payment')), findsOneWidget);
+    expect(find.descendant(of: heldCard, matching: find.text("It's a payment")), findsNothing);
+    expect(find.text('Not a payment'), findsNWidgets(3));
     expect(find.text("It's a payment"), findsOneWidget, reason: 'only the checked amount can post');
-    await t.tap(find.text('Show message').first);
+    await t.tap(find.descendant(of: heldCard, matching: find.text('Show message')));
     await t.pumpAndSettle();
     expect(find.descendant(of: find.byType(MessageTile), matching: find.text('Synthetic held text')), findsOneWidget);
   });

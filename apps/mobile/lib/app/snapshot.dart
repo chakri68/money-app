@@ -83,8 +83,9 @@ class PersonBalance {
 /// itself); it can be settled now, but is not counted as "to check".
 enum ReviewKind { held, check, format, waiting }
 
-/// Counted as "to check" (Overview nudge, Review header).
-bool toCheck(ReviewItem i) => i.kind == ReviewKind.check || i.kind == ReviewKind.format;
+/// Counted as "to check" (Overview nudge, Review header). Format items are
+/// not counted until they come from real data (Settings → Formats today).
+bool toCheck(ReviewItem i) => i.kind == ReviewKind.check;
 
 class ReviewItem {
   const ReviewItem({

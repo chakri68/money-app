@@ -34,7 +34,9 @@ const heldCandidateWindow = Duration(days: 3);
 /// Review lists the ledger's review decisions, then held readings
 /// (`needsReview`, skipped by the ledger). With [modelInstalled], a hold by
 /// the basic parser that the model has not read yet is [ReviewKind.waiting]
-/// (shown apart, not counted): the model's reading may settle it.
+/// (shown apart, not counted): the model's reading may settle it. The basic
+/// parser's amount-less "not a completed transaction" holds are
+/// [ReviewKind.held] (see [heldBack]).
 Future<MoneySnapshot> snapshotFromLedger(
   LedgerStore ledger, {
   required DateTime trackFrom,
@@ -256,13 +258,25 @@ ReviewCandidate _candidate(LedgerTxn t, Map<String, Account> accounts) {
   return ('Needs a look', 'The app could not decide what this message is.');
 }
 
+/// Held back, not counted: the basic parser's amount-less "not a completed
+/// transaction" holds (reminders, failed or reversed notices with no amount).
+/// They stay on Review, with Show message and Not a payment.
+bool heldBack(ObservationRecord r) =>
+    r.observation.amountMinor == null &&
+    r.reader == genericParserId &&
+    (r.observation.reason ?? '').startsWith('not a completed');
+
 ReviewItem _heldItem(ObservationRecord r, {required bool waiting, required List<ReviewCandidate> candidates}) {
   final o = r.observation;
   final (title, why) = heldReason(o.reason);
   final checked = o.amountChecked ? o.amountMinor : null;
   return ReviewItem(
     id: r.messageId,
-    kind: waiting ? ReviewKind.waiting : ReviewKind.check,
+    kind: heldBack(r)
+        ? ReviewKind.held
+        : waiting
+        ? ReviewKind.waiting
+        : ReviewKind.check,
     title: title,
     detail: '${_who(o)}${_when(o)}. $why',
     amountMinor: checked,

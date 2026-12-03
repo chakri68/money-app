@@ -29,6 +29,9 @@ class _Api extends CaptureApi {
   ];
 
   @override
+  Future<List<LlmModel>> llmModels() async => const [];
+
+  @override
   Future<CaptureStatus> capabilities() async => const CaptureStatus(supported: true, smsGranted: true);
 
   @override
@@ -50,6 +53,20 @@ class _Api extends CaptureApi {
   }
 }
 
+/// Lets the ledger loads (real async: the in-memory database) finish: real
+/// time in short windows, a frame after each, until no progress indicator is
+/// left and [until] (if given) is shown, capped. Never `pumpAndSettle` while
+/// a load's spinner animates: it would never settle.
+Future<void> settleLoads(WidgetTester t, {Finder? until, int max = 250}) async {
+  for (var i = 0; i < max; i++) {
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+    await t.pump();
+    final busy = find.byType(CircularProgressIndicator).evaluate().isNotEmpty;
+    if (i >= 3 && !busy && (until == null || until.evaluate().isNotEmpty)) break;
+  }
+  await t.pumpAndSettle();
+}
+
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
 
@@ -59,7 +76,10 @@ void main() {
     addTearDown(t.view.reset);
     final store = LedgerStore.open(NativeDatabase.memory());
     final api = _Api();
-    final session = DeviceSession(api: api, source: LedgerMoneySource(api, now: () => now, ledger: store));
+    final session = DeviceSession(
+      api: api,
+      source: LedgerMoneySource(api, now: () => now, ledger: store),
+    );
     addTearDown(() async {
       session.dispose();
       await store.close();
@@ -70,11 +90,13 @@ void main() {
     }
 
     await rec('sms:1', 50000, DateTime(2026, 12, 3, 13), 'SWIGGY');
-    await t.pumpWidget(MaterialApp(theme: buildTheme(Brightness.dark), home: DeviceShell(session: session)));
-    for (var i = 0; i < 5; i++) {
-      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-      await t.pumpAndSettle();
-    }
+    await t.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: DeviceShell(session: session),
+      ),
+    );
+    await settleLoads(t, until: find.text('Spent this month'));
     expect(find.text('Spent this month'), findsOneWidget);
     // Spent, Food and, with no income yet, "Over by" (never "left").
     expect(find.text('₹500'), findsNWidgets(3));
@@ -86,10 +108,7 @@ void main() {
     // A job recorded another payment: the session tells the screens.
     await rec('sms:2', 12050, DateTime(2026, 12, 14, 9), 'Uber');
     session.source.changed();
-    for (var i = 0; i < 5; i++) {
-      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-      await t.pumpAndSettle();
-    }
+    await settleLoads(t, until: find.text('₹620'));
     // Spent and Over by.
     expect(find.text('₹620'), findsNWidgets(2));
     expect(find.text('Over by'), findsOneWidget);
@@ -99,10 +118,7 @@ void main() {
 
     // Tapping it opens its detail sheet, with the linked message's text.
     await t.tap(find.text('Uber'));
-    for (var i = 0; i < 3; i++) {
-      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-      await t.pumpAndSettle();
-    }
+    await settleLoads(t, until: find.text('Synthetic text 2'));
     expect(find.descendant(of: find.byType(TxnSheet), matching: find.text('Synthetic text 2')), findsOneWidget);
     await t.tapAt(const Offset(200, 40));
     await t.pumpAndSettle();
@@ -117,15 +133,13 @@ void main() {
     session.foreground = true;
     session.jobFinished('apply');
     expect(told, 1);
-    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
-    await t.pumpAndSettle();
+    await settleLoads(t);
 
     // A resume catches up again but does not start the apply job twice.
     await t.runAsync(session.catchUp);
     expect(api.started, ['apply']);
     // Let the load it asked for finish before the ledger closes.
-    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
-    await t.pumpAndSettle();
+    await settleLoads(t);
   });
 
   testWidgets('Review on the phone: settle, undo from Settled and from the sheet, screens reload', (t) async {
@@ -134,33 +148,36 @@ void main() {
     addTearDown(t.view.reset);
     final store = await t.runAsync(reviewLedger);
     final api = _Api();
-    final session = DeviceSession(api: api, source: LedgerMoneySource(api, now: () => now, ledger: store));
+    final session = DeviceSession(
+      api: api,
+      source: LedgerMoneySource(api, now: () => now, ledger: store),
+    );
     addTearDown(() async {
       session.dispose();
       await store!.close();
     });
-    Future<void> settle() async {
-      for (var i = 0; i < 6; i++) {
-        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-        await t.pumpAndSettle();
-      }
-    }
+    Future<void> settle([Finder? until]) => settleLoads(t, until: until);
 
-    Future<void> tab(String name) async {
+    Future<void> tab(String name, [Finder? until]) async {
       await t.tap(find.descendant(of: find.byType(GlassNavBar), matching: find.text(name)));
-      await settle();
+      await settle(until);
     }
 
     Finder card(String title) => find.ancestor(of: find.text(title), matching: find.byType(Glass)).first;
 
-    await t.pumpWidget(MaterialApp(theme: buildTheme(Brightness.dark), home: DeviceShell(session: session)));
-    await settle();
+    await t.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: DeviceShell(session: session),
+      ),
+    );
+    await settle(find.text('Spent this month'));
     await tab('Review');
     expect(find.text('2 to check · about 20 s in all'), findsOneWidget);
 
     // Not a payment: the Cafe conflict moves to the settled list.
     await t.tap(find.descendant(of: card('Same reference, different amount'), matching: find.text('Not a payment')));
-    await settle();
+    await settle(find.text('1 to check · about 10 s in all'));
     expect(find.text('1 to check · about 10 s in all'), findsOneWidget);
     expect(find.text('Not payments (settled by you)'), findsOneWidget);
     expect((await t.runAsync(() => store!.userDecision('sms:4'))), const NotPayment());
@@ -170,20 +187,20 @@ void main() {
     await t.ensureVisible(settledUndo);
     await t.pumpAndSettle();
     await t.tap(settledUndo);
-    await settle();
+    await settle(find.text('2 to check · about 20 s in all'));
     expect(find.text('2 to check · about 20 s in all'), findsOneWidget);
     expect(find.text('Not payments (settled by you)'), findsNothing);
 
     // Same as Uber: the email joins it, the review clears, still two ₹300 payments.
     await t.tap(find.descendant(of: card('Possible duplicate'), matching: find.text('Same')).first);
-    await settle();
+    await settle(find.text('1 to check · about 10 s in all'));
     expect(find.text('Possible duplicate'), findsNothing);
     expect((await t.runAsync(() => store!.posted()))!.where((p) => p.amountMinor == 30000), hasLength(2));
 
     // Undo from Uber's sheet on Activity: the sheet closes, the item is back.
     await tab('Activity');
     await t.tap(find.text('Uber'));
-    await settle();
+    await settle(find.text('Decided by you'));
     final undo = find.descendant(of: find.byType(TxnSheet), matching: find.text('Undo'));
     expect(find.text('Decided by you'), findsOneWidget);
     await t.ensureVisible(undo);
@@ -191,7 +208,7 @@ void main() {
     await t.tap(undo);
     await settle();
     expect(find.byType(TxnSheet), findsNothing);
-    await tab('Review');
+    await tab('Review', find.text('Possible duplicate'));
     expect(find.text('Possible duplicate'), findsOneWidget);
     expect(find.text('2 to check · about 20 s in all'), findsOneWidget);
   });

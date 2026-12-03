@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
 import '../../app/glass.dart';
+import '../../app/review_actions.dart';
 import '../../app/snapshot.dart';
 import '../../app/txn_detail.dart';
 import 'txn_row.dart';
@@ -17,11 +18,22 @@ String fullDateTime(DateTime d) => '${_days[d.weekday - 1]}, ${d.day} ${_months[
 /// "3 Dec 19:42".
 String shortDateTime(DateTime d) => '${d.day} ${_months[d.month - 1]} ${hhmm(d)}';
 
+/// Builds the actions at the foot of a transaction's sheet from its loaded
+/// detail (e.g. undoing a decision).
+typedef TxnActionsBuilder = List<Widget> Function(BuildContext context, TxnDetail detail);
+
 /// Opens the detail sheet of [txn]. Its linked messages are loaded from
 /// [details] when the sheet opens (saved state only); without [details] or a
-/// `Txn.id` there are none to show. [actions] go at the foot of the sheet
-/// (e.g. undoing a decision).
-Future<void> showTxnSheet(BuildContext context, Txn txn, {TxnDetailSource? details, List<Widget> actions = const []}) {
+/// `Txn.id` there are none to show. [actions] builds what goes at the foot of
+/// the sheet once the detail is loaded. With [decisions], the user's
+/// decisions behind the transaction show with Undo ([undoDecisions]).
+Future<void> showTxnSheet(
+  BuildContext context,
+  Txn txn, {
+  TxnDetailSource? details,
+  ReviewActions? decisions,
+  TxnActionsBuilder? actions,
+}) {
   // The sheet's route sits above the shell's PrivacyMode: carry it over so
   // amounts (and message text) stay blurred.
   final privacy = PrivacyMode.of(context);
@@ -32,7 +44,11 @@ Future<void> showTxnSheet(BuildContext context, Txn txn, {TxnDetailSource? detai
     backgroundColor: Colors.transparent,
     elevation: 0,
     builder: (_) {
-      final sheet = TxnSheet(txn: txn, details: details, actions: actions);
+      final sheet = TxnSheet(
+        txn: txn,
+        details: details,
+        actions: actions ?? (decisions == null ? null : undoDecisions(decisions)),
+      );
       return privacy == null ? sheet : PrivacyMode(notifier: privacy, child: sheet);
     },
   );
@@ -41,10 +57,10 @@ Future<void> showTxnSheet(BuildContext context, Txn txn, {TxnDetailSource? detai
 /// A transaction's detail: amount, payee, time, account, category, who read
 /// it, whether it is verified, and the messages linked to it.
 class TxnSheet extends StatefulWidget {
-  const TxnSheet({super.key, required this.txn, this.details, this.actions = const []});
+  const TxnSheet({super.key, required this.txn, this.details, this.actions});
   final Txn txn;
   final TxnDetailSource? details;
-  final List<Widget> actions;
+  final TxnActionsBuilder? actions;
 
   @override
   State<TxnSheet> createState() => _TxnSheetState();
@@ -167,26 +183,89 @@ class _TxnSheetState extends State<TxnSheet> {
                         child: Center(child: CircularProgressIndicator()),
                       );
                     }
-                    if (detail.messages.isEmpty) {
-                      return Text('No messages linked to this payment.', style: t.bodyMedium);
-                    }
+                    final actions = widget.actions?.call(context, detail) ?? const <Widget>[];
                     return Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
+                        if (detail.messages.isEmpty) Text('No messages linked to this payment.', style: t.bodyMedium),
                         for (final m in detail.messages)
                           Padding(padding: const EdgeInsets.only(bottom: 10), child: _MessageTile(m)),
+                        // Actions on this transaction (e.g. undo a decision).
+                        if (actions.isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          Wrap(spacing: 8, runSpacing: 8, children: actions),
+                        ],
                       ],
                     );
                   },
                 ),
-                // Actions on this transaction (e.g. undo a decision).
-                if (widget.actions.isNotEmpty) ...[
-                  const SizedBox(height: 12),
-                  Wrap(spacing: 8, runSpacing: 8, children: widget.actions),
-                ],
               ],
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// "Decided by you · Undo" for each user decision behind the transaction.
+/// Undo removes the decision ([ReviewActions.undo], which re-decides the
+/// message and reloads the screens) and closes the sheet: the transaction
+/// may be voided or merged.
+TxnActionsBuilder undoDecisions(ReviewActions actions) =>
+    (context, detail) => [for (final d in detail.decisions) _DecisionRow(d, actions)];
+
+class _DecisionRow extends StatefulWidget {
+  const _DecisionRow(this.decision, this.actions);
+  final TxnDecision decision;
+  final ReviewActions actions;
+
+  @override
+  State<_DecisionRow> createState() => _DecisionRowState();
+}
+
+class _DecisionRowState extends State<_DecisionRow> {
+  var _busy = false;
+
+  Future<void> _undo() async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final navigator = Navigator.of(context);
+    setState(() => _busy = true);
+    try {
+      await widget.actions.undo(widget.decision.messageId);
+      if (navigator.mounted) navigator.pop();
+      messenger?.showSnackBar(const SnackBar(content: Text('Undone. The message is checked again.')));
+    } on Object catch (e) {
+      // No content in logs: the type only.
+      debugPrint('Undo failed: ${e.runtimeType}');
+      if (mounted) setState(() => _busy = false);
+      messenger?.showSnackBar(const SnackBar(content: Text("Couldn't undo. Try again.")));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
+    return Glass(
+      blur: false,
+      radius: 18,
+      padding: const EdgeInsets.fromLTRB(14, 8, 8, 8),
+      child: Row(
+        children: [
+          Icon(Icons.person_outline, size: 20, color: scheme.primary),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Decided by you', style: t.titleSmall),
+                Text(widget.decision.label, style: t.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
+              ],
+            ),
+          ),
+          TextButton(onPressed: _busy ? null : _undo, child: const Text('Undo')),
+        ],
       ),
     );
   }

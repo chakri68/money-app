@@ -173,6 +173,9 @@ abstract interface class LedgerView {
   Iterable<Evidence> liveEvidenceOf(String txnId);
 
   Account? account(String id);
+
+  /// What the user decided [messageId] is, if they settled it.
+  UserDecision? userDecision(String messageId);
 }
 
 /// In-memory ledger: the reference behaviour of "decide + apply".
@@ -193,6 +196,7 @@ final class MemoryLedger implements LedgerView {
   final _accounts = <String, Account>{};
   final _upcoming = <String, UpcomingItem>{};
   final _reviews = <String, Review>{};
+  final _userDecisions = <String, UserDecision>{};
   var _nextTxn = 1;
 
   /// Seeds existing state. [evidence] keeps its order: entries recorded later
@@ -201,7 +205,9 @@ final class MemoryLedger implements LedgerView {
     Iterable<LedgerTxn> txns = const [],
     Iterable<Evidence> evidence = const [],
     Iterable<Account> accounts = const [],
+    Map<String, UserDecision> userDecisions = const {},
   }) {
+    _userDecisions.addAll(userDecisions);
     for (final t in txns) {
       _txns[t.id] = t;
     }
@@ -212,12 +218,27 @@ final class MemoryLedger implements LedgerView {
   }
 
   /// Decides [o] (the current reading of [messageId]) and applies the decision.
-  Decision record(String messageId, Observation o, {required String reader}) {
-    final d = decide(messageId, o, this, reader: reader);
+  Decision record(String messageId, Observation o, {required String reader}) => _record(messageId, o, reader);
+
+  Decision _record(String messageId, Observation o, String reader, {bool decisionChanged = false}) {
+    final d = decide(messageId, o, this, reader: reader, decisionChanged: decisionChanged);
     _upcoming.remove(messageId);
     _reviews.remove(messageId);
     _apply(messageId, o, reader, d);
     return d;
+  }
+
+  /// Stores the user's decision [user] about [messageId] (null removes it:
+  /// undo), then decides [o], the message's current reading, again.
+  /// A link made under an earlier, different decision is dropped first.
+  Decision settle(String messageId, UserDecision? user, Observation o, {required String reader}) {
+    final changed = _userDecisions[messageId] != user;
+    if (user == null) {
+      _userDecisions.remove(messageId);
+    } else {
+      _userDecisions[messageId] = user;
+    }
+    return _record(messageId, o, reader, decisionChanged: changed);
   }
 
   void _apply(String messageId, Observation o, String reader, Decision d) {
@@ -257,7 +278,15 @@ final class MemoryLedger implements LedgerView {
 
   void _link(String messageId, Observation o, String reader, String txnId) {
     _evidence.add(
-      Evidence(messageId: messageId, source: sourceOf(messageId, o), txnId: txnId, reader: reader, observation: o),
+      Evidence(
+        messageId: messageId,
+        source: sourceOf(messageId, o),
+        txnId: txnId,
+        reader: reader,
+        // A link made under the user's decision lives only while it stands.
+        createdBy: _userDecisions.containsKey(messageId) ? EvidenceBy.user : EvidenceBy.auto,
+        observation: o,
+      ),
     );
     _noteAccount(o);
     _refresh(txnId);
@@ -289,6 +318,12 @@ final class MemoryLedger implements LedgerView {
 
   /// All evidence, removed included.
   List<Evidence> get evidence => List.unmodifiable(_evidence);
+
+  /// The user's decisions, by message id.
+  Map<String, UserDecision> get userDecisions => Map.unmodifiable(_userDecisions);
+
+  @override
+  UserDecision? userDecision(String messageId) => _userDecisions[messageId];
 
   @override
   Evidence? liveEvidenceFor(String messageId) {

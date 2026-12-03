@@ -6,6 +6,7 @@ import 'package:money_storage/money_storage.dart';
 
 import '../app/categories.dart';
 import '../app/money_source.dart';
+import '../app/review_actions.dart';
 import '../app/snapshot.dart';
 import '../app/txn_detail.dart';
 import 'capture_api.dart';
@@ -81,7 +82,26 @@ Future<MoneySnapshot> snapshotFromLedger(
       ),
   ];
 
-  final review = [for (final r in await ledger.inReview(since: trackFrom)) _reviewItem(r)];
+  final inReview = await ledger.inReview(since: trackFrom);
+  final accounts = inReview.any((r) => r.candidateTxnIds.isNotEmpty)
+      ? {for (final a in await ledger.accounts()) a.id: a}
+      : const <String, Account>{};
+  final review = [
+    for (final r in inReview)
+      _reviewItem(r, [
+        for (final id in r.candidateTxnIds)
+          // Only payments "Same as" can attach to (decide() refuses others).
+          if (await ledger.txn(id) case final t?
+              when t.state == TxnState.posted &&
+                  t.amountMinor == r.observation.amountMinor &&
+                  t.direction == r.observation.direction)
+            _candidate(t, accounts),
+      ]),
+  ];
+  final settled = [
+    for (final d in await ledger.decided(since: trackFrom))
+      if (d.decision is NotPayment) _settledItem(d.record),
+  ];
 
   return MoneySnapshot(
     month: month,
@@ -95,6 +115,7 @@ Future<MoneySnapshot> snapshotFromLedger(
     people: const [],
     txns: txns,
     review: review,
+    settled: settled,
     trackedFrom: trackFrom,
   );
 }
@@ -129,9 +150,9 @@ TxnSource sourceOf(List<String> readers) {
   return TxnSource.parser;
 }
 
-ReviewItem _reviewItem(ObservationRecord r) {
+ReviewItem _reviewItem(ObservationRecord r, List<ReviewCandidate> candidates) {
   final o = r.observation;
-  final n = r.candidateTxnIds.length;
+  final n = candidates.length;
   final (title, why) = switch (r.reason) {
     reviewSameReferenceConflict => (
       'Same reference, different amount',
@@ -139,23 +160,73 @@ ReviewItem _reviewItem(ObservationRecord r) {
     ),
     reviewSeveralByReference => ('Several payments share a reference', 'Which one is this message about?'),
     reviewSeveralCandidates => ('Possible duplicate', 'It matches $n recorded payments: which one is it?'),
+    reviewDecisionNeedsAmount => (
+      'No amount read',
+      "You said it's a payment, but its reading has no amount. Nothing is recorded until one is read.",
+    ),
+    reviewChosenPaymentDiffers => (
+      'The payment you chose changed',
+      'It no longer has this amount, or is gone. Which one is it now?',
+    ),
     _ => ('Needs a look', 'The app could not decide what this message is.'),
   };
-  final at = o.occurredAt?.toLocal();
-  final who = o.counterparty ?? o.merchantSuggestion ?? 'Unknown payee';
   return ReviewItem(
     id: r.messageId,
     kind: ReviewKind.check,
     title: title,
-    detail: '$who${at == null ? '' : ' · ${dayLabel(at)}'}. $why',
+    detail: '${_who(o)}${_when(o)}. $why',
+    // Only a reading with both can be posted ("It's a payment").
+    amountMinor: o.direction == null ? null : o.amountMinor,
+    candidates: candidates,
+  );
+}
+
+ReviewCandidate _candidate(LedgerTxn t, Map<String, Account> accounts) {
+  final credit = t.direction == Direction.credit;
+  return ReviewCandidate(
+    txnId: t.id,
+    title: t.counterparty ?? (credit ? 'Money received' : 'Payment'),
+    amountMinor: t.amountMinor,
+    at: t.occurredAt.toLocal(),
+    credit: credit,
+    account: accountLabel(accounts[t.accountId]),
+  );
+}
+
+SettledItem _settledItem(ObservationRecord r) {
+  final o = r.observation;
+  return SettledItem(
+    id: r.messageId,
+    title: _who(o),
+    detail: 'You said this is not a payment${_when(o)}.',
     amountMinor: o.amountMinor,
   );
 }
 
+String _who(Observation o) => o.counterparty ?? o.merchantSuggestion ?? 'Unknown payee';
+
+String _when(Observation o) {
+  final at = o.occurredAt?.toLocal();
+  return at == null ? '' : ' · ${dayLabel(at)}';
+}
+
+/// What the screens call a user decision.
+UserDecision userDecisionOf(Settlement s) => switch (s.kind) {
+  SettleKind.payment => const ItsPayment(),
+  SettleKind.sameAs => SameAs(s.txnId!),
+  SettleKind.notPayment => const NotPayment(),
+};
+
+SettleKind settleKindOf(UserDecision d) => switch (d) {
+  ItsPayment() => SettleKind.payment,
+  SameAs() => SettleKind.sameAs,
+  NotPayment() => SettleKind.notPayment,
+};
+
 /// The ledger behind the screens (device only). Each [load] opens the ledger,
 /// reads it and closes it, so the headless jobs' writes are always seen.
 /// [changed] tells the screens to load again.
-class LedgerMoneySource extends ChangeNotifier implements MoneySource, TxnDetailSource {
+class LedgerMoneySource extends ChangeNotifier implements MoneySource, TxnDetailSource, ReviewActions {
   LedgerMoneySource(this.api, {this.now = DateTime.now, this.ledger});
   final CaptureApi api;
   final DateTime Function() now;
@@ -193,12 +264,35 @@ class LedgerMoneySource extends ChangeNotifier implements MoneySource, TxnDetail
   /// only). A message whose text cannot be read is still listed, without it.
   @override
   Future<TxnDetail> detail(String txnId) async {
-    final evidence = await _read((store) => store.evidenceOf(txnId));
-    return TxnDetail(messages: await linkedMessages(api, evidence));
+    final (evidence, decided) = await _read((store) async {
+      final evidence = await store.evidenceOf(txnId);
+      return (evidence, await store.userDecisionsOf(evidence.map((e) => e.messageId)));
+    });
+    return TxnDetail(
+      messages: await linkedMessages(api, evidence),
+      decisions: [
+        for (final e in evidence)
+          if (decided[e.messageId] case final d?) TxnDecision(messageId: e.messageId, kind: settleKindOf(d)),
+      ],
+    );
+  }
+
+  /// Writes the user's decision to the ledger (one small write, on a tap)
+  /// and reloads the screens.
+  @override
+  Future<void> settle(String messageId, Settlement settlement) async {
+    await _read((store) => store.settle(messageId, userDecisionOf(settlement)));
+    changed();
+  }
+
+  @override
+  Future<void> undo(String messageId) async {
+    await _read((store) => store.settle(messageId, null));
+    changed();
   }
 
   /// Runs [body] on the given ledger, or on one opened for it and closed
-  /// after.
+  /// after (reads, and the user's decisions).
   Future<T> _read<T>(Future<T> Function(LedgerStore) body) async {
     final given = ledger;
     if (given != null) return body(given);

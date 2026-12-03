@@ -106,13 +106,19 @@ class _PreviewAppState extends State<PreviewApp> {
                 onReview: () => go(3),
                 onSettings: () => _openSettings(context),
                 details: _source,
+                decisions: _source,
               ),
             ),
           ),
           MoneyView(
             model: _money,
             title: 'Activity',
-            builder: (_, data) => TransactionsPage(txns: data.txns, now: DateTime(2026, 11, 24, 21), details: _source),
+            builder: (_, data) => TransactionsPage(
+              txns: data.txns,
+              now: DateTime(2026, 11, 24, 21),
+              details: _source,
+              decisions: _source,
+            ),
           ),
           MoneyView(
             model: _money,
@@ -122,7 +128,7 @@ class _PreviewAppState extends State<PreviewApp> {
           MoneyView(
             model: _money,
             title: 'Review',
-            builder: (_, data) => ReviewPage(items: data.review),
+            builder: (_, data) => ReviewPage(items: data.review, settled: data.settled, actions: _source),
           ),
         ],
       ),

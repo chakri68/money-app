@@ -81,8 +81,8 @@ over the generic parser), earliest first.
 
 **Review.** A `review` decision is stored on the observation row (decision,
 reason, candidate ids), counted in the summary, and decided again on every
-reconcile run, so it clears itself when evidence changes. No resolution UI this
-round.
+reconcile run, so it clears itself when evidence changes. The user can settle
+it (see "User decisions" below).
 
 **Storage** (`packages/storage`, pure Dart, Drift). Dart-side database, not more
 tables in the Kotlin queue: background jobs already run headless Dart and
@@ -148,3 +148,26 @@ EXISTS`).
 - Sources (2026-12-03): drift.simonbinder.eu/platforms/encryption,
   pub.dev/packages/sqlcipher_flutter_libs, pub.dev/packages/sqlite3 (3.9.2),
   github.com/simolus3/sqlite3.dart/blob/main/sqlite3/doc/hook.md.
+
+## User decisions (decided 2026-12-03)
+
+A person settles a review item as **It's a payment** (`ItsPayment`), **Same
+as** a candidate (`SameAs(txnId)`) or **Not a payment** (`NotPayment`). The
+decision is the user's:
+- Stored per message in the ledger table `user_decisions` (schema version 2,
+  a Drift step migration that creates it in place), apart from the
+  observation row that every record rewrites. `LedgerStore.settle(id,
+  decision)` writes it and re-decides the message's stored reading in one
+  database transaction; `settle(id, null)` is undo.
+- `decide()` reads it first (`LedgerView.userDecision`), so a re-read by the
+  model, a rule or the parser, and every reconcile-all pass, keep it.
+- Amounts still come only from readings. It's a payment posts the reading's
+  amount and direction, and only while it has both; Same as attaches only
+  while the chosen transaction's other messages have the reading's amount
+  and direction. Otherwise the message returns to review with a reason; a
+  posted transaction is voided, never kept with a stale amount. Not a payment
+  is never posted, reviewed or listed as upcoming.
+- A link made under a decision is `EvidenceBy.user` and lives only while that
+  decision stands: undo or a changed decision detaches it (voiding, never
+  deleting, a transaction left without evidence) and decides again.
+

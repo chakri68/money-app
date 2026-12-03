@@ -73,6 +73,15 @@ final class ObservationRecord {
   });
 }
 
+/// A message the user settled, with its stored reading.
+final class DecidedRecord {
+  final ObservationRecord record;
+  final UserDecision decision;
+  final DateTime decidedAt;
+
+  const DecidedRecord({required this.record, required this.decision, required this.decidedAt});
+}
+
 /// A posted transaction as the screens show it.
 final class PostedTxn {
   final LedgerTxn txn;
@@ -145,14 +154,63 @@ final class LedgerStore {
   /// it and applies the decision, all in one database transaction. The reader
   /// is `reading.parser`. The reading is dated and attributed from [m] here
   /// (`Observation.withMessage`, idempotent), so callers cannot lose that.
+  /// A decision the user made about [m] stands (`decide` reads it).
   Future<Decision> record(SourceMessage m, Observation reading) => _db.transaction(() async {
     final o = reading.withMessage(m);
     final now = _clock();
     // A write first, so the transaction holds the write lock (waiting out
     // another engine's write with busy_timeout) before anything is read.
     await _db.into(_db.observations).insertOnConflictUpdate(_observationRow(m.id, o, now, decision: 'pending'));
+    return _decideAndApply(m.id, o, now, (mem) => mem.record(m.id, o, reader: o.parser));
+  });
 
-    final ws = await _WorkingSet.load(_db, m.id, o);
+  /// Stores the user's decision [decision] about [messageId] (null removes
+  /// it: undo) and decides the message's stored reading again under it, in
+  /// one database transaction. A link made under an earlier decision is
+  /// dropped first (`MemoryLedger.settle`). Throws [StateError] when the
+  /// message was never recorded (there is no reading to decide).
+  Future<Decision> settle(String messageId, UserDecision? decision) => _db.transaction(() async {
+    final now = _clock();
+    // A write first (the write lock), as in [record].
+    final touched = await (_db.update(_db.observations)..where((r) => r.messageId.equals(messageId))).write(
+      ObservationsCompanion(updatedAt: Value(now.millisecondsSinceEpoch)),
+    );
+    if (touched == 0) throw StateError('no reading recorded for this message');
+    final o = (await observation(messageId))!.observation;
+    final d = await _decideAndApply(
+      messageId,
+      o,
+      now,
+      (mem) => mem.settle(messageId, decision, o, reader: o.parser),
+      extraTxnIds: [if (decision is SameAs) decision.txnId],
+    );
+    if (decision == null) {
+      await (_db.delete(_db.userDecisions)..where((r) => r.messageId.equals(messageId))).go();
+    } else {
+      await _db
+          .into(_db.userDecisions)
+          .insertOnConflictUpdate(
+            UserDecisionsCompanion.insert(
+              messageId: messageId,
+              decision: decision.name,
+              txnId: Value(decision is SameAs ? decision.txnId : null),
+              decidedAt: now.millisecondsSinceEpoch,
+            ),
+          );
+    }
+    return d;
+  });
+
+  /// Loads the working set for [messageId] (with its stored user decision),
+  /// runs [run] on it, writes back what changed and the observation row.
+  Future<Decision> _decideAndApply(
+    String messageId,
+    Observation o,
+    DateTime now,
+    Decision Function(MemoryLedger) run, {
+    Iterable<String> extraTxnIds = const [],
+  }) async {
+    final ws = await _WorkingSet.load(_db, messageId, o, extraTxnIds: extraTxnIds);
     var next = ws.nextN;
     final newNs = <String, int>{};
     String newTxnId() {
@@ -162,23 +220,30 @@ final class LedgerStore {
     }
 
     final mem = MemoryLedger(clock: _clock, newTxnId: newTxnId);
-    mem.load(txns: ws.txns.values, evidence: ws.evidence, accounts: ws.accounts.values);
-    final d = mem.record(m.id, o, reader: o.parser);
-    await _writeBack(m.id, ws, mem, newNs);
+    mem.load(
+      txns: ws.txns.values,
+      evidence: ws.evidence,
+      accounts: ws.accounts.values,
+      userDecisions: {if (ws.userDecision != null) messageId: ws.userDecision!},
+    );
+    final d = run(mem);
+    await _writeBack(messageId, ws, mem, newNs);
 
     final review = _finalDecision(d);
-    await _db.into(_db.observations).insertOnConflictUpdate(
-      _observationRow(
-        m.id,
-        o,
-        now,
-        decision: decisionName(d),
-        txnId: mem.liveEvidenceFor(m.id)?.txnId,
-        review: review is Review ? review : null,
-      ),
-    );
+    await _db
+        .into(_db.observations)
+        .insertOnConflictUpdate(
+          _observationRow(
+            messageId,
+            o,
+            now,
+            decision: decisionName(d),
+            txnId: mem.liveEvidenceFor(messageId)?.txnId,
+            review: review is Review ? review : null,
+          ),
+        );
     return d;
-  });
+  }
 
   static Decision _finalDecision(Decision d) => d is Detach ? _finalDecision(d.next) : d;
 
@@ -285,8 +350,9 @@ final class LedgerStore {
   // --- Reads ---------------------------------------------------------------
 
   /// All transactions, void ones included, in creation order.
-  Future<List<LedgerTxn>> txns() async =>
-      [for (final r in await (_db.select(_db.txns)..orderBy([(t) => OrderingTerm(expression: t.n)])).get()) _txn(r)];
+  Future<List<LedgerTxn>> txns() async => [
+    for (final r in await (_db.select(_db.txns)..orderBy([(t) => OrderingTerm(expression: t.n)])).get()) _txn(r),
+  ];
 
   /// Posted transactions, in creation order.
   Future<List<LedgerTxn>> posted() async => [
@@ -393,6 +459,51 @@ final class LedgerStore {
       r.messageId: Review(_candidates(r.candidates), r.reason ?? ''),
   };
 
+  /// What the user decided [messageId] is, if they settled it.
+  Future<UserDecision?> userDecision(String messageId) async {
+    final r = await (_db.select(_db.userDecisions)..where((d) => d.messageId.equals(messageId))).getSingleOrNull();
+    return r == null ? null : UserDecision.of(r.decision, r.txnId);
+  }
+
+  /// The user's decisions about [messageIds] (those settled), by message id.
+  Future<Map<String, UserDecision>> userDecisionsOf(Iterable<String> messageIds) async {
+    final ids = messageIds.toSet();
+    if (ids.isEmpty) return const {};
+    return {
+      for (final r in await (_db.select(_db.userDecisions)..where((d) => d.messageId.isIn(ids))).get())
+        if (UserDecision.of(r.decision, r.txnId) case final d?) r.messageId: d,
+    };
+  }
+
+  /// Messages the user settled whose time is at or after [since] (one
+  /// without a time always counts), with their stored reading, newest first.
+  Future<List<DecidedRecord>> decided({DateTime? since}) async {
+    final q = _db.select(_db.userDecisions).join([
+      innerJoin(_db.observations, _db.observations.messageId.equalsExp(_db.userDecisions.messageId)),
+    ]);
+    if (since != null) {
+      q.where(
+        _db.observations.occurredAt.isNull() |
+            _db.observations.occurredAt.isBiggerOrEqualValue(since.millisecondsSinceEpoch),
+      );
+    }
+    q.orderBy([OrderingTerm.desc(_db.observations.occurredAt), OrderingTerm.desc(_db.observations.messageId)]);
+    final out = <DecidedRecord>[];
+    for (final row in await q.get()) {
+      final u = row.readTable(_db.userDecisions);
+      final d = UserDecision.of(u.decision, u.txnId);
+      if (d == null) continue;
+      out.add(
+        DecidedRecord(
+          record: _record(row.readTable(_db.observations)),
+          decision: d,
+          decidedAt: DateTime.fromMillisecondsSinceEpoch(u.decidedAt, isUtc: true),
+        ),
+      );
+    }
+    return out;
+  }
+
   /// The stored reading of [messageId], if it was ever recorded.
   Future<ObservationRecord?> observation(String messageId) async {
     final r = await (_db.select(_db.observations)..where((o) => o.messageId.equals(messageId))).getSingleOrNull();
@@ -408,7 +519,9 @@ final class LedgerStore {
     // A review or upcoming item without a time (none today: every reading
     // carries its message's time) always counts.
     final o = from == null ? '' : 'AND (occurred_at IS NULL OR occurred_at >= ?1)';
-    final row = await _db.customSelect('''
+    final row = await _db
+        .customSelect(
+          '''
       SELECT
         (SELECT count(*) FROM txns t WHERE t.state = 'posted' $t) AS posted,
         (SELECT count(*) FROM txns t WHERE t.state = 'posted' AND t.verified $t) AS verified,
@@ -416,7 +529,10 @@ final class LedgerStore {
            WHERE e.removed_at IS NULL AND t.state = 'posted' $t) AS linked,
         (SELECT count(*) FROM observations WHERE decision = 'review' $o) AS review,
         (SELECT count(*) FROM upcoming WHERE 1 $o) AS upcoming
-    ''', variables: [if (from != null) Variable.withInt(from)]).getSingle();
+    ''',
+          variables: [if (from != null) Variable.withInt(from)],
+        )
+        .getSingle();
     return LedgerSummary(
       posted: row.read<int>('posted'),
       verified: row.read<int>('verified'),
@@ -465,15 +581,12 @@ Evidence _evidence(EvidenceRow r) => Evidence(
   observation: Observation.fromJson(jsonDecode(r.observation) as Map<String, Object?>),
 );
 
-Account _account(AccountRow r) => Account(
-  id: r.id,
-  institutionId: r.institutionId,
-  mask: r.mask,
-  type: AccountType.values.byName(r.type),
-);
+Account _account(AccountRow r) =>
+    Account(id: r.id, institutionId: r.institutionId, mask: r.mask, type: AccountType.values.byName(r.type));
 
-/// The part of the ledger `decide` can read for one message: its live
-/// evidence and txn; posted txns sharing its normalised reference; posted txns
+/// The part of the ledger `decide` can read for one message: the user's
+/// decision about it and the txn that decision names; its live evidence and
+/// txn; posted txns sharing its normalised reference; posted txns
 /// with its amount and direction that have live evidence near its time. Each
 /// loaded txn comes with all its live evidence and its account, so every
 /// [LedgerView] answer over this set equals the answer over the whole ledger.
@@ -487,9 +600,24 @@ final class _WorkingSet {
   final accounts = <String, Account>{};
   int nextN = 1;
 
-  static Future<_WorkingSet> load(LedgerDatabase db, String messageId, Observation o) async {
+  /// The user's stored decision about the message.
+  UserDecision? userDecision;
+
+  /// [extraTxnIds] are loaded too (a transaction the user is choosing).
+  static Future<_WorkingSet> load(
+    LedgerDatabase db,
+    String messageId,
+    Observation o, {
+    Iterable<String> extraTxnIds = const [],
+  }) async {
     final ws = _WorkingSet();
-    final ids = <String>{};
+    final ids = <String>{...extraTxnIds};
+
+    final decision = await (db.select(db.userDecisions)..where((d) => d.messageId.equals(messageId))).getSingleOrNull();
+    if (decision != null) {
+      ws.userDecision = UserDecision.of(decision.decision, decision.txnId);
+      if (ws.userDecision case SameAs(:final txnId)) ids.add(txnId);
+    }
 
     final linked = await (db.select(
       db.evidenceRows,

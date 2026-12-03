@@ -2750,6 +2750,324 @@ class UpcomingItemsCompanion extends UpdateCompanion<UpcomingRow> {
   }
 }
 
+class $UserDecisionsTable extends UserDecisions
+    with TableInfo<$UserDecisionsTable, UserDecisionRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $UserDecisionsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _messageIdMeta = const VerificationMeta(
+    'messageId',
+  );
+  @override
+  late final GeneratedColumn<String> messageId = GeneratedColumn<String>(
+    'message_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _decisionMeta = const VerificationMeta(
+    'decision',
+  );
+  @override
+  late final GeneratedColumn<String> decision = GeneratedColumn<String>(
+    'decision',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _txnIdMeta = const VerificationMeta('txnId');
+  @override
+  late final GeneratedColumn<String> txnId = GeneratedColumn<String>(
+    'txn_id',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _decidedAtMeta = const VerificationMeta(
+    'decidedAt',
+  );
+  @override
+  late final GeneratedColumn<int> decidedAt = GeneratedColumn<int>(
+    'decided_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [messageId, decision, txnId, decidedAt];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'user_decisions';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<UserDecisionRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('message_id')) {
+      context.handle(
+        _messageIdMeta,
+        messageId.isAcceptableOrUnknown(data['message_id']!, _messageIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_messageIdMeta);
+    }
+    if (data.containsKey('decision')) {
+      context.handle(
+        _decisionMeta,
+        decision.isAcceptableOrUnknown(data['decision']!, _decisionMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_decisionMeta);
+    }
+    if (data.containsKey('txn_id')) {
+      context.handle(
+        _txnIdMeta,
+        txnId.isAcceptableOrUnknown(data['txn_id']!, _txnIdMeta),
+      );
+    }
+    if (data.containsKey('decided_at')) {
+      context.handle(
+        _decidedAtMeta,
+        decidedAt.isAcceptableOrUnknown(data['decided_at']!, _decidedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_decidedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {messageId};
+  @override
+  UserDecisionRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return UserDecisionRow(
+      messageId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}message_id'],
+      )!,
+      decision: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}decision'],
+      )!,
+      txnId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}txn_id'],
+      ),
+      decidedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}decided_at'],
+      )!,
+    );
+  }
+
+  @override
+  $UserDecisionsTable createAlias(String alias) {
+    return $UserDecisionsTable(attachedDatabase, alias);
+  }
+}
+
+class UserDecisionRow extends DataClass implements Insertable<UserDecisionRow> {
+  final String messageId;
+
+  /// `UserDecision.name`: `payment`, `sameAs` or `notPayment`.
+  final String decision;
+
+  /// `sameAs` only: the chosen transaction.
+  final String? txnId;
+  final int decidedAt;
+  const UserDecisionRow({
+    required this.messageId,
+    required this.decision,
+    this.txnId,
+    required this.decidedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['message_id'] = Variable<String>(messageId);
+    map['decision'] = Variable<String>(decision);
+    if (!nullToAbsent || txnId != null) {
+      map['txn_id'] = Variable<String>(txnId);
+    }
+    map['decided_at'] = Variable<int>(decidedAt);
+    return map;
+  }
+
+  UserDecisionsCompanion toCompanion(bool nullToAbsent) {
+    return UserDecisionsCompanion(
+      messageId: Value(messageId),
+      decision: Value(decision),
+      txnId: txnId == null && nullToAbsent
+          ? const Value.absent()
+          : Value(txnId),
+      decidedAt: Value(decidedAt),
+    );
+  }
+
+  factory UserDecisionRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return UserDecisionRow(
+      messageId: serializer.fromJson<String>(json['messageId']),
+      decision: serializer.fromJson<String>(json['decision']),
+      txnId: serializer.fromJson<String?>(json['txnId']),
+      decidedAt: serializer.fromJson<int>(json['decidedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'messageId': serializer.toJson<String>(messageId),
+      'decision': serializer.toJson<String>(decision),
+      'txnId': serializer.toJson<String?>(txnId),
+      'decidedAt': serializer.toJson<int>(decidedAt),
+    };
+  }
+
+  UserDecisionRow copyWith({
+    String? messageId,
+    String? decision,
+    Value<String?> txnId = const Value.absent(),
+    int? decidedAt,
+  }) => UserDecisionRow(
+    messageId: messageId ?? this.messageId,
+    decision: decision ?? this.decision,
+    txnId: txnId.present ? txnId.value : this.txnId,
+    decidedAt: decidedAt ?? this.decidedAt,
+  );
+  UserDecisionRow copyWithCompanion(UserDecisionsCompanion data) {
+    return UserDecisionRow(
+      messageId: data.messageId.present ? data.messageId.value : this.messageId,
+      decision: data.decision.present ? data.decision.value : this.decision,
+      txnId: data.txnId.present ? data.txnId.value : this.txnId,
+      decidedAt: data.decidedAt.present ? data.decidedAt.value : this.decidedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('UserDecisionRow(')
+          ..write('messageId: $messageId, ')
+          ..write('decision: $decision, ')
+          ..write('txnId: $txnId, ')
+          ..write('decidedAt: $decidedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(messageId, decision, txnId, decidedAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is UserDecisionRow &&
+          other.messageId == this.messageId &&
+          other.decision == this.decision &&
+          other.txnId == this.txnId &&
+          other.decidedAt == this.decidedAt);
+}
+
+class UserDecisionsCompanion extends UpdateCompanion<UserDecisionRow> {
+  final Value<String> messageId;
+  final Value<String> decision;
+  final Value<String?> txnId;
+  final Value<int> decidedAt;
+  final Value<int> rowid;
+  const UserDecisionsCompanion({
+    this.messageId = const Value.absent(),
+    this.decision = const Value.absent(),
+    this.txnId = const Value.absent(),
+    this.decidedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  UserDecisionsCompanion.insert({
+    required String messageId,
+    required String decision,
+    this.txnId = const Value.absent(),
+    required int decidedAt,
+    this.rowid = const Value.absent(),
+  }) : messageId = Value(messageId),
+       decision = Value(decision),
+       decidedAt = Value(decidedAt);
+  static Insertable<UserDecisionRow> custom({
+    Expression<String>? messageId,
+    Expression<String>? decision,
+    Expression<String>? txnId,
+    Expression<int>? decidedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (messageId != null) 'message_id': messageId,
+      if (decision != null) 'decision': decision,
+      if (txnId != null) 'txn_id': txnId,
+      if (decidedAt != null) 'decided_at': decidedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  UserDecisionsCompanion copyWith({
+    Value<String>? messageId,
+    Value<String>? decision,
+    Value<String?>? txnId,
+    Value<int>? decidedAt,
+    Value<int>? rowid,
+  }) {
+    return UserDecisionsCompanion(
+      messageId: messageId ?? this.messageId,
+      decision: decision ?? this.decision,
+      txnId: txnId ?? this.txnId,
+      decidedAt: decidedAt ?? this.decidedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (messageId.present) {
+      map['message_id'] = Variable<String>(messageId.value);
+    }
+    if (decision.present) {
+      map['decision'] = Variable<String>(decision.value);
+    }
+    if (txnId.present) {
+      map['txn_id'] = Variable<String>(txnId.value);
+    }
+    if (decidedAt.present) {
+      map['decided_at'] = Variable<int>(decidedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('UserDecisionsCompanion(')
+          ..write('messageId: $messageId, ')
+          ..write('decision: $decision, ')
+          ..write('txnId: $txnId, ')
+          ..write('decidedAt: $decidedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$LedgerDatabase extends GeneratedDatabase {
   _$LedgerDatabase(QueryExecutor e) : super(e);
   $LedgerDatabaseManager get managers => $LedgerDatabaseManager(this);
@@ -2758,6 +3076,7 @@ abstract class _$LedgerDatabase extends GeneratedDatabase {
   late final $TxnsTable txns = $TxnsTable(this);
   late final $EvidenceRowsTable evidenceRows = $EvidenceRowsTable(this);
   late final $UpcomingItemsTable upcomingItems = $UpcomingItemsTable(this);
+  late final $UserDecisionsTable userDecisions = $UserDecisionsTable(this);
   late final Index evidenceMessage = Index(
     'evidence_message',
     'CREATE INDEX evidence_message ON evidence (message_id)',
@@ -2784,6 +3103,7 @@ abstract class _$LedgerDatabase extends GeneratedDatabase {
     txns,
     evidenceRows,
     upcomingItems,
+    userDecisions,
     evidenceMessage,
     evidenceTxn,
     evidenceReference,
@@ -4189,6 +4509,202 @@ typedef $$UpcomingItemsTableProcessedTableManager =
       UpcomingRow,
       PrefetchHooks Function()
     >;
+typedef $$UserDecisionsTableCreateCompanionBuilder =
+    UserDecisionsCompanion Function({
+      required String messageId,
+      required String decision,
+      Value<String?> txnId,
+      required int decidedAt,
+      Value<int> rowid,
+    });
+typedef $$UserDecisionsTableUpdateCompanionBuilder =
+    UserDecisionsCompanion Function({
+      Value<String> messageId,
+      Value<String> decision,
+      Value<String?> txnId,
+      Value<int> decidedAt,
+      Value<int> rowid,
+    });
+
+class $$UserDecisionsTableFilterComposer
+    extends Composer<_$LedgerDatabase, $UserDecisionsTable> {
+  $$UserDecisionsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get messageId => $composableBuilder(
+    column: $table.messageId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get decision => $composableBuilder(
+    column: $table.decision,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get txnId => $composableBuilder(
+    column: $table.txnId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get decidedAt => $composableBuilder(
+    column: $table.decidedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$UserDecisionsTableOrderingComposer
+    extends Composer<_$LedgerDatabase, $UserDecisionsTable> {
+  $$UserDecisionsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get messageId => $composableBuilder(
+    column: $table.messageId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get decision => $composableBuilder(
+    column: $table.decision,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get txnId => $composableBuilder(
+    column: $table.txnId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get decidedAt => $composableBuilder(
+    column: $table.decidedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$UserDecisionsTableAnnotationComposer
+    extends Composer<_$LedgerDatabase, $UserDecisionsTable> {
+  $$UserDecisionsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get messageId =>
+      $composableBuilder(column: $table.messageId, builder: (column) => column);
+
+  GeneratedColumn<String> get decision =>
+      $composableBuilder(column: $table.decision, builder: (column) => column);
+
+  GeneratedColumn<String> get txnId =>
+      $composableBuilder(column: $table.txnId, builder: (column) => column);
+
+  GeneratedColumn<int> get decidedAt =>
+      $composableBuilder(column: $table.decidedAt, builder: (column) => column);
+}
+
+class $$UserDecisionsTableTableManager
+    extends
+        RootTableManager<
+          _$LedgerDatabase,
+          $UserDecisionsTable,
+          UserDecisionRow,
+          $$UserDecisionsTableFilterComposer,
+          $$UserDecisionsTableOrderingComposer,
+          $$UserDecisionsTableAnnotationComposer,
+          $$UserDecisionsTableCreateCompanionBuilder,
+          $$UserDecisionsTableUpdateCompanionBuilder,
+          (
+            UserDecisionRow,
+            BaseReferences<
+              _$LedgerDatabase,
+              $UserDecisionsTable,
+              UserDecisionRow
+            >,
+          ),
+          UserDecisionRow,
+          PrefetchHooks Function()
+        > {
+  $$UserDecisionsTableTableManager(
+    _$LedgerDatabase db,
+    $UserDecisionsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$UserDecisionsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$UserDecisionsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$UserDecisionsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> messageId = const Value.absent(),
+                Value<String> decision = const Value.absent(),
+                Value<String?> txnId = const Value.absent(),
+                Value<int> decidedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => UserDecisionsCompanion(
+                messageId: messageId,
+                decision: decision,
+                txnId: txnId,
+                decidedAt: decidedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String messageId,
+                required String decision,
+                Value<String?> txnId = const Value.absent(),
+                required int decidedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => UserDecisionsCompanion.insert(
+                messageId: messageId,
+                decision: decision,
+                txnId: txnId,
+                decidedAt: decidedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$UserDecisionsTable, UserDecisionRow>(table),
+                  BaseReferences<
+                    _$LedgerDatabase,
+                    $UserDecisionsTable,
+                    UserDecisionRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$UserDecisionsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$LedgerDatabase,
+      $UserDecisionsTable,
+      UserDecisionRow,
+      $$UserDecisionsTableFilterComposer,
+      $$UserDecisionsTableOrderingComposer,
+      $$UserDecisionsTableAnnotationComposer,
+      $$UserDecisionsTableCreateCompanionBuilder,
+      $$UserDecisionsTableUpdateCompanionBuilder,
+      (
+        UserDecisionRow,
+        BaseReferences<_$LedgerDatabase, $UserDecisionsTable, UserDecisionRow>,
+      ),
+      UserDecisionRow,
+      PrefetchHooks Function()
+    >;
 
 class $LedgerDatabaseManager {
   final _$LedgerDatabase _db;
@@ -4202,4 +4718,6 @@ class $LedgerDatabaseManager {
       $$EvidenceRowsTableTableManager(_db, _db.evidenceRows);
   $$UpcomingItemsTableTableManager get upcomingItems =>
       $$UpcomingItemsTableTableManager(_db, _db.upcomingItems);
+  $$UserDecisionsTableTableManager get userDecisions =>
+      $$UserDecisionsTableTableManager(_db, _db.userDecisions);
 }

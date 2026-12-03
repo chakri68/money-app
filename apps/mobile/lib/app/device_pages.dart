@@ -68,16 +68,21 @@ class _DeviceShellState extends State<DeviceShell> {
             onReview: () => go(3),
             onSettings: () => _openSettings(context),
             details: _session.source,
+            decisions: _session.source,
           ),
         ),
       ),
       MoneyView(
         model: _money,
         title: 'Activity',
-        builder: (_, data) => TransactionsPage(txns: data.txns, details: _session.source),
+        builder: (_, data) => TransactionsPage(txns: data.txns, details: _session.source, decisions: _session.source),
       ),
       MoneyView(model: _money, title: 'Splits', builder: (_, data) => SplitsPage(people: data.people)),
-      MoneyView(model: _money, title: 'Review', builder: (_, data) => ReviewPage(items: data.review)),
+      MoneyView(
+        model: _money,
+        title: 'Review',
+        builder: (_, data) => ReviewPage(items: data.review, settled: data.settled, actions: _session.source),
+      ),
     ],
   );
 }

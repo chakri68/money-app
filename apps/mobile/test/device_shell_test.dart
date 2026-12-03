@@ -4,15 +4,18 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:money_app/app/device_pages.dart';
+import 'package:money_app/app/glass.dart';
 import 'package:money_app/app/theme.dart';
 import 'package:money_app/capture/capture_api.dart';
 import 'package:money_app/capture/ledger_snapshot.dart';
 import 'package:money_app/capture/session.dart';
 import 'package:money_app/capture/track_from.dart';
 import 'package:money_app/features/activity/txn_sheet.dart';
+import 'package:money_reconciliation/money_reconciliation.dart' show NotPayment;
 import 'package:money_storage/money_storage.dart';
 
 import 'ledger_snapshot_test.dart' show message, now, reading;
+import 'review_settle_test.dart' show reviewLedger;
 
 /// The native side of a capture build with nothing pending and no jobs.
 class _Api extends CaptureApi {
@@ -123,5 +126,73 @@ void main() {
     // Let the load it asked for finish before the ledger closes.
     await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
     await t.pumpAndSettle();
+  });
+
+  testWidgets('Review on the phone: settle, undo from Settled and from the sheet, screens reload', (t) async {
+    t.view.physicalSize = const Size(412 * 2, 915 * 2);
+    t.view.devicePixelRatio = 2;
+    addTearDown(t.view.reset);
+    final store = await t.runAsync(reviewLedger);
+    final api = _Api();
+    final session = DeviceSession(api: api, source: LedgerMoneySource(api, now: () => now, ledger: store));
+    addTearDown(() async {
+      session.dispose();
+      await store!.close();
+    });
+    Future<void> settle() async {
+      for (var i = 0; i < 6; i++) {
+        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+        await t.pumpAndSettle();
+      }
+    }
+
+    Future<void> tab(String name) async {
+      await t.tap(find.descendant(of: find.byType(GlassNavBar), matching: find.text(name)));
+      await settle();
+    }
+
+    Finder card(String title) => find.ancestor(of: find.text(title), matching: find.byType(Glass)).first;
+
+    await t.pumpWidget(MaterialApp(theme: buildTheme(Brightness.dark), home: DeviceShell(session: session)));
+    await settle();
+    await tab('Review');
+    expect(find.text('2 to check · about 20 s in all'), findsOneWidget);
+
+    // Not a payment: the Cafe conflict moves to the settled list.
+    await t.tap(find.descendant(of: card('Same reference, different amount'), matching: find.text('Not a payment')));
+    await settle();
+    expect(find.text('1 to check · about 10 s in all'), findsOneWidget);
+    expect(find.text('Not payments (settled by you)'), findsOneWidget);
+    expect((await t.runAsync(() => store!.userDecision('sms:4'))), const NotPayment());
+
+    // Undo from the settled list: back in review.
+    final settledUndo = find.descendant(of: find.byType(ListTile), matching: find.text('Undo'));
+    await t.ensureVisible(settledUndo);
+    await t.pumpAndSettle();
+    await t.tap(settledUndo);
+    await settle();
+    expect(find.text('2 to check · about 20 s in all'), findsOneWidget);
+    expect(find.text('Not payments (settled by you)'), findsNothing);
+
+    // Same as Uber: the email joins it, the review clears, still two ₹300 payments.
+    await t.tap(find.descendant(of: card('Possible duplicate'), matching: find.text('Same')).first);
+    await settle();
+    expect(find.text('Possible duplicate'), findsNothing);
+    expect((await t.runAsync(() => store!.posted()))!.where((p) => p.amountMinor == 30000), hasLength(2));
+
+    // Undo from Uber's sheet on Activity: the sheet closes, the item is back.
+    await tab('Activity');
+    await t.tap(find.text('Uber'));
+    await settle();
+    final undo = find.descendant(of: find.byType(TxnSheet), matching: find.text('Undo'));
+    expect(find.text('Decided by you'), findsOneWidget);
+    await t.ensureVisible(undo);
+    await t.pumpAndSettle();
+    await t.tap(undo);
+    await settle();
+    expect(find.byType(TxnSheet), findsNothing);
+    await tab('Review');
+    expect(find.text('Possible duplicate'), findsOneWidget);
+    expect(find.text('2 to check · about 20 s in all'), findsOneWidget);
   });
 }

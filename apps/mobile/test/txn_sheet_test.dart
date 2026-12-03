@@ -227,7 +227,10 @@ void main() {
               onPressed: () => showTxnSheet(
                 context,
                 swiggy,
-                actions: [OutlinedButton(onPressed: () => tapped++, child: const Text('Do it'))],
+                details: FakeDetails(),
+                actions: (context, detail) => [
+                  OutlinedButton(onPressed: () => tapped++, child: Text('Do it (${detail.messages.length})')),
+                ],
               ),
               child: const Text('open'),
             ),
@@ -237,8 +240,10 @@ void main() {
     );
     await t.tap(find.text('open'));
     await t.pumpAndSettle();
-    await t.ensureVisible(inSheet(find.text('Do it')));
-    await t.tap(inSheet(find.text('Do it')));
+    // Built from the loaded detail.
+    await t.ensureVisible(inSheet(find.text('Do it (2)')));
+    await t.pumpAndSettle();
+    await t.tap(inSheet(find.text('Do it (2)')));
     expect(tapped, 1);
   });
 

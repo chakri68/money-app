@@ -13,10 +13,29 @@ abstract interface class TxnDetailSource {
 }
 
 class TxnDetail {
-  const TxnDetail({this.messages = const []});
+  const TxnDetail({this.messages = const [], this.decisions = const []});
 
   /// The messages linked to the transaction now, oldest first.
   final List<LinkedMessage> messages;
+
+  /// Decisions the user made that link a message to this transaction (each
+  /// can be undone).
+  final List<TxnDecision> decisions;
+}
+
+/// A user decision behind a transaction: [messageId] was settled as [kind]
+/// (`payment` or `sameAs`).
+class TxnDecision {
+  const TxnDecision({required this.messageId, required this.kind});
+  final String messageId;
+  final SettleKind kind;
+
+  /// What the user said, for the detail sheet.
+  String get label => switch (kind) {
+    SettleKind.payment => "You said it's a payment",
+    SettleKind.sameAs => 'You matched a message to this payment',
+    SettleKind.notPayment => "You said it's not a payment",
+  };
 }
 
 /// Where a linked message came from.

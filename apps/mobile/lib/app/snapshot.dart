@@ -81,11 +81,80 @@ class PersonBalance {
 enum ReviewKind { held, check, format }
 
 class ReviewItem {
-  const ReviewItem({this.id, required this.kind, required this.title, required this.detail, this.amountMinor});
+  const ReviewItem({
+    this.id,
+    required this.kind,
+    required this.title,
+    required this.detail,
+    this.amountMinor,
+    this.candidates = const [],
+  });
 
-  /// The ledger's message id (null in sample data).
+  /// The ledger's message id (null in sample data without actions).
   final String? id;
   final ReviewKind kind;
+  final String title;
+  final String detail;
+
+  /// The reading's amount; null when it has none (then "It's a payment" is
+  /// not offered: the app never posts an amount it did not read).
+  final int? amountMinor;
+
+  /// Recorded payments this message may be about ("Same as …").
+  final List<ReviewCandidate> candidates;
+}
+
+/// A recorded payment a review item may be the same as.
+class ReviewCandidate {
+  const ReviewCandidate({
+    required this.txnId,
+    required this.title,
+    required this.amountMinor,
+    required this.at,
+    this.credit = false,
+    this.account,
+  });
+  final String txnId;
+  final String title;
+  final int amountMinor;
+  final DateTime at;
+  final bool credit;
+  final String? account;
+}
+
+/// How the user settles a review item.
+enum SettleKind {
+  /// "It's a payment": posted as its own transaction.
+  payment,
+
+  /// "Same as …": the message is about [Settlement.txnId].
+  sameAs,
+
+  /// "Not a payment": never posted.
+  notPayment,
+}
+
+class Settlement {
+  const Settlement.payment() : kind = SettleKind.payment, txnId = null;
+  const Settlement.sameAs(String this.txnId) : kind = SettleKind.sameAs;
+  const Settlement.notPayment() : kind = SettleKind.notPayment, txnId = null;
+  final SettleKind kind;
+  final String? txnId;
+
+  @override
+  bool operator ==(Object other) => other is Settlement && other.kind == kind && other.txnId == txnId;
+  @override
+  int get hashCode => Object.hash(kind, txnId);
+  @override
+  String toString() => 'Settlement(${kind.name}${txnId == null ? '' : ', $txnId'})';
+}
+
+/// A message the user settled as not a payment (undo on the Review tab).
+class SettledItem {
+  const SettledItem({required this.id, required this.title, required this.detail, this.amountMinor});
+
+  /// The ledger's message id.
+  final String id;
   final String title;
   final String detail;
   final int? amountMinor;
@@ -103,6 +172,7 @@ class MoneySnapshot {
     required this.people,
     required this.txns,
     required this.review,
+    this.settled = const [],
     this.trackedFrom,
   });
 
@@ -116,7 +186,8 @@ class MoneySnapshot {
       coverage = null,
       people = const [],
       txns = const [],
-      review = const [];
+      review = const [],
+      settled = const [];
 
   final DateTime month;
   final int spentMinor;
@@ -136,6 +207,9 @@ class MoneySnapshot {
   final List<PersonBalance> people;
   final List<Txn> txns; // newest first
   final List<ReviewItem> review;
+
+  /// Messages the user settled as not a payment, newest first.
+  final List<SettledItem> settled;
 
   /// The Track-from date: nothing before it is counted (null in sample data).
   final DateTime? trackedFrom;

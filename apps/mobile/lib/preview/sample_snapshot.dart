@@ -61,25 +61,31 @@ MoneySnapshot sampleSnapshot() {
     coverage: 0.94,
     people: const [PersonBalance('Asha', 21600), PersonBalance('Ravi', 67600), PersonBalance('Meera', -45000)],
     txns: txns,
-    review: const [
-      ReviewItem(
+    review: [
+      const ReviewItem(
+        id: 'sample-review-1',
         kind: ReviewKind.check,
         title: 'Payee unclear',
         detail: 'A card payment named only by a UPI code. Who was it?',
         amountMinor: 30000,
       ),
       ReviewItem(
+        id: 'sample-review-2',
         kind: ReviewKind.check,
         title: 'Possible duplicate',
         detail: 'Same amount and time as a statement row: link them?',
         amountMinor: 213400,
+        candidates: [
+          for (final t in txns.where((t) => t.id == 'sample-13'))
+            ReviewCandidate(txnId: t.id!, title: t.title, amountMinor: t.amountMinor, at: t.at, account: t.account),
+        ],
       ),
-      ReviewItem(
+      const ReviewItem(
         kind: ReviewKind.format,
         title: 'New message format',
         detail: 'The AI read 3 messages of a format it has not seen. Check one.',
       ),
-      ReviewItem(
+      const ReviewItem(
         kind: ReviewKind.held,
         title: '4 reminders held back',
         detail: '“Will be deducted” notices. Shown under Upcoming, not spent.',

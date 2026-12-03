@@ -4,6 +4,8 @@ library;
 
 import 'package:drift/drift.dart';
 
+import 'database.steps.dart';
+
 part 'database.g.dart';
 
 /// The current reading of each message (one row per message id) and what the
@@ -112,12 +114,32 @@ class UpcomingItems extends Table {
   Set<Column> get primaryKey => {messageId};
 }
 
-@DriftDatabase(tables: [Observations, Accounts, Txns, EvidenceRows, UpcomingItems])
+/// What the user decided a message is (ADR-004, user decisions): one row per
+/// settled message, kept apart from [Observations] so no re-read or
+/// reconcile pass (which rewrite the observation row) can touch it. Deleted
+/// on undo.
+@DataClassName('UserDecisionRow')
+class UserDecisions extends Table {
+  TextColumn get messageId => text()();
+
+  /// `UserDecision.name`: `payment`, `sameAs` or `notPayment`.
+  TextColumn get decision => text()();
+
+  /// `sameAs` only: the chosen transaction.
+  TextColumn get txnId => text().nullable()();
+  IntColumn get decidedAt => integer()();
+
+  @override
+  Set<Column> get primaryKey => {messageId};
+}
+
+@DriftDatabase(tables: [Observations, Accounts, Txns, EvidenceRows, UpcomingItems, UserDecisions])
 class LedgerDatabase extends _$LedgerDatabase {
   LedgerDatabase(super.e);
 
+  /// 1: the first ledger. 2: `user_decisions`.
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
 
   /// Creating the schema is idempotent (`IF NOT EXISTS` for tables and
   /// indexes): another engine may be creating it in the same file right now.
@@ -133,5 +155,12 @@ class LedgerDatabase extends _$LedgerDatabase {
         }
       }
     },
+    // Each step is idempotent (`IF NOT EXISTS`), like onCreate: two engines
+    // may open an old file at the same moment and both upgrade it.
+    onUpgrade: stepByStep(
+      from1To2: (m, schema) async {
+        await m.create(schema.userDecisions);
+      },
+    ),
   );
 }

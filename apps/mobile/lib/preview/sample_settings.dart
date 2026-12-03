@@ -5,7 +5,10 @@ import '../app/settings_frame.dart';
 /// The Settings page with made-up state, from the capture-free pieces (the
 /// device page, `lib/features/settings/`, reaches capture and the ledger).
 class SampleSettingsPage extends StatefulWidget {
-  const SampleSettingsPage({super.key});
+  const SampleSettingsPage({super.key, this.themeMode});
+
+  /// The preview's theme, switched here at phone width (preview only).
+  final ValueNotifier<ThemeMode>? themeMode;
 
   @override
   State<SampleSettingsPage> createState() => _SampleSettingsPageState();
@@ -17,8 +20,24 @@ class _SampleSettingsPageState extends State<SampleSettingsPage> {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
+    final mode = widget.themeMode;
     return SettingsFrame(
       children: [
+        if (mode != null)
+          SettingsSection(
+            'Preview',
+            children: [
+              ValueListenableBuilder(
+                valueListenable: mode,
+                builder: (context, m, _) => SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Dark theme'),
+                  value: m == ThemeMode.dark,
+                  onChanged: (dark) => mode.value = dark ? ThemeMode.dark : ThemeMode.light,
+                ),
+              ),
+            ],
+          ),
         SettingsSection(
           'Messages',
           children: [

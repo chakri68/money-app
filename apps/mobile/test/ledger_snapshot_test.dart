@@ -51,7 +51,8 @@ Future<LedgerStore> seeded() async {
   Future<void> rec(String id, Observation o) => store.record(message(id, o), o);
   // Before a 1 Oct track-from date: never counted.
   await rec('sms:0', reading(amount: 99900, at: DateTime(2026, 9, 30, 10), payee: 'Old shop'));
-  await rec('sms:1', reading(amount: 30000, at: DateTime(2026, 11, 20, 10), payee: 'Uber'));
+  // Last month, before the same day (15th): in the like-for-like window.
+  await rec('sms:1', reading(amount: 30000, at: DateTime(2026, 11, 10, 10), payee: 'Uber'));
   await rec(
     'sms:2',
     reading(amount: 10000000, at: DateTime(2026, 12, 1, 9), direction: Direction.credit, payee: 'ACME PAYROLL'),
@@ -132,7 +133,7 @@ void main() {
     expect(s.dailySpendMinor[2], 0);
 
     // Last month only partly tracked: no comparison either.
-    final partly = await snapshotFromLedger(store, trackFrom: DateTime(2026, 11, 15), now: now);
+    final partly = await snapshotFromLedger(store, trackFrom: DateTime(2026, 11, 5), now: now);
     expect(partly.spentLastMonthMinor, isNull);
     expect(partly.txns.last.title, 'Uber', reason: 'still listed');
     // From the 1st of last month: compared.
@@ -170,6 +171,50 @@ void main() {
     expect(s.isEmpty, isTrue);
     expect(s.spentMinor, 0);
     expect(s.dailySpendMinor, List.filled(15, 0));
+  });
+
+  group('like-for-like last month', () {
+    late LedgerStore s;
+    setUp(() async {
+      s = LedgerStore.open(NativeDatabase.memory());
+      Future<void> rec(String id, int amount, DateTime at) {
+        final o = reading(amount: amount, at: at, payee: 'Shop $id');
+        return s.record(message(id, o), o);
+      }
+
+      await rec('sms:1', 100, DateTime(2026, 11, 2, 9));
+      await rec('sms:2', 200, DateTime(2026, 11, 3, 11));
+      await rec('sms:3', 400, DateTime(2026, 11, 3, 13));
+      await rec('sms:4', 800, DateTime(2026, 11, 30, 23, 59));
+      await rec('sms:5', 1600, DateTime(2026, 12, 1, 0, 0));
+    });
+    tearDown(() => s.close());
+
+    test('on the 3rd: last month up to the 3rd at the same time', () async {
+      final snap = await snapshotFromLedger(s, trackFrom: DateTime(2026, 11), now: DateTime(2026, 12, 3, 12));
+      expect(snap.spentLastMonthMinor, 100 + 200);
+      expect(snap.spentMinor, 1600);
+    });
+
+    test('on the 31st against a 30-day month: all of it', () async {
+      final snap = await snapshotFromLedger(s, trackFrom: DateTime(2026, 11), now: DateTime(2026, 12, 31, 12));
+      expect(snap.spentLastMonthMinor, 100 + 200 + 400 + 800);
+      // Local month boundary: 23:59 on the 30th is last month, 00:00 on the 1st this one.
+      expect(snap.spentMinor, 1600);
+      expect(snap.dailySpendMinor.first, 1600);
+      expect(snap.dailySpendMinor, hasLength(31));
+    });
+
+    test('still null unless last month was tracked from its 1st', () async {
+      final snap = await snapshotFromLedger(s, trackFrom: DateTime(2026, 11, 2), now: DateTime(2026, 12, 3, 12));
+      expect(snap.spentLastMonthMinor, isNull);
+    });
+
+    test('the window end clamps to the month: 31 Mar against February', () {
+      expect(sameTimeLastMonth(DateTime(2027, 3, 31, 8)), DateTime(2027, 3));
+      expect(sameTimeLastMonth(DateTime(2027, 3, 28, 8)), DateTime(2027, 2, 28, 8));
+      expect(sameTimeLastMonth(DateTime(2027, 1, 15)), DateTime(2026, 12, 15));
+    });
   });
 
   group('LedgerMoneySource', () {

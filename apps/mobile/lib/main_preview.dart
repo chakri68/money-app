@@ -28,28 +28,31 @@ class PreviewApp extends StatefulWidget {
   State<PreviewApp> createState() => _PreviewAppState();
 }
 
+/// Width of the preview's phone frame.
+const _phoneWidth = 412.0;
+
 class _PreviewAppState extends State<PreviewApp> {
   // ?theme=light and ?tab=1 open the preview in that state (screenshots).
-  var _mode = Uri.base.queryParameters['theme'] == 'light'
-      ? ThemeMode.light
-      : ThemeMode.dark;
+  late final _mode = ValueNotifier(Uri.base.queryParameters['theme'] == 'light' ? ThemeMode.light : ThemeMode.dark)
+    ..addListener(() => setState(() {}));
+
+  void _toggleTheme() => _mode.value = _mode.value == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;
 
   late final _money = MoneyModel(
     SampleMoneySource(
-      widget.state ??
-          SampleState.values.asNameMap()[Uri.base.queryParameters['state']] ??
-          SampleState.data,
+      widget.state ?? SampleState.values.asNameMap()[Uri.base.queryParameters['state']] ?? SampleState.data,
     ),
   );
 
   @override
   void dispose() {
     _money.dispose();
+    _mode.dispose();
     super.dispose();
   }
 
   void _openSettings(BuildContext context) =>
-      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const SampleSettingsPage()));
+      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => SampleSettingsPage(themeMode: _mode)));
 
   @override
   Widget build(BuildContext context) {
@@ -58,44 +61,34 @@ class _PreviewAppState extends State<PreviewApp> {
       debugShowCheckedModeBanner: false,
       theme: buildTheme(Brightness.light),
       darkTheme: buildTheme(Brightness.dark),
-      themeMode: _mode,
+      themeMode: _mode.value,
       // Mouse drags scroll too (horizontal rows), as touch does on a phone.
       scrollBehavior: const MaterialScrollBehavior().copyWith(
-        dragDevices: {
-          PointerDeviceKind.touch,
-          PointerDeviceKind.mouse,
-          PointerDeviceKind.trackpad,
-        },
+        dragDevices: {PointerDeviceKind.touch, PointerDeviceKind.mouse, PointerDeviceKind.trackpad},
       ),
       // Phone-sized frame when the browser window is wide; the theme switch
-      // sits outside the phone so it never covers content.
+      // floats outside the phone only when there is room for it, so it never
+      // covers content (at phone width it is in Settings).
       builder: (context, child) => ColoredBox(
         color: const Color(0xFF050605),
         child: Stack(
           children: [
             Center(
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 412),
+                constraints: const BoxConstraints(maxWidth: _phoneWidth),
                 child: child,
               ),
             ),
-            Positioned(
-              top: 12,
-              right: 12,
-              // Outside the Navigator: no Overlay, so no tooltip.
-              child: IconButton.filledTonal(
-                icon: Icon(
-                  _mode == ThemeMode.dark
-                      ? Icons.light_mode_outlined
-                      : Icons.dark_mode_outlined,
-                ),
-                onPressed: () => setState(
-                  () => _mode = _mode == ThemeMode.dark
-                      ? ThemeMode.light
-                      : ThemeMode.dark,
+            if (MediaQuery.sizeOf(context).width > _phoneWidth + 64)
+              Positioned(
+                top: 12,
+                right: 12,
+                // Outside the Navigator: no Overlay, so no tooltip.
+                child: IconButton.filledTonal(
+                  icon: Icon(_mode.value == ThemeMode.dark ? Icons.light_mode_outlined : Icons.dark_mode_outlined),
+                  onPressed: _toggleTheme,
                 ),
               ),
-            ),
           ],
         ),
       ),
@@ -120,8 +113,16 @@ class _PreviewAppState extends State<PreviewApp> {
             title: 'Activity',
             builder: (_, data) => TransactionsPage(txns: data.txns, now: DateTime(2026, 11, 24, 21)),
           ),
-          MoneyView(model: _money, title: 'Splits', builder: (_, data) => SplitsPage(people: data.people)),
-          MoneyView(model: _money, title: 'Review', builder: (_, data) => ReviewPage(items: data.review)),
+          MoneyView(
+            model: _money,
+            title: 'Splits',
+            builder: (_, data) => SplitsPage(people: data.people),
+          ),
+          MoneyView(
+            model: _money,
+            title: 'Review',
+            builder: (_, data) => ReviewPage(items: data.review),
+          ),
         ],
       ),
     );

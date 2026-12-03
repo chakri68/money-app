@@ -109,11 +109,12 @@ class _TransactionsPageState extends State<TransactionsPage> {
                 child: ListView(
                   scrollDirection: Axis.horizontal,
                   children: [
-                    for (final (f, label) in const [
+                    for (final (f, label) in [
                       (_Filter.all, 'All'),
                       (_Filter.spent, 'Spent'),
                       (_Filter.received, 'Received'),
-                      (_Filter.split, 'Split'),
+                      // Only when something is split (no source yet on the phone).
+                      if (widget.txns.any((t) => t.splitWith.isNotEmpty)) (_Filter.split, 'Split'),
                       (_Filter.ai, 'Read by AI'),
                     ])
                       Padding(

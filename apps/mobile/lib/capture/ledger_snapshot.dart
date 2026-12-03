@@ -21,7 +21,9 @@ const upcomingWindow = Duration(days: 7);
 /// Only what happened at or after [trackFrom] counts (the Track-from date);
 /// months and days are local to [now]. Amounts are summed in paise from
 /// posted transactions only, each once: debits are spend, credits income.
-/// "Last month" is null unless it was tracked in full.
+/// "Last month" is like for like: last month up to the same day and time
+/// (all of it when this month's day is past its end), and null unless it was
+/// tracked from its 1st.
 Future<MoneySnapshot> snapshotFromLedger(
   LedgerStore ledger, {
   required DateTime trackFrom,
@@ -29,6 +31,7 @@ Future<MoneySnapshot> snapshotFromLedger(
 }) async {
   final month = DateTime(now.year, now.month);
   final lastMonth = DateTime(now.year, now.month - 1);
+  final lastEnd = sameTimeLastMonth(now);
   final today = DateTime(now.year, now.month, now.day);
   final posted = await ledger.postedBetween(since: trackFrom);
 
@@ -61,7 +64,7 @@ Future<MoneySnapshot> snapshotFromLedger(
         spent += t.amountMinor;
         if (at.day <= now.day && at.month == now.month && at.year == now.year) daily[at.day - 1] += t.amountMinor;
       }
-    } else if (!at.isBefore(lastMonth) && !credit) {
+    } else if (!at.isBefore(lastMonth) && at.isBefore(lastEnd) && !credit) {
       spentLast += t.amountMinor;
     }
   }
@@ -93,6 +96,15 @@ Future<MoneySnapshot> snapshotFromLedger(
     review: review,
     trackedFrom: trackFrom,
   );
+}
+
+/// The end (exclusive) of the like-for-like window in last month: the same
+/// day of month and time as [now], clamped to last month's end.
+DateTime sameTimeLastMonth(DateTime now) {
+  final start = DateTime(now.year, now.month - 1);
+  final days = DateTime(now.year, now.month, 0).day;
+  if (now.day > days) return DateTime(now.year, now.month);
+  return DateTime(start.year, start.month, now.day, now.hour, now.minute, now.second, now.millisecond, now.microsecond);
 }
 
 DateTime _later(DateTime a, DateTime b) => a.isAfter(b) ? a : b;

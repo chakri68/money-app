@@ -33,7 +33,12 @@ class _DeviceShellState extends State<DeviceShell> {
   @override
   void initState() {
     super.initState();
-    _lifecycle = AppLifecycleListener(onResume: _session.catchUp);
+    final state = WidgetsBinding.instance.lifecycleState;
+    _session.foreground = state == null || state == AppLifecycleState.resumed;
+    _lifecycle = AppLifecycleListener(
+      onStateChange: (s) => _session.foreground = s == AppLifecycleState.resumed,
+      onResume: _session.catchUp,
+    );
     _session.catchUp();
   }
 

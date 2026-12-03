@@ -81,6 +81,42 @@ void main() {
       expect(find.text('Spent this month'), findsOneWidget);
     });
 
+    testWidgets('Overview: spending past income shows "Over by" in the error colour', (t) async {
+      final over = MoneySnapshot(
+        month: DateTime(2026, 12),
+        spentMinor: 70000,
+        spentLastMonthMinor: null,
+        incomeMinor: 20000,
+        dailySpendMinor: const [70000],
+        upcoming: const [],
+        coverage: null,
+        people: const [],
+        txns: [Txn(at: DateTime(2026, 12, 1, 9), title: 'Shop', amountMinor: 70000, category: Category.other)],
+        review: const [],
+      );
+      await show(t, OverviewPage(data: over));
+      expect(find.text('Left this month'), findsNothing);
+      final label = t.widget<Text>(find.text('Over by'));
+      final scheme = Theme.of(t.element(find.text('Over by'))).colorScheme;
+      expect(label.style?.color, scheme.error);
+      expect(find.text('₹500'), findsOneWidget);
+
+      // Income above spend: what is left.
+      final s = sampleSnapshot();
+      await show(t, OverviewPage(data: s));
+      expect(find.text('Left this month'), findsOneWidget);
+      expect(find.text('Over by'), findsNothing);
+    });
+
+    testWidgets('Activity hides the Split chip when nothing is split', (t) async {
+      final s = sampleSnapshot();
+      await show(t, TransactionsPage(txns: s.txns, now: DateTime(2026, 11, 24, 21)));
+      expect(find.widgetWithText(ChoiceChip, 'Split'), findsOneWidget);
+      await show(t, TransactionsPage(txns: [for (final x in s.txns) if (x.splitWith.isEmpty) x]));
+      expect(find.widgetWithText(ChoiceChip, 'Split'), findsNothing);
+      expect(find.widgetWithText(ChoiceChip, 'Spent'), findsOneWidget);
+    });
+
     testWidgets('Overview shows coverage when there is one', (t) async {
       await show(t, OverviewPage(data: sampleSnapshot()));
       expect(find.text('Coverage'), findsOneWidget);
@@ -105,7 +141,7 @@ void main() {
       );
       await show(t, OverviewPage(data: data));
       expect(find.text('Seen 22 Nov'), findsOneWidget);
-      expect(find.text('No payments this month yet.'), findsOneWidget);
+      expect(find.text('No payments yet.'), findsOneWidget);
     });
 
     testWidgets('Review lists items read-only', (t) async {
@@ -120,15 +156,29 @@ void main() {
       expect(find.text('you owe'), findsOneWidget);
     });
 
-    testWidgets('the preview opens the sample Settings page from the gear', (t) async {
-      // Wide: the preview's theme switch sits right of the phone frame, not over the gear.
+    testWidgets('a wide preview window floats the theme switch outside the phone', (t) async {
       t.view.physicalSize = const Size(900 * 2, 915 * 2);
       t.view.devicePixelRatio = 2;
       addTearDown(t.view.reset);
       await t.pumpWidget(const PreviewApp(state: SampleState.data));
       await t.pumpAndSettle();
+      expect(find.byIcon(Icons.light_mode_outlined), findsOneWidget);
+      await t.tap(find.byIcon(Icons.light_mode_outlined));
+      await t.pumpAndSettle();
+      expect(Theme.of(t.element(find.text('Spent this month'))).brightness, Brightness.light);
+    });
+
+    testWidgets('at phone width: no floating switch over the gear; the theme switch is in Settings', (t) async {
+      phone(t);
+      await t.pumpWidget(const PreviewApp(state: SampleState.data));
+      await t.pumpAndSettle();
+      expect(find.byIcon(Icons.light_mode_outlined), findsNothing);
       await t.tap(find.byTooltip('Settings'));
       await t.pumpAndSettle();
+      expect(Theme.of(t.element(find.text('Dark theme'))).brightness, Brightness.dark);
+      await t.tap(find.text('Dark theme'));
+      await t.pumpAndSettle();
+      expect(Theme.of(t.element(find.text('Dark theme'))).brightness, Brightness.light);
       expect(find.text('Track from 1 Nov 2026'), findsOneWidget);
       await t.tap(find.text('Last 3 months'));
       await t.pumpAndSettle();

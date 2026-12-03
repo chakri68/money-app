@@ -25,6 +25,19 @@ void main() {
     expect(debit('GROWW'), Category.investments);
   });
 
+  test('a keyword also matches at the start of a UPI id', () {
+    expect(debit('uberindia@axl'), Category.transport);
+    expect(debit('zeptomarketplace@ybl'), Category.groceries);
+    expect(debit('Paid to swiggyinstamart@icici'), Category.groceries);
+    expect(debit('bigbasketonline@hdfc'), Category.groceries);
+    // Only at the start of the local part, and not for short keywords.
+    expect(debit('myuber@ybl'), Category.other);
+    expect(debit('olafandco@okaxis'), Category.other);
+    expect(debit('sipwala@okaxis'), Category.other);
+    // Not without an '@'.
+    expect(debit('uberindia'), Category.other);
+  });
+
   test('whole words only: no match inside another word', () {
     expect(debit('Motorola store'), Category.other);
     expect(debit('gossip cafe'), Category.other);

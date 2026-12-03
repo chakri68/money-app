@@ -119,7 +119,7 @@ class OverviewPage extends StatelessWidget {
           child: data.txns.isEmpty
               ? Padding(
                   padding: const EdgeInsets.symmetric(vertical: 12),
-                  child: Text('No payments this month yet.', style: t.bodyMedium),
+                  child: Text('No payments yet.', style: t.bodyMedium),
                 )
               : Column(children: [for (final tx in data.txns.take(5)) TxnRow(tx)]),
         ),
@@ -206,7 +206,7 @@ class _SpendCard extends StatelessWidget {
           const Divider(height: 28),
           Row(children: [
             Expanded(child: _Figure(label: 'Income', minor: data.incomeMinor, credit: true)),
-            Expanded(child: _Figure(label: 'Left this month', minor: data.incomeMinor - data.spentMinor)),
+            Expanded(child: _LeftFigure(leftMinor: data.incomeMinor - data.spentMinor)),
           ]),
         ],
       ),
@@ -226,6 +226,27 @@ class _Figure extends StatelessWidget {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text(label, style: t.labelMedium?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant)),
       Amount(minor, compact: true, credit: credit, style: t.titleMedium),
+    ]);
+  }
+}
+
+/// What is left of this month's income; when spending is past it, "Over by"
+/// in the error colour (an [Amount] shows magnitudes only).
+class _LeftFigure extends StatelessWidget {
+  const _LeftFigure({required this.leftMinor});
+  final int leftMinor;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
+    final over = leftMinor < 0;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(
+        over ? 'Over by' : 'Left this month',
+        style: t.labelMedium?.copyWith(color: over ? scheme.error : scheme.onSurfaceVariant),
+      ),
+      Amount(leftMinor.abs(), compact: true, style: t.titleMedium?.copyWith(color: over ? scheme.error : null)),
     ]);
   }
 }

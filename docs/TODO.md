@@ -8,6 +8,16 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
 
 - **Own-account transfers and card bill payments on the ledger** (card → PayZapp
   wallet → merchant must not count twice; a card bill payment is not spend).
+  Also income: Overview counts **every credit as income** today (refunds,
+  friends' transfers and own-account transfers included); classify credits
+  with the same work.
+- **Upcoming due dates**: Overview shows upcoming items whose reminder came in
+  the last 7 days (the ledger has no due dates). Parse the due date into the
+  reading, show by due date, and drop an upcoming item once a matching debit
+  posts (reconciliation).
+- **Measure the ledger reload cost on the phone**: each refresh opens the
+  encrypted ledger and reads the tracked range; a long read refreshes every
+  10 messages (foreground only).
 - **Review screen for ledger decisions** (`review` observations: reason and
   candidate transactions; today they only clear themselves when evidence changes).
 - **Words and phrases for non-HDFC institutions from real messages** (the
@@ -73,7 +83,8 @@ Then:
 
 Branch `real-ui`:
 - Web preview builds again: device tabs moved to `lib/app/device_pages.dart` (only `lib/main.dart` imports it); `AppShell` takes its pages; `test/preview_imports_test.dart` guards the preview's import graph (`32c79ef`)
-- Overview and Activity from the ledger: `MoneySource` seam (`lib/app/money_source.dart`; `LedgerMoneySource` device-only, `SampleMoneySource` in the preview) with loading, empty and "ledger unavailable" states; payee keyword → category table; storage reads `postedBetween`, `inReview`, `upcoming(since:)`; Splits empty state; Review read-only from the ledger; the old Activity spike controls on a device-only Settings page from the Overview gear; `DeviceSession` starts the apply job once per app start (commit `Overview and Activity from the ledger; Settings page`)
+- Overview and Activity from the ledger: `MoneySource` seam (`lib/app/money_source.dart`; `LedgerMoneySource` device-only, `SampleMoneySource` in the preview) with loading, empty and "ledger unavailable" states; payee keyword → category table; storage reads `postedBetween`, `inReview`, `upcoming(since:)`; Splits empty state; Review read-only from the ledger; the old Activity spike controls on a device-only Settings page from the Overview gear; `DeviceSession` starts the apply job once per app start (`5d5e42c`)
+- Overview figures: "Over by" when spend passes income; "vs last month" like for like (same day and time, clamped); categories also match a UPI id prefix; Split chip only when something is split; job refreshes only in the foreground; preview theme switch in Settings at phone width (commit `Overview figures: over-budget, like-for-like month; review fixes`)
 
 Branch `track-from`:
 - Track from a date: import, read, record and count only from it; default start of this month, saved once; Activity row with three choices (`baddd09`); formats card and decisions follow the date (`571d0ce`)

@@ -66,8 +66,10 @@ void main() {
       await t.pumpAndSettle();
     }
     expect(find.text('Spent this month'), findsOneWidget);
-    // Spent, Food and Left this month.
+    // Spent, Food and, with no income yet, "Over by" (never "left").
     expect(find.text('₹500'), findsNWidgets(3));
+    expect(find.text('Over by'), findsOneWidget);
+    expect(find.text('Left this month'), findsNothing);
     expect(find.text('₹620'), findsNothing);
     expect(api.started, ['apply'], reason: 'once per app start, whether or not Settings opens');
 
@@ -78,11 +80,24 @@ void main() {
       await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
       await t.pumpAndSettle();
     }
-    // Spent and Left this month.
+    // Spent and Over by.
     expect(find.text('₹620'), findsNWidgets(2));
+    expect(find.text('Over by'), findsOneWidget);
     await t.tap(find.text('Activity'));
     await t.pumpAndSettle();
     expect(find.text('Uber'), findsOneWidget);
+
+    // In the background, a job ending refreshes nothing; resuming does.
+    session.foreground = false;
+    var told = 0;
+    session.source.addListener(() => told++);
+    session.jobFinished('apply');
+    expect(told, 0);
+    session.foreground = true;
+    session.jobFinished('apply');
+    expect(told, 1);
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await t.pumpAndSettle();
 
     // A resume catches up again but does not start the apply job twice.
     await t.runAsync(session.catchUp);

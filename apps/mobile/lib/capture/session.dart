@@ -19,7 +19,11 @@ class DeviceSession {
 
   final CaptureApi api;
   final LedgerMoneySource source;
-  late final AiJobs jobs = AiJobs(api, onFinished: _finished)..addListener(_onJobs);
+  late final AiJobs jobs = AiJobs(api, onFinished: jobFinished)..addListener(_onJobs);
+
+  /// The app is in the foreground. Job-driven refreshes are skipped while it
+  /// is not; [catchUp] on resume reloads (set by `DeviceShell`).
+  var foreground = true;
 
   var _applyRequested = false;
   var _readRefreshedAt = 0;
@@ -48,13 +52,17 @@ class DeviceSession {
     source.changed();
   }
 
-  void _finished(String kind) {
+  /// A job ended (called by [jobs]).
+  @visibleForTesting
+  void jobFinished(String kind) {
+    if (!foreground) return;
     // These jobs change stored readings and the ledger.
     if (kind == 'apply' || kind == 'applyVerified' || kind == 'read') source.changed();
   }
 
   /// While the model reads, show its readings every 10 messages.
   void _onJobs() {
+    if (!foreground) return;
     final done = jobs.progress('read')?.done ?? 0;
     // A new run counts from 0 again.
     if (done < _readRefreshedAt) _readRefreshedAt = 0;

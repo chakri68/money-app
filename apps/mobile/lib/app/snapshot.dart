@@ -121,7 +121,8 @@ class MoneySnapshot {
   final DateTime month;
   final int spentMinor;
 
-  /// Null when last month was not tracked in full (no fair comparison).
+  /// Spent last month up to the same day and time (like for like). Null when
+  /// last month was not tracked from its 1st (no fair comparison).
   final int? spentLastMonthMinor;
   final int incomeMinor;
 

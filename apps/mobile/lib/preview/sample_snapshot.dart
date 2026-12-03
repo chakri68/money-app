@@ -3,6 +3,39 @@ import 'package:money_domain/money_domain.dart' show formatInr;
 import '../app/snapshot.dart';
 import '../app/txn_detail.dart';
 
+/// A made-up message for a sample review item (the preview's "Show message").
+LinkedMessage? sampleReviewMessage(String id) => switch (id) {
+  'sample-review-1' => LinkedMessage(
+    at: DateTime(2026, 11, 21, 13, 4),
+    sender: 'VM-MYBANK',
+    kind: MessageKind.sms,
+    reader: TxnSource.parser,
+    body: 'Rs 300.00 spent on card x2391 at UPI-Q8812@ybl on 21-11-26. (sample message)',
+  ),
+  'sample-review-2' => LinkedMessage(
+    at: DateTime(2026, 11, 16, 11, 20),
+    sender: 'Statement',
+    kind: MessageKind.statement,
+    reader: TxnSource.statement,
+    body: '16/11/26 DMART AVENUE 2,134.00 Dr (sample statement row)',
+  ),
+  'sample-review-3' => LinkedMessage(
+    at: DateTime(2026, 11, 22, 9, 41),
+    sender: 'VM-MYBANK',
+    kind: MessageKind.sms,
+    reader: TxnSource.ai,
+    body: 'Rs 185.00 debited from a/c x2539 to Cafe Mocha. Not you? Call us. (sample message)',
+  ),
+  'sample-review-4' => LinkedMessage(
+    at: DateTime(2026, 11, 23, 18, 2),
+    sender: 'VM-MYBANK',
+    kind: MessageKind.sms,
+    reader: TxnSource.parser,
+    body: 'Rs 1,240.00 paid to BigBasket. Avl bal Rs 12,000.00. (sample message)',
+  ),
+  _ => null,
+};
+
 /// Made-up data for the web preview. Never real messages or people.
 MoneySnapshot sampleSnapshot() {
   final now = DateTime(2026, 11, 24, 20, 15);
@@ -79,6 +112,19 @@ MoneySnapshot sampleSnapshot() {
           for (final t in txns.where((t) => t.id == 'sample-13'))
             ReviewCandidate(txnId: t.id!, title: t.title, amountMinor: t.amountMinor, at: t.at, account: t.account),
         ],
+      ),
+      const ReviewItem(
+        id: 'sample-review-3',
+        kind: ReviewKind.check,
+        title: 'The model and the text disagree',
+        detail: 'Cafe Mocha · 22 Nov. The model says it failed; the text reads as a payment.',
+        amountMinor: 18500,
+      ),
+      const ReviewItem(
+        id: 'sample-review-4',
+        kind: ReviewKind.waiting,
+        title: 'Several amounts',
+        detail: 'BigBasket · 23 Nov. The message has more than one amount: which was paid?',
       ),
       const ReviewItem(
         kind: ReviewKind.format,

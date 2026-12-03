@@ -94,9 +94,9 @@ class OverviewPage extends StatelessWidget {
         header,
         const SizedBox(height: 12),
         _SpendCard(data: data),
-        if (data.review.where((r) => r.kind != ReviewKind.held).isNotEmpty) ...[
+        if (data.review.where(toCheck).isNotEmpty) ...[
           const SizedBox(height: 12),
-          _ReviewNudge(count: data.review.where((r) => r.kind != ReviewKind.held).length, onTap: onReview),
+          _ReviewNudge(count: data.review.where(toCheck).length, onTap: onReview),
         ],
         SectionTitle('Upcoming'),
         if (data.upcoming.isEmpty)

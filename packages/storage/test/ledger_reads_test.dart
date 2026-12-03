@@ -97,4 +97,63 @@ void main() {
       expect(await store.evidenceOf('nope'), isEmpty);
     });
   });
+
+  group('heldForReview', () {
+    Observation held(
+      String reason, {
+      int? amount = 50000,
+      Direction? direction = Direction.debit,
+      required DateTime at,
+      bool? checked,
+      String parser = 'ai:g',
+      ObservationKind kind = ObservationKind.transaction,
+    }) => Observation(
+      status: ObservationStatus.needsReview,
+      parser: parser,
+      kind: kind,
+      amountMinor: amount,
+      direction: direction,
+      reason: reason,
+      amountChecked: checked,
+      occurredAt: at,
+      institutionId: 'hdfc',
+      source: MessageSource.sms,
+    );
+
+    test('needsReview readings the ledger skipped, newest first, tracked range, not decided', () async {
+      await rec('sms:1', held('model amount disagrees with text', amount: 990000, at: h(0)));
+      await rec('sms:2', held('model says failed, text does not', checked: true, at: h(2)));
+      await rec('sms:3', held('direction unclear', direction: null, checked: true, parser: genericParserId, at: h(4)));
+      // Not held: posted, ignored, a review decision.
+      await rec('sms:4', reading(at: h(1)));
+      await rec('sms:5', reading(status: ObservationStatus.ignored, kind: ObservationKind.other, at: h(1)));
+      await rec('sms:6', reading(reference: 'R1', at: h(1)));
+      await rec('sms:7', reading(reference: 'R1', amount: 7, at: h(1)));
+      final all = await store.heldForReview();
+      expect([for (final r in all) r.messageId], ['sms:3', 'sms:2', 'sms:1']);
+      expect(all.first.reader, genericParserId);
+      expect(all.first.observation.amountChecked, isTrue);
+      expect(all.first.observation.direction, isNull);
+      expect(all.last.observation.amountChecked, isFalse);
+      expect(all.last.observation.reason, 'model amount disagrees with text');
+      expect([for (final r in await store.heldForReview(since: h(1))) r.messageId], ['sms:3', 'sms:2']);
+
+      // Settled by the user: no longer held (Not a payment is listed by `decided`).
+      await store.settle('sms:2', const NotPayment());
+      expect([for (final r in await store.heldForReview()) r.messageId], ['sms:3', 'sms:1']);
+      // A later reading that posts: no longer held.
+      await rec('sms:1', reading(at: h(0)));
+      expect([for (final r in await store.heldForReview()) r.messageId], ['sms:3']);
+    });
+
+    test('postedMatching: same amount and direction, posted, within the window, oldest first', () async {
+      await rec('sms:1', reading(amount: 500, at: h(0), counterparty: 'A'));
+      await rec('sms:2', reading(amount: 500, at: h(30), counterparty: 'B'));
+      await rec('sms:3', reading(amount: 500, at: h(100), counterparty: 'far'));
+      await rec('sms:4', reading(amount: 501, at: h(1)));
+      await rec('sms:5', reading(amount: 500, direction: Direction.credit, at: h(1)));
+      final near = await store.postedMatching(amountMinor: 500, direction: Direction.debit, from: h(-72), to: h(72));
+      expect([for (final t in near) t.counterparty], ['A', 'B']);
+    });
+  });
 }

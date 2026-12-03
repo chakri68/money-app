@@ -15,7 +15,7 @@ enum SampleState { data, empty, loading, unavailable }
 /// made-up messages. Review items can be settled and undone: the decisions
 /// live in memory only (until the preview reloads), and it notifies so the
 /// screens reload, as the ledger source does.
-class SampleMoneySource extends ChangeNotifier implements MoneySource, TxnDetailSource, ReviewActions {
+class SampleMoneySource extends ChangeNotifier implements MoneySource, TxnDetailSource, ReviewActions, MessageReader {
   SampleMoneySource([this.state = SampleState.data]);
   final SampleState state;
 
@@ -92,6 +92,9 @@ class SampleMoneySource extends ChangeNotifier implements MoneySource, TxnDetail
       ],
     );
   }
+
+  @override
+  Future<LinkedMessage?> message(String messageId) async => sampleReviewMessage(messageId);
 
   @override
   Future<void> settle(String messageId, Settlement settlement) async {

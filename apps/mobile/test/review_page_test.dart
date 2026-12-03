@@ -227,6 +227,15 @@ void main() {
 
     await tab('Review');
     expect(find.text('Possible duplicate'), findsOneWidget);
+    // Review items have sample messages.
+    await t.tap(find.text('Show message').first);
+    await t.pumpAndSettle();
+    expect(
+      find.descendant(of: find.byType(MessageTile), matching: find.textContaining('(sample message)')),
+      findsOneWidget,
+    );
+    await t.tapAt(const Offset(600, 40));
+    await t.pumpAndSettle();
     await t.tap(find.text('Same'));
     await t.pumpAndSettle();
     expect(find.text('Possible duplicate'), findsNothing);

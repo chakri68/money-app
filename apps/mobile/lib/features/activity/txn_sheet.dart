@@ -189,7 +189,7 @@ class _TxnSheetState extends State<TxnSheet> {
                       children: [
                         if (detail.messages.isEmpty) Text('No messages linked to this payment.', style: t.bodyMedium),
                         for (final m in detail.messages)
-                          Padding(padding: const EdgeInsets.only(bottom: 10), child: _MessageTile(m)),
+                          Padding(padding: const EdgeInsets.only(bottom: 10), child: MessageTile(m)),
                         // Actions on this transaction (e.g. undo a decision).
                         if (actions.isNotEmpty) ...[
                           const SizedBox(height: 12),
@@ -201,6 +201,95 @@ class _TxnSheetState extends State<TxnSheet> {
                 ),
               ],
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Opens a sheet with one stored message ([message] is its on-demand read,
+/// saved state only). Amounts and text blur in privacy mode, as in the
+/// transaction sheet. Errors are logged by type only.
+Future<void> showMessageSheet(BuildContext context, Future<LinkedMessage?> Function() message) {
+  final privacy = PrivacyMode.of(context);
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: Colors.transparent,
+    elevation: 0,
+    builder: (_) {
+      final sheet = _MessageSheet(message);
+      return privacy == null ? sheet : PrivacyMode(notifier: privacy, child: sheet);
+    },
+  );
+}
+
+class _MessageSheet extends StatefulWidget {
+  const _MessageSheet(this.read);
+  final Future<LinkedMessage?> Function() read;
+
+  @override
+  State<_MessageSheet> createState() => _MessageSheetState();
+}
+
+class _MessageSheetState extends State<_MessageSheet> {
+  late Future<LinkedMessage?> _message = _load();
+
+  Future<LinkedMessage?> _load() async {
+    try {
+      return await widget.read();
+    } on Object catch (e) {
+      debugPrint('Message read failed: ${e.runtimeType}');
+      rethrow;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: scheme.surface.withValues(alpha: dark ? 0.72 : 0.55),
+          borderRadius: BorderRadius.circular(28),
+        ),
+        child: Glass(
+          radius: 28,
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+          child: FutureBuilder<LinkedMessage?>(
+            future: _message,
+            builder: (context, snap) {
+              final Widget body;
+              if (snap.hasError) {
+                body = Row(
+                  children: [
+                    Expanded(child: Text("Couldn't load the message.", style: t.bodyMedium)),
+                    TextButton(
+                      onPressed: () => setState(() {
+                        _message = _load();
+                      }),
+                      child: const Text('Retry'),
+                    ),
+                  ],
+                );
+              } else if (snap.connectionState != ConnectionState.done) {
+                body = const Center(child: CircularProgressIndicator());
+              } else if (snap.data == null) {
+                body = Text('This message is no longer stored.', style: t.bodyMedium);
+              } else {
+                body = MessageTile(snap.data!);
+              }
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [const SectionTitle('Message'), body],
+              );
+            },
           ),
         ),
       ),
@@ -309,8 +398,8 @@ class _Field extends StatelessWidget {
 }
 
 /// One linked message. Plain (no blur): it sits inside the sheet's glass.
-class _MessageTile extends StatelessWidget {
-  const _MessageTile(this.message);
+class MessageTile extends StatelessWidget {
+  const MessageTile(this.message, {super.key});
   final LinkedMessage message;
 
   @override

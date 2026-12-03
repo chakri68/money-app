@@ -453,6 +453,50 @@ final class LedgerStore {
     return [for (final r in await q.get()) _record(r)];
   }
 
+  /// Readings held for a person: `needsReview` readings (the model or the
+  /// parser could not confirm them), which the ledger skipped, whose time is
+  /// at or after [since] (one without a time always counts), newest first.
+  /// Messages the user settled are left out (their decision stands; "Not a
+  /// payment" is listed by [decided]). Reads the stored reading's status
+  /// with JSON1; no schema change.
+  Future<List<ObservationRecord>> heldForReview({DateTime? since}) async {
+    final rows = await _db
+        .customSelect(
+          "SELECT * FROM observations o WHERE o.decision = 'skip' "
+          "AND json_extract(o.json, '\$.status') = 'needsReview' "
+          'AND o.message_id NOT IN (SELECT message_id FROM user_decisions) '
+          '${since == null ? '' : 'AND (o.occurred_at IS NULL OR o.occurred_at >= ?1) '}'
+          'ORDER BY o.occurred_at DESC, o.message_id DESC',
+          variables: [if (since != null) Variable.withInt(since.millisecondsSinceEpoch)],
+          readsFrom: {_db.observations, _db.userDecisions},
+        )
+        .get();
+    return [for (final r in rows) _record(_db.observations.map(r.data))];
+  }
+
+  /// Posted transactions with [amountMinor] and [direction] whose time is in
+  /// [from]..[to] (inclusive), oldest first: what a held message may be the
+  /// same as. Reads only.
+  Future<List<LedgerTxn>> postedMatching({
+    required int amountMinor,
+    required Direction direction,
+    required DateTime from,
+    required DateTime to,
+  }) async => [
+    for (final r
+        in await (_db.select(_db.txns)
+              ..where(
+                (t) =>
+                    t.state.equals(TxnState.posted.name) &
+                    t.amountMinor.equals(amountMinor) &
+                    t.direction.equals(direction.name) &
+                    t.occurredAt.isBetweenValues(from.millisecondsSinceEpoch, to.millisecondsSinceEpoch),
+              )
+              ..orderBy([(t) => OrderingTerm.asc(t.occurredAt), (t) => OrderingTerm.asc(t.n)]))
+            .get())
+      _txn(r),
+  ];
+
   /// Messages waiting for review, by message id.
   Future<Map<String, Review>> reviews() async => {
     for (final r in await (_db.select(_db.observations)..where((o) => o.decision.equals('review'))).get())

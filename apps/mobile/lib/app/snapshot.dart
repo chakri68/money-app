@@ -78,7 +78,13 @@ class PersonBalance {
   final int amountMinor;
 }
 
-enum ReviewKind { held, check, format }
+/// [held]: held back, nothing to do. [check]: settle it. [format]: confirm a
+/// format. [waiting]: a parser hold the model has not read yet (it may settle
+/// itself); it can be settled now, but is not counted as "to check".
+enum ReviewKind { held, check, format, waiting }
+
+/// Counted as "to check" (Overview nudge, Review header).
+bool toCheck(ReviewItem i) => i.kind == ReviewKind.check || i.kind == ReviewKind.format;
 
 class ReviewItem {
   const ReviewItem({
@@ -89,7 +95,8 @@ class ReviewItem {
     this.amountMinor,
     this.candidates = const [],
     this.decided = false,
-  });
+    bool? canPost,
+  }) : canPost = canPost ?? amountMinor != null;
 
   /// The ledger's message id (null in sample data without actions).
   final String? id;
@@ -97,9 +104,13 @@ class ReviewItem {
   final String title;
   final String detail;
 
-  /// The reading's amount; null when it has none (then "It's a payment" is
-  /// not offered: the app never posts an amount it did not read).
+  /// The reading's amount, shown only when it was checked against the
+  /// message text; null otherwise.
   final int? amountMinor;
+
+  /// "It's a payment" is offered: a checked amount and a direction (the app
+  /// never posts an amount it did not check).
+  final bool canPost;
 
   /// Recorded payments this message may be about ("Same as …").
   final List<ReviewCandidate> candidates;

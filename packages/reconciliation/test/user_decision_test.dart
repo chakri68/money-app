@@ -163,6 +163,62 @@ void main() {
     });
   });
 
+  group('held readings (needsReview, skipped by the ledger)', () {
+    Observation heldReading({bool checked = true, Direction? direction = Direction.debit, String parser = 'ai:g'}) =>
+        Observation(
+          status: ObservationStatus.needsReview,
+          parser: parser,
+          amountMinor: 50000,
+          direction: direction,
+          reason: 'model says failed, text does not',
+          amountChecked: checked,
+          occurredAt: t0.add(const Duration(minutes: 5)),
+          institutionId: 'hdfc',
+          source: MessageSource.email,
+        );
+
+    test('held as usual without a decision', () {
+      final (:l, a: _, b: _) = twoCandidates();
+      expect(rec(l, 'email:1', heldReading()), const Skip());
+      expect(l.reviews, isEmpty);
+    });
+
+    test("It's a payment posts only a checked amount with a direction", () {
+      final (:l, a: _, b: _) = twoCandidates();
+      expect(settle(l, 'email:1', const ItsPayment(), heldReading()), const NewTxn());
+      expect(l.posted, hasLength(3));
+      final l2 = MemoryLedger();
+      expect(
+        settle(l2, 'm:1', const ItsPayment(), heldReading(checked: false)),
+        const Review([], reviewNoCheckedAmount),
+      );
+      expect(
+        settle(l2, 'm:2', const ItsPayment(), heldReading(direction: null)),
+        const Review([], reviewNoCheckedAmount),
+      );
+      expect(l2.posted, isEmpty);
+    });
+
+    test('Not a payment and Same as apply; a later re-read to parsed leaves the decision standing', () {
+      final (:l, :a, :b) = twoCandidates();
+      expect(settle(l, 'email:1', const NotPayment(), heldReading()), const Skip());
+      // The model later reads it as a clean payment: still not a payment.
+      expect(rec(l, 'email:1', email()), const Skip());
+      expect(l.liveEvidenceFor('email:1'), isNull);
+
+      expect(settle(l, 'email:1', SameAs(a), heldReading()), Attach(a));
+      expect(rec(l, 'email:1', email()), KeepAndRefresh(a), reason: 'a parsed re-read keeps the chosen payment');
+      expect(liveOf(l, a), ['sms:1', 'email:1']);
+      expect(liveOf(l, b), ['sms:2']);
+
+      expect(settle(l, 'email:1', const ItsPayment(), heldReading()), Detach(a, const NewTxn()));
+      final own = l.liveEvidenceFor('email:1')!.txnId;
+      // A parsed re-read would normally go to review (two candidates): it stays its own payment.
+      expect(rec(l, 'email:1', email()), KeepAndRefresh(own));
+      expect(l.reviews, isEmpty);
+    });
+  });
+
   group('Same as', () {
     test('attaches to the chosen transaction: one payment, one transaction', () {
       final (:l, :a, :b) = twoCandidates();

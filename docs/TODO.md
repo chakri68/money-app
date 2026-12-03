@@ -20,9 +20,7 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   10 messages (foreground only).
 - **Check settling review items on the phone** (a write from the UI engine
   while a headless job writes; a "Not a payment" survives the next read and
-  apply job). Review lists only the ledger's `review` decisions: readings in
-  `needsReview` (e.g. "model says failed, text does not") are not posted and
-  not on the Review tab yet; list them there too, with the same actions.
+  apply job), and how many held readings the owner's ledger shows on Review.
 - **Re-decide a message left alone on a transaction after a Detach**: when a
   message is detached from a transaction (re-read, decision change), the other
   messages still linked to it are not re-decided (same for automatic and
@@ -92,7 +90,8 @@ Branch `real-ui`:
 - Overview figures: "Over by" when spend passes income; "vs last month" like for like (same day and time, clamped); categories also match a UPI id prefix; Split chip only when something is split; job refreshes only in the foreground; preview theme switch in Settings at phone width (`4b4a3c7`)
 - Transaction detail sheet: tap a payment (Activity or Overview's Recent) for amount, payee, time, account, category, reader, verified and its linked messages with their text, loaded on demand (`TxnDetailSource`; storage `evidenceOf`, capture channel `messages`); sample messages in the preview (`25c2d84`)
 - Review items can be settled: It's a payment, Same as (candidates with payee, time and amount), Not a payment; the user's decision is stored in the ledger (`user_decisions`, schema 2 with a Drift step migration), stands over every re-read and reconcile-all, and is undone from the transaction sheet ("Decided by you · Undo") or the Review tab's settled list (`2bcce12`)
-- User decisions post only checked amounts (`Observation.amountChecked`; `verified` needs a parsed reading); "Undo your decision" on items back in review; buttons right-aligned (commit `User decisions post only checked amounts; review fixes`)
+- User decisions post only checked amounts (`Observation.amountChecked`; `verified` needs a parsed reading); "Undo your decision" on items back in review; buttons right-aligned (`d49ccd0`)
+- Held readings (`needsReview`, skipped by the ledger) on the Review tab with their reason, the amount only when checked, Show message, candidates for Same (same amount and direction, ±3 days) and the three decisions; parser holds the model has not read wait apart when a model is installed (commit `Held readings can be settled from Review`)
 
 Branch `track-from`:
 - Track from a date: import, read, record and count only from it; default start of this month, saved once; Activity row with three choices (`baddd09`); formats card and decisions follow the date (`571d0ce`)

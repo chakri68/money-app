@@ -128,7 +128,12 @@ class _PreviewAppState extends State<PreviewApp> {
           MoneyView(
             model: _money,
             title: 'Review',
-            builder: (_, data) => ReviewPage(items: data.review, settled: data.settled, actions: _source),
+            builder: (_, data) => ReviewPage(
+              items: data.review,
+              settled: data.settled,
+              actions: _source,
+              messages: _source,
+            ),
           ),
         ],
       ),

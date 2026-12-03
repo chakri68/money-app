@@ -52,6 +52,8 @@ void main() {
     expect(o.status, ObservationStatus.needsReview);
     expect(o.reason, contains('disagree'));
     expect(resolveReading(sent, RuleBook([ruleFor(sent)]), ai: ai()).status, ObservationStatus.parsed);
+    // They agree on amount and direction: the amount counts as checked.
+    expect(o.amountChecked, isTrue);
   });
 
   test('a reading that fails validation falls back to a confirmed rule', () {

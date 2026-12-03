@@ -5,7 +5,8 @@ import '../../app/glass.dart';
 import '../../app/money_view.dart';
 import '../../app/review_actions.dart';
 import '../../app/snapshot.dart';
-import '../activity/txn_sheet.dart' show shortDateTime;
+import '../../app/txn_detail.dart';
+import '../activity/txn_sheet.dart' show shortDateTime, showMessageSheet;
 
 /// Review (spec §7): things that need a person, designed to be cleared in
 /// one sitting. Held-back items are shown apart: nothing to do there.
@@ -15,19 +16,38 @@ import '../activity/txn_sheet.dart' show shortDateTime;
 /// payments, or **Not a payment**. Messages settled as not a payment are
 /// listed under [settled] with Undo. Without [actions] the page is
 /// read-only. [onCheck] opens an item elsewhere (e.g. a format to confirm).
+/// With [messages], an item with an id has "Show message". Parser holds the
+/// model has not read yet are listed apart ("Waiting for the model") and not
+/// counted; they can be settled all the same.
 class ReviewPage extends StatelessWidget {
-  const ReviewPage({super.key, required this.items, this.settled = const [], this.actions, this.onCheck});
+  const ReviewPage({
+    super.key,
+    required this.items,
+    this.settled = const [],
+    this.actions,
+    this.messages,
+    this.onCheck,
+  });
   final List<ReviewItem> items;
   final List<SettledItem> settled;
   final ReviewActions? actions;
+  final MessageReader? messages;
   final ValueChanged<ReviewItem>? onCheck;
 
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
-    final todo = items.where((i) => i.kind != ReviewKind.held).toList();
+    final todo = items.where(toCheck).toList();
+    final waiting = items.where((i) => i.kind == ReviewKind.waiting).toList();
     final held = items.where((i) => i.kind == ReviewKind.held).toList();
+    Widget card(ReviewItem i) => _ReviewCard(
+      i,
+      key: ValueKey('review-${i.id ?? i.title}'),
+      actions: i.id != null && (i.kind == ReviewKind.check || i.kind == ReviewKind.waiting) ? actions : null,
+      messages: i.id == null ? null : messages,
+      onCheck: onCheck == null ? null : () => onCheck!(i),
+    );
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 120),
       children: [
@@ -44,14 +64,18 @@ class ReviewPage extends StatelessWidget {
             title: 'Nothing to check',
             detail: 'Payments the app is unsure about wait here for you.',
           ),
-        for (final i in todo) ...[
-          _ReviewCard(
-            i,
-            key: ValueKey('review-${i.id ?? i.title}'),
-            actions: i.id != null && i.kind == ReviewKind.check ? actions : null,
-            onCheck: onCheck == null ? null : () => onCheck!(i),
+        for (final i in todo) ...[card(i), const SizedBox(height: 10)],
+        if (waiting.isNotEmpty) ...[
+          const SectionTitle('Waiting for the model'),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              'The basic parser could not read these. The model reads them on the charger and may settle '
+              'them; you can settle them now.',
+              style: t.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+            ),
           ),
-          const SizedBox(height: 10),
+          for (final i in waiting) ...[card(i), const SizedBox(height: 10)],
         ],
         if (held.isNotEmpty) ...[
           const SectionTitle('Held back, no action needed'),
@@ -97,9 +121,10 @@ Future<bool> _save(
 }
 
 class _ReviewCard extends StatefulWidget {
-  const _ReviewCard(this.item, {super.key, this.actions, this.onCheck});
+  const _ReviewCard(this.item, {super.key, this.actions, this.messages, this.onCheck});
   final ReviewItem item;
   final ReviewActions? actions;
+  final MessageReader? messages;
   final VoidCallback? onCheck;
 
   @override
@@ -141,7 +166,9 @@ class _ReviewCardState extends State<_ReviewCard> {
       ReviewKind.check => (Icons.help_outline, scheme.tertiary),
       ReviewKind.format => (Icons.auto_awesome, scheme.primary),
       ReviewKind.held => (Icons.schedule, scheme.onSurfaceVariant),
+      ReviewKind.waiting => (Icons.hourglass_empty, scheme.onSurfaceVariant),
     };
+    final messages = widget.messages;
     return Glass(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -156,6 +183,16 @@ class _ReviewCardState extends State<_ReviewCard> {
           ),
           const SizedBox(height: 6),
           Text(item.detail, style: t.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
+          if (messages != null)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                style: TextButton.styleFrom(padding: EdgeInsets.zero, visualDensity: VisualDensity.compact),
+                onPressed: () => showMessageSheet(context, () => messages.message(item.id!)),
+                icon: const Icon(Icons.sms_outlined, size: 18),
+                label: const Text('Show message'),
+              ),
+            ),
           if (actions != null) ...[
             if (item.candidates.isNotEmpty) ...[
               const SizedBox(height: 10),

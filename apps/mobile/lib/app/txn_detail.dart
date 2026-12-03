@@ -12,6 +12,14 @@ abstract interface class TxnDetailSource {
   Future<TxnDetail> detail(String txnId);
 }
 
+/// One stored message by its ledger message id (`sms:<id>`), read on demand
+/// for the Review tab's "Show message" (saved state only; never logged).
+abstract interface class MessageReader {
+  /// The message, or null when it was never recorded. Its text is null when
+  /// it is no longer stored. Throws when it cannot be read now.
+  Future<LinkedMessage?> message(String messageId);
+}
+
 class TxnDetail {
   const TxnDetail({this.messages = const [], this.decisions = const []});
 

@@ -19,6 +19,10 @@ import 'track_from.dart';
 /// charge posts; a reminder usually comes a few days before.
 const upcomingWindow = Duration(days: 7);
 
+/// How far from a held message a payment may be and still be offered as
+/// "Same" (statement dates are days; see `statementWindow`).
+const heldCandidateWindow = Duration(days: 3);
+
 /// The screens' snapshot from saved ledger state (reads only, ADR-002).
 /// Only what happened at or after [trackFrom] counts (the Track-from date);
 /// months and days are local to [now]. Amounts are summed in paise from
@@ -26,10 +30,16 @@ const upcomingWindow = Duration(days: 7);
 /// "Last month" is like for like: last month up to the same day and time
 /// (all of it when this month's day is past its end), and null unless it was
 /// tracked from its 1st.
+///
+/// Review lists the ledger's review decisions, then held readings
+/// (`needsReview`, skipped by the ledger). With [modelInstalled], a hold by
+/// the basic parser that the model has not read yet is [ReviewKind.waiting]
+/// (shown apart, not counted): the model's reading may settle it.
 Future<MoneySnapshot> snapshotFromLedger(
   LedgerStore ledger, {
   required DateTime trackFrom,
   required DateTime now,
+  bool modelInstalled = false,
 }) async {
   final month = DateTime(now.year, now.month);
   final lastMonth = DateTime(now.year, now.month - 1);
@@ -83,9 +93,7 @@ Future<MoneySnapshot> snapshotFromLedger(
   ];
 
   final inReview = await ledger.inReview(since: trackFrom);
-  final accounts = inReview.any((r) => r.candidateTxnIds.isNotEmpty)
-      ? {for (final a in await ledger.accounts()) a.id: a}
-      : const <String, Account>{};
+  final accounts = {for (final a in await ledger.accounts()) a.id: a};
   final decided = await ledger.userDecisionsOf(inReview.map((r) => r.messageId));
   final review = [
     for (final r in inReview)
@@ -99,6 +107,27 @@ Future<MoneySnapshot> snapshotFromLedger(
             _candidate(t, accounts),
       ]),
   ];
+  for (final r in await ledger.heldForReview(since: trackFrom)) {
+    final o = r.observation;
+    final checked = o.amountChecked && o.amountMinor != null;
+    final at = o.occurredAt;
+    review.add(
+      _heldItem(
+        r,
+        waiting: modelInstalled && r.reader == genericParserId,
+        candidates: [
+          if (checked && o.direction != null && at != null)
+            for (final t in await ledger.postedMatching(
+              amountMinor: o.amountMinor!,
+              direction: o.direction!,
+              from: at.subtract(heldCandidateWindow),
+              to: at.add(heldCandidateWindow),
+            ))
+              _candidate(t, accounts),
+        ],
+      ),
+    );
+  }
   final settled = [
     for (final d in await ledger.decided(since: trackFrom))
       if (d.decision is NotPayment) _settledItem(d.record),
@@ -132,8 +161,7 @@ DateTime sameTimeLastMonth(DateTime now) {
 
 DateTime _later(DateTime a, DateTime b) => a.isAfter(b) ? a : b;
 
-String? institutionName(String? id) =>
-    id == null ? null : institutions.where((i) => i.id == id).firstOrNull?.name;
+String? institutionName(String? id) => id == null ? null : institutions.where((i) => i.id == id).firstOrNull?.name;
 
 /// "HDFC Bank ••1234", "••1234", or null without an account.
 String? accountLabel(Account? a) {
@@ -179,7 +207,8 @@ ReviewItem _reviewItem(ObservationRecord r, List<ReviewCandidate> candidates, {b
     detail: '${_who(o)}${_when(o)}. $why',
     // Only a reading with both, checked against the text, can be posted
     // ("It's a payment").
-    amountMinor: o.direction == null || !o.amountChecked ? null : o.amountMinor,
+    amountMinor: o.amountChecked ? o.amountMinor : null,
+    canPost: o.amountChecked && o.amountMinor != null && o.direction != null,
     candidates: candidates,
     decided: decided,
   );
@@ -194,6 +223,51 @@ ReviewCandidate _candidate(LedgerTxn t, Map<String, Account> accounts) {
     at: t.occurredAt.toLocal(),
     credit: credit,
     account: accountLabel(accounts[t.accountId]),
+  );
+}
+
+/// Title and explanation of a held reading, from its reason.
+(String, String) heldReason(String? reason) {
+  final r = reason ?? '';
+  if (r.startsWith('model amount')) {
+    return ('Amount not confirmed', 'The amount the model read is not in the message.');
+  }
+  if (r.startsWith('model direction')) {
+    return ('Direction unclear', 'Paid or received? The message does not say clearly.');
+  }
+  if (r.startsWith('model says')) {
+    final said = switch (r.substring('model says '.length).split(',').first) {
+      'failed' => 'it failed',
+      'reversal' => 'it was reversed',
+      'upcoming' => 'it is still to come',
+      _ => 'it is not a payment',
+    };
+    return ('The model and the text disagree', 'The model says $said; the text reads as a payment.');
+  }
+  if (r.startsWith('AI and your confirmed format')) {
+    return ('The model and your format disagree', 'They read this message differently.');
+  }
+  if (r.startsWith('not a completed transaction')) {
+    return ('Maybe not completed', 'It reads like a reminder, a failed or a reversed payment.');
+  }
+  if (r == 'direction unclear') return ('Direction unclear', 'Paid or received? The message does not say clearly.');
+  if (r == 'multiple amounts') return ('Several amounts', 'The message has more than one amount: which was paid?');
+  if (r.contains('amount')) return ('Amount not confirmed', 'The amount could not be read from the message.');
+  return ('Needs a look', 'The app could not decide what this message is.');
+}
+
+ReviewItem _heldItem(ObservationRecord r, {required bool waiting, required List<ReviewCandidate> candidates}) {
+  final o = r.observation;
+  final (title, why) = heldReason(o.reason);
+  final checked = o.amountChecked ? o.amountMinor : null;
+  return ReviewItem(
+    id: r.messageId,
+    kind: waiting ? ReviewKind.waiting : ReviewKind.check,
+    title: title,
+    detail: '${_who(o)}${_when(o)}. $why',
+    amountMinor: checked,
+    canPost: checked != null && o.direction != null,
+    candidates: candidates,
   );
 }
 
@@ -230,7 +304,7 @@ SettleKind settleKindOf(UserDecision d) => switch (d) {
 /// The ledger behind the screens (device only). Each [load] opens the ledger,
 /// reads it and closes it, so the headless jobs' writes are always seen.
 /// [changed] tells the screens to load again.
-class LedgerMoneySource extends ChangeNotifier implements MoneySource, TxnDetailSource, ReviewActions {
+class LedgerMoneySource extends ChangeNotifier implements MoneySource, TxnDetailSource, ReviewActions, MessageReader {
   LedgerMoneySource(this.api, {this.now = DateTime.now, this.ledger});
   final CaptureApi api;
   final DateTime Function() now;
@@ -260,7 +334,8 @@ class LedgerMoneySource extends ChangeNotifier implements MoneySource, TxnDetail
     }
     if (!status.supported) throw coreBuild;
     final trackFrom = await loadTrackFrom(api, now: now);
-    return _read((store) => snapshotFromLedger(store, trackFrom: trackFrom, now: now()));
+    final model = await modelInstalled(api);
+    return _read((store) => snapshotFromLedger(store, trackFrom: trackFrom, now: now(), modelInstalled: model));
   }
 
   /// The messages linked to transaction [txnId]: the ledger's live evidence,
@@ -278,6 +353,32 @@ class LedgerMoneySource extends ChangeNotifier implements MoneySource, TxnDetail
         for (final e in evidence)
           if (decided[e.messageId] case final d?) TxnDecision(messageId: e.messageId, kind: settleKindOf(d)),
       ],
+    );
+  }
+
+  /// One stored message for "Show message": its reading from the ledger, its
+  /// sender and text from the capture queue (saved state only; no content
+  /// logged).
+  @override
+  Future<LinkedMessage?> message(String messageId) async {
+    final record = await _read((store) => store.observation(messageId));
+    if (record == null) return null;
+    final o = record.observation;
+    final id = smsQueueId(messageId);
+    QueuedMessage? q;
+    if (id != null) {
+      try {
+        q = (await api.messages([id])).firstOrNull;
+      } on Object catch (e) {
+        debugPrint('Message read failed: ${e.runtimeType}');
+      }
+    }
+    return LinkedMessage(
+      at: q?.sentAt ?? o.occurredAt?.toLocal(),
+      sender: q?.sender ?? institutionName(o.institutionId) ?? 'Unknown sender',
+      kind: messageKindOf(o.source ?? MessageSource.sms),
+      reader: sourceOf([record.reader]),
+      body: q?.body,
     );
   }
 
@@ -328,29 +429,43 @@ class LedgerMoneySource extends ChangeNotifier implements MoneySource, TxnDetail
 /// message (gone, or not an SMS), the reading's time and institution. Logs
 /// no content.
 Future<List<LinkedMessage>> linkedMessages(CaptureApi api, List<Evidence> evidence) async {
-  int? smsId(String messageId) => messageId.startsWith('sms:') ? int.tryParse(messageId.substring(4)) : null;
-  final ids = [for (final e in evidence) ?smsId(e.messageId)];
+  final ids = [for (final e in evidence) ?smsQueueId(e.messageId)];
   var stored = <int, QueuedMessage>{};
   try {
     stored = {for (final m in await api.messages(ids.take(maxLinkedMessages).toList())) m.id: m};
   } on Object catch (e) {
     debugPrint('Linked messages read failed: ${e.runtimeType}');
   }
-  return [for (final e in evidence) _linked(e, stored[smsId(e.messageId)])];
+  return [for (final e in evidence) _linked(e, stored[smsQueueId(e.messageId)])];
 }
 
 LinkedMessage _linked(Evidence e, QueuedMessage? q) => LinkedMessage(
   at: q?.sentAt ?? e.observation.occurredAt?.toLocal(),
   sender: q?.sender ?? institutionName(e.observation.institutionId) ?? 'Unknown sender',
-  kind: switch (e.source) {
-    MessageSource.sms => MessageKind.sms,
-    MessageSource.email => MessageKind.email,
-    MessageSource.statement => MessageKind.statement,
-    MessageSource.notification => MessageKind.notification,
-  },
+  kind: messageKindOf(e.source),
   reader: sourceOf([e.reader]),
   body: q?.body,
 );
+
+/// The capture queue id of a ledger message id (`sms:<id>`), else null.
+int? smsQueueId(String messageId) => messageId.startsWith('sms:') ? int.tryParse(messageId.substring(4)) : null;
+
+MessageKind messageKindOf(MessageSource s) => switch (s) {
+  MessageSource.sms => MessageKind.sms,
+  MessageSource.email => MessageKind.email,
+  MessageSource.statement => MessageKind.statement,
+  MessageSource.notification => MessageKind.notification,
+};
+
+/// A model is installed and selected (`llmModels`); false when it cannot be
+/// told (core build, no platform side).
+Future<bool> modelInstalled(CaptureApi api) async {
+  try {
+    return (await api.llmModels()).any((m) => m.active);
+  } on Object {
+    return false;
+  }
+}
 
 /// The most messages whose text is fetched for one sheet (the queue's limit).
 const maxLinkedMessages = 100;

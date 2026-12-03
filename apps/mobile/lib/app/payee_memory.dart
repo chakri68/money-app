@@ -62,12 +62,23 @@ final class PayeeRef {
 
 /// What the user chose or confirmed about a payee (stored).
 final class PayeeChoices {
-  const PayeeChoices({this.category, this.usualMinor, this.displayName, this.askedCategoryAt, this.fine = const {}});
+  const PayeeChoices({
+    this.category,
+    this.categoryAt,
+    this.usualMinor,
+    this.displayName,
+    this.askedCategoryAt,
+    this.fine = const {},
+  });
 
   static const none = PayeeChoices();
 
   /// For every payment with them in this direction.
   final Category? category;
+
+  /// When [category] was chosen (a late answer from a notification must
+  /// not override a later choice).
+  final DateTime? categoryAt;
 
   /// An amount the user chose or confirmed as usual (paise).
   final int? usualMinor;

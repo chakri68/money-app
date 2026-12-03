@@ -176,7 +176,16 @@ Then:
      hands the link on); the shortcuts' `targetPackage` is a literal
      checked against the build's id: they must open at all.
    - Each surface: the add sheet opens on the amount with the keypad up.
-9. **Check ask once on the phone** (T7, capture build; the notification
+9. **Ask once: the model's category hint** (later, LLM first): when the
+   model is already loaded for a read (never loaded just for this), ask it
+   one narrow question per pending question's shop: which of food,
+   groceries, transport, shopping, bills, subscriptions fits
+   "<merchant_name>" ("other" not allowed); code keeps it only if it is one
+   of those, and stores it as a display-only hint (payee memory) for the
+   question's title ("Acme Cafe → Food?") and first button. Never the
+   payment's category without the user's tap (ADR-003). Size it from the
+   phone check below (how often the model leaves a named shop in Other).
+10. **Check ask once on the phone** (T7, capture build; the notification
    and its buttons do not run in the preview):
    - A payment to a new shop the model names and places in "Other" (or
      none) gives one notification within about a minute: "<Shop> → <guess>?"
@@ -190,6 +199,14 @@ Then:
      the system allows): the last one wins, nothing breaks.
    - A tap on the notification body opens the payment's sheet with the
      category picker up (warm and cold).
+   - A button tapped while the app is open on Activity: the category
+     updates without leaving the app (the job writes in another engine;
+     pulling the shade does not reload; note if it needs a resume).
+   - With "Details on the lock screen" on, the buttons work from the lock
+     screen without unlocking (accepted for a category choice).
+   - Only live payments: right after a history import or a new Track-from
+     date, no questions about the imported payments; at most three
+     questions a day.
    - Picking the category in the app (the payment's sheet) removes the
      notification.
    - Two new shops at once: one question now, the other about an hour later
@@ -197,7 +214,8 @@ Then:
      one is held to 08:00 and the next comes about 09:00; never two at once.
    - Never asked: a payment to a person (a personal UPI id, a phone number,
      "UPI ••"), a transfer, an investment, money received, a shop already
-     asked or chosen, a hand entry without a payee; "Questions about
+     asked or chosen, any payment entered by hand (a cash entry to "Ravi"
+     with the category left as shown is never asked); "Questions about
      payments" off in Settings stops them.
    - Note how often the model names a shop it leaves in Other (that is who
      gets asked).
@@ -239,6 +257,7 @@ Branch `everyday` ([ADR-005](architecture/adr-005-shared-foundations.md)):
 - T6 Smart defaults: payee chips ranked by insights (`rankPayees`: 90 days, recency decay, per direction) and filtered as typed; a picked payee's category, usual amount as a tap-to-fill hint (confirmed, else insights' steady median), and account (payee's last, else Prefs `entry.lastAccount`, else Cash; the route's Cash wins) (`e0de9fd`)
 - T6 review fixes: the steady amount needs the newest payment to agree (no old price after a change); chips before typing skip transfers, investments, masked "UPI ••" names and payees not paid in 90 days (typing still finds them; people kept); score ties by most recent; `entry.lastAccount` written only when changed; build-time defaults computed once; `payee:` ignored when editing; chip-name round-trip test; TODO notes for display names, account ids, confirming a usual amount (`d4de15a`)
 - T7 Ask once: a new business whose payment lands in Other gets one question ("<Shop> → <guess>?" or "<Shop>: which category?") with three category buttons, at most one an hour, held in quiet hours, asked once per payee (payee memory's `askedCategoryAt`), never for people, placeholders, transfers, investments, credits or hand entries without a payee; decided by the insights job, the rest by a new `ask` light job an hour later; the tap opens the payment's category picker (`money://txn/<id>?section=category`); answering in the app cancels it. Generic nudge actions for T11/T13: `Nudge.actions` → explicit immutable broadcasts to the non-exported `NudgeActionReceiver` → one store key per tap → the new `nudgeAction` light job → the kind's `NudgeActionHandler` → `NudgeCenter.cancel` (`144e1c5`)
+- T7 review fixes: hand entries never asked (a typed payee is no merchant); a held question past its end is flushed and nothing is scheduled in the past; only payments captured live (an `sms-live` message within 24 h) and at most 3 questions a day; an in-app answer drops that question's pending taps and a tap older than a later choice is skipped (`PayeeChoices.categoryAt`); the tap retry in a `finally` and app start schedules `nudgeAction` when taps wait; explicit receiver component asserted; overlong payee keys skipped; non-identifying `AskCandidate.toString`; lock-screen buttons noted for T11/T13 (`TBD`)
 
 Branch `real-ui`:
 - Web preview builds again: device tabs moved to `lib/app/device_pages.dart` (only `lib/main.dart` imports it); `AppShell` takes its pages; `test/preview_imports_test.dart` guards the preview's import graph (`32c79ef`)

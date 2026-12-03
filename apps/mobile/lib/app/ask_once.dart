@@ -31,6 +31,15 @@ const askRecentFor = Duration(days: 7);
 /// months without a choice is not new.
 const askNewFor = Duration(days: 30);
 
+/// Only payments captured live are asked about: their message arrived as an
+/// SMS at most this long ago (never a history import, a Track-from backfill
+/// or an old message read late from the backlog). Checked by the job.
+const askLiveWindow = Duration(hours: 24);
+
+/// At most this many questions a local day (shown or held), counted from
+/// payee memory's `askedCategoryAt`.
+const askPerDay = 3;
+
 /// Categories never offered or guessed: not what a shop is (income, other)
 /// or never a shop's (transfers, investments: their payees are excluded).
 const _notAsked = {Category.other, Category.income, Category.transfers, Category.investments};
@@ -67,7 +76,8 @@ final class AskCandidate {
   final List<Category> options;
 
   @override
-  String toString() => 'AskCandidate(${payee.key})';
+  // No payee: a log must never name one.
+  String toString() => 'AskCandidate($txnId)';
 }
 
 /// The nudge's tag and dedupe key for [payee] (only spends are asked).
@@ -114,8 +124,12 @@ List<Category> likelyCategories(List<Payment> payments, {required DateTime now})
 ///   the newest payment within [askRecentFor];
 /// - a business ([looksLikeBusiness]: the model named them; never a person,
 ///   never a masked "UPI ••0101");
-/// - never transfers or investments (none of their payments shows one).
-/// Hand entries without a payee have no [Txn.payeeRef]: never asked.
+/// - never transfers or investments (none of their payments shows one);
+/// - never a payee of a payment entered by hand (the user typed the payee,
+///   often a person, and saw the category when saving it).
+/// Hand entries without a payee have no [Txn.payeeRef]: never asked. A
+/// payee key too long for a tag ([Nudge.maxTag]) is not asked (a button
+/// must name the payee exactly).
 List<AskCandidate> askCandidates(List<Txn> txns, Map<PayeeRef, PayeeChoices> stored, {required DateTime now}) {
   final byPayee = <PayeeRef, List<Txn>>{};
   for (final t in txns) {
@@ -126,12 +140,15 @@ List<AskCandidate> askCandidates(List<Txn> txns, Map<PayeeRef, PayeeChoices> sto
   List<Category>? likely;
   final out = <AskCandidate>[];
   for (final MapEntry(key: payee, value: list) in byPayee.entries) {
-    if (stored.containsKey(payee)) continue;
+    if (stored.containsKey(payee) || askTag(payee).length > Nudge.maxTag) continue;
     list.sort((a, b) => b.at.compareTo(a.at));
     final newest = list.first;
     if (newest.category != Category.other || now.difference(newest.at) > askRecentFor) continue;
     if (now.difference(list.last.at) > askNewFor) continue;
-    if (list.any((t) => t.categoryChosen || t.category == Category.transfers || t.category == Category.investments)) {
+    if (list.any(
+      (t) =>
+          t.categoryChosen || t.entry != null || t.category == Category.transfers || t.category == Category.investments,
+    )) {
       continue;
     }
     if (isMaskedPayee(newest.title) || !looksLikeBusiness(newest.payee, merchant: newest.merchant)) continue;
@@ -178,8 +195,12 @@ Nudge askNudge(AskCandidate c, {required DateTime now}) {
 /// rate limit), and schedules the `ask` job for the rest. Run by the
 /// insights job after a ledger change and by the `ask` job.
 class AskOnce {
-  AskOnce({required this.center, required this.payees, required this.jobs});
+  AskOnce({required this.center, required this.payees, required this.jobs, required this.isLive});
   final NudgeCenter center;
+
+  /// Whether a payment was captured live ([askLiveWindow]); the job looks
+  /// at its messages in the capture queue.
+  final Future<bool> Function(String txnId) isLive;
 
   /// Payee memory's writes: `markAsked` once a question is shown or held.
   final PayeeActions payees;
@@ -188,14 +209,32 @@ class AskOnce {
   static const kind = NudgeKind.askCategory;
 
   /// The outcome of the one question posted, or null when none was (the
-  /// kind is off, nobody to ask, or one is still held for quiet hours).
+  /// kind is off, nobody to ask, today's [askPerDay] reached, or one is
+  /// still held for quiet hours).
   Future<NudgeOutcome?> run(List<Txn> txns, Map<PayeeRef, PayeeChoices> stored, {required DateTime now}) async {
     if (!await center.prefs.read(Prefs.nudgeOn(kind))) return null;
-    final candidates = askCandidates(txns, stored, now: now);
+    final candidates = [
+      for (final c in askCandidates(txns, stored, now: now))
+        if (await isLive(c.txnId)) c,
+    ];
     if (candidates.isEmpty) return null;
+    final day = DateTime(now.year, now.month, now.day);
+    final askedToday = stored.values.where((c) => c.askedCategoryAt?.isBefore(day) == false).length;
+    if (askedToday >= askPerDay) {
+      // Tomorrow, if they are still live then.
+      await jobs.schedule(JobKind.ask, DateTime(now.year, now.month, now.day + 1));
+      return null;
+    }
     // One held for quiet hours shows when they end; the next after its hour.
-    if (await center.heldUntil(kind) case final held?) {
-      await jobs.schedule(JobKind.ask, held.add(kind.rateWindow));
+    var held = await center.heldUntil(kind);
+    if (held != null && !held.isAfter(now)) {
+      // Its flush is late (Doze, or it was never scheduled): show it now,
+      // through the foundation's own path, rather than wait in a loop.
+      await center.flush();
+      held = await center.heldUntil(kind);
+    }
+    if (held != null) {
+      await jobs.schedule(JobKind.ask, _later(held, now).add(kind.rateWindow));
       return null;
     }
     final first = candidates.first;
@@ -209,17 +248,25 @@ class AskOnce {
     final waiting = candidates.length - (asked ? 1 : 0);
     if (waiting > 0 && (asked || outcome == NudgeOutcome.rateLimited)) {
       final from = outcome == NudgeOutcome.deferred ? await center.heldUntil(kind) ?? now : now;
-      await jobs.schedule(JobKind.ask, from.add(kind.rateWindow));
+      await jobs.schedule(JobKind.ask, _later(from, now).add(kind.rateWindow));
     }
     return outcome;
   }
+
+  static DateTime _later(DateTime a, DateTime b) => a.isAfter(b) ? a : b;
 }
 
 /// The user answered (or changed) [payee]'s category in the app: their
-/// question, shown or held, goes. Never throws (a notification left up is
-/// not worth failing the user's change).
-Future<void> askAnswered(NudgeCenter center, PayeeRef payee) async {
+/// question, shown or held, goes, and so do button taps on it not yet
+/// applied ([taps]: the app's own answer is newer). Never throws (a
+/// notification left up is not worth failing the user's change).
+Future<void> askAnswered(NudgeCenter center, PayeeRef payee, {NudgeActionInbox? taps}) async {
   if (payee.credit) return;
+  try {
+    await taps?.dropFor(NudgeKind.askCategory, askTag(payee));
+  } on Object {
+    // The handler's own check (a choice made after the tap wins) remains.
+  }
   try {
     await center.cancel(NudgeKind.askCategory, askTag(payee));
   } on Object {
@@ -230,16 +277,26 @@ Future<void> askAnswered(NudgeCenter center, PayeeRef payee) async {
 /// A category button tapped on a question ([NudgeActionHandler] for
 /// `askCategory`): the category for every payment to the payee, through
 /// payee memory. Idempotent (the same choice written again). A tap that
-/// names no payee or category is ignored (then deleted).
+/// names no payee or category is ignored (then deleted). A category the
+/// user chose after the tap and before this run ([startedAt]: in the app,
+/// or a newer tap applied by an earlier run) wins: the tap is skipped.
+/// Choices made in this run (an older tap of the same run) do not count,
+/// so of two taps the later still wins.
 final class AskCategoryAnswers implements NudgeActionHandler {
-  const AskCategoryAnswers(this.payees);
+  const AskCategoryAnswers(this.payees, {required this.choicesOf, required this.startedAt});
   final PayeeActions payees;
+
+  /// Payee memory's stored choices for a payee (null: none).
+  final Future<PayeeChoices?> Function(PayeeRef payee) choicesOf;
+  final DateTime startedAt;
 
   @override
   Future<void> apply(TappedAction tap) async {
     final payee = payeeOfAskTag(tap.tag);
     final category = categoryOfAction(tap.action);
     if (payee == null || category == null) return;
+    final chosenAt = (await choicesOf(payee))?.categoryAt;
+    if (chosenAt != null && chosenAt.isAfter(tap.at) && chosenAt.isBefore(startedAt)) return;
     await payees.chooseCategory(payee, category);
   }
 }

@@ -32,11 +32,10 @@ class NudgeActionsTest {
         val r = receivers().single { it.getAttributeNS(android, "name") == ".capture.NudgeActionReceiver" }
         assertEquals("false", r.getAttributeNS(android, "exported"))
         assertEquals(0, r.getElementsByTagName("intent-filter").length)
-        assertEquals(
-            "the receiver named in the manifest is this class",
-            "app.money.money_app.capture.NudgeActionReceiver",
-            NudgeActionReceiver::class.java.name,
-        )
+        // Each button's intent names exactly this component (pendingIntent
+        // sets it with setClassName), the one the manifest declares.
+        assertEquals("app.money.money_app.capture.NudgeActionReceiver", NudgeActions.TARGET)
+        assertEquals(NudgeActionReceiver::class.java.name, NudgeActions.TARGET)
     }
 
     @Test

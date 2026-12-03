@@ -9,6 +9,7 @@ import '../app/entry_actions.dart';
 import '../app/insights.dart' show AnomalyReason, monthToDate, paymentsOf;
 import '../app/jobs/job_kind.dart';
 import '../app/money_source.dart';
+import '../app/nudges/nudge_actions.dart';
 import '../app/nudges/nudge_center.dart';
 import '../app/payee.dart';
 import '../app/payee_memory.dart';
@@ -282,6 +283,7 @@ PayeeKey payeeKeyOf(PayeeRef p) => PayeeKey(p.credit ? Direction.credit : Direct
 /// build does not know is left out).
 PayeeChoices payeeChoicesFrom(PayeeRecord p) => PayeeChoices(
   category: categoryNamed(p.category),
+  categoryAt: p.categoryAt?.toLocal(),
   usualMinor: p.usualMinor,
   displayName: p.displayName,
   askedCategoryAt: p.askedCategoryAt?.toLocal(),
@@ -502,7 +504,7 @@ SettleKind settleKindOf(UserDecision d) => switch (d) {
 /// [changed] tells the screens to load again.
 class LedgerMoneySource extends ChangeNotifier
     implements MoneySource, TxnDetailSource, ReviewActions, MessageReader, SplitActions, EntryActions, PayeeActions {
-  LedgerMoneySource(this.api, {this.now = DateTime.now, this.ledger, JobScheduler? jobs, this.nudges})
+  LedgerMoneySource(this.api, {this.now = DateTime.now, this.ledger, JobScheduler? jobs, this.nudges, this.taps})
     : jobs = jobs ?? CaptureJobScheduler(api);
   final CaptureApi api;
   final DateTime Function() now;
@@ -510,6 +512,11 @@ class LedgerMoneySource extends ChangeNotifier
   /// Takes back a question about a payee's category once the user chose
   /// one (ask once, T7); null: none to take back (tests).
   final NudgeCenter? nudges;
+
+  /// Button taps on that question not yet applied, dropped when the user
+  /// answers in the app (the UI's source only: the job that applies taps
+  /// must not drop a later tap of the same question).
+  final NudgeActionInbox? taps;
 
   /// Chains the insights job after a payment entered by hand or a Review
   /// decision changes the payments, so
@@ -782,7 +789,7 @@ class LedgerMoneySource extends ChangeNotifier
     final change = await _read(
       (store) => store.setPayeeCategory(payeeKeyOf(payee), category?.name, payments: payments),
     );
-    if (nudges case final center?) await askAnswered(center, payee);
+    if (nudges case final center?) await askAnswered(center, payee, taps: taps);
     changed();
     return () => _payeeWrite((store) => store.undoPayeeCategory(change));
   }
@@ -807,7 +814,7 @@ class LedgerMoneySource extends ChangeNotifier
   Future<void> _answered(EntryInput i) async {
     final center = nudges;
     final payee = PayeeRef.entered(i.payee, credit: i.credit);
-    if (center != null && payee != null && i.category != null) await askAnswered(center, payee);
+    if (center != null && payee != null && i.category != null) await askAnswered(center, payee, taps: taps);
   }
 
   Future<void> _payeeWrite(Future<void> Function(LedgerStore) write) async {

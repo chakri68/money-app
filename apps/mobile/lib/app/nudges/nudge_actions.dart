@@ -105,6 +105,14 @@ class NudgeActionInbox {
   );
 
   Future<void> done(String key) => _store.delete(key);
+
+  /// Deletes the taps not yet applied on the nudge of [kind] with [tag]
+  /// (the user answered it another way, in the app).
+  Future<void> dropFor(NudgeKind kind, String tag) async {
+    for (final t in (await pending()).taps) {
+      if (t.kind == kind && t.tag == tag) await done(t.key);
+    }
+  }
 }
 
 /// What a kind of nudge does when one of its buttons is tapped (registered

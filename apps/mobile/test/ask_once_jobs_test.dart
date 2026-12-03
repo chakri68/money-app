@@ -34,6 +34,23 @@ class _Api extends CaptureApi {
   Future<void> aiDelete(String key) => kv.delete(key);
   @override
   Future<void> widgetRefresh() async {}
+
+  /// How the queued messages were captured (all alike), and when.
+  String source = 'sms-live';
+  DateTime Function() receivedAt = DateTime.now;
+
+  @override
+  Future<List<QueuedMessage>> messages(List<int> ids) async => [
+    for (final id in ids)
+      QueuedMessage(
+        id: id,
+        sentAt: receivedAt(),
+        sender: 'XX-TESTBK',
+        body: 'synthetic',
+        source: source,
+        receivedAt: receivedAt(),
+      ),
+  ];
 }
 
 /// A model reading of a spend: [merchant] is its `merchant_name`.
@@ -66,6 +83,7 @@ void main() {
     jobs = MemoryJobScheduler();
     notifier = MemoryNudgeNotifier();
     now = DateTime(2026, 12, 15, 12);
+    api.receivedAt = () => now;
     nudges = NudgeCenter(prefs: prefsOf(api), store: api.kv, notifier: notifier, jobs: jobs, now: () => now);
   });
   tearDown(() => store.close());
@@ -107,6 +125,29 @@ void main() {
     await rec('sms:2', spend(42000, DateTime(2026, 12, 15, 10), 'acme.cafe@okicici', merchant: 'Acme Coffee'));
     await run(JobKind.insights);
     expect(notifier.shown, isEmpty);
+  });
+
+  test('a hand entry to a person (payee typed, category left as shown) is never asked', () async {
+    final source = LedgerMoneySource(api, now: () => now, ledger: store, jobs: jobs, nudges: nudges);
+    await source.addEntry(EntryInput(amountMinor: 50000, credit: false, at: now, payee: 'Ravi'));
+    await run(JobKind.insights);
+    expect(notifier.shown, isEmpty);
+  });
+
+  test('only payments captured live: not a history import, not an old message read late', () async {
+    await rec('sms:1', spend(42000, DateTime(2026, 12, 15, 10), 'ACMECAFE.40912345@okicici', merchant: 'Acme Cafe'));
+    api.source = 'sms-history';
+    await run(JobKind.insights);
+    expect(notifier.shown, isEmpty);
+    api
+      ..source = 'sms-live'
+      ..receivedAt = () => now.subtract(const Duration(days: 2));
+    now = now.add(const Duration(minutes: 1));
+    await run(JobKind.ask);
+    expect(notifier.shown, isEmpty);
+    api.receivedAt = () => now;
+    await run(JobKind.ask);
+    expect(notifier.shown, hasLength(1));
   });
 
   test('a person paid by UPI is never asked', () async {

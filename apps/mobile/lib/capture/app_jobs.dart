@@ -4,6 +4,7 @@
 library;
 
 import 'package:flutter/foundation.dart';
+import 'package:money_ingestion/money_ingestion.dart' show smsEventId;
 import 'package:money_storage/money_storage.dart';
 
 import '../app/ask_once.dart';
@@ -86,22 +87,37 @@ Future<void> runAppJob(
       await _saveRun(log, kind, clock());
     case JobKind.nudgeAction:
       final inbox = NudgeActionInbox(CaptureKeyValueStore(api));
-      await withLedger(api, ledger, (store) async {
-        // Without a ledger (it cannot be opened now) the taps wait.
-        if (store == null) return;
-        final payees = LedgerMoneySource(api, ledger: store, jobs: jobs, nudges: center);
-        final applied = await applyNudgeActions(
-          inbox,
-          center: center,
-          handlers: {NudgeKind.askCategory: AskCategoryAnswers(payees)},
-          now: clock(),
-        );
-        // Categories changed: saved insights follow.
-        if (applied > 0) await jobs.chain(JobKind.insights);
-      });
-      // Taps left (no ledger now, a write failed): tried again later.
-      if ((await inbox.pending()).taps.isNotEmpty) {
-        await jobs.schedule(JobKind.nudgeAction, clock().add(nudgeActionRetry));
+      try {
+        final startedAt = clock();
+        await withLedger(api, ledger, (store) async {
+          // Without a ledger (it cannot be opened now) the taps wait.
+          if (store == null) return;
+          final payees = LedgerMoneySource(api, ledger: store, jobs: jobs, nudges: center);
+          final applied = await applyNudgeActions(
+            inbox,
+            center: center,
+            handlers: {
+              NudgeKind.askCategory: AskCategoryAnswers(
+                payees,
+                choicesOf: (p) async => (await payeeChoicesOf(store, [p]))[p],
+                startedAt: startedAt,
+              ),
+            },
+            now: startedAt,
+          );
+          // Categories changed: saved insights follow.
+          if (applied > 0) await jobs.chain(JobKind.insights);
+        });
+      } finally {
+        // Taps left (no ledger now, a write failed, the run threw): tried
+        // again later (and at the next app start).
+        try {
+          if ((await inbox.pending()).taps.isNotEmpty) {
+            await jobs.schedule(JobKind.nudgeAction, clock().add(nudgeActionRetry));
+          }
+        } on Object catch (e) {
+          debugPrint('Notification answers not rescheduled: ${e.runtimeType}');
+        }
       }
       await _saveRun(log, kind, clock());
     case JobKind.digest || JobKind.reminders:
@@ -157,6 +173,20 @@ Future<void> _withSnapshot(
   return body(s, ledger);
 });
 
+/// Whether payment [txnId] was captured live: one of its messages came as
+/// an SMS (`sms-live`, never a history import) queued within
+/// [askLiveWindow] of [now] (an old one read late from the backlog is not).
+/// Reads the messages' metadata from the capture queue; logs nothing.
+Future<bool> capturedLive(CaptureApi api, LedgerStore store, String txnId, {required DateTime now}) async {
+  final ids = [for (final e in await store.evidenceOf(txnId)) ?smsEventId(e.messageId)];
+  if (ids.isEmpty) return false;
+  for (final m in await api.messages(ids.take(maxLinkedMessages).toList())) {
+    final at = m.receivedAt;
+    if (m.source == 'sms-live' && at != null && now.difference(at) < askLiveWindow) return true;
+  }
+  return false;
+}
+
 /// A run of a job with no period of its own (Settings shows when it ran).
 Future<void> _saveRun(JobLog log, JobKind kind, DateTime now) =>
     log.save(JobRun(kind: kind, period: dayKey(now), startedAt: now, finishedAt: now));
@@ -176,6 +206,7 @@ Future<void> _ask(
       center: center,
       payees: LedgerMoneySource(api, ledger: store, jobs: jobs, nudges: center),
       jobs: jobs,
+      isLive: (txnId) => capturedLive(api, store, txnId, now: now),
     ).run(s.txns, s.payeeChoices, now: now);
   } on Object catch (e) {
     debugPrint('Ask once failed: ${e.runtimeType}');

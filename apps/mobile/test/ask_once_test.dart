@@ -46,6 +46,8 @@ PayeeRef ref(String name) => PayeeRef.named(name, credit: false)!;
 class FakePayees implements PayeeActions {
   final asked = <PayeeRef>[];
   final chosen = <(PayeeRef, Category?)>[];
+  final choices = <PayeeRef, PayeeChoices>{};
+  DateTime Function() now = DateTime.now;
   var fail = false;
 
   @override
@@ -55,6 +57,7 @@ class FakePayees implements PayeeActions {
   Future<Undo> chooseCategory(PayeeRef payee, Category? category, {Txn? on}) async {
     if (fail) throw StateError('ledger closed');
     chosen.add((payee, category));
+    choices[payee] = PayeeChoices(category: category, categoryAt: now());
     return () async {};
   }
 
@@ -112,6 +115,21 @@ void main() {
         spend('Lamp Shop', h, merchant: 'Lamp Shop', chosen: true),
         // A hand entry without a payee has no payee ref.
         spend('Payment', h, named: false),
+        // A hand entry with a typed payee (often a person): the manual
+        // reading names it, so it looks like a "merchant".
+        Txn(
+          id: 'manual-ravi',
+          at: h,
+          title: 'Ravi',
+          amountMinor: 50000,
+          category: Category.other,
+          merchant: 'Ravi',
+          payee: 'Ravi',
+          source: TxnSource.manual,
+          entry: const TxnEntry(id: 'manual:1', payee: 'Ravi'),
+        ),
+        // A payee key too long for a tag.
+        spend('Shop ${'x' * 200}', h, merchant: 'Shop ${'x' * 200}'),
       ];
       expect(askCandidates(never, const {}, now: now), isEmpty);
     });
@@ -163,6 +181,7 @@ void main() {
       final n = askNudge(askCandidates([cafe], const {}, now: now).single, now: now);
       expect(n.kind, NudgeKind.askCategory);
       expect(n.title, 'Acme Cafe: which category?');
+      expect(askCandidates([cafe], const {}, now: now).single.toString(), isNot(contains('acme')));
       expect(n.body, startsWith('₹420 on 15 Dec.'));
       expect(n.route, TxnRoute(cafe.id!, section: TxnSection.category));
       expect(n.route!.toUri().toString(), 'money://txn/${cafe.id}?section=category');
@@ -200,18 +219,20 @@ void main() {
     late DateTime clock;
     late Prefs prefs;
     late NudgeCenter center;
+    final notLive = <String>{};
 
     setUp(() {
       kv = MemoryKeyValueStore();
       notifier = MemoryNudgeNotifier();
       jobs = MemoryJobScheduler();
-      payees = FakePayees();
+      payees = FakePayees()..now = () => clock;
+      notLive.clear();
       clock = now;
       prefs = Prefs(kv);
       center = NudgeCenter(prefs: prefs, store: kv, notifier: notifier, jobs: jobs, now: () => clock);
     });
 
-    AskOnce ask() => AskOnce(center: center, payees: payees, jobs: jobs);
+    AskOnce ask() => AskOnce(center: center, payees: payees, jobs: jobs, isLive: (id) async => !notLive.contains(id));
 
     final h = now.subtract(const Duration(hours: 3));
     final txns = [
@@ -264,6 +285,56 @@ void main() {
       expect(jobs.scheduled[JobKind.ask], morning.add(const Duration(hours: 1)));
     });
 
+    test(
+      'a held question past its end (the flush is late) shows now; the next is never scheduled in the past',
+      () async {
+        clock = DateTime(2026, 12, 15, 23);
+        expect(await ask().run(txns, stored(), now: clock), NudgeOutcome.deferred);
+        // 10:00 next day, no flush ran (Doze held it).
+        clock = DateTime(2026, 12, 16, 10);
+        final late = [
+          for (final t in txns) t,
+          spend('Gamma Grill', clock.subtract(const Duration(hours: 1)), merchant: 'Gamma Grill'),
+        ];
+        final outcome = await ask().run(late, stored(), now: clock);
+        expect(notifier.shown.map((n) => n.tag), ['ask:beta bakes'], reason: 'the held one, flushed');
+        expect(outcome, NudgeOutcome.rateLimited);
+        expect(jobs.scheduled[JobKind.ask], clock.add(const Duration(hours: 1)));
+        expect(await center.heldUntil(NudgeKind.askCategory), isNull);
+      },
+    );
+
+    test('only payments captured live are asked about', () async {
+      notLive.add(txns[1].id!);
+      expect(await ask().run(txns, stored(), now: clock), NudgeOutcome.shown);
+      expect(notifier.shown.single.tag, 'ask:alpha diner');
+      notLive.add(txns[0].id!);
+      expect(
+        await AskOnce(
+          center: center,
+          payees: FakePayees(),
+          jobs: jobs,
+          isLive: (_) async => false,
+        ).run(txns, const {}, now: clock),
+        isNull,
+      );
+    });
+
+    test('at most three questions a day; the rest wait for tomorrow', () async {
+      final today = {
+        for (final n in ['one', 'two', 'three'])
+          ref(n): PayeeChoices(askedCategoryAt: now.subtract(const Duration(hours: 1))),
+      };
+      expect(await ask().run(txns, today, now: clock), isNull);
+      expect(notifier.shown, isEmpty);
+      expect(jobs.scheduled[JobKind.ask], DateTime(2026, 12, 16));
+      // Asked yesterday does not count.
+      final yesterday = {
+        for (final e in today.entries) e.key: PayeeChoices(askedCategoryAt: now.subtract(const Duration(days: 1))),
+      };
+      expect(await ask().run(txns, yesterday, now: clock), NudgeOutcome.shown);
+    });
+
     test('the kind turned off: nobody asked, nothing scheduled', () async {
       await prefs.write(Prefs.nudgeOn(NudgeKind.askCategory), false);
       expect(await ask().run(txns, stored(), now: clock), isNull);
@@ -278,6 +349,14 @@ void main() {
       expect(notifier.cancelled, [NudgeCenter.notificationId(NudgeKind.askCategory, 'ask:beta bakes')]);
     });
 
+    test('answered in the app: taps on that question not yet applied are dropped', () async {
+      final inbox = NudgeActionInbox(kv);
+      await inbox.add(NudgeKind.askCategory, 'ask:beta bakes', 'cat:food', clock);
+      await inbox.add(NudgeKind.askCategory, 'ask:alpha diner', 'cat:food', clock, n: 1);
+      await askAnswered(center, ref('Beta Bakes'), taps: inbox);
+      expect((await inbox.pending()).taps.map((t) => t.tag), ['ask:alpha diner']);
+    });
+
     group('a button tapped on the notification', () {
       late NudgeActionInbox inbox;
       setUp(() => inbox = NudgeActionInbox(kv));
@@ -285,7 +364,13 @@ void main() {
       Future<int> apply() => applyNudgeActions(
         inbox,
         center: center,
-        handlers: {NudgeKind.askCategory: AskCategoryAnswers(payees)},
+        handlers: {
+          NudgeKind.askCategory: AskCategoryAnswers(
+            payees,
+            choicesOf: (p) async => payees.choices[p],
+            startedAt: clock,
+          ),
+        },
         now: clock,
       );
 
@@ -313,6 +398,18 @@ void main() {
         );
         expect(await apply(), 3);
         expect(payees.chosen.map((c) => c.$2), [Category.food, Category.food, Category.shopping]);
+      });
+
+      test('a choice made after the tap and before the run wins; the tap is skipped', () async {
+        await inbox.add(NudgeKind.askCategory, 'ask:beta bakes', 'cat:food', clock);
+        payees.choices[ref('Beta Bakes')] = PayeeChoices(
+          category: Category.groceries,
+          categoryAt: clock.add(const Duration(minutes: 1)),
+        );
+        clock = clock.add(const Duration(minutes: 5));
+        await apply();
+        expect(payees.chosen, isEmpty);
+        expect((await inbox.pending()).taps, isEmpty);
       });
 
       test('a failing write keeps the tap for the next run; one failing for a week is dropped', () async {

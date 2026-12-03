@@ -34,6 +34,9 @@ data class NudgeTap(val kind: String, val tag: String, val action: String) {
  */
 object NudgeActions {
     const val ACTION = "app.money.money_app.NUDGE_ACTION"
+
+    /** The one component a button's intent names (explicit: no other app receives it). */
+    val TARGET: String = NudgeActionReceiver::class.java.name
     const val EXTRA_ID = "id"
     const val EXTRA_KIND = "kind"
     const val EXTRA_TAG = "tag"
@@ -78,8 +81,8 @@ object NudgeActions {
      * id. The data URI makes each button's intent distinct.
      */
     fun pendingIntent(context: Context, r: NudgeRequest, index: Int, b: NudgeButton): PendingIntent {
-        val intent = Intent(context, NudgeActionReceiver::class.java)
-            .setAction(ACTION)
+        val intent = Intent(ACTION)
+            .setClassName(context, TARGET)
             .setData(Uri.parse("money-action://nudge/${r.id}/$index"))
             .putExtra(EXTRA_ID, r.id)
             .putExtra(EXTRA_KIND, r.kind)

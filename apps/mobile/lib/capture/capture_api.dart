@@ -280,18 +280,30 @@ class QueuedMessage {
   final String sender;
   final String body;
 
+  /// How it was captured (`sms-live`: as it arrived; `sms-history`: an
+  /// import), and when it was queued; null when not told.
+  final String? source;
+  final DateTime? receivedAt;
+
   const QueuedMessage({
     required this.id,
     required this.sentAt,
     required this.sender,
     required this.body,
+    this.source,
+    this.receivedAt,
   });
 
   QueuedMessage.fromMap(Map m)
       : id = m['id'] as int,
         sentAt = _sentAt(m),
         sender = m['sender'] as String,
-        body = m['body'] as String;
+        body = m['body'] as String,
+        source = m['source'] as String?,
+        receivedAt = switch (m['receivedAt']) {
+          final int t => DateTime.fromMillisecondsSinceEpoch(t),
+          _ => null,
+        };
 }
 
 class LlmModel {

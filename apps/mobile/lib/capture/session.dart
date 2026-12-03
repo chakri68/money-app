@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 
 import '../app/jobs/job_plan.dart';
 import '../app/jobs/job_runner.dart';
+import '../app/jobs/job_kind.dart';
+import '../app/nudges/nudge_actions.dart';
 import '../app/nudges/nudge_center.dart';
 import '../app/prefs.dart';
 import 'ai_jobs.dart';
@@ -23,7 +25,8 @@ import 'process_queue.dart';
 /// settings (F6, [JobPlanner]).
 class DeviceSession {
   DeviceSession({this.api = const CaptureApi(), LedgerMoneySource? source})
-    : source = source ?? LedgerMoneySource(api, nudges: nudgesOf(api));
+    : source =
+          source ?? LedgerMoneySource(api, nudges: nudgesOf(api), taps: NudgeActionInbox(CaptureKeyValueStore(api)));
 
   final CaptureApi api;
   final LedgerMoneySource source;
@@ -69,6 +72,8 @@ class DeviceSession {
         }
         // Nudges held for quiet hours that have ended.
         await nudges.flush();
+        // Button taps a job never applied (it could not be scheduled).
+        await _applyTaps();
       }
     } on MissingPluginException {
       // No platform side (tests): nothing to catch up.
@@ -76,6 +81,18 @@ class DeviceSession {
       debugPrint('MoneySession catch-up failed: ${e.code}');
     }
     source.changed();
+  }
+
+  /// Taps on notification buttons still stored (the receiver could not
+  /// schedule the job, or a run ended early): the `nudgeAction` job runs
+  /// now. The job applies them; the screen only starts it (ADR-002).
+  Future<void> _applyTaps() async {
+    try {
+      if ((await NudgeActionInbox(CaptureKeyValueStore(api)).pending()).taps.isEmpty) return;
+      await CaptureJobScheduler(api).schedule(JobKind.nudgeAction, DateTime.now());
+    } on Object catch (e) {
+      debugPrint('Notification answers not scheduled: ${e.runtimeType}');
+    }
   }
 
   Future<void> _planJobs() async {

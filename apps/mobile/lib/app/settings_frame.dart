@@ -1,34 +1,62 @@
 import 'package:material_ui/material_ui.dart';
 
-import 'glass.dart';
+import 'surfaces.dart';
+import 'theme.dart';
 
 /// The Settings page's frame and its capture-free pieces, shared by the
 /// device Settings page (`lib/features/settings/`, device-only) and the
 /// preview's sample Settings page.
-class SettingsFrame extends StatelessWidget {
+class SettingsFrame extends StatefulWidget {
   const SettingsFrame({super.key, required this.children, this.onRefresh});
   final List<Widget> children;
   final Future<void> Function()? onRefresh;
 
   @override
+  State<SettingsFrame> createState() => _SettingsFrameState();
+}
+
+class _SettingsFrameState extends State<SettingsFrame> {
+  var _offset = 0.0;
+
+  bool _onScroll(ScrollNotification n) {
+    final offset = pageScrollOffset(n);
+    if (offset != null && (offset > 4) != (_offset > 4)) setState(() => _offset = offset);
+    return false;
+  }
+
+  @override
   Widget build(BuildContext context) {
-    Widget list = ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 32), children: children);
-    if (onRefresh != null) list = RefreshIndicator(onRefresh: onRefresh!, child: list);
-    return GradientBackdrop(
-      child: Scaffold(
-        backgroundColor: Colors.transparent,
-        appBar: AppBar(
-          title: const Text('Settings'),
-          backgroundColor: Colors.transparent,
-          surfaceTintColor: Colors.transparent,
+    return Scaffold(
+      // The list scrolls under the top bar, which frosts once it does.
+      extendBodyBehindAppBar: true,
+      appBar: PreferredSize(
+        preferredSize: const Size.fromHeight(kToolbarHeight),
+        child: TopBar(
+          offset: _offset,
+          title: 'Settings',
+          alwaysTitle: true,
+          height: kToolbarHeight,
+          leading: Navigator.canPop(context) ? const BackButton() : null,
         ),
-        body: list,
+      ),
+      body: Builder(
+        builder: (context) {
+          Widget list = ListView(padding: pagePadding(context), children: widget.children);
+          if (widget.onRefresh != null) {
+            list = RefreshIndicator(
+              onRefresh: widget.onRefresh!,
+              edgeOffset: MediaQuery.paddingOf(context).top,
+              child: list,
+            );
+          }
+          return NotificationListener<ScrollNotification>(onNotification: _onScroll, child: list);
+        },
       ),
     );
   }
 }
 
-/// A titled group of settings on one glass surface.
+/// A titled group of settings on one card.
 class SettingsSection extends StatelessWidget {
   const SettingsSection(this.title, {super.key, required this.children});
   final String title;
@@ -39,7 +67,8 @@ class SettingsSection extends StatelessWidget {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       SectionTitle(title),
-      Glass(
+      Surface(
+        padding: const EdgeInsets.all(Space.xl),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
       ),
     ],
@@ -74,8 +103,12 @@ class TrackFromRow extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text('Track from $dateLabel', style: t.titleSmall),
-        Text('Older messages are kept but not read or counted.', style: t.bodySmall),
-        const SizedBox(height: 8),
+        const SizedBox(height: 2),
+        Text(
+          'Older messages are kept but not read or counted.',
+          style: t.bodySmall?.copyWith(color: AppColors.of(context).muted),
+        ),
+        const SizedBox(height: Space.md),
         Wrap(
           spacing: 8,
           runSpacing: 8,
@@ -84,7 +117,13 @@ class TrackFromRow extends StatelessWidget {
               ChoiceChip(
                 label: Text(label),
                 selected: i == selected,
-                onSelected: enabled && i != selected ? (_) => onChoose(i) : null,
+                labelStyle: chipLabelStyle(context, selected: i == selected),
+                // The chosen one stays enabled (so it looks chosen) but does nothing.
+                onSelected: enabled
+                    ? (_) {
+                        if (i != selected) onChoose(i);
+                      }
+                    : null,
               ),
           ],
         ),

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/surfaces.dart';
 import '../../capture/ai_jobs.dart';
 import '../../capture/capture_api.dart';
 import '../../capture/formats.dart';
@@ -11,13 +12,12 @@ Future<void> showBulkIgnoreSheet(
   required CaptureApi api,
   required AiJobs jobs,
   required List<FormatCluster> formats,
-}) =>
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (_) => _BulkIgnoreSheet(api: api, jobs: jobs, formats: formats),
-    );
+}) => showModalBottomSheet<void>(
+  context: context,
+  isScrollControlled: true,
+  useSafeArea: true,
+  builder: (_) => _BulkIgnoreSheet(api: api, jobs: jobs, formats: formats),
+);
 
 class _BulkIgnoreSheet extends StatefulWidget {
   const _BulkIgnoreSheet({required this.api, required this.jobs, required this.formats});
@@ -51,49 +51,56 @@ class _BulkIgnoreSheetState extends State<_BulkIgnoreSheet> {
     return DraggableScrollableSheet(
       expand: false,
       initialChildSize: 0.85,
-      builder: (context, scroll) => Column(
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('Ignore formats that aren\'t payments', style: t.titleMedium),
-              const SizedBox(height: 4),
-              Text(
-                'None of these messages say money was sent, spent, debited or received. '
-                'Untick anything that is a real payment. You can undo each one later.',
-                style: t.bodySmall,
+      builder: (context, scroll) => SheetFrame(
+        child: Column(
+          children: [
+            const Padding(padding: EdgeInsets.only(top: 12), child: SheetHandle()),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Ignore formats that aren\'t payments', style: t.titleMedium),
+                  const SizedBox(height: 4),
+                  Text(
+                    'None of these messages say money was sent, spent, debited or received. '
+                    'Untick anything that is a real payment. You can undo each one later.',
+                    style: t.bodySmall,
+                  ),
+                ],
               ),
-            ]),
-          ),
-          Expanded(
-            child: ListView(
-              controller: scroll,
-              children: [
-                for (final f in widget.formats)
-                  CheckboxListTile(
-                    value: ticked.contains(f.signature),
-                    onChanged: (v) => setState(
-                        () => v! ? ticked.add(f.signature) : ticked.remove(f.signature)),
-                    title: Text(f.sample.body,
+            ),
+            Expanded(
+              child: ListView(
+                controller: scroll,
+                children: [
+                  for (final f in widget.formats)
+                    CheckboxListTile(
+                      value: ticked.contains(f.signature),
+                      onChanged: (v) => setState(() => v! ? ticked.add(f.signature) : ticked.remove(f.signature)),
+                      title: Text(
+                        f.sample.body,
                         maxLines: 3,
                         overflow: TextOverflow.ellipsis,
-                        style: t.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
-                    subtitle: Text('${f.events.length} messages', style: t.labelSmall),
-                  ),
-              ],
-            ),
-          ),
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: SizedBox(
-              width: double.infinity,
-              child: FilledButton(
-                onPressed: chosen.isEmpty || saving ? null : _ignore,
-                child: Text('Ignore ${chosen.length} formats ($msgs messages)'),
+                        style: t.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                      ),
+                      subtitle: Text('${f.events.length} messages', style: t.labelSmall),
+                    ),
+                ],
               ),
             ),
-          ),
-        ],
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  onPressed: chosen.isEmpty || saving ? null : _ignore,
+                  child: Text('Ignore ${chosen.length} formats ($msgs messages)'),
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -1,10 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
-import '../../app/glass.dart';
 import '../../app/money_view.dart';
 import '../../app/review_actions.dart';
 import '../../app/snapshot.dart';
+import '../../app/surfaces.dart';
+import '../../app/theme.dart';
 import '../../app/txn_detail.dart';
 import '../activity/txn_sheet.dart' show shortDateTime, showMessageSheet;
 
@@ -37,7 +38,7 @@ class ReviewPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
-    final scheme = Theme.of(context).colorScheme;
+    final c = AppColors.of(context);
     final count = items.where(toCheck).length;
     // Format items are listed with them but not counted (see toCheck).
     final todo = items.where((i) => toCheck(i) || i.kind == ReviewKind.format).toList();
@@ -51,44 +52,46 @@ class ReviewPage extends StatelessWidget {
       onCheck: onCheck == null ? null : () => onCheck!(i),
     );
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 120),
+      padding: pagePadding(context),
       children: [
-        Text('Review', style: t.headlineMedium?.copyWith(fontWeight: FontWeight.w600)),
-        const SizedBox(height: 4),
-        Text(
-          count == 0 ? 'All clear.' : '$count to check · about ${count * 10} s in all',
-          style: t.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+        const PageHeader('Review'),
+        Padding(
+          padding: const EdgeInsets.only(left: Space.xs),
+          child: Text(
+            count == 0 ? 'All clear.' : '$count to check · about ${count * 10} s in all',
+            style: t.bodyMedium?.copyWith(color: c.muted),
+          ),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: Space.lg),
         if (items.isEmpty)
           const StateCard(
             icon: Icons.inbox_outlined,
             title: 'Nothing to check',
             detail: 'Payments the app is unsure about wait here for you.',
           ),
-        for (final i in todo) ...[card(i), const SizedBox(height: 10)],
+        for (final i in todo) ...[card(i), const SizedBox(height: Space.md)],
         if (waiting.isNotEmpty) ...[
           const SectionTitle('Waiting for the model'),
           Padding(
-            padding: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.fromLTRB(Space.xs, 0, Space.xs, Space.md),
             child: Text(
               'The basic parser could not read these. The model reads them on the charger and may settle '
               'them; you can settle them now.',
-              style: t.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+              style: t.bodySmall?.copyWith(color: c.muted),
             ),
           ),
-          for (final i in waiting) ...[card(i), const SizedBox(height: 10)],
+          for (final i in waiting) ...[card(i), const SizedBox(height: Space.md)],
         ],
         if (held.isNotEmpty) ...[
           const SectionTitle('Held back, no action needed'),
           // Show message and Not a payment only (no checked amount: nothing to post or match).
-          for (final i in held) ...[card(i), const SizedBox(height: 10)],
+          for (final i in held) ...[card(i), const SizedBox(height: Space.md)],
         ],
         if (settled.isNotEmpty) ...[
           const SectionTitle('Not payments (settled by you)'),
-          Glass(
-            padding: const EdgeInsets.symmetric(vertical: 4),
-            child: Column(
+          Surface(
+            padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.xs),
+            child: RowGroup(
               children: [for (final s in settled) _SettledRow(s, key: ValueKey('settled-${s.id}'), actions: actions)],
             ),
           ),
@@ -164,31 +167,47 @@ class _ReviewCardState extends State<_ReviewCard> {
     final item = widget.item;
     final actions = widget.actions;
     final t = Theme.of(context).textTheme;
-    final scheme = Theme.of(context).colorScheme;
+    final c = AppColors.of(context);
     final (icon, color) = switch (item.kind) {
-      ReviewKind.check => (Icons.help_outline, scheme.tertiary),
-      ReviewKind.format => (Icons.auto_awesome, scheme.primary),
-      ReviewKind.held => (Icons.schedule, scheme.onSurfaceVariant),
-      ReviewKind.waiting => (Icons.hourglass_empty, scheme.onSurfaceVariant),
+      ReviewKind.check => (Icons.help_outline, c.attention),
+      ReviewKind.format => (Icons.auto_awesome, c.accent),
+      ReviewKind.held => (Icons.schedule, c.muted),
+      ReviewKind.waiting => (Icons.hourglass_empty, c.muted),
     };
     final messages = widget.messages;
-    return Glass(
+    return Surface(
+      padding: const EdgeInsets.fromLTRB(Space.lg, Space.lg, Space.lg, Space.md),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(icon, color: color, size: 20),
-              const SizedBox(width: 10),
-              Expanded(child: Text(item.title, style: t.titleSmall)),
-              if (item.amountMinor != null) Amount(item.amountMinor!, style: t.titleSmall),
+              IconDisc(icon, color: color, size: 36),
+              const SizedBox(width: Space.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const SizedBox(height: 2),
+                    Text(item.title, style: t.titleSmall),
+                    const SizedBox(height: 2),
+                    Text(item.detail, style: t.bodySmall?.copyWith(color: c.muted, height: 1.35)),
+                  ],
+                ),
+              ),
+              if (item.amountMinor != null) ...[
+                const SizedBox(width: Space.sm),
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Amount(item.amountMinor!, style: t.titleSmall?.copyWith(fontSize: 15)),
+                ),
+              ],
             ],
           ),
-          const SizedBox(height: 6),
-          Text(item.detail, style: t.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
           if (messages != null)
-            Align(
-              alignment: Alignment.centerLeft,
+            Padding(
+              padding: const EdgeInsets.only(left: 48),
               child: TextButton.icon(
                 style: TextButton.styleFrom(padding: EdgeInsets.zero, visualDensity: VisualDensity.compact),
                 onPressed: () => showMessageSheet(context, () => messages.message(item.id!)),
@@ -198,9 +217,9 @@ class _ReviewCardState extends State<_ReviewCard> {
             ),
           if (actions != null) ...[
             if (item.candidates.isNotEmpty) ...[
-              const SizedBox(height: 10),
-              Text('Same as one of these?', style: t.labelMedium?.copyWith(color: scheme.onSurfaceVariant)),
-              const SizedBox(height: 4),
+              const SizedBox(height: Space.md),
+              Text('Same as one of these?', style: labelStyle(context)),
+              const SizedBox(height: Space.sm),
               for (final c in item.candidates)
                 _CandidateRow(
                   c,
@@ -209,12 +228,12 @@ class _ReviewCardState extends State<_ReviewCard> {
                       : () => _settle(Settlement.sameAs(c.txnId), 'Matched to ${c.title}. Counted once.'),
                 ),
             ],
-            const SizedBox(height: 8),
+            const SizedBox(height: Space.md),
             Align(
               alignment: Alignment.centerRight,
               child: Wrap(
                 alignment: WrapAlignment.end,
-                spacing: 8,
+                spacing: Space.sm,
                 runSpacing: 4,
                 children: [
                   if (item.decided)
@@ -226,7 +245,7 @@ class _ReviewCardState extends State<_ReviewCard> {
                   // Never offered without an amount: the app does not post an
                   // amount it did not read.
                   if (item.amountMinor != null)
-                    FilledButton.tonal(
+                    FilledButton(
                       onPressed: _busy ? null : () => _settle(const Settlement.payment(), 'Recorded as a payment.'),
                       child: const Text("It's a payment"),
                     ),
@@ -234,10 +253,10 @@ class _ReviewCardState extends State<_ReviewCard> {
               ),
             ),
           ] else if (item.kind != ReviewKind.held && widget.onCheck != null) ...[
-            const SizedBox(height: 8),
+            const SizedBox(height: Space.md),
             Row(
               mainAxisAlignment: MainAxisAlignment.end,
-              children: [FilledButton.tonal(onPressed: widget.onCheck, child: const Text('Check'))],
+              children: [FilledButton(onPressed: widget.onCheck, child: const Text('Check'))],
             ),
           ],
         ],
@@ -256,14 +275,14 @@ class _CandidateRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = candidate;
     final t = Theme.of(context).textTheme;
-    final scheme = Theme.of(context).colorScheme;
+    final muted = AppColors.of(context).muted;
     final meta = [shortDateTime(c.at), ?c.account].join(' · ');
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
-      child: Glass(
-        blur: false,
-        radius: 16,
-        padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Surface(
+        level: SurfaceLevel.raised,
+        radius: Radii.tile,
+        padding: const EdgeInsets.fromLTRB(Space.md, Space.sm, Space.xs, Space.sm),
         child: Row(
           children: [
             Expanded(
@@ -271,7 +290,7 @@ class _CandidateRow extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(c.title, style: t.bodyMedium, maxLines: 1, overflow: TextOverflow.ellipsis),
-                  Text(meta, style: t.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
+                  Text(meta, style: t.bodySmall?.copyWith(color: muted)),
                 ],
               ),
             ),
@@ -307,11 +326,12 @@ class _SettledRowState extends State<_SettledRow> {
   Widget build(BuildContext context) {
     final s = widget.item;
     final t = Theme.of(context).textTheme;
-    final scheme = Theme.of(context).colorScheme;
+    final muted = AppColors.of(context).muted;
     return ListTile(
-      leading: Icon(Icons.block, color: scheme.onSurfaceVariant),
+      contentPadding: EdgeInsets.zero,
+      leading: Icon(Icons.block, color: muted),
       title: Text(s.title, style: t.bodyMedium),
-      subtitle: Text(s.detail, style: t.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
+      subtitle: Text(s.detail, style: t.bodySmall?.copyWith(color: muted)),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [

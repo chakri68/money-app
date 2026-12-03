@@ -7,16 +7,16 @@ import 'theme.dart';
 /// `money_source.dart`), from sample data in the web preview (`lib/preview/`).
 
 enum Category {
-  food('Food', Icons.restaurant, Palette.amber),
-  groceries('Groceries', Icons.local_grocery_store, Palette.sage),
-  transport('Transport', Icons.directions_car, Palette.lavender),
-  shopping('Shopping', Icons.shopping_bag, Color(0xFFE5A3B4)),
-  bills('Bills', Icons.receipt, Color(0xFF9EC5E0)),
-  subscriptions('Subscriptions', Icons.autorenew, Color(0xFFC9B6E8)),
-  investments('Investments', Icons.trending_up, Color(0xFF8FD1B8)),
-  transfers('Transfers', Icons.swap_horiz, Color(0xFFB8BDB5)),
-  income('Income', Icons.south_west, Palette.sage),
-  other('Other', Icons.more_horiz, Color(0xFFB8BDB5));
+  food('Food', Icons.restaurant, CategoryColors.food),
+  groceries('Groceries', Icons.local_grocery_store, CategoryColors.groceries),
+  transport('Transport', Icons.directions_car, CategoryColors.transport),
+  shopping('Shopping', Icons.shopping_bag, CategoryColors.shopping),
+  bills('Bills', Icons.receipt, CategoryColors.bills),
+  subscriptions('Subscriptions', Icons.autorenew, CategoryColors.subscriptions),
+  investments('Investments', Icons.trending_up, CategoryColors.investments),
+  transfers('Transfers', Icons.swap_horiz, CategoryColors.transfers),
+  income('Income', Icons.south_west, CategoryColors.income),
+  other('Other', Icons.more_horiz, CategoryColors.other);
 
   const Category(this.label, this.icon, this.color);
   final String label;

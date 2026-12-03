@@ -1,7 +1,7 @@
 // All data in this file is synthetic test data, not real messages.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:money_app/app/glass.dart';
+import 'package:money_app/app/surfaces.dart';
 import 'package:money_app/app/review_actions.dart';
 import 'package:money_app/app/snapshot.dart';
 import 'package:money_app/app/theme.dart';
@@ -221,7 +221,7 @@ void main() {
     await t.pumpWidget(const PreviewApp(state: SampleState.data));
     await t.pumpAndSettle();
     Future<void> tab(String name) async {
-      await t.tap(find.descendant(of: find.byType(GlassNavBar), matching: find.text(name)));
+      await t.tap(find.descendant(of: find.byType(FrostedNavBar), matching: find.text(name)));
       await t.pumpAndSettle();
     }
 

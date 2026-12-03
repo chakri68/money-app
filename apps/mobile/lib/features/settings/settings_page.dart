@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:money_domain/money_domain.dart';
 import 'package:money_ingestion/money_ingestion.dart';
 
-import '../../app/glass.dart';
+import '../../app/surfaces.dart';
 import '../../app/settings_frame.dart';
 import '../../app/theme.dart';
 import '../../capture/ai_jobs.dart';

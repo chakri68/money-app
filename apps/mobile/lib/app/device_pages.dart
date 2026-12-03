@@ -8,7 +8,6 @@ import '../features/review/review_page.dart';
 import '../features/settings/settings_page.dart';
 import '../features/setup/first_run_page.dart';
 import '../features/splits/splits_page.dart';
-import 'glass.dart';
 import 'money_source.dart';
 import 'money_view.dart';
 import 'setup_actions.dart';
@@ -89,7 +88,7 @@ class _DeviceShellState extends State<DeviceShell> {
 
   @override
   Widget build(BuildContext context) => switch (_setup) {
-    null => const GradientBackdrop(child: SizedBox.expand()),
+    null => const Scaffold(body: SizedBox.expand()),
     SetupState.show => FirstRunPage(actions: _setupActions, onDone: _setupDone),
     _ => _tabs(),
   };

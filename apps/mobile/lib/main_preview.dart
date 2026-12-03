@@ -7,6 +7,7 @@ import 'app/money_view.dart';
 import 'app/shell.dart';
 import 'app/theme.dart';
 import 'features/activity/transactions_page.dart';
+import 'features/activity/txn_sheet.dart';
 import 'features/overview/overview_page.dart';
 import 'features/review/review_page.dart';
 import 'features/setup/first_run_page.dart';
@@ -49,6 +50,31 @@ class _PreviewAppState extends State<PreviewApp> {
   );
   late final _money = MoneyModel(_source);
   late var _firstRun = widget.firstRun ?? Uri.base.queryParameters['state'] == 'firstrun';
+  final _nav = GlobalKey<NavigatorState>();
+
+  @override
+  void initState() {
+    super.initState();
+    // ?open=settings|txn|message opens that page or sheet (screenshots).
+    final open = Uri.base.queryParameters['open'];
+    if (open != null) WidgetsBinding.instance.addPostFrameCallback((_) => _open(open));
+  }
+
+  Future<void> _open(String what) async {
+    await _money.refresh();
+    final context = _nav.currentContext;
+    final data = _money.snapshot;
+    if (context == null || !context.mounted || data == null) return;
+    switch (what) {
+      case 'settings':
+        _openSettings(context);
+      case 'txn' when data.txns.isNotEmpty:
+        showTxnSheet(context, data.txns.first, details: _source, decisions: _source);
+      case 'message':
+        final id = data.review.map((i) => i.id).nonNulls.firstOrNull;
+        if (id != null) showMessageSheet(context, () => _source.message(id));
+    }
+  }
 
   @override
   void dispose() {
@@ -65,6 +91,7 @@ class _PreviewAppState extends State<PreviewApp> {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Money (preview)',
+      navigatorKey: _nav,
       debugShowCheckedModeBanner: false,
       theme: buildTheme(Brightness.light),
       darkTheme: buildTheme(Brightness.dark),

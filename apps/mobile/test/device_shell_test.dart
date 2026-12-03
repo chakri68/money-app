@@ -4,7 +4,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:money_app/app/device_pages.dart';
-import 'package:money_app/app/glass.dart';
+import 'package:money_app/app/surfaces.dart';
 import 'package:money_app/app/theme.dart';
 import 'package:money_app/capture/capture_api.dart';
 import 'package:money_app/capture/ledger_snapshot.dart';
@@ -159,11 +159,11 @@ void main() {
     Future<void> settle([Finder? until]) => settleLoads(t, until: until);
 
     Future<void> tab(String name, [Finder? until]) async {
-      await t.tap(find.descendant(of: find.byType(GlassNavBar), matching: find.text(name)));
+      await t.tap(find.descendant(of: find.byType(FrostedNavBar), matching: find.text(name)));
       await settle(until);
     }
 
-    Finder card(String title) => find.ancestor(of: find.text(title), matching: find.byType(Glass)).first;
+    Finder card(String title) => find.ancestor(of: find.text(title), matching: find.byType(Surface)).first;
 
     await t.pumpWidget(
       MaterialApp(
@@ -176,7 +176,10 @@ void main() {
     expect(find.text('2 to check · about 20 s in all'), findsOneWidget);
 
     // Not a payment: the Cafe conflict moves to the settled list.
-    await t.tap(find.descendant(of: card('Same reference, different amount'), matching: find.text('Not a payment')));
+    final notPayment = find.descendant(of: card('Same reference, different amount'), matching: find.text('Not a payment'));
+    await t.ensureVisible(notPayment);
+    await t.pumpAndSettle();
+    await t.tap(notPayment);
     await settle(find.text('1 to check · about 10 s in all'));
     expect(find.text('1 to check · about 10 s in all'), findsOneWidget);
     expect(find.text('Not payments (settled by you)'), findsOneWidget);
@@ -192,7 +195,10 @@ void main() {
     expect(find.text('Not payments (settled by you)'), findsNothing);
 
     // Same as Uber: the email joins it, the review clears, still two ₹300 payments.
-    await t.tap(find.descendant(of: card('Possible duplicate'), matching: find.text('Same')).first);
+    final same = find.descendant(of: card('Possible duplicate'), matching: find.text('Same')).first;
+    await t.ensureVisible(same);
+    await t.pumpAndSettle();
+    await t.tap(same);
     await settle(find.text('1 to check · about 10 s in all'));
     expect(find.text('Possible duplicate'), findsNothing);
     expect((await t.runAsync(() => store!.posted()))!.where((p) => p.amountMinor == 30000), hasLength(2));

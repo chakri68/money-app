@@ -2,7 +2,7 @@
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:money_app/app/glass.dart';
+import 'package:money_app/app/surfaces.dart';
 import 'package:money_app/app/review_actions.dart';
 import 'package:money_app/app/snapshot.dart';
 import 'package:money_app/app/theme.dart';
@@ -231,7 +231,7 @@ void main() {
     expect(find.text('Waiting for the model'), findsOneWidget);
     expect(find.text('Confirm a format'), findsOneWidget);
     expect(find.text('Held back, no action needed'), findsOneWidget);
-    final heldCard = find.ancestor(of: find.text('Maybe not completed'), matching: find.byType(Glass)).first;
+    final heldCard = find.ancestor(of: find.text('Maybe not completed'), matching: find.byType(Surface)).first;
     await t.ensureVisible(heldCard);
     await t.pumpAndSettle();
     expect(find.descendant(of: heldCard, matching: find.text('Show message')), findsOneWidget);

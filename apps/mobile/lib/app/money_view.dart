@@ -1,8 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
-import 'glass.dart';
 import 'money_source.dart';
 import 'snapshot.dart';
+import 'surfaces.dart';
+import 'theme.dart';
 
 /// A screen's title row: [title] and its actions (e.g. the Settings gear).
 class PageHeader extends StatelessWidget {
@@ -14,25 +15,27 @@ class PageHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
-    final scheme = Theme.of(context).colorScheme;
-    return Row(
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (overline != null) Text(overline!, style: t.labelLarge?.copyWith(color: scheme.onSurfaceVariant)),
-              Text(title, style: t.headlineMedium?.copyWith(fontWeight: FontWeight.w600)),
-            ],
+    return Padding(
+      padding: const EdgeInsets.only(left: Space.xs, bottom: Space.xs),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (overline != null) Text(overline!, style: labelStyle(context)),
+                Text(title, style: t.headlineMedium),
+              ],
+            ),
           ),
-        ),
-        ...actions,
-      ],
+          ...actions,
+        ],
+      ),
     );
   }
 }
 
-/// A glass card for an empty, loading or error state.
+/// A card for an empty, loading or error state.
 class StateCard extends StatelessWidget {
   const StateCard({super.key, required this.icon, required this.title, this.detail, this.action, this.busy = false});
   final IconData icon;
@@ -46,26 +49,30 @@ class StateCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
-    final scheme = Theme.of(context).colorScheme;
-    return Glass(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
+    final c = AppColors.of(context);
+    return Surface(
+      padding: const EdgeInsets.fromLTRB(Space.xxl, Space.section, Space.xxl, Space.xxl),
       child: Column(
         children: [
           if (busy)
-            const SizedBox(width: 32, height: 32, child: CircularProgressIndicator(strokeWidth: 3))
+            const SizedBox(
+              width: 56,
+              height: 56,
+              child: Padding(padding: EdgeInsets.all(14), child: CircularProgressIndicator(strokeWidth: 2.5)),
+            )
           else
-            Icon(icon, size: 36, color: scheme.primary),
-          const SizedBox(height: 12),
+            IconDisc(icon, size: 56),
+          const SizedBox(height: Space.lg),
           Text(title, style: t.titleMedium, textAlign: TextAlign.center),
           if (detail != null) ...[
-            const SizedBox(height: 6),
+            const SizedBox(height: Space.xs + 2),
             Text(
               detail!,
-              style: t.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
+              style: t.bodyMedium?.copyWith(color: c.muted, height: 1.4),
               textAlign: TextAlign.center,
             ),
           ],
-          if (action != null) ...[const SizedBox(height: 14), action!],
+          if (action != null) ...[const SizedBox(height: Space.xl), action!],
         ],
       ),
     );
@@ -94,7 +101,13 @@ class MoneyView extends StatelessWidget {
     listenable: model,
     builder: (context, _) {
       final data = model.snapshot;
-      if (data != null) return RefreshIndicator(onRefresh: model.refresh, child: builder(context, data));
+      if (data != null) {
+        return RefreshIndicator(
+          onRefresh: model.refresh,
+          edgeOffset: MediaQuery.paddingOf(context).top,
+          child: builder(context, data),
+        );
+      }
       final error = model.error;
       final Widget card = switch (error) {
         null => const StateCard(icon: Icons.hourglass_empty, title: 'Reading your payments…', busy: true),
@@ -112,10 +125,10 @@ class MoneyView extends StatelessWidget {
         ),
       };
       return ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 120),
+        padding: pagePadding(context),
         children: [
           PageHeader(title, actions: actions),
-          const SizedBox(height: 16),
+          const SizedBox(height: Space.lg),
           card,
         ],
       );

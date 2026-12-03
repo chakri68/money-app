@@ -1,10 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
-import '../../app/glass.dart';
-import '../../app/money_view.dart' show StateCard;
+import '../../app/money_view.dart' show PageHeader, StateCard;
 import '../../app/review_actions.dart';
 import '../../app/snapshot.dart';
+import '../../app/surfaces.dart';
+import '../../app/theme.dart';
 import '../../app/txn_detail.dart';
 import '../overview/overview_page.dart' show shortDate;
 import 'txn_row.dart';
@@ -70,53 +71,47 @@ class _TransactionsPageState extends State<TransactionsPage> {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
-    final scheme = Theme.of(context).colorScheme;
+    final c = AppColors.of(context);
     final days = <DateTime, List<Txn>>{};
     for (final tx in widget.txns.where(_keep)) {
       days
           .putIfAbsent(DateTime(tx.at.year, tx.at.month, tx.at.day), () => [])
           .add(tx);
     }
+    final pad = pagePadding(context);
 
     return CustomScrollView(
       slivers: [
         SliverPadding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+          padding: EdgeInsets.fromLTRB(pad.left, pad.top, pad.right, 0),
           sliver: SliverList.list(
             children: [
-              Text(
-                'Activity',
-                style: t.headlineMedium?.copyWith(fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 12),
-              Glass(
-                radius: 28,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: TextField(
-                  controller: _search,
-                  onChanged: (v) => setState(() => _query = v),
-                  decoration: InputDecoration(
-                    icon: const Icon(Icons.search),
-                    hintText: 'Search payees, categories',
-                    border: InputBorder.none,
-                    suffixIcon: _query.isEmpty
-                        ? null
-                        : IconButton(
-                            tooltip: 'Clear search',
-                            icon: const Icon(Icons.close),
-                            onPressed: () => setState(() {
-                              _search.clear();
-                              _query = '';
-                            }),
-                          ),
-                  ),
+              const PageHeader('Activity'),
+              const SizedBox(height: Space.md),
+              TextField(
+                controller: _search,
+                onChanged: (v) => setState(() => _query = v),
+                decoration: InputDecoration(
+                  prefixIcon: Icon(Icons.search, color: c.muted),
+                  hintText: 'Search payees, categories',
+                  suffixIcon: _query.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: 'Clear search',
+                          icon: const Icon(Icons.close),
+                          onPressed: () => setState(() {
+                            _search.clear();
+                            _query = '';
+                          }),
+                        ),
                 ),
               ),
-              const SizedBox(height: 10),
+              const SizedBox(height: Space.md),
               SizedBox(
                 height: 40,
                 child: ListView(
                   scrollDirection: Axis.horizontal,
+                  clipBehavior: Clip.none,
                   children: [
                     for (final (f, label) in [
                       (_Filter.all, 'All'),
@@ -127,28 +122,12 @@ class _TransactionsPageState extends State<TransactionsPage> {
                       (_Filter.ai, 'Read by AI'),
                     ])
                       Padding(
-                        padding: const EdgeInsets.only(right: 8),
+                        padding: const EdgeInsets.only(right: Space.sm),
                         child: ChoiceChip(
                           label: Text(label),
                           selected: _filter == f,
                           onSelected: (_) => setState(() => _filter = f),
-                          showCheckmark: false,
-                          shape: const StadiumBorder(),
-                          side: BorderSide(
-                            color: _filter == f
-                                ? scheme.primary
-                                : Colors.white.withValues(alpha: 0.25),
-                          ),
-                          labelStyle: TextStyle(
-                            color: _filter == f
-                                ? scheme.onPrimary
-                                : scheme.onSurface,
-                            fontWeight: _filter == f ? FontWeight.w600 : null,
-                          ),
-                          backgroundColor: scheme.surface.withValues(
-                            alpha: 0.35,
-                          ),
-                          selectedColor: scheme.primary,
+                          labelStyle: chipLabelStyle(context, selected: _filter == f),
                         ),
                       ),
                   ],
@@ -159,7 +138,7 @@ class _TransactionsPageState extends State<TransactionsPage> {
         ),
         if (days.isEmpty)
           SliverPadding(
-            padding: const EdgeInsets.all(32),
+            padding: EdgeInsets.fromLTRB(pad.left, Space.xxl, pad.right, 0),
             sliver: SliverToBoxAdapter(
               child: widget.txns.isEmpty
                   ? const StateCard(
@@ -170,43 +149,38 @@ class _TransactionsPageState extends State<TransactionsPage> {
                   : Text(
                       'Nothing matches.',
                       textAlign: TextAlign.center,
-                      style: t.bodyMedium,
+                      style: t.bodyMedium?.copyWith(color: c.muted),
                     ),
             ),
           ),
         for (final MapEntry(key: day, value: txns) in days.entries)
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+            padding: EdgeInsets.fromLTRB(pad.left, Space.xxl, pad.right, 0),
             sliver: SliverToBoxAdapter(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+                    padding: const EdgeInsets.fromLTRB(Space.xs, 0, Space.xs, Space.sm),
                     child: Row(
                       children: [
                         Expanded(
-                          child: Text(_dayLabel(day), style: t.titleSmall),
+                          child: Text(_dayLabel(day), style: t.titleSmall?.copyWith(color: c.muted)),
                         ),
                         Amount(
                           txns
                               .where((x) => !x.credit)
                               .fold(0, (a, x) => a + x.amountMinor),
                           compact: true,
-                          style: t.labelMedium?.copyWith(
-                            color: scheme.onSurfaceVariant,
-                          ),
+                          style: t.labelMedium?.copyWith(color: c.muted),
                         ),
                       ],
                     ),
                   ),
-                  // One blurred card per day keeps blur cost bounded.
-                  Glass(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 2,
-                    ),
-                    child: Column(
+                  Surface(
+                    padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.xs),
+                    child: RowGroup(
+                      indent: 52,
                       children: [
                         for (final tx in txns)
                           TxnRow(tx, onTap: () => showTxnSheet(context, tx, details: widget.details, decisions: widget.decisions)),
@@ -217,7 +191,7 @@ class _TransactionsPageState extends State<TransactionsPage> {
               ),
             ),
           ),
-        const SliverToBoxAdapter(child: SizedBox(height: 120)),
+        SliverToBoxAdapter(child: SizedBox(height: pad.bottom)),
       ],
     );
   }

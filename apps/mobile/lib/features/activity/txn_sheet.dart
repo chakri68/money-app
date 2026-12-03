@@ -3,9 +3,10 @@ import 'dart:ui' show ImageFilter;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
-import '../../app/glass.dart';
 import '../../app/review_actions.dart';
 import '../../app/snapshot.dart';
+import '../../app/surfaces.dart';
+import '../../app/theme.dart';
 import '../../app/txn_detail.dart';
 import 'txn_row.dart';
 
@@ -41,7 +42,6 @@ Future<void> showTxnSheet(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    backgroundColor: Colors.transparent,
     elevation: 0,
     builder: (_) {
       final sheet = TxnSheet(
@@ -86,131 +86,118 @@ class _TxnSheetState extends State<TxnSheet> {
   Widget build(BuildContext context) {
     final txn = widget.txn;
     final t = Theme.of(context).textTheme;
-    final scheme = Theme.of(context).colorScheme;
-    final dark = Theme.of(context).brightness == Brightness.dark;
+    final c = AppColors.of(context);
     return DraggableScrollableSheet(
       expand: false,
       initialChildSize: 0.75,
       minChildSize: 0.4,
       maxChildSize: 0.95,
-      builder: (context, scroll) => Padding(
-        padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-        // A tinted underlay keeps the text readable over a busy page.
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: scheme.surface.withValues(alpha: dark ? 0.72 : 0.55),
-            borderRadius: BorderRadius.circular(28),
-          ),
-          child: Glass(
-            radius: 28,
-            padding: EdgeInsets.zero,
-            child: ListView(
-              controller: scroll,
-              padding: const EdgeInsets.fromLTRB(20, 10, 20, 24),
+      builder: (context, scroll) => SheetFrame(
+        child: ListView(
+          controller: scroll,
+          padding: EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.xxl + MediaQuery.paddingOf(context).bottom),
+          children: [
+            const SheetHandle(),
+            Row(
               children: [
-                Center(
-                  child: Container(
-                    width: 36,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: scheme.onSurfaceVariant.withValues(alpha: 0.4),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
+                CategoryBadge(txn.category, size: 48),
+                const SizedBox(width: Space.md + 2),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(txn.title, style: t.titleLarge, maxLines: 2, overflow: TextOverflow.ellipsis),
+                      // As the message wrote it, when the name shown differs.
+                      if (txn.payee case final raw? when raw.trim().isNotEmpty && raw != txn.title)
+                        Text(
+                          raw,
+                          style: t.bodySmall?.copyWith(color: c.muted),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      const SizedBox(height: 2),
+                      Text(txn.credit ? 'Received' : 'Paid', style: t.bodyMedium?.copyWith(color: c.muted)),
+                    ],
                   ),
-                ),
-                const SizedBox(height: 16),
-                Row(
-                  children: [
-                    CategoryBadge(txn.category, size: 48),
-                    const SizedBox(width: 14),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(txn.title, style: t.titleLarge, maxLines: 2, overflow: TextOverflow.ellipsis),
-                          // As the message wrote it, when the name shown differs.
-                          if (txn.payee case final raw? when raw.trim().isNotEmpty && raw != txn.title)
-                            Text(
-                              raw,
-                              style: t.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          const SizedBox(height: 2),
-                          Text(
-                            txn.credit ? 'Received' : 'Paid',
-                            style: t.bodyMedium?.copyWith(color: scheme.onSurfaceVariant),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                Amount(
-                  txn.amountMinor,
-                  credit: txn.credit,
-                  // As in the list: credits get "+", debits no sign.
-                  signed: txn.credit,
-                  style: t.displaySmall?.copyWith(fontWeight: FontWeight.w600),
-                ),
-                const SizedBox(height: 16),
-                _Field(Icons.schedule, 'When', fullDateTime(txn.at)),
-                _Field(Icons.account_balance_outlined, 'Account', txn.account ?? 'Not named'),
-                _Field(txn.category.icon, 'Category', txn.category.label),
-                _Field(Icons.auto_awesome_outlined, 'Read by', readerLabel(txn.source)),
-                _Field(
-                  txn.verified ? Icons.verified_outlined : Icons.hourglass_empty,
-                  'Verified',
-                  txn.verified ? 'Verified' : 'Not yet',
-                  detail: txn.verified
-                      ? 'A confirmed format or a checked AI reading backs it.'
-                      : 'Only a provisional reading backs it so far.',
-                ),
-                if (txn.splitWith.isNotEmpty) _Field(Icons.call_split, 'Split with', txn.splitWith.join(', ')),
-                const SectionTitle('Messages'),
-                FutureBuilder<TxnDetail>(
-                  future: _detail,
-                  builder: (context, snap) {
-                    if (snap.hasError) {
-                      return Row(
-                        children: [
-                          Expanded(child: Text("Couldn't load the messages.", style: t.bodyMedium)),
-                          TextButton(
-                            onPressed: () => setState(() {
-                              _detail = _load();
-                            }),
-                            child: const Text('Retry'),
-                          ),
-                        ],
-                      );
-                    }
-                    final detail = snap.data;
-                    if (detail == null) {
-                      return const Padding(
-                        padding: EdgeInsets.all(12),
-                        child: Center(child: CircularProgressIndicator()),
-                      );
-                    }
-                    final actions = widget.actions?.call(context, detail) ?? const <Widget>[];
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (detail.messages.isEmpty) Text('No messages linked to this payment.', style: t.bodyMedium),
-                        for (final m in detail.messages)
-                          Padding(padding: const EdgeInsets.only(bottom: 10), child: MessageTile(m)),
-                        // Actions on this transaction (e.g. undo a decision).
-                        if (actions.isNotEmpty) ...[
-                          const SizedBox(height: 12),
-                          Wrap(spacing: 8, runSpacing: 8, children: actions),
-                        ],
-                      ],
-                    );
-                  },
                 ),
               ],
             ),
-          ),
+            const SizedBox(height: Space.xl),
+            Amount(
+              txn.amountMinor,
+              credit: txn.credit,
+              // As in the list: credits get "+", debits no sign.
+              signed: txn.credit,
+              style: heroAmountStyle(context, size: 40),
+            ),
+            const SizedBox(height: Space.xl),
+            Surface(
+              level: SurfaceLevel.raised,
+              radius: Radii.tile + 4,
+              padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.xs),
+              child: RowGroup(
+                children: [
+                  _Field(Icons.schedule, 'When', fullDateTime(txn.at)),
+                  _Field(Icons.account_balance_outlined, 'Account', txn.account ?? 'Not named'),
+                  _Field(txn.category.icon, 'Category', txn.category.label),
+                  _Field(Icons.auto_awesome_outlined, 'Read by', readerLabel(txn.source)),
+                  _Field(
+                    txn.verified ? Icons.verified_outlined : Icons.hourglass_empty,
+                    'Verified',
+                    txn.verified ? 'Verified' : 'Not yet',
+                    detail: txn.verified
+                        ? 'A confirmed format or a checked AI reading backs it.'
+                        : 'Only a provisional reading backs it so far.',
+                  ),
+                  if (txn.splitWith.isNotEmpty) _Field(Icons.call_split, 'Split with', txn.splitWith.join(', ')),
+                ],
+              ),
+            ),
+            const SectionTitle('Messages'),
+            FutureBuilder<TxnDetail>(
+              future: _detail,
+              builder: (context, snap) {
+                if (snap.hasError) {
+                  return Row(
+                    children: [
+                      Expanded(child: Text("Couldn't load the messages.", style: t.bodyMedium)),
+                      TextButton(
+                        onPressed: () => setState(() {
+                          _detail = _load();
+                        }),
+                        child: const Text('Retry'),
+                      ),
+                    ],
+                  );
+                }
+                final detail = snap.data;
+                if (detail == null) {
+                  return const Padding(
+                    padding: EdgeInsets.all(Space.md),
+                    child: Center(child: CircularProgressIndicator()),
+                  );
+                }
+                final actions = widget.actions?.call(context, detail) ?? const <Widget>[];
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (detail.messages.isEmpty)
+                      Text('No messages linked to this payment.', style: t.bodyMedium?.copyWith(color: c.muted)),
+                    for (final m in detail.messages)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: Space.sm + 2),
+                        child: MessageTile(m),
+                      ),
+                    // Actions on this transaction (e.g. undo a decision).
+                    if (actions.isNotEmpty) ...[
+                      const SizedBox(height: Space.md),
+                      Wrap(spacing: Space.sm, runSpacing: Space.sm, children: actions),
+                    ],
+                  ],
+                );
+              },
+            ),
+          ],
         ),
       ),
     );
@@ -226,7 +213,6 @@ Future<void> showMessageSheet(BuildContext context, Future<LinkedMessage?> Funct
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    backgroundColor: Colors.transparent,
     elevation: 0,
     builder: (_) {
       final sheet = _MessageSheet(message);
@@ -258,48 +244,45 @@ class _MessageSheetState extends State<_MessageSheet> {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
-    final scheme = Theme.of(context).colorScheme;
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: scheme.surface.withValues(alpha: dark ? 0.72 : 0.55),
-          borderRadius: BorderRadius.circular(28),
-        ),
-        child: Glass(
-          radius: 28,
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-          child: FutureBuilder<LinkedMessage?>(
-            future: _message,
-            builder: (context, snap) {
-              final Widget body;
-              if (snap.hasError) {
-                body = Row(
-                  children: [
-                    Expanded(child: Text("Couldn't load the message.", style: t.bodyMedium)),
-                    TextButton(
-                      onPressed: () => setState(() {
-                        _message = _load();
-                      }),
-                      child: const Text('Retry'),
-                    ),
-                  ],
-                );
-              } else if (snap.connectionState != ConnectionState.done) {
-                body = const Center(child: CircularProgressIndicator());
-              } else if (snap.data == null) {
-                body = Text('This message is no longer stored.', style: t.bodyMedium);
-              } else {
-                body = MessageTile(snap.data!);
-              }
-              return Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [const SectionTitle('Message'), body],
+    return SheetFrame(
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.xxl + MediaQuery.paddingOf(context).bottom),
+        child: FutureBuilder<LinkedMessage?>(
+          future: _message,
+          builder: (context, snap) {
+            final Widget body;
+            if (snap.hasError) {
+              body = Row(
+                children: [
+                  Expanded(child: Text("Couldn't load the message.", style: t.bodyMedium)),
+                  TextButton(
+                    onPressed: () => setState(() {
+                      _message = _load();
+                    }),
+                    child: const Text('Retry'),
+                  ),
+                ],
               );
-            },
-          ),
+            } else if (snap.connectionState != ConnectionState.done) {
+              body = const Center(child: CircularProgressIndicator());
+            } else if (snap.data == null) {
+              body = Text('This message is no longer stored.', style: t.bodyMedium);
+            } else {
+              body = MessageTile(snap.data!);
+            }
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const SheetHandle(),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(Space.xs, 0, Space.xs, Space.md),
+                  child: Text('Message', style: t.titleMedium),
+                ),
+                body,
+              ],
+            );
+          },
         ),
       ),
     );
@@ -344,21 +327,21 @@ class _DecisionRowState extends State<_DecisionRow> {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
-    final scheme = Theme.of(context).colorScheme;
-    return Glass(
-      blur: false,
-      radius: 18,
-      padding: const EdgeInsets.fromLTRB(14, 8, 8, 8),
+    final c = AppColors.of(context);
+    return Surface(
+      level: SurfaceLevel.raised,
+      radius: Radii.tile,
+      padding: const EdgeInsets.fromLTRB(Space.md, Space.sm, Space.sm, Space.sm),
       child: Row(
         children: [
-          Icon(Icons.person_outline, size: 20, color: scheme.primary),
-          const SizedBox(width: 10),
+          const IconDisc(Icons.person_outline, size: 32),
+          const SizedBox(width: Space.md),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text('Decided by you', style: t.titleSmall),
-                Text(widget.decision.label, style: t.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
+                Text(widget.decision.label, style: t.bodySmall?.copyWith(color: c.muted)),
               ],
             ),
           ),
@@ -379,24 +362,27 @@ class _Field extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
-    final scheme = Theme.of(context).colorScheme;
+    final muted = AppColors.of(context).muted;
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 7),
+      padding: const EdgeInsets.symmetric(vertical: Space.md),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, size: 20, color: scheme.onSurfaceVariant),
-          const SizedBox(width: 12),
+          Icon(icon, size: 18, color: muted),
+          const SizedBox(width: Space.md),
           SizedBox(
             width: 84,
-            child: Text(label, style: t.bodyMedium?.copyWith(color: scheme.onSurfaceVariant)),
+            child: Text(label, style: t.bodyMedium?.copyWith(color: muted)),
           ),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(value, style: t.bodyMedium),
-                if (detail != null) Text(detail!, style: t.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
+                Text(value, style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w500)),
+                if (detail != null) ...[
+                  const SizedBox(height: 2),
+                  Text(detail!, style: t.bodySmall?.copyWith(color: muted)),
+                ],
               ],
             ),
           ),
@@ -406,7 +392,7 @@ class _Field extends StatelessWidget {
   }
 }
 
-/// One linked message. Plain (no blur): it sits inside the sheet's glass.
+/// One linked message, on a raised tile inside the sheet.
 class MessageTile extends StatelessWidget {
   const MessageTile(this.message, {super.key});
   final LinkedMessage message;
@@ -414,7 +400,7 @@ class MessageTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
-    final scheme = Theme.of(context).colorScheme;
+    final c = AppColors.of(context);
     final m = message;
     final at = m.at;
     // The institution heads the tile; the sender's code goes in the meta line.
@@ -431,39 +417,39 @@ class MessageTile extends StatelessWidget {
     Widget text = body == null
         ? Text(
             'The message text is no longer stored.',
-            style: t.bodySmall?.copyWith(color: scheme.onSurfaceVariant, fontStyle: FontStyle.italic),
+            style: t.bodySmall?.copyWith(color: c.muted, fontStyle: FontStyle.italic),
           )
-        : SelectableText(body, style: t.bodyMedium);
+        : SelectableText(body, style: t.bodyMedium?.copyWith(height: 1.4));
     if (body != null && hidden) {
       text = Semantics(
         label: 'Message hidden',
         child: ExcludeSemantics(
           child: ImageFiltered(
             imageFilter: ImageFilter.blur(sigmaX: 7, sigmaY: 7),
-            child: Text(body, style: t.bodyMedium),
+            child: Text(body, style: t.bodyMedium?.copyWith(height: 1.4)),
           ),
         ),
       );
     }
-    return Glass(
-      blur: false,
-      radius: 18,
-      padding: const EdgeInsets.all(14),
+    return Surface(
+      level: SurfaceLevel.raised,
+      radius: Radii.tile,
+      padding: const EdgeInsets.all(Space.lg),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Icon(m.kind.icon, size: 18, color: scheme.primary),
-              const SizedBox(width: 8),
+              Icon(m.kind.icon, size: 18, color: c.accent),
+              const SizedBox(width: Space.sm),
               Expanded(
                 child: Text(heading, style: t.titleSmall, maxLines: 1, overflow: TextOverflow.ellipsis),
               ),
             ],
           ),
           const SizedBox(height: 2),
-          Text(meta, style: t.bodySmall?.copyWith(color: scheme.onSurfaceVariant)),
-          const SizedBox(height: 8),
+          Text(meta, style: t.bodySmall?.copyWith(color: c.muted)),
+          const SizedBox(height: Space.sm + 2),
           text,
         ],
       ),

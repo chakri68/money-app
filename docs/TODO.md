@@ -54,8 +54,8 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
 
 Then:
 
-1. **The real UI on the phone, on the ledger** (the glass designs exist in the
-   web preview with sample data; the phone still shows placeholder screens):
+1. **The real UI on the phone, on the ledger** (branch `real-ui`; see Done; the
+   glass look was replaced by solid surfaces on 2026-12-03):
    - Overview: spend this month, upcoming charges, coverage meter, from the ledger.
    - Activity: the real transaction list from the ledger (one row per payment,
      its messages underneath); job and format cards move to a settings page.
@@ -99,7 +99,8 @@ Branch `real-ui`:
 - Held readings (`needsReview`, skipped by the ledger) on the Review tab with their reason, the amount only when checked, Show message, candidates for Same (same amount and direction, ±3 days) and the three decisions; parser holds the model has not read wait apart when a model is installed (`c346fa1`; plan `3b7e86e`)
 - Review fixes: the device shell test waits for loads (no flaky `pumpAndSettle` under the spinner); the basic parser's amount-less "not a completed" holds are held back, not counted; format items not counted (`1d1f345`)
 - First-run setup for new installs: SMS permission (denied: go on, Settings later) → Track from (three choices) → import with the count → local model (picker, or skip) → done; every step skippable, Back and system back go one step back; `settings:setup` in the capture key-value store; an existing install (Track-from saved or stored messages) is marked done without the flow; the session starts after setup; preview `?state=firstrun` (`3346e88`)
-- Readable payees and categories; sheet polish: display names (`displayPayee`: merchant suggestion first, brand from a business UPI id, "UPI ••1234" for personal ones, ALL CAPS title-cased with acronyms kept, card '*' and Pvt/Ltd/Sub noise dropped, never a reference such as a mandate UMN; Upcoming falls back to "AutoPay"); raw counterparty under the name in the sheet; subscriptions and rent categories; one `sms:` id helper in ingestion; per-row catch in Kotlin `messages` and a channel test; one sign convention (debits unsigned, credits "+"); institution as the message tile heading; setup: Start always opens the app, the saved Track-from date shows after a restart (commit `Readable payees and categories; sheet polish`)
+- Readable payees and categories; sheet polish: display names (`displayPayee`: merchant suggestion first, brand from a business UPI id, "UPI ••1234" for personal ones, ALL CAPS title-cased with acronyms kept, card '*' and Pvt/Ltd/Sub noise dropped, never a reference such as a mandate UMN; Upcoming falls back to "AutoPay"); raw counterparty under the name in the sheet; subscriptions and rent categories; one `sms:` id helper in ingestion; per-row catch in Kotlin `messages` and a channel test; one sign convention (debits unsigned, credits "+"); institution as the message tile heading; setup: Start always opens the app, the saved Track-from date shows after a restart (`3ab1047`)
+- Restyle (the owner rejected the glass look): design tokens in `lib/app/theme.dart` (`AppColors` light/dark, emerald accent, muted red, muted category set, `Space`, `Radii`, tabular hero amount); solid `Surface` cards with hairline borders; frosted glass only on the floating tab bar, the top bar once a page scrolls under it and bottom sheets (`lib/app/surfaces.dart`, `glass.dart` and the gradient backdrop gone); Overview hero number with Income and Left/Over by stat tiles; inverted filter pills; light and dark follow the system; preview `?open=settings|txn|message` for screenshots (commit `Restyle: solid surfaces, emerald accent, glass only on floating chrome`)
 
 Branch `track-from`:
 - Track from a date: import, read, record and count only from it; default start of this month, saved once; Activity row with three choices (`baddd09`); formats card and decisions follow the date (`571d0ce`)

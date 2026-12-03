@@ -1,7 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../app/glass.dart';
 import '../../app/setup_actions.dart';
+import '../../app/surfaces.dart';
+import '../../app/theme.dart';
 
 /// First-run setup for a new install: SMS permission → Track from → import
 /// → local model → done. Every step can be skipped (the app works with no
@@ -136,7 +137,7 @@ class _FirstRunPageState extends State<FirstRunPage> {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
-    final scheme = Theme.of(context).colorScheme;
+    final c = AppColors.of(context);
     final (title, body, primary, skip) = switch (_step) {
       _Step.sms => _sms(t),
       _Step.trackFrom => _trackFrom(t),
@@ -149,75 +150,75 @@ class _FirstRunPageState extends State<FirstRunPage> {
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop && !_busy) _back();
       },
-      child: GradientBackdrop(
-        child: Scaffold(
-          backgroundColor: Colors.transparent,
-          body: SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    'Set up Money · step ${_step.index + 1} of ${_Step.values.length}',
-                    style: t.labelLarge?.copyWith(color: scheme.onSurfaceVariant),
-                  ),
-                  const SizedBox(height: 8),
-                  _Dots(count: _Step.values.length, at: _step.index),
-                  const SizedBox(height: 20),
-                  Text(title, style: t.headlineMedium?.copyWith(fontWeight: FontWeight.w600)),
-                  const SizedBox(height: 16),
-                  Expanded(
-                    child: SingleChildScrollView(
-                      child: Glass(
+      child: Scaffold(
+        body: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(Space.page + Space.xs, Space.xl, Space.page + Space.xs, Space.lg),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _Dots(count: _Step.values.length, at: _step.index),
+                const SizedBox(height: Space.md),
+                Text('Set up Money · step ${_step.index + 1} of ${_Step.values.length}', style: labelStyle(context)),
+                const SizedBox(height: Space.xs),
+                Text(title, style: t.headlineMedium),
+                const SizedBox(height: Space.xl),
+                Expanded(
+                  child: SingleChildScrollView(
+                    child: Surface(
+                      padding: const EdgeInsets.all(Space.xl),
+                      child: DefaultTextStyle.merge(
+                        style: const TextStyle(height: 1.45),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             ...body,
                             if (_note != null) ...[
-                              const SizedBox(height: 12),
-                              Text(_note!, style: t.bodySmall?.copyWith(color: scheme.error)),
+                              const SizedBox(height: Space.md),
+                              Text(_note!, style: t.bodySmall?.copyWith(color: c.negative)),
                             ],
                           ],
                         ),
                       ),
                     ),
                   ),
-                  const SizedBox(height: 12),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      if (_step != _Step.sms) TextButton(onPressed: _busy ? null : _back, child: const Text('Back')),
-                      Expanded(
-                        child: Wrap(
-                          alignment: WrapAlignment.end,
-                          spacing: 8,
-                          runSpacing: 4,
-                          children: [
-                            if (skip != null) TextButton(onPressed: _busy ? null : skip.$2, child: Text(skip.$1)),
-                            FilledButton(
-                              onPressed: _busy ? null : primary.$2,
-                              child: _busy
-                                  ? const SizedBox(
-                                      width: 18,
-                                      height: 18,
-                                      child: CircularProgressIndicator(strokeWidth: 2),
-                                    )
-                                  : Text(primary.$1),
-                            ),
-                          ],
-                        ),
+                ),
+                const SizedBox(height: Space.md),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    if (_step != _Step.sms) TextButton(onPressed: _busy ? null : _back, child: const Text('Back')),
+                    Expanded(
+                      child: Wrap(
+                        alignment: WrapAlignment.end,
+                        spacing: 8,
+                        runSpacing: 4,
+                        children: [
+                          if (skip != null) TextButton(onPressed: _busy ? null : skip.$2, child: Text(skip.$1)),
+                          FilledButton(
+                            onPressed: _busy ? null : primary.$2,
+                            child: _busy
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(strokeWidth: 2),
+                                  )
+                                : Text(primary.$1),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
-                ],
-              ),
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
         ),
       ),
     );
   }
+
+  TextStyle? _muted(TextTheme t) => t.bodySmall?.copyWith(color: AppColors.of(context).muted);
 
   /// A step: its title, its content, its main button, and its skip button.
   _StepView _sms(TextTheme t) {
@@ -240,7 +241,7 @@ class _FirstRunPageState extends State<FirstRunPage> {
             'Allow it later in Settings.',
           )
         else
-          Text('Android asks you to allow reading and receiving SMS.', style: t.bodySmall),
+          Text('Android asks you to allow reading and receiving SMS.', style: _muted(t)),
       ],
       granted || _denied ? ('Continue', _next) : ('Allow SMS access', _allowSms),
       granted ? null : (_denied ? ('Ask again', _allowSms) : ('Not now', _next)),
@@ -269,7 +270,7 @@ class _FirstRunPageState extends State<FirstRunPage> {
                 RadioListTile<int>(
                   contentPadding: EdgeInsets.zero,
                   value: i,
-                  title: Text(c.label),
+                  title: Text(c.label, style: t.bodyLarge?.copyWith(fontWeight: FontWeight.w500)),
                   subtitle: Text(c.date),
                 ),
             ],
@@ -333,7 +334,7 @@ class _FirstRunPageState extends State<FirstRunPage> {
         style: t.bodyMedium,
       ),
       const SizedBox(height: 8),
-      Text('Long reads run while the phone charges with the screen off.', style: t.bodySmall),
+      Text('Long reads run while the phone charges with the screen off.', style: _muted(t)),
       if (_model != null || _hasModel) ...[
         const SizedBox(height: 12),
         _Status(Icons.check_circle_outline, _model == null ? 'A model is installed.' : 'Installed $_model.'),
@@ -357,7 +358,7 @@ class _FirstRunPageState extends State<FirstRunPage> {
         Text('The model reads your messages on the charger; some may wait on Review until then.', style: t.bodyMedium),
       ],
       const SizedBox(height: 8),
-      Text('Everything here can be changed in Settings (the gear on Overview).', style: t.bodySmall),
+      Text('Everything here can be changed in Settings (the gear on Overview).', style: _muted(t)),
     ],
     ('Start', _finish),
     null,
@@ -371,11 +372,11 @@ class _Status extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final c = AppColors.of(context);
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Icon(icon, size: 20, color: scheme.primary),
+        Icon(icon, size: 20, color: c.accent),
         const SizedBox(width: 8),
         Expanded(child: Text(text, style: Theme.of(context).textTheme.bodyMedium)),
       ],
@@ -383,7 +384,7 @@ class _Status extends StatelessWidget {
   }
 }
 
-/// Step dots: done and current filled, the rest outlined.
+/// Step progress: one segment per step, done and current in the accent.
 class _Dots extends StatelessWidget {
   const _Dots({required this.count, required this.at});
   final int count;
@@ -391,17 +392,15 @@ class _Dots extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final c = AppColors.of(context);
     return Row(
       children: [
         for (var i = 0; i < count; i++)
-          Container(
-            width: i == at ? 22 : 8,
-            height: 8,
-            margin: const EdgeInsets.only(right: 6),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(4),
-              color: i <= at ? scheme.primary : scheme.outlineVariant,
+          Expanded(
+            child: Container(
+              height: 4,
+              margin: EdgeInsets.only(right: i == count - 1 ? 0 : 6),
+              decoration: BoxDecoration(borderRadius: BorderRadius.circular(2), color: i <= at ? c.accent : c.border),
             ),
           ),
       ],

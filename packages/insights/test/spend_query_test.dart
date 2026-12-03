@@ -47,10 +47,10 @@ void main() {
     expect(v(Measure.average), 950);
     expect(v(Measure.max), 2000);
     expect(v(Measure.min), 300);
-    expect(v(Measure.lastDate), DateTime(2026, 11, 30, 12).microsecondsSinceEpoch);
     expect(v(Measure.ownShare), 3700);
     expect(v(Measure.net, flow: null), 7777 - 3800, reason: 'spend and income, never transfers');
     expect(evaluate(SpendQuery(period: Period.month(DateTime(2027)), measure: Measure.average), ps).value, isNull);
+    expect(() => SpendQuery(period: nov, measure: Measure.net), throwsA(isA<AssertionError>()));
   });
 
   test('group by day, week and month: every bucket, in order', () {
@@ -66,6 +66,13 @@ void main() {
     expect(week.series.first, 1500);
     expect(week.series.fold(0, (a, b) => a + b), 3800);
     expect(week.groups.last.period?.end, DateTime(2026, 12));
+    final sunday = evaluate(SpendQuery(period: nov, groupBy: GroupBy.week, weekStart: DateTime.sunday), ps);
+    expect(sunday.groups.first.period, Period.week(DateTime(2026, 11), firstDay: DateTime.sunday));
+    expect(sunday.series.fold(0, (a, b) => a + b), 3800);
+    expect(
+      SpendQuery(period: nov, groupBy: GroupBy.week, weekStart: DateTime.sunday),
+      isNot(SpendQuery(period: nov, groupBy: GroupBy.week)),
+    );
     final year = evaluate(SpendQuery(period: Period.year(DateTime(2026)), groupBy: GroupBy.month), ps);
     expect(year.series, [for (var m = 1; m <= 12; m++) m == 11 ? 3800 : (m == 12 ? 9999 : 0)]);
   });

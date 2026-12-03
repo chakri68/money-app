@@ -21,10 +21,9 @@ enum Measure {
   /// The smallest payment.
   min,
 
-  /// When the newest payment was ([Aggregate.lastAt]).
-  lastDate,
-
-  /// Income − spend (query with `flow: null` to see both).
+  /// Income − spend. Needs both flows: a query measuring it must have
+  /// `flow: null` (asserted). "When was the last one" is [Aggregate.lastAt],
+  /// not a measure.
   net,
 
   /// Your part: each amount less the others' shares ([Payment.ownShareMinor]).
@@ -38,7 +37,8 @@ enum GroupBy {
   /// Every local day of the period, in order, empty days included.
   day,
 
-  /// Every week (Monday first) touching the period, in order.
+  /// Every week touching the period, starting on [SpendQuery.weekStart],
+  /// in order.
   week,
 
   /// Every calendar month touching the period, in order.
@@ -80,7 +80,10 @@ final class SpendQuery {
     this.minMinor,
     this.maxMinor,
     this.top,
-  }) : assert(top == null || top >= 0);
+    this.weekStart = DateTime.monday,
+  }) : assert(top == null || top >= 0),
+       assert(measure != Measure.net || flow == null, 'net needs both flows: pass flow: null'),
+       assert(weekStart >= DateTime.monday && weekStart <= DateTime.sunday);
 
   final Period period;
   final MoneyFlow? flow;
@@ -109,6 +112,10 @@ final class SpendQuery {
 
   /// Key groups (not time ones) kept, after sorting by [measure]; null: all.
   final int? top;
+
+  /// The first day of a week for [GroupBy.week] (`DateTime.monday`..`sunday`),
+  /// as [Period.week] takes it.
+  final int weekStart;
 
   /// Whether [p] is counted.
   bool matches(Payment p) =>
@@ -142,6 +149,7 @@ final class SpendQuery {
       if (minMinor case final m?) 'amount >= $m',
       if (maxMinor case final m?) 'amount <= $m',
       if (groupBy != GroupBy.none) 'by ${groupBy.name}',
+      if (groupBy == GroupBy.week && weekStart != DateTime.monday) 'weeks from day $weekStart',
       if (top case final t?) 'top $t',
     ].join('; ');
   }
@@ -189,16 +197,14 @@ final class Aggregate {
   /// Floored; null with no payments.
   int? get averageMinor => count == 0 ? null : totalMinor ~/ count;
 
-  /// [m] as a number: amounts in paise, [Measure.count] a count,
-  /// [Measure.lastDate] microseconds since the epoch (use [lastAt]); null
-  /// when there is nothing to measure.
+  /// [m] as a number: amounts in paise, [Measure.count] a count; null when
+  /// there is nothing to measure.
   int? valueOf(Measure m) => switch (m) {
     Measure.total => totalMinor,
     Measure.count => count,
     Measure.average => averageMinor,
     Measure.max => maxMinor,
     Measure.min => minMinor,
-    Measure.lastDate => lastAt?.microsecondsSinceEpoch,
     Measure.net => netMinor,
     Measure.ownShare => ownMinor,
   };
@@ -303,7 +309,7 @@ SpendResult evaluate(SpendQuery query, Iterable<Payment> payments) {
 List<Group> _groups(SpendQuery q, List<Payment> matched) {
   if (q.groupBy == GroupBy.none) return const [];
   if (q.groupBy.isTime) {
-    final buckets = _buckets(q.groupBy, q.period);
+    final buckets = _buckets(q.groupBy, q.period, q.weekStart);
     final figures = List.filled(buckets.length, const Aggregate());
     for (final p in matched) {
       // Buckets are in order and cover the period: the first that holds it.
@@ -350,11 +356,11 @@ List<Group> _groups(SpendQuery q, List<Payment> matched) {
 
 /// The time buckets of [by] that touch [period], in order; the first and
 /// last are cut to the period.
-List<Period> _buckets(GroupBy by, Period period) {
+List<Period> _buckets(GroupBy by, Period period, int weekStart) {
   if (period.start == period.end) return const [];
   Period whole(DateTime t) => switch (by) {
     GroupBy.day => Period.day(t),
-    GroupBy.week => Period.week(t),
+    GroupBy.week => Period.week(t, firstDay: weekStart),
     _ => Period.month(t),
   };
   final out = <Period>[];

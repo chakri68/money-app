@@ -116,9 +116,11 @@ final class Recurrence {
 /// [tolerancePercent] of the band's smallest), so a subscription at a shop
 /// you also buy from is its own candidate; when a band keeps no cadence,
 /// its most common exact amount is tried alone. Two payments to one payee on the
-/// same day in one band are two parallel series. A band that starts right
-/// where another ends (no other payment of the payee between, the gap and
-/// its own gaps fitting the same cadence) continues it at a new price.
+/// same day in one band are two parallel series. A band that starts one
+/// cadence after another ends (its own gaps on the same cadence; payments
+/// of other amounts between are ignored) continues it at a new price; when
+/// several could, the one keeping the cadence and closest to the expected
+/// date does.
 /// A series needs at least 3 in 4 gaps of one [Cadence] and
 /// [minOccurrences] payments (yearly: at most 2).
 List<Recurrence> findRecurrences(
@@ -136,21 +138,26 @@ List<Recurrence> findRecurrences(
   final out = <Recurrence>[];
   for (final MapEntry(key: (key, flow), value: all) in groups.entries) {
     all.sort(byTime);
-    final position = {for (final (i, p) in all.indexed) p.id: i};
     final pieces = [for (final band in _bands(all, tolerancePercent)) ..._pieces(band)]
       ..sort((a, b) => byTime(a.first, b.first));
     final chains = <List<List<Payment>>>[];
-    for (final piece in pieces) {
-      final own = piece.length > 1 ? _cadenceOf(piece) : null;
+    for (final (i, piece) in pieces.indexed) {
       List<List<Payment>>? into;
       for (final chain in chains) {
-        final last = chain.last.last;
-        final cadence = _cadenceOf(chain.expand((s) => s).toList());
-        if (cadence == null || byTime(last, piece.first) >= 0) continue;
-        if (own != null && own != cadence) continue;
-        if (!cadence.fits(daysBetween(last.at, piece.first.at))) continue;
-        // Adjacent in the payee's own timeline: nothing else paid between.
-        if (position[piece.first.id]! != position[last.id]! + 1) continue;
+        final series = chain.expand((s) => s).toList();
+        final cadence = _cadenceOf(series);
+        if (cadence == null || !_continues(piece, series, cadence)) continue;
+        // Payments of other amounts between are ignored (a shop you also
+        // buy from); of the pieces that could continue the series, the one
+        // that keeps its cadence and comes closest to the expected date does.
+        final expected = _next(cadence, series);
+        int rank(List<Payment> p) =>
+            (p.length > 1 && _cadenceOf(p) == cadence ? 0 : 100000) + daysBetween(expected, p.first.at).abs();
+        final rivals = [
+          for (final other in pieces.skip(i + 1))
+            if (_continues(other, series, cadence)) other,
+        ];
+        if (rivals.any((r) => rank(r) < rank(piece))) continue;
         into = chain;
         break;
       }
@@ -229,6 +236,17 @@ Recurrence? _recurrence(
     confidence: 100 * fit * length * (4 * tol - 3 * capped) ~/ (gaps.length * 4 * 4 * tol),
     paymentIds: List.unmodifiable([for (final p in series) p.id]),
   );
+}
+
+/// [piece] could continue [series] (oldest first) at [cadence]: it starts
+/// after the series' last payment, one cadence on, and keeps the same
+/// cadence itself when it has several payments.
+bool _continues(List<Payment> piece, List<Payment> series, Cadence cadence) {
+  final last = series.last;
+  if (byTime(last, piece.first) >= 0) return false;
+  if (!cadence.fits(daysBetween(last.at, piece.first.at))) return false;
+  final own = piece.length > 1 ? _cadenceOf(piece) : null;
+  return own == null || own == cadence;
 }
 
 /// The cadence most gaps fit (ties: the shorter), and how many fit.

@@ -575,6 +575,14 @@ List<PersonBalance> balancesOf(
           amountMinor: value,
           member: member,
           parts: member == null || value <= 0 ? const [] : openPartsIn(g, member),
+          latestAt: member == null
+              ? null
+              : [
+                  for (final e in g.entries)
+                    if (e.paidBy?.personId == member.personId ||
+                        e.split.shares.any((x) => x.personId == member.personId || personKey(x.name) == key))
+                      e.at,
+                ].fold<DateTime?>(null, (a, b) => a == null || b.isAfter(a) ? b : a),
         ),
       );
       byKey.putIfAbsent(key, () => (names[key] ?? key, <PersonShare>[]));
@@ -609,7 +617,10 @@ List<PersonBalance> balancesOf(
         ]
         // Someone only in groups, with nothing between them and the owner there:
         // their groups' pages show them.
-        ..removeWhere((p) => p.amountMinor == 0 && p.groups.isEmpty && p.loosePayments.isEmpty);
+        // (one a payment settled a line for stays, for its Undo on their sheet).
+        ..removeWhere(
+          (p) => p.amountMinor == 0 && p.groups.isEmpty && p.loosePayments.isEmpty && p.paidInGroups.isEmpty,
+        );
   out.sort((a, b) {
     final c = b.amountMinor.abs().compareTo(a.amountMinor.abs());
     return c != 0 ? c : a.name.toLowerCase().compareTo(b.name.toLowerCase());

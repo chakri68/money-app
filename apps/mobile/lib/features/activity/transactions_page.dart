@@ -39,8 +39,12 @@ class TransactionsPage extends StatefulWidget {
     this.lastEntryAccount,
     this.trackedFrom,
     this.focus,
+    this.groups = const [],
   });
   final List<Txn> txns;
+
+  /// Groups (T14), archived ones too: a payment's sheet names its group.
+  final List<GroupView> groups;
   final DateTime? now;
 
   /// Loads a tapped transaction's linked messages for its detail sheet.
@@ -349,6 +353,7 @@ class _TransactionsPageState extends State<TransactionsPage> {
                               payeeMemory: widget.payeeMemory,
                               accounts: widget.accounts,
                               trackedFrom: widget.trackedFrom,
+                              groups: widget.groups,
                             ),
                             onLongPress: widget.splits == null || tx.id == null ? null : () => _split(context, tx),
                           ),

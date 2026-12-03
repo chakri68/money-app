@@ -77,10 +77,16 @@ final class GroupPayback extends Payback {
 /// payments in a group are netted by its plan, so they are never matched
 /// one by one: the line is.
 final class GroupLine {
-  const GroupLine({required this.groupId, required this.personId, required this.amountMinor});
+  const GroupLine({required this.groupId, required this.personId, required this.amountMinor, this.latestAt});
   final String groupId;
   final String personId;
   final int amountMinor;
+
+  /// When the latest entry in the group with [personId] in it was made (a
+  /// part of theirs, an expense they paid or share, a settle-up to or from
+  /// them): money that came in before it never settles the line by itself
+  /// (old money never settles a newer debt). Null: unknown, never.
+  final DateTime? latestAt;
 }
 
 /// The credit is from someone who owes you, but matches neither what is open
@@ -125,8 +131,9 @@ final class InexactPayback extends Payback {
 ///   part; several with that amount → the oldest
 ///   ([ExactPayback.sameAmount]);
 /// * else exactly one of P's [groupLines] (what they pay you in a group's
-///   plan) with exactly the credit's amount, not settled by an earlier
-///   credit → [GroupPayback] (several: a suggestion);
+///   plan) with exactly the credit's amount, every entry of theirs in it
+///   from before the credit ([GroupLine.latestAt]), not settled by an
+///   earlier credit → [GroupPayback] (several: a suggestion);
 /// * else, when P owes you (balance > 0) exactly the credit's amount and
 ///   every open part between you (both ways) is from before the credit, with
 ///   nothing else between you (no payment P paid for) → [ExactPayback.whole]
@@ -185,7 +192,7 @@ List<Payback> matchPaybacks(
     ];
     final sameLine = [
       for (final l in openLines)
-        if (l.amountMinor == c.amountMinor) l,
+        if (l.amountMinor == c.amountMinor && l.latestAt != null && l.latestAt!.isBefore(c.at)) l,
     ];
     final owed = (balance[person] ?? 0) + openLines.fold<int>(0, (a, l) => a + l.amountMinor);
     final same = [

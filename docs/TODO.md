@@ -69,6 +69,11 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   "Settled what they owed in <trip>", Undo takes it all back); a payment
   of another amount offers the trip line under Apply…; a trip settled with
   Mark settled stays settled when the friend later pays a loose split.
+  Re-review: Pay starts `upi://pay` with `CATEGORY_BROWSABLE` (`Share.kt`),
+  which only reaches UPI apps whose filter declares BROWSABLE: check GPay,
+  PhonePe, Paytm and BHIM each open from Pay, then keep or drop the
+  category (N5). Money a friend sent before a trip's entries is offered,
+  not settled; deleting a settle-up a payment made undoes that payment.
 - **A UPI QR image with a reminder** (T12 review I2): send a QR of the same
   `upi://pay` link as an image with the text (`ACTION_SEND` image/png with
   `EXTRA_TEXT`, a `FileProvider` URI with a read grant), since GPay,

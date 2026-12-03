@@ -23,6 +23,10 @@ import 'share.dart';
 import 'snapshot.dart';
 import 'split_actions.dart';
 
+/// A settle-up a friend's payment made (T14 review I1/N4): its id is this
+/// and the credit's id; it is that payment's, undone through `Paybacks`.
+const paybackEntryPrefix = 'entry:payback:';
+
 /// The owner's id in a group's figures: never a person's key (names are
 /// never blank).
 const youKey = '';
@@ -263,8 +267,13 @@ final class PersonGroupLine {
     required this.amountMinor,
     this.member,
     this.parts = const [],
+    this.latestAt,
   });
   final int groupId;
+
+  /// When the latest entry in the group with them in it was made (T13's
+  /// rule: money from before it never settles the line by itself).
+  final DateTime? latestAt;
 
   /// The group's name.
   final String name;
@@ -613,6 +622,19 @@ final class Groups {
   /// [settle] left it at); what was taken back, in all (0: nothing, it
   /// changed since).
   Future<int> undo(SettledLine s) => actions.undoSettle(s);
+
+  /// Deletes entry [id]. A settle-up a friend's payment made
+  /// ([paybackEntryPrefix]) is that payment's: deleting it is the payment's
+  /// Undo, which takes back the parts it paid too and keeps its record
+  /// right (T14 review N4). Else the entry alone.
+  Future<bool> deleteEntry(String id) async {
+    final paybacks = splits.paybacks;
+    if (id.startsWith(paybackEntryPrefix) && paybacks != null) {
+      final creditId = id.substring(paybackEntryPrefix.length);
+      if (await paybacks.log.read(creditId) != null) return await paybacks.undo(creditId) > 0;
+    }
+    return actions.deleteGroupEntry(id);
+  }
 
   /// The pay link for [line] (the owner pays [to]) to [to]'s UPI id: the
   /// exact amount, the group's name as the note. Null when they have no

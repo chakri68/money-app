@@ -283,6 +283,7 @@ class OverviewPage extends StatelessWidget {
                           payeeMemory: data.payees,
                           accounts: data.accounts,
                           trackedFrom: data.trackedFrom,
+                          groups: data.groups,
                         ),
                       ),
                   ],

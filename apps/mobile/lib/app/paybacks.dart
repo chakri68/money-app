@@ -21,7 +21,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart' show debugPrint, immutable;
 import 'package:money_domain/money_domain.dart' show vpasIn;
 
-import 'groups.dart' show GroupActions, GroupPart, PersonGroupLine, partsPaidBy;
+import 'groups.dart' show GroupActions, GroupPart, PersonGroupLine, partsPaidBy, paybackEntryPrefix;
 import 'insights.dart';
 import 'kv.dart';
 import 'nudges/nudge.dart';
@@ -103,8 +103,13 @@ class PaybackRecord {
     this.groupMinor = 0,
     this.entryId,
     this.entryMinor = 0,
+    this.also,
     required this.at,
   });
+
+  /// A group whose line it also matched exactly (it settled a part): the
+  /// nudge says so, so the owner can Undo and apply it to the line.
+  final String? also;
 
   /// The credit's transaction id.
   final String creditId;
@@ -153,7 +158,7 @@ class PaybackRecord {
 
   /// The settle-up entry's id for this credit: one per credit, so a run
   /// cut after writing it never writes a second.
-  String get groupEntryId => 'entry:payback:$creditId';
+  String get groupEntryId => '$paybackEntryPrefix$creditId';
 
   /// When [state] was reached.
   final DateTime at;
@@ -199,6 +204,7 @@ class PaybackRecord {
     groupMinor: clearGroup ? 0 : groupMinor ?? this.groupMinor,
     entryId: clearGroup ? null : entryId ?? this.entryId,
     entryMinor: clearGroup ? 0 : entryMinor ?? this.entryMinor,
+    also: also,
     at: at,
   );
 
@@ -220,6 +226,7 @@ class PaybackRecord {
     if (groupId != null) 'groupMinor': groupMinor,
     if (entryId != null) 'entry': entryId,
     if (entryId != null) 'entryMinor': entryMinor,
+    if (also != null) 'also': also,
     'at': at.millisecondsSinceEpoch,
   };
 
@@ -264,6 +271,7 @@ class PaybackRecord {
           groupMinor: j['groupMinor'] is int ? j['groupMinor'] as int : 0,
           entryId: j['entry'] is String ? j['entry'] as String : null,
           entryMinor: j['entryMinor'] is int ? j['entryMinor'] as int : 0,
+          also: j['also'] is String ? j['also'] as String : null,
           at: DateTime.fromMillisecondsSinceEpoch(at),
         ),
         null => null,
@@ -414,10 +422,11 @@ Nudge settledNudge(PaybackRecord r, {required DateTime now, DateTime? paidOn}) {
       ? 'Settled ${r.about}${paidOn == null ? '' : ' (${_day(paidOn)})'}, the oldest of ${r.sameAmount} '
             'splits of $amount.'
       : 'Settled ${r.about}.';
+  final also = r.also == null ? '' : ' (Also matches ${r.also}.)';
   return Nudge(
     kind: NudgeKind.settled,
     title: '$first paid you back $amount',
-    body: '$body Not right? Undo.',
+    body: '$body$also Not right? Undo.',
     dedupeKey: settledTag(r.creditId),
     route: SplitsRoute(personId: '${r.personId}'),
     actions: [NudgeAction(undoAction, 'Undo')],
@@ -572,7 +581,7 @@ final class Paybacks {
       since: since,
       groupLines: [
         for (final MapEntry(key: (who, id), value: l) in lines.entries)
-          GroupLine(groupId: '$id', personId: who, amountMinor: l.amountMinor),
+          GroupLine(groupId: '$id', personId: who, amountMinor: l.amountMinor, latestAt: l.latestAt),
       ],
     );
     for (final m in matches) {
@@ -583,20 +592,25 @@ final class Paybacks {
       // A suggestion stays one until it matches exactly.
       if (before != null && exact == null && line == null) continue;
       if (line != null) {
+        // Settled by itself only when it leaves them owing nothing
+        // negative overall (T12/T13: money from someone who owes you
+        // nothing is just money received); else the owner decides.
+        final overall = s.people.where((b) => personKey(b.name) == m.personId).firstOrNull?.amountMinor ?? 0;
+        final auto0 = auto && overall >= m.amountMinor;
         final record = _groupRecord(
           PaybackRecord(
             creditId: m.creditId,
-            state: auto ? PaybackState.settling : PaybackState.suggested,
+            state: auto0 ? PaybackState.settling : PaybackState.suggested,
             personId: person.id,
             person: person.name,
             amountMinor: m.amountMinor,
             creditAt: m.at,
-            auto: auto,
-            appliedAt: auto ? _ms(at) : null,
+            auto: auto0,
+            appliedAt: auto0 ? _ms(at) : null,
             at: at,
           ),
           line,
-          plan: auto,
+          plan: auto0,
         );
         if (before != null && before.groupId == record.groupId && before.state == record.state) continue;
         if (!await log.replace(before, record)) continue;
@@ -625,6 +639,12 @@ final class Paybacks {
         about: titlesAbout([for (final id in exact?.paymentIds ?? const <String>[]) splitPayments[id]!.title]),
         whole: exact?.whole ?? false,
         sameAmount: exact?.sameAmount ?? 1,
+        also: exact == null
+            ? null
+            : [
+                for (final MapEntry(key: (who, _), value: l) in lines.entries)
+                  if (who == m.personId && l.amountMinor == m.amountMinor) l.name,
+              ].firstOrNull,
         auto: exact != null && auto,
         appliedAt: exact != null && auto ? _ms(at) : null,
         at: at,

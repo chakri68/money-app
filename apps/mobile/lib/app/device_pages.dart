@@ -174,6 +174,7 @@ class _DeviceShellState extends State<DeviceShell> {
           lastEntryAccount: data.lastEntryAccount,
           trackedFrom: data.trackedFrom,
           focus: _activity,
+          groups: data.groups,
         ),
       ),
       MoneyView(

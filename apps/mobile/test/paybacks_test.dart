@@ -857,6 +857,98 @@ void main() {
       expect((await raviShare(txn)).paidMinor, 30000);
       expect(paybackApplied(done), 'Applied ₹300 to Goa trip.');
     });
+
+    test('R1: money from before a line\'s entries is a suggestion, not settled; Apply on the line works', () async {
+      await store.personWithPhone('98765 01234', name: 'Ravi');
+      // Ravi pays ₹1,000 on 2 Dec while he owes nothing: money received.
+      final credit = await post(100000, DateTime(2026, 12, 2, 9), 'UPI-9876501234@ybl-RAVI', credit: true);
+      await insights();
+      expect(await PaybackLog(CaptureKeyValueStore(api)).read(credit), isNull);
+      // On 3 Dec a café payment goes into a new trip: Ravi pays you ₹1,000.
+      final cafe = await post(300000, DateTime(2026, 12, 3, 9), 'Cafe');
+      await store.saveSplit(
+        cafe,
+        method: SplitMethod.amounts,
+        yourMinor: 100000,
+        shares: const [ShareInput('Ravi', 100000), ShareInput('Asha', 100000)],
+      );
+      final g = await store.createGroup('Goa trip', members: [await id('Ravi'), await id('Asha')]);
+      await store.moveSplitToGroup(cafe, g.id);
+      await insights();
+      expect((await raviShare(cafe)).paidMinor, 0, reason: 'old money never settles a newer debt by itself');
+      final b = (await source().load()).people.firstWhere((p) => p.name == 'Ravi');
+      expect(b.suggestions.single.creditId, credit);
+      expect(b.groups.single.latestAt, DateTime(2026, 12, 3, 9));
+      final done = await source().paybacks.settleInGroup(credit, line: b.groups.single);
+      expect(done.groupMinor, 100000);
+      expect((await source().load()).group(g.id)!.figures.lines.map((l) => l.from?.name), isNot(contains('Ravi')));
+    });
+
+    test('N1: a line is settled by itself only when their overall balance covers the payment', () async {
+      final txn = await dinner();
+      final ravi = await id('Ravi');
+      final asha = await id('Asha');
+      final trip = await store.createGroup('Goa trip', members: [ravi, asha]);
+      await store.moveSplitToGroup(txn, trip.id);
+      // In the flat, Ravi paid: you owe him ₹1,000, so overall he owes you nothing.
+      final flat = await store.createGroup('Flat', members: [ravi, asha]);
+      await store.saveExpense(
+        flat.id,
+        ExpenseInput(
+          title: 'Rent',
+          at: DateTime(2026, 12, 1, 12),
+          totalMinor: 300000,
+          paidBy: ravi,
+          yourMinor: 100000,
+          shares: [
+            ShareInput('', 100000, personId: ravi),
+            ShareInput('', 100000, personId: asha),
+          ],
+        ),
+      );
+      final b0 = (await source().load()).people.firstWhere((p) => p.name == 'Ravi');
+      expect(b0.amountMinor, 0);
+      final credit = await post(100000, DateTime(2026, 12, 3, 9), 'UPI-9876501234@ybl-RAVI', credit: true);
+      await insights();
+      expect((await raviShare(txn)).paidMinor, 0);
+      final r = (await PaybackLog(CaptureKeyValueStore(api)).read(credit))!;
+      expect(r.state, PaybackState.suggested);
+      expect(notifier.shown, isEmpty);
+    });
+
+    test('N4: deleting a payment\'s settle-up on the group page is that payment\'s Undo', () async {
+      final txn = await dinner();
+      final ravi = await id('Ravi');
+      final asha = await id('Asha');
+      final g = await store.createGroup('Goa trip', members: [ravi, asha]);
+      await store.moveSplitToGroup(txn, g.id);
+      await store.saveExpense(
+        g.id,
+        ExpenseInput(
+          title: 'Hotel',
+          at: DateTime(2026, 12, 1, 12),
+          totalMinor: 120000,
+          paidBy: asha,
+          yourMinor: 40000,
+          shares: [
+            ShareInput('', 40000, personId: ravi),
+            ShareInput('', 40000, personId: asha),
+          ],
+        ),
+      );
+      final credit = await post(140000, DateTime(2026, 12, 3, 9), 'UPI-9876501234@ybl-RAVI', credit: true);
+      await insights();
+      expect((await raviShare(txn)).settled, isTrue);
+      expect(await source().groups.deleteEntry('entry:payback:$credit'), isTrue);
+      final s = await source().load();
+      expect((await raviShare(txn)).paidMinor, 0, reason: 'its parts are taken back too');
+      expect(s.group(g.id)!.entries.where((e) => e.kind == GroupEntryKind.settlement), isEmpty);
+      expect((await PaybackLog(CaptureKeyValueStore(api)).read(credit))!.state, PaybackState.undone);
+      expect(
+        {for (final l in s.group(g.id)!.figures.lines) l.from!.name: l.amountMinor},
+        {'Ravi': 140000, 'Asha': 20000},
+      );
+    });
   });
 
   test('review merge probe: two credits on two people merged; each Undo takes back only its own', () async {

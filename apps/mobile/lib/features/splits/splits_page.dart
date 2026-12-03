@@ -220,6 +220,7 @@ class SplitsPage extends StatelessWidget {
         payeeMemory: payeeMemory,
         accounts: accounts,
         trackedFrom: trackedFrom,
+        groups: groups,
       );
       return;
     }

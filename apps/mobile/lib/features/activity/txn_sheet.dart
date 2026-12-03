@@ -55,6 +55,7 @@ Future<void> showTxnSheet(
   List<AccountChoice> accounts = const [],
   DateTime? trackedFrom,
   bool openCategory = false,
+  List<GroupView> groups = const [],
 }) {
   // The sheet's route sits above the shell's PrivacyMode: carry it over so
   // amounts (and message text) stay blurred.
@@ -77,6 +78,7 @@ Future<void> showTxnSheet(
         accounts: accounts,
         trackedFrom: trackedFrom,
         openCategory: openCategory,
+        groups: groups,
       );
       return privacy == null ? sheet : PrivacyMode(notifier: privacy, child: sheet);
     },
@@ -99,6 +101,7 @@ class TxnSheet extends StatefulWidget {
     this.accounts = const [],
     this.trackedFrom,
     this.openCategory = false,
+    this.groups = const [],
   });
   final Txn txn;
   final TxnDetailSource? details;
@@ -117,6 +120,10 @@ class TxnSheet extends StatefulWidget {
   final List<AccountChoice> accounts;
   final DateTime? trackedFrom;
 
+  /// Groups by id, archived ones too (the snapshot's): names the group a
+  /// split payment is in (T14).
+  final List<GroupView> groups;
+
   /// Opens the category picker once the sheet is up.
   final bool openCategory;
 
@@ -132,25 +139,12 @@ class _TxnSheetState extends State<TxnSheet> {
   late bool _chosen = widget.txn.categoryChosen;
   var _busy = false;
 
-  /// The name of the group the payment is in (T14), once read.
-  String? _groupName;
-
-  Future<void> _loadGroup() async {
-    final id = widget.txn.split?.groupId;
-    final groups = widget.splits?.groups;
-    if (id == null || groups == null) return;
-    try {
-      final name = (await groups.actions.openGroups()).where((g) => g.id == id).firstOrNull?.name;
-      if (mounted && name != null) setState(() => _groupName = name);
-    } on Object catch (e) {
-      debugPrint('Group not read: ${e.runtimeType}');
-    }
-  }
+  /// The name of the group the payment is in (T14), archived ones too.
+  String? get _groupName => widget.groups.where((g) => g.id == widget.txn.split?.groupId).firstOrNull?.name;
 
   @override
   void initState() {
     super.initState();
-    _loadGroup();
     if (widget.openCategory) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _changeCategory(context);

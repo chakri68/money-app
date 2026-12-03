@@ -307,7 +307,7 @@ void main() {
       final out = matchPaybacks(
         ps,
         senders: {'c1': 'ravi', 'c2': 'ravi'},
-        groupLines: const [GroupLine(groupId: 'g1', personId: 'ravi', amountMinor: 40000)],
+        groupLines: [GroupLine(groupId: 'g1', personId: 'ravi', amountMinor: 40000, latestAt: d1)],
       );
       expect((out[0] as ExactPayback).paymentIds, ['cab']);
       final g = out[1] as GroupPayback;
@@ -319,21 +319,44 @@ void main() {
       final out = matchPaybacks(
         ps,
         senders: {'c1': 'ravi', 'c2': 'ravi', 'c3': 'ravi'},
-        groupLines: const [GroupLine(groupId: 'g1', personId: 'ravi', amountMinor: 40000)],
+        groupLines: [GroupLine(groupId: 'g1', personId: 'ravi', amountMinor: 40000, latestAt: d1)],
       );
       expect(out.map((m) => m.runtimeType), [GroupPayback], reason: 'settled by c1, Ravi owes nothing more');
       final two =
           matchPaybacks(
                 [credit('c', d3, 40000)],
                 senders: {'c': 'ravi'},
-                groupLines: const [
-                  GroupLine(groupId: 'g1', personId: 'ravi', amountMinor: 40000),
-                  GroupLine(groupId: 'g2', personId: 'ravi', amountMinor: 40000),
+                groupLines: [
+                  GroupLine(groupId: 'g1', personId: 'ravi', amountMinor: 40000, latestAt: d1),
+                  GroupLine(groupId: 'g2', personId: 'ravi', amountMinor: 40000, latestAt: d1),
                 ],
               ).single
               as InexactPayback;
       expect(two.owedMinor, 80000);
       expect(two.groupIds, ['g1', 'g2']);
     });
+
+    test(
+      'R1: money from before the line\'s latest entry never settles it by itself: a suggestion naming the group',
+      () {
+        final out = matchPaybacks(
+          [credit('c', d2, 40000)],
+          senders: {'c': 'ravi'},
+          groupLines: [
+            GroupLine(groupId: 'g1', personId: 'ravi', amountMinor: 40000, latestAt: d3),
+            const GroupLine(groupId: 'g2', personId: 'asha', amountMinor: 40000),
+          ],
+        );
+        final m = out.single as InexactPayback;
+        expect(m.groupIds, ['g1']);
+        expect(m.owedMinor, 40000);
+        final unknown = matchPaybacks(
+          [credit('c', d4, 40000)],
+          senders: {'c': 'ravi'},
+          groupLines: const [GroupLine(groupId: 'g1', personId: 'ravi', amountMinor: 40000)],
+        );
+        expect(unknown.single, isA<InexactPayback>(), reason: 'no time known: never by itself');
+      },
+    );
   });
 }

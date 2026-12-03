@@ -676,7 +676,7 @@ class _ExpenseSheetState extends State<ExpenseSheet> {
     if (id == null) return;
     setState(() => _busy = true);
     try {
-      await widget.groups.actions.deleteGroupEntry(id);
+      await widget.groups.deleteEntry(id);
       if (mounted) Navigator.of(context).pop();
     } on Object catch (e) {
       if (mounted) {

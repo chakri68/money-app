@@ -149,6 +149,7 @@ class _PreviewAppState extends State<PreviewApp> {
           decisions: _source,
           splits: _source,
           knownPeople: data.knownPeople,
+          groups: data.groups,
         );
       case 'split' when data.txns.isNotEmpty:
         // The split editor on a split payment (screenshots).
@@ -230,6 +231,7 @@ class _PreviewAppState extends State<PreviewApp> {
           payeeMemory: data.payees,
           accounts: data.accounts,
           trackedFrom: data.trackedFrom,
+          groups: data.groups,
         );
         if (what == 'category') {
           await Future<void>.delayed(const Duration(milliseconds: 400));
@@ -398,6 +400,7 @@ class _PreviewAppState extends State<PreviewApp> {
                     lastEntryAccount: data.lastEntryAccount,
                     trackedFrom: data.trackedFrom,
                     focus: _activity,
+                    groups: data.groups,
                   ),
                 ),
                 MoneyView(

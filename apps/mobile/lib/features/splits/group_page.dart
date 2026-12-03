@@ -155,10 +155,7 @@ class _GroupScreenState extends State<GroupScreen> {
         : '${line.from!.name} paid ${line.to!.name} ${SplitReminder.rupees(line.amountMinor)}.';
     _say(
       who,
-      action: SnackBarAction(
-        label: 'Undo',
-        onPressed: () => _undo(done),
-      ),
+      action: SnackBarAction(label: 'Undo', onPressed: () => _undo(done)),
     );
   }
 
@@ -271,9 +268,7 @@ class _GroupScreenState extends State<GroupScreen> {
       ),
     );
     if (sure != true || !mounted) return;
-    await _write(
-      () => payment ? widget.groups.actions.moveSplit(e.id, null) : widget.groups.actions.deleteGroupEntry(e.id),
-    );
+    await _write(() => payment ? widget.groups.actions.moveSplit(e.id, null) : widget.groups.deleteEntry(e.id));
   }
 
   @override

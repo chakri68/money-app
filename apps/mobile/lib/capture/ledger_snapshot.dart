@@ -58,6 +58,7 @@ Future<MoneySnapshot> snapshotFromLedger(
   String? lastEntryAccount,
   List<MonthlyBudget> budgets = const [],
   List<SavedRecurrence> recurrences = const [],
+  bool recurrencesSaved = true,
 }) async {
   final today = DateTime(now.year, now.month, now.day);
   final posted = await ledger.postedBetween(since: trackFrom);
@@ -102,7 +103,7 @@ Future<MoneySnapshot> snapshotFromLedger(
         account: accountLabel(p.account) ?? (entry?.accountId == cashAccountId ? 'Cash' : null),
         source: sourceOf(p.readers),
         verified: t.verified,
-        mandate: isMandateCounterparty(t.counterparty),
+        mandate: p.mandate || isMandateCounterparty(t.counterparty),
         split: txnSplitOf(stored[t.id]),
         entry: entry == null
             ? null
@@ -140,6 +141,7 @@ Future<MoneySnapshot> snapshotFromLedger(
         amountMinor: u.amountMinor,
         noticed: u.occurredAt?.toLocal() ?? now,
         via: institutionName(u.institutionId) ?? 'Reminder',
+        payeeKey: PayeeRef.named(named(u), credit: false)?.key,
       ),
   ];
 
@@ -225,6 +227,7 @@ Future<MoneySnapshot> snapshotFromLedger(
     lastEntryAccount: lastEntryAccount,
     budgets: budgets,
     recurrences: recurrences,
+    recurrencesSaved: recurrencesSaved,
     asOf: now,
     accounts: [
       const AccountChoice(cashAccountId, 'Cash'),
@@ -545,6 +548,10 @@ class LedgerMoneySource extends ChangeNotifier
   /// saved figures (the home-screen widget's today's spend) follow at once.
   final JobScheduler jobs;
 
+  /// Called after a write chained the insights job (the session reloads the
+  /// job status, so its poll sees the run end and the screens reload).
+  VoidCallback? onChained;
+
   /// A ledger to use instead of opening one (tests); kept open.
   final LedgerStore? ledger;
 
@@ -567,6 +574,7 @@ class LedgerMoneySource extends ChangeNotifier
     changed();
     try {
       await jobs.chain(JobKind.insights);
+      onChained?.call();
     } on Object catch (e) {
       debugPrint('Insights not chained: ${e.runtimeType}');
     }
@@ -595,7 +603,8 @@ class LedgerMoneySource extends ChangeNotifier
         textsOf: _texts,
         lastEntryAccount: lastAccount,
         budgets: budgets,
-        recurrences: recurrences,
+        recurrences: recurrences ?? const [],
+        recurrencesSaved: recurrences != null,
       );
       // Upkeep, not long work: notes each listed payee's raw counterparty on
       // its profile, so a later change of display name still finds it
@@ -624,11 +633,12 @@ class LedgerMoneySource extends ChangeNotifier
     }
   }
 
-  /// The recurrences the insights job saved last (`JobLog.insights()`); none
+  /// The recurrences the insights job saved last (`JobLog.insights()`); null
+  /// when it has not saved them in this build's shape yet; none
   /// when they cannot be read (Upcoming then shows the ledger's reminders).
-  Future<List<SavedRecurrence>> _recurrences() async {
+  Future<List<SavedRecurrence>?> _recurrences() async {
     try {
-      return (await JobLog(CaptureKeyValueStore(api)).insights())?.recurrences ?? const [];
+      return (await JobLog(CaptureKeyValueStore(api)).insights())?.recurrences;
     } on Object catch (e) {
       debugPrint('Saved insights not read: ${e.runtimeType}');
       return const [];

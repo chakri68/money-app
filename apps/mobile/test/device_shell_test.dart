@@ -67,8 +67,43 @@ Future<void> settleLoads(WidgetTester t, {Finder? until, int max = 250}) async {
   await t.pumpAndSettle();
 }
 
+/// Job status as the Kotlin side lists it: [listed] while a chained run
+/// waits or runs.
+class _JobsApi extends _Api {
+  var listed = <String>[];
+
+  @override
+  Future<AiJobStatus> aiJobStatus() async => AiJobStatus({for (final k in listed) k: JobProgress(k, 0, 0)});
+}
+
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+
+  testWidgets('a chained insights run is watched until it ends; then the screens reload', (t) async {
+    final store = LedgerStore.open(NativeDatabase.memory());
+    final api = _JobsApi();
+    final session = DeviceSession(
+      api: api,
+      source: LedgerMoneySource(api, now: () => now, ledger: store),
+    );
+    addTearDown(() async {
+      session.dispose();
+      await store.close();
+    });
+    var told = 0;
+    session.source.addListener(() => told++);
+    // A write chained insights: the run is listed while it waits.
+    api.listed = ['insights'];
+    session.source.onChained!();
+    await t.pump(const Duration(seconds: 3));
+    expect(session.jobs.runningKind('insights'), isTrue);
+    expect(told, 0);
+    api.listed = [];
+    await t.pump(const Duration(seconds: 3));
+    expect(told, 1, reason: 'jobFinished(insights) reloads what Upcoming and Subscriptions show');
+    await t.pump(const Duration(seconds: 3));
+    expect(told, 1, reason: 'the poll stopped');
+  });
 
   testWidgets('the phone shows the ledger, starts the apply job once, and shows new payments', (t) async {
     t.view.physicalSize = const Size(412 * 2, 915 * 2);

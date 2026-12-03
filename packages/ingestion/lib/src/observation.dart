@@ -2,6 +2,7 @@
 /// reconciliation decides what (if anything) it becomes in the ledger.
 library;
 
+import 'region.dart';
 import 'source_message.dart';
 
 enum Direction { debit, credit }
@@ -65,6 +66,12 @@ final class Observation {
   final String? institutionId;
   final MessageSource? source;
 
+  /// The message says the money moved through a mandate, AutoPay or a
+  /// standing instruction (`Region.mandatePhrases`, read by code from the
+  /// text in [withMessage], never by the model): a hint for subscriptions.
+  /// Stored only when true.
+  final bool viaMandate;
+
   /// Set only when it differs from the default (`status == parsed`).
   final bool? _amountChecked;
 
@@ -91,18 +98,30 @@ final class Observation {
     this.occurredAt,
     this.institutionId,
     this.source,
+    this.viaMandate = false,
     bool? amountChecked,
   }) : _amountChecked = amountChecked;
 
   /// True only for a trustworthy reading of money that moved.
   bool get movesMoney => status == ObservationStatus.parsed && kind == ObservationKind.transaction;
 
-  /// This reading dated and attributed from [m].
-  Observation withMessage(SourceMessage m) =>
-      withContext(occurredAt: m.sentAt, institutionId: m.institutionId, source: m.source);
+  /// This reading dated and attributed from [m], and marked [viaMandate]
+  /// when [m]'s text says so ([mandateIn]).
+  Observation withMessage(SourceMessage m) => withContext(
+        occurredAt: m.sentAt,
+        institutionId: m.institutionId,
+        source: m.source,
+        viaMandate: viaMandate || mandateIn(m.body),
+      );
 
-  /// This reading with the given message context (replaces all three).
-  Observation withContext({DateTime? occurredAt, String? institutionId, MessageSource? source}) =>
+  /// This reading with the given message context (replaces all three; keeps
+  /// [viaMandate] unless given).
+  Observation withContext({
+    DateTime? occurredAt,
+    String? institutionId,
+    MessageSource? source,
+    bool? viaMandate,
+  }) =>
       Observation(
         status: status,
         parser: parser,
@@ -119,12 +138,13 @@ final class Observation {
         occurredAt: occurredAt,
         institutionId: institutionId,
         source: source,
+        viaMandate: viaMandate ?? this.viaMandate,
         amountChecked: _amountChecked,
       );
 
   /// `amountChecked` is written only when it differs from its default, and
-  /// `categorySuggestion` only when set, so readings stored before they
-  /// existed encode the same as before.
+  /// `categorySuggestion` and `mandate` only when set, so readings stored
+  /// before they existed encode the same as before.
   Map<String, Object?> toJson() => {
         'status': status.name,
         'parser': parser,
@@ -142,6 +162,7 @@ final class Observation {
         'institutionId': institutionId,
         'source': source?.name,
         if (amountChecked != (status == ObservationStatus.parsed)) 'amountChecked': amountChecked,
+        if (viaMandate) 'mandate': true,
       };
 
   factory Observation.fromJson(Map<String, Object?> j) {
@@ -168,10 +189,26 @@ final class Observation {
       occurredAt: occurredAt == null ? null : DateTime.fromMillisecondsSinceEpoch(occurredAt),
       institutionId: j['institutionId'] as String?,
       source: j['source'] is String ? _byNameOr(MessageSource.values, j['source']! as String, null) : null,
+      viaMandate: j['mandate'] == true,
       amountChecked: j['amountChecked'] as bool?,
     );
   }
 }
+
+/// [body] says the money moved through a mandate, AutoPay or a standing
+/// instruction ([Region.mandatePhrases]), and is not an invitation to set
+/// one up ([Region.mandateSetupPhrases]: a card bill's "set up AutoPay"
+/// footer).
+bool mandateIn(String body, {Region? region}) {
+  final r = region ?? india;
+  final (phrases, setup) = _mandateRegExps[r] ??= (
+    [for (final p in r.mandatePhrases) RegExp(p, caseSensitive: false)],
+    [for (final p in r.mandateSetupPhrases) RegExp(p, caseSensitive: false)],
+  );
+  return phrases.any((x) => x.hasMatch(body)) && !setup.any((x) => x.hasMatch(body));
+}
+
+final _mandateRegExps = Expando<(List<RegExp>, List<RegExp>)>('mandate phrases');
 
 /// [name]'s value, or [fallback] for a name this build does not know
 /// (JSON written by a newer build must still load).

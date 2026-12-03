@@ -60,6 +60,7 @@ class SubscriptionsView extends StatefulWidget {
 
 class _SubscriptionsViewState extends State<SubscriptionsView> {
   var _showStopped = false;
+  var _showHidden = false;
 
   Future<void> _notOne(Subscription s) async {
     final messenger = ScaffoldMessenger.of(context);
@@ -96,14 +97,23 @@ class _SubscriptionsViewState extends State<SubscriptionsView> {
       title: 'Subscriptions',
       children: [
         const SizedBox(height: Space.lg),
-        if (subs.isEmpty)
+        if (subs.isEmpty && !widget.data.recurrencesSaved)
+          const StateCard(
+            key: ValueKey('subscriptions-looking'),
+            icon: Icons.autorenew,
+            tone: StateTone.muted,
+            title: 'Looking for subscriptions…',
+            detail: 'Your payments are being checked for plans that renew. This page fills in when that is done.',
+          )
+        else if (subs.isEmpty)
           const StateCard(
             icon: Icons.autorenew,
             tone: StateTone.muted,
             title: 'No subscriptions found yet',
             detail:
                 'Plans that charge the same amount every month, quarter or year show here after three payments '
-                '(two for a yearly plan), with when each renews.',
+                '(two for a yearly plan), with when each renews. To find them sooner, import older messages: '
+                'Settings, Messages, Track from.',
           )
         else ...[
           Surface(
@@ -124,7 +134,7 @@ class _SubscriptionsViewState extends State<SubscriptionsView> {
                         alignment: Alignment.centerLeft,
                         child: Amount(
                           subs.monthlyMinor,
-                          paiseIfAny: true,
+                          compact: true,
                           style: t.headlineMedium?.copyWith(fontWeight: FontWeight.w700),
                         ),
                       ),
@@ -188,9 +198,65 @@ class _SubscriptionsViewState extends State<SubscriptionsView> {
           Padding(
             padding: const EdgeInsets.fromLTRB(Space.xs, Space.lg, Space.xs, 0),
             child: Text(
-              'Found from payments that repeat at a steady price. Not a subscription? Use ⋮ on its row. '
-              'With Renewals on (Settings, Notifications) you hear two days before one renews.',
+              'Found from payments that repeat at a steady price. Not a subscription? Tap the three dots on its '
+              'row and choose Not a subscription. Renewal heads-ups come two days before (Settings, Notifications).',
               style: t.bodySmall?.copyWith(color: c.muted),
+            ),
+          ),
+        ],
+        if (subs.hidden.isNotEmpty) ...[
+          const SizedBox(height: Space.md),
+          Surface(
+            key: const ValueKey('subscriptions-hidden'),
+            padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.xs),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                InkWell(
+                  key: const ValueKey('subscriptions-hidden-toggle'),
+                  borderRadius: BorderRadius.circular(Radii.tile),
+                  onTap: () => setState(() => _showHidden = !_showHidden),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: Space.md),
+                    child: Row(
+                      children: [
+                        Expanded(child: Text('Not subscriptions', style: t.titleSmall)),
+                        Text('${subs.hidden.length}', style: t.bodyMedium?.copyWith(color: c.muted)),
+                        const SizedBox(width: Space.xs),
+                        Icon(_showHidden ? Icons.expand_less : Icons.expand_more, color: c.muted),
+                      ],
+                    ),
+                  ),
+                ),
+                if (_showHidden) ...[
+                  Divider(height: 1, color: c.border),
+                  for (final s in subs.hidden)
+                    Padding(
+                      key: ValueKey('subscription-hidden-${s.recurrence.payeeKey}-${s.cadence.name}'),
+                      padding: const EdgeInsets.symmetric(vertical: Space.sm),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(s.title, style: t.bodyMedium, maxLines: 1, overflow: TextOverflow.ellipsis),
+                                Text(
+                                  '${inr(s.amountMinor)} ${cadencePer(s.cadence)}',
+                                  style: t.bodySmall?.copyWith(color: c.muted),
+                                ),
+                              ],
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () => widget.payees.setNotSubscription(s.payee, not: false),
+                            child: const Text('Show again'),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ],
             ),
           ),
         ],
@@ -216,7 +282,7 @@ class _SubscriptionRow extends StatelessWidget {
         : daysBetween(now, s.nextAt) < 0
         ? 'Was due ${dayMonth(s.nextAt)}'
         : 'Next ${dayMonth(s.nextAt)} · ${relativeDay(s.nextAt, now)}';
-    final up = s.priceWentUp && !s.stopped;
+    final up = s.priceRoseAsOf(now) && !s.stopped;
     final row = Padding(
       padding: EdgeInsets.only(top: Space.md, bottom: up ? Space.sm : Space.md),
       child: Row(

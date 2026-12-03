@@ -67,6 +67,7 @@ MoneySnapshot snap({
   List<UpcomingCharge> upcoming = const [],
   Map<PayeeRef, PayeeChoices> choices = const {},
   DateTime? asOf,
+  bool saved = true,
 }) => MoneySnapshot(
   month: DateTime(2026, 12),
   spentMinor: 0,
@@ -80,6 +81,7 @@ MoneySnapshot snap({
   review: const [],
   recurrences: recurrences,
   payeeChoices: choices,
+  recurrencesSaved: saved,
   asOf: asOf ?? DateTime(2026, 12, 3, 20),
 );
 
@@ -104,7 +106,18 @@ void main() {
       expect(s.live.map((x) => x.title), ['My music', 'Streamco'], reason: 'soonest first; the name the user gave');
       expect(s.live.first.payee, ref('Musicbox'), reason: 'keyed by the derived name, never the given one');
       expect(s.stopped.map((x) => x.title), ['Gym', 'Old club'], reason: 'most recently paid first');
+      expect(s.hidden.map((x) => x.title), ['Newsdaily'], reason: 'marked: listed apart, to show again');
       expect(s.monthlyMinor, 64900 + 11900);
+    });
+
+    test('a price rise shows for a while after it, not only with its first payment', () {
+      final r = rec('Streamco', 69900, previous: 64900, changedAt: DateTime(2026, 11, 6, 9));
+      final settled = SavedRecurrence.fromJson({...r.toJson(), 'changed': false})!;
+      expect(settled.priceRoseAsOf(DateTime(2026, 12, 3)), isTrue, reason: '27 days after');
+      expect(settled.priceRoseAsOf(DateTime(2026, 12, 12)), isFalse, reason: '36 days after');
+      expect(r.priceRoseAsOf(DateTime(2027, 3, 1)), isTrue, reason: 'still the newest payment');
+      final down = rec('Cheaper', 39900, previous: 49900, changedAt: DateTime(2026, 12, 1));
+      expect(down.priceRoseAsOf(DateTime(2026, 12, 3)), isFalse);
     });
 
     test('the monthly figure is insights\' exact sum over the live ones', () {
@@ -120,7 +133,6 @@ void main() {
         s.monthlyMinor,
         monthlyEquivalentMinor([(Cadence.monthly, 64900), (Cadence.yearly, 149900), (Cadence.quarterly, 29900)]),
       );
-      expect(s.live.firstWhere((x) => x.title == 'Cloudbox').monthlyMinor, 12492);
     });
 
     test('the snapshot computes them once', () {
@@ -151,6 +163,30 @@ void main() {
       expect(u[1].via, 'AutoPay');
       expect(u[0].via, 'Monthly');
       expect(u.last.due, isNull);
+    });
+
+    test('a renamed payee\'s reminder is still the renewal (same payee key)', () {
+      final data = snap(
+        recurrences: [rec('Streamco', 64900, next: DateTime(2026, 12, 6, 9))],
+        choices: {ref('Streamco'): const PayeeChoices(displayName: 'Movies')},
+        upcoming: [
+          UpcomingCharge(
+            title: 'Streamco',
+            amountMinor: 64900,
+            noticed: DateTime(2026, 12, 2),
+            via: 'My Bank',
+            payeeKey: ref('Streamco').key,
+          ),
+          UpcomingCharge(
+            title: 'Movies',
+            amountMinor: 1000,
+            noticed: DateTime(2026, 12, 2),
+            via: 'My Bank',
+            payeeKey: ref('Movies hall').key,
+          ),
+        ],
+      );
+      expect(upcomingOf(data).map((x) => (x.title, x.amountMinor)), [('Movies', 64900), ('Movies', 1000)]);
     });
 
     test('day words count calendar days', () {
@@ -221,7 +257,7 @@ void main() {
       expect(n.dedupeKey, 'renewal:streamco:2026-12-05');
       expect(n.coveredBy, ['renewal:day:2026-12-05']);
       expect(n.route, const SubscriptionsRoute());
-      expect(NudgeKind.renewal.lockScreen, 'Upcoming renewal');
+      expect(NudgeKind.renewal.lockScreen, 'A subscription update');
     });
 
     test('several due the same day are one', () {
@@ -258,8 +294,32 @@ void main() {
         isEmpty,
         reason: 'more than a week after',
       );
-      final down = rec('Cheaper', 39900, previous: 49900, changedAt: DateTime(2026, 12, 1), next: DateTime(2026, 12, 31));
-      expect(renewalNudges([down], const {}, morning: morning, now: morning), isEmpty, reason: 'only a rise');
+      final down = rec(
+        'Cheaper',
+        39900,
+        previous: 49900,
+        changedAt: DateTime(2026, 12, 1),
+        next: DateTime(2026, 12, 31),
+      );
+      expect(
+        renewalNudges([down], const {}, morning: morning, now: morning),
+        isEmpty,
+        reason: 'only a rise',
+      );
+    });
+
+    test('a step beyond twice is told when its second payment confirms it', () {
+      // lastAt is a month before next: 1 Dec; the change began a month earlier.
+      final big = rec(
+        'Tvbox',
+        49900,
+        previous: 19900,
+        changedAt: DateTime(2026, 11, 1, 9),
+        next: DateTime(2027, 1, 1, 9),
+      );
+      final ns = renewalNudges([big], const {}, morning: morning, now: morning);
+      expect(ns.single.title, 'Tvbox went up to ₹499');
+      expect(ns.single.body, 'From ₹199 a month, since 1 Nov.');
     });
   });
 
@@ -275,7 +335,11 @@ void main() {
       notifier = MemoryNudgeNotifier();
     });
 
-    Future<JobRun?> run(DateTime now, List<SavedRecurrence> rs, {Map<PayeeRef, PayeeChoices> choices = const {}}) async {
+    Future<JobRun?> run(
+      DateTime now,
+      List<SavedRecurrence> rs, {
+      Map<PayeeRef, PayeeChoices> choices = const {},
+    }) async {
       clock = now;
       final center = NudgeCenter(prefs: prefs, store: kv, notifier: notifier, now: () => clock);
       return JobRunner(log: JobLog(kv), nudges: center).run(
@@ -298,17 +362,14 @@ void main() {
     test('posts each once: a group told on one morning is not told again alone', () async {
       await run(DateTime(2026, 12, 3, 9), subs);
       expect(notifier.shown.map((n) => n.title), ['2 renewals in 2 days · ₹768']);
-      expect(notifier.shown.single.lockScreen, 'Upcoming renewal');
+      expect(notifier.shown.single.lockScreen, 'A subscription update');
       expect(notifier.shown.single.route, 'money://subscriptions');
       // The same morning again (WorkManager retried): nothing new.
       await run(DateTime(2026, 12, 3, 11), subs);
       expect(notifier.shown, hasLength(1));
       // Next morning: the two due tomorrow were told; Newsdaily is new.
       await run(DateTime(2026, 12, 4, 9), subs);
-      expect(notifier.shown.map((n) => n.title), [
-        '2 renewals in 2 days · ₹768',
-        'Newsdaily renews in 2 days · ₹99',
-      ]);
+      expect(notifier.shown.map((n) => n.title), ['2 renewals in 2 days · ₹768', 'Newsdaily renews in 2 days · ₹99']);
       // And the morning after: Newsdaily tomorrow, told already.
       await run(DateTime(2026, 12, 5, 9), subs);
       expect(notifier.shown, hasLength(2));
@@ -330,7 +391,11 @@ void main() {
     });
 
     test('"Not a subscription" stops its heads-ups', () async {
-      await run(DateTime(2026, 12, 3, 9), [subs.first], choices: {ref('Streamco'): PayeeChoices(notSubscriptionAt: DateTime(2026, 12, 1))});
+      await run(
+        DateTime(2026, 12, 3, 9),
+        [subs.first],
+        choices: {ref('Streamco'): PayeeChoices(notSubscriptionAt: DateTime(2026, 12, 1))},
+      );
       expect(notifier.shown, isEmpty);
     });
   });
@@ -346,13 +411,14 @@ void main() {
         mandate: true,
       );
       final back = SavedRecurrence.fromJson(r.toJson())!;
-      expect((back.lastId, back.priceChangedAt, back.subscription, back.priceWentUp), (
-        'txn-9',
-        DateTime(2026, 11, 5, 9),
-        true,
-        true,
-      ));
-      final old = {...SavedInsights(computedAt: DateTime(2026, 12, 3), recurrences: [r]).toJson(), 'v': 2};
+      expect(
+        (back.lastId, back.priceChangedAt, back.subscription, back.priceWentUp),
+        ('txn-9', DateTime(2026, 11, 5, 9), true, true),
+      );
+      final old = {
+        ...SavedInsights(computedAt: DateTime(2026, 12, 3), recurrences: [r]).toJson(),
+        'v': 2,
+      };
       expect(SavedInsights.fromJson(old), isNull);
     });
 
@@ -418,7 +484,9 @@ void main() {
         MaterialApp(
           theme: buildTheme(Brightness.dark),
           home: AppShell(
-            pages: (go) => [for (final n in ['T0', 'T1', 'T2', 'T3']) Center(child: Text(n))],
+            pages: (go) => [
+              for (final n in ['T0', 'T1', 'T2', 'T3']) Center(child: Text(n)),
+            ],
             links: links,
             onRoute: opener.call,
             initialTab: 1,
@@ -484,6 +552,35 @@ void main() {
         ),
       );
       expect(find.text('No subscriptions found yet'), findsOneWidget);
+      expect(find.textContaining('Track from'), findsOneWidget);
+    });
+
+    testWidgets('before insights saved them: still looking, not "none found"', (t) async {
+      await t.pumpWidget(
+        MaterialApp(
+          theme: buildTheme(Brightness.dark),
+          home: SubscriptionsView(data: snap(saved: false), payees: SampleMoneySource(), openPayment: (_, _) async {}),
+        ),
+      );
+      expect(find.text('Looking for subscriptions…'), findsOneWidget);
+      expect(find.text('No subscriptions found yet'), findsNothing);
+    });
+
+    testWidgets('"Not subscriptions" lists the hidden ones collapsed; "Show again" brings one back', (t) async {
+      await openPage(t);
+      expect(find.byKey(const ValueKey('subscriptions-hidden')), findsNothing);
+      await source.setNotSubscription(ref('Mobile plan'), not: true);
+      await t.pumpAndSettle();
+      expect(find.text('Not subscriptions'), findsOneWidget);
+      expect(find.text('Mobile plan'), findsNothing, reason: 'collapsed');
+      await t.tap(find.byKey(const ValueKey('subscriptions-hidden-toggle')));
+      await t.pumpAndSettle();
+      expect(find.text('Mobile plan'), findsOneWidget);
+      await t.tap(find.text('Show again'));
+      await t.pumpAndSettle();
+      expect(money.snapshot!.payees.of(ref('Mobile plan')).choices.notSubscription, isFalse);
+      expect(find.byKey(const ValueKey('subscriptions-hidden')), findsNothing);
+      expect(find.byKey(const ValueKey('subscription-mobile plan-monthly')), findsOneWidget);
     });
   });
 }

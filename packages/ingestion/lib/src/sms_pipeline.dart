@@ -91,12 +91,16 @@ String? ruleIdOf(Observation o) => o.parser.startsWith('rule:') ? o.parser.subst
 /// * otherwise: parsed again (a new rule, or an improved generic parser) and
 ///   returned if the result differs.
 ///
-/// The message context of [current] (time, institution, source) is kept.
+/// The message context of [current] (time, institution, source) is kept, and
+/// the mandate mark read from [body] as `Observation.withMessage` does.
 Observation? reparseIfStale(String body, Observation current, RuleBook book) {
   final id = ruleIdOf(current);
   if (id != null && book.hasRule(id)) return null;
   final next = book.parse(body).withContext(
-      occurredAt: current.occurredAt, institutionId: current.institutionId, source: current.source);
+      occurredAt: current.occurredAt,
+      institutionId: current.institutionId,
+      source: current.source,
+      viaMandate: mandateIn(body));
   if (id == null && jsonEncode(next.toJson()) == jsonEncode(current.toJson())) return null;
   return next;
 }

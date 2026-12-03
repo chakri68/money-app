@@ -84,10 +84,64 @@ void main() {
           ),
       ];
       for (final r in findRecurrences(ps, now: DateTime(2027))) {
-        if (r.spreadPercent <= subscriptionMaxSpreadPercent && !weekly) continue;
         expect(isSubscription(r), isFalse, reason: 'seed $seed: ${r.cadence} at ${r.spreadPercent}%');
       }
     }
+  });
+
+  test('a small rise (649 → 699) keeps the subscription and shows the new price', () {
+    for (var k = 1; k <= 7; k++) {
+      final ps = [
+        for (var m = 1; m <= 6; m++) pay('a$m', DateTime(2026, m, 6, 9), 64900, payee: 'video'),
+        for (var j = 0; j < k; j++) pay('b$j', DateTime(2026, 7 + j, 6, 9), 69900, payee: 'video'),
+      ];
+      final last = DateTime(2026, 6 + k, 6, 9);
+      final r = only(ps, at: DateTime(last.year, last.month, last.day + 4));
+      expect(isSubscription(r), isTrue, reason: '$k at the new price');
+      expect((r.currentMinor, r.previousMinor, r.spreadPercent), (69900, 64900, 0), reason: '$k');
+      expect(r.priceChanged, k == 1, reason: '$k');
+      expect(r.priceChangedAt, DateTime(2026, 7, 6, 9));
+      expect(r.paymentIds, hasLength(6 + k));
+    }
+  });
+
+  test('199 → 219 and a drop of 10% are price changes too', () {
+    final up = only([
+      for (var m = 1; m <= 4; m++) pay('a$m', DateTime(2026, m, 20, 9), 19900, payee: 'music'),
+      pay('b', DateTime(2026, 5, 20, 9), 21900, payee: 'music'),
+    ], at: DateTime(2026, 5, 25));
+    expect((isSubscription(up), up.currentMinor, up.previousMinor, up.priceChanged), (true, 21900, 19900, true));
+    final down = only([
+      for (var m = 1; m <= 4; m++) pay('a$m', DateTime(2026, m, 20, 9), 50000, payee: 'cloud'),
+      for (var m = 5; m <= 6; m++) pay('b$m', DateTime(2026, m, 20, 9), 45000, payee: 'cloud'),
+    ], at: DateTime(2026, 6, 25));
+    expect(
+      (isSubscription(down), down.currentMinor, down.previousMinor, down.priceChanged),
+      (true, 45000, 50000, false),
+    );
+  });
+
+  test('a single new-price payment in the band waits for the old renewal to be late', () {
+    final ps = [
+      for (var m = 1; m <= 6; m++) pay('a$m', DateTime(2026, m, 6, 9), 64900, payee: 'video'),
+      pay('x', DateTime(2026, 7, 4, 12), 69000, payee: 'video'),
+    ];
+    final early = only(ps, at: DateTime(2026, 7, 5));
+    expect((early.currentMinor, early.priceChanged, early.paymentIds.length), (64900, false, 6));
+    expect(isSubscription(early), isTrue);
+  });
+
+  test('a step beyond twice the price is flagged when the second payment confirms it', () {
+    final ps = [
+      for (var m = 1; m <= 6; m++) pay('a$m', DateTime(2026, m, 6, 9), 19900, payee: 'tv'),
+      pay('b7', DateTime(2026, 7, 6, 9), 49900, payee: 'tv'),
+      pay('b8', DateTime(2026, 8, 6, 9), 49900, payee: 'tv'),
+    ];
+    final r = only(ps, at: DateTime(2026, 8, 8));
+    expect(
+      (r.currentMinor, r.previousMinor, r.priceChanged, r.priceChangedAt),
+      (49900, 19900, true, DateTime(2026, 7, 6, 9)),
+    );
   });
 
   test('a stopped plan is still a subscription, lapsed', () {

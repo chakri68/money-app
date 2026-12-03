@@ -34,6 +34,13 @@ final class Region {
   /// Among not-posted wording: the payment was undone.
   final List<String> reversalPhrases;
 
+  /// The money moved through a mandate, AutoPay or a standing instruction
+  /// (`Observation.viaMandate`).
+  final List<String> mandatePhrases;
+
+  /// An invitation to set one up (a footer), which is not a mandate debit.
+  final List<String> mandateSetupPhrases;
+
   /// A reference code: digits, or letters and digits; never a bank IFSC.
   final RegExp referenceShape;
 
@@ -51,6 +58,8 @@ final class Region {
     required this.futurePhrases,
     required this.failedPhrases,
     required this.reversalPhrases,
+    this.mandatePhrases = const [],
+    this.mandateSetupPhrases = const [],
     required this.referenceShape,
     required this.ifscShape,
   });
@@ -101,6 +110,16 @@ final india = Region(
   ],
   failedPhrases: const [r'\b(?:failed|declined)\b'],
   reversalPhrases: const [r'\b(?:reversed|reversal)\b'],
+  mandatePhrases: const [
+    // "UPI Mandate: Sent Rs.199.00", "E-Mandate debit", "SI debited".
+    r'\b(?:upi[ -]?)?e?-?mandate\b',
+    // "AutoPay (E-mandate) Successful!"
+    r'\bauto ?pay\b[^\n]{0,30}?\bsuccess(?:ful)?\b',
+    r'\bstanding instruction\b',
+  ],
+  mandateSetupPhrases: const [
+    r'\b(?:set ?up|register|enable|activate)\b[^\n]{0,20}?\b(?:auto ?pay|e?-?mandate|standing instruction)\b',
+  ],
   referenceShape: RegExp(r'^(?![A-Za-z]{4}0[A-Za-z0-9]{6}$)(?=[A-Za-z]*[0-9])[A-Za-z0-9]{6,24}$'),
   ifscShape: RegExp(r'^[A-Za-z]{4}0[A-Za-z0-9]{6}$'),
 );

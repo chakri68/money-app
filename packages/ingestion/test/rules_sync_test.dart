@@ -92,6 +92,13 @@ void main() {
       expect(ruleIdOf(next!), isNull);
     });
 
+    test('a stored mandate mark is not taken as out of date', () {
+      const body = 'UPI Mandate: Sent Rs 199.00 from a/c 1234 to Acme Music (sample)';
+      final stored = parseGenericSms(body).withContext(viaMandate: mandateIn(body));
+      expect(stored.viaMandate, isTrue);
+      expect(reparseIfStale(body, stored, RuleBook()), isNull);
+    });
+
     test('leaves formats without a rule alone', () {
       const other = 'Rs 10.00 debited from a/c 1234 on 01-12-26';
       expect(reparseIfStale(other, parseGenericSms(other), RuleBook([ruleFromA()])), isNull);

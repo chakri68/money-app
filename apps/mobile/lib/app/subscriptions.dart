@@ -39,7 +39,12 @@ final class Subscription {
 
   /// No payment came by the expected date plus half a cadence.
   bool get stopped => recurrence.lapsed;
+  /// The price went up with the newest payment (the moment to say so).
   bool get priceWentUp => recurrence.priceWentUp;
+
+  /// The price went up recently as of [now] (the screen's pill:
+  /// `SavedRecurrence.priceRoseAsOf`).
+  bool priceRoseAsOf(DateTime now) => recurrence.priceRoseAsOf(now);
   int? get previousMinor => recurrence.previousMinor;
 
   /// Through a mandate or AutoPay.
@@ -47,39 +52,40 @@ final class Subscription {
 
   /// The newest payment's id (its sheet).
   String? get lastId => recurrence.lastId;
-
-  /// What it costs a month (insights' exact monthly equivalent).
-  int get monthlyMinor => monthlyEquivalentMinor([(cadence, amountMinor)]);
 }
 
 /// The Subscriptions screen's content: the [live] ones (soonest first), the
-/// [stopped] ones (most recently paid first) and what the live ones cost a
-/// month together ([monthlyMinor], one rounding: insights').
+/// [stopped] ones (most recently paid first), what the live ones cost a
+/// month together ([monthlyMinor], one rounding: insights'), and the
+/// [hidden] ones: insights calls them subscriptions, the user said they are
+/// not (by name; they can be shown again).
 final class Subscriptions {
-  const Subscriptions({this.live = const [], this.stopped = const [], this.monthlyMinor = 0});
+  const Subscriptions({this.live = const [], this.stopped = const [], this.hidden = const [], this.monthlyMinor = 0});
   static const none = Subscriptions();
 
   final List<Subscription> live;
   final List<Subscription> stopped;
+  final List<Subscription> hidden;
   final int monthlyMinor;
 
+  /// None listed (hidden ones aside).
   bool get isEmpty => live.isEmpty && stopped.isEmpty;
 }
 
 /// The subscriptions among [recurrences] (as the insights job saved them),
-/// without the payees the user said are not one ([choices], payee memory).
+/// the payees the user said are not one ([choices], payee memory) apart.
 Subscriptions subscriptionsOf(List<SavedRecurrence> recurrences, Map<PayeeRef, PayeeChoices> choices) {
   final live = <Subscription>[];
   final stopped = <Subscription>[];
+  final hidden = <Subscription>[];
   for (final r in recurrences) {
     if (!r.subscription || r.flow != MoneyFlow.spend) continue;
     final ref = PayeeRef.named(r.payeeKey, credit: false);
     if (ref == null) continue;
     final chosen = choices[ref];
-    if (chosen?.notSubscription ?? false) continue;
     final name = chosen?.displayName?.trim();
     final s = Subscription(r, title: name != null && name.isNotEmpty ? name : r.payee ?? r.payeeKey);
-    (r.lapsed ? stopped : live).add(s);
+    (chosen?.notSubscription ?? false ? hidden : (r.lapsed ? stopped : live)).add(s);
   }
   int byKey(Subscription a, Subscription b) => a.recurrence.payeeKey.compareTo(b.recurrence.payeeKey);
   live.sort((a, b) {
@@ -90,9 +96,11 @@ Subscriptions subscriptionsOf(List<SavedRecurrence> recurrences, Map<PayeeRef, P
     final c = b.recurrence.lastAt.compareTo(a.recurrence.lastAt);
     return c != 0 ? c : byKey(a, b);
   });
+  hidden.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
   return Subscriptions(
     live: List.unmodifiable(live),
     stopped: List.unmodifiable(stopped),
+    hidden: List.unmodifiable(hidden),
     monthlyMinor: monthlyEquivalentMinor([for (final s in live) (s.cadence, s.amountMinor)]),
   );
 }
@@ -111,7 +119,7 @@ const upcomingAhead = 14;
 /// The Overview's Upcoming: live subscriptions due from today to
 /// [upcomingAhead] days on (by their expected date, soonest first), then
 /// the reminders the ledger noticed (`MoneySnapshot.upcoming`) that are not
-/// one of those (same name).
+/// one of those (same payee key; same name when a reminder has none).
 List<UpcomingCharge> upcomingOf(MoneySnapshot s) {
   final now = s.asOf;
   final due = [
@@ -122,13 +130,15 @@ List<UpcomingCharge> upcomingOf(MoneySnapshot s) {
           amountMinor: x.amountMinor,
           due: x.nextAt,
           via: x.mandate ? 'AutoPay' : cadenceLabel(x.cadence),
+          payeeKey: x.recurrence.payeeKey,
         ),
   ];
+  final keys = {for (final u in due) u.payeeKey};
   final names = {for (final u in due) u.title.toLowerCase()};
   return [
     ...due,
     for (final u in s.upcoming)
-      if (!names.contains(u.title.toLowerCase())) u,
+      if (u.payeeKey == null ? !names.contains(u.title.toLowerCase()) : !keys.contains(u.payeeKey)) u,
   ];
 }
 
@@ -187,8 +197,10 @@ const priceNewsDays = 7;
 /// - Several due on the same day: one ("3 renewals in 2 days · ₹1,267"),
 ///   keyed `renewal:day:<date>`, which also covers each one's own key, so a
 ///   renewal told in a group is not told again alone the next morning.
-/// - A price that went up with a payment in the last [priceNewsDays] days:
-///   one ("Netflix went up to ₹649"), keyed `price:<payee>:<new price>`.
+/// - A price that went up with the newest payment ([Subscription.priceWentUp]:
+///   the first at it, or the second that confirmed a step beyond twice),
+///   paid in the last [priceNewsDays] days: one ("Netflix went up to ₹649"),
+///   keyed `price:<payee>:<new price>`.
 ///
 /// Stateless (from the absolute state): NudgeCenter's dedupe makes each
 /// once. Taps open the Subscriptions screen.
@@ -238,7 +250,7 @@ List<Nudge> renewalNudges(
   for (final s in subs) {
     final at = s.recurrence.priceChangedAt;
     if (!s.priceWentUp || at == null) continue;
-    final age = daysBetween(at, now);
+    final age = daysBetween(s.recurrence.lastAt, now);
     if (age < 0 || age > priceNewsDays) continue;
     out.add(
       Nudge(

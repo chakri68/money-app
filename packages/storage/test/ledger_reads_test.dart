@@ -57,6 +57,26 @@ void main() {
       expect([for (final p in all) p.category], [null, 'shopping']);
     });
 
+    test('a transaction came through a mandate when a live reading\'s message says so', () async {
+      final o = reading(amount: 19900, at: h(1));
+      final m = message('sms:1', o);
+      await store.record(
+        SourceMessage(
+          id: m.id,
+          source: m.source,
+          sender: m.sender,
+          senderKey: m.senderKey,
+          sentAt: m.sentAt,
+          receivedAt: m.receivedAt,
+          body: 'Synthetic UPI Mandate: Sent Rs 199.00 to Acme Music',
+        ),
+        o,
+      );
+      await rec('sms:2', reading(amount: 700, at: h(2)));
+      final all = await store.postedBetween();
+      expect([for (final p in all) (p.txn.amountMinor, p.mandate)], [(700, false), (19900, true)]);
+    });
+
     test('a voided transaction is not listed; a removed reader is not either', () async {
       await rec('sms:1', reading(amount: 100, at: h(0)));
       // The same message re-read as a failed payment: its txn has no live evidence.

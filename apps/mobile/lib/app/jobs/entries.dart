@@ -5,12 +5,12 @@ import '../digest.dart';
 import '../insights.dart';
 import '../nudges/nudge.dart';
 import '../prefs.dart';
+import '../snapshot.dart' show Category;
 import '../subscriptions.dart' as subscriptions show renewalNudges;
 import 'job_kind.dart';
 import 'job_plan.dart';
 import 'job_runner.dart';
 import 'saved_insights.dart';
-import '../snapshot.dart' show Category;
 
 /// The light jobs' entries (F6): one small typed function per kind, from
 /// saved state to saved state and nudges. The plumbing (when they run,
@@ -41,17 +41,26 @@ final class InsightsEntry extends JobEntry<SavedInsights> {
 
   @override
   JobStep<SavedInsights> run(JobContext c, SavedInsights? saved) {
-    final recurrences = findRecurrences(c.payments, now: c.now);
-    // Live series first (soonest first), then lapsed ones, so years of
-    // ended series never crowd out a live subscription under the cap.
-    final kept = [...recurrences.where((r) => !r.lapsed), ...recurrences.where((r) => r.lapsed)];
+    final recurrences = [
+      for (final r in findRecurrences(c.payments, now: c.now))
+        (r, isSubscription(r, excludeCategories: notSubscriptionCategories)),
+    ];
+    // Live subscriptions, other live series, lapsed subscriptions, other
+    // lapsed series (each soonest first, as insights lists them), so
+    // neither weekly habits nor years of ended series crowd a subscription
+    // out under the cap.
+    final kept = [
+      for (final lapsed in [false, true])
+        for (final sub in [true, false])
+          for (final x in recurrences)
+            if (x.$1.lapsed == lapsed && x.$2 == sub) x,
+    ];
     final next = SavedInsights(
       computedAt: c.now,
       // The day's spend as Activity totals it (the home-screen widget).
       todaySpentMinor: evaluate(SpendQuery(period: Period.day(c.now)), c.payments).all.totalMinor,
       recurrences: [
-        for (final r in kept.take(SavedInsights.maxRecurrences))
-          SavedRecurrence.of(r, subscription: isSubscription(r, excludeCategories: notSubscriptionCategories)),
+        for (final (r, sub) in kept.take(SavedInsights.maxRecurrences)) SavedRecurrence.of(r, subscription: sub),
       ],
     );
     return JobStep(next, nudges: [...budgetNudges(c, next), ...unusualNudges(c, next)]);

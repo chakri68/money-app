@@ -2,7 +2,7 @@
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:money_app/app/insights.dart' show Cadence, MoneyFlow;
+import 'package:money_app/app/insights.dart' show Cadence, MoneyFlow, paymentOf;
 import 'package:money_app/app/jobs/job_kind.dart';
 import 'package:money_app/app/jobs/job_runner.dart';
 import 'package:money_app/app/jobs/saved_insights.dart';
@@ -60,6 +60,8 @@ void main() {
   tearDown(() => store.close());
 
   test('category changes made in the app chain insights (T4 review M5)', () async {
+    var watched = 0;
+    source.onChained = () => watched++;
     final s = await source.load();
     final t = s.txns.firstWhere((x) => x.title == 'Streamco');
     final undo = await source.chooseCategory(t.payeeRef!, Category.subscriptions, on: t);
@@ -68,6 +70,7 @@ void main() {
     expect(jobs.chained, [JobKind.insights, JobKind.insights], reason: 'Undo moves spend back');
     await source.choosePaymentCategory(t.id!, Category.bills);
     expect(jobs.chained, List.filled(3, JobKind.insights));
+    expect(watched, 3, reason: 'each chain tells the session, which watches the run end');
     // Not a subscription changes no figure: the screens reload, nothing chains.
     final before = told;
     await source.setNotSubscription(t.payeeRef!, not: true);
@@ -120,9 +123,10 @@ void main() {
     expect(s.subscriptions.live, hasLength(1));
   });
 
-  test('no saved insights: no recurrences, Upcoming as before', () async {
+  test('no saved insights: no recurrences (not saved yet), Upcoming as before', () async {
     final s = await source.load();
     expect(s.recurrences, isEmpty);
+    expect(s.recurrencesSaved, isFalse, reason: 'the page says it is still looking');
     expect(s.subscriptions.isEmpty, isTrue);
   });
 
@@ -133,5 +137,26 @@ void main() {
     expect(isMandateCounterparty(null), isFalse);
     final s = await source.load();
     expect(s.txns.every((t) => !t.mandate), isTrue);
+  });
+
+  test('a message saying mandate marks the payment, and insights sees it', () async {
+    final o = reading(amount: 19900, at: DateTime(2026, 12, 6, 6), payee: 'Acme Music');
+    final m = message('sms:3', o);
+    await store.record(
+      SourceMessage(
+        id: m.id,
+        source: m.source,
+        sender: m.sender,
+        senderKey: m.senderKey,
+        sentAt: m.sentAt,
+        receivedAt: m.receivedAt,
+        body: 'synthetic UPI Mandate: Sent Rs.199.00 To Acme Music',
+      ),
+      o,
+    );
+    final s = await source.load();
+    final t = s.txns.firstWhere((t) => t.amountMinor == 19900);
+    expect((t.mandate, paymentOf(t).mandate), (true, true));
+    expect(s.txns.where((t) => t.mandate), hasLength(1));
   });
 }

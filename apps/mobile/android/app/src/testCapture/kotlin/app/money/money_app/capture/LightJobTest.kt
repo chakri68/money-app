@@ -38,6 +38,21 @@ class LightJobTest {
         assertEquals(0L, AiJobWorker.lightRequest("nudgeFlush", 0).workSpec.initialDelay)
     }
 
+    @Test
+    fun aChainedRunIsListedWhileItWaitsAScheduledOneIsNot() {
+        val soon = AiJobWorker.lightRequest("insights", 10_000).tags
+        val now = AiJobWorker.lightRequest("insights", 0).tags
+        val tonight = AiJobWorker.lightRequest("digest", 6 * 3_600_000L).tags
+        assertTrue(AiJobWorker.SOON_TAG in soon)
+        assertTrue(AiJobWorker.SOON_TAG in now)
+        assertFalse(AiJobWorker.SOON_TAG in tonight)
+        assertTrue(AiJobWorker.lightListed(State.ENQUEUED, soon))
+        assertTrue(AiJobWorker.lightListed(State.BLOCKED, soon))
+        assertTrue(AiJobWorker.lightListed(State.RUNNING, tonight))
+        assertFalse(AiJobWorker.lightListed(State.ENQUEUED, tonight))
+        assertFalse(AiJobWorker.lightListed(State.SUCCEEDED, soon))
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun onlyLightJobsAreScheduled() {
         AiJobWorker.lightRequest("read", 0)

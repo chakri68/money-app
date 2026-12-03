@@ -194,6 +194,7 @@ class SampleMoneySource extends ChangeNotifier
       lastEntryAccount: _lastEntryAccount,
       budgets: budgets,
       recurrences: s.recurrences,
+      recurrencesSaved: s.recurrencesSaved,
       asOf: s.asOf,
     );
   }

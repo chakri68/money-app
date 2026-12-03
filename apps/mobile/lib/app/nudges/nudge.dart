@@ -69,7 +69,7 @@ enum NudgeKind {
   renewal(
     label: 'Renewals',
     detail: 'Two days before a subscription renews, and when a price goes up.',
-    lockScreen: 'Upcoming renewal',
+    lockScreen: 'A subscription update',
     dedupeFor: Duration(days: 20),
     rateLimit: 5,
     rateWindow: Duration(days: 1),

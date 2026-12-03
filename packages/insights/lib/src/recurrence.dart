@@ -83,7 +83,10 @@ final class Recurrence {
   /// two on for weekly and fortnightly), at the last one's time of day.
   final DateTime nextAt;
 
-  /// The last payment is the first at a new price (the moment to say so).
+  /// The newest payment shows a new price (the moment to say so): the first
+  /// at it, or the second when the step was beyond half to twice (a single
+  /// payment that far off is not taken as the series' price until a second
+  /// confirms it).
   final bool priceChanged;
 
   /// When the current price started, if the price changed.
@@ -198,6 +201,7 @@ Recurrence? _recurrence(
   int minOccurrences,
   int recent,
 ) {
+  segments = _withSteps(segments, now);
   final series = segments.expand((s) => s).toList()..sort(byTime);
   if (series.length < 2) return null;
   final gaps = [for (var i = 1; i < series.length; i++) daysBetween(series[i - 1].at, series[i].at)];
@@ -234,7 +238,13 @@ Recurrence? _recurrence(
     lastMinor: last.amountMinor,
     lastAt: last.at,
     nextAt: next,
-    priceChanged: before != null && current.length == 1,
+    // The newest payment is when the change shows: the first at the new
+    // price, or the second when a step beyond half to twice joined only
+    // with it.
+    priceChanged:
+        before != null &&
+        (current.length == 1 ||
+            (current.length == 2 && !_plausibleStep(current.first.amountMinor, medianOf(before.map((p) => p.amountMinor))))),
     priceChangedAt: before == null ? null : current.first.at,
     spreadPercent: spread,
     mandate: series.any((p) => p.mandate),
@@ -260,9 +270,51 @@ bool _continues(List<Payment> piece, List<Payment> series, Cadence cadence, Date
   if (byTime(last, piece.first) >= 0) return false;
   if (!cadence.fits(daysBetween(last.at, piece.first.at))) return false;
   if (piece.length > 1) return _cadenceOf(piece) == cadence;
-  final amount = piece.single.amountMinor;
-  // Integer maths: amount in [price / 2, price * 2].
-  if (amount * _minStepDen < priceMinor || amount > priceMinor * _maxStep) return false;
+  return _plausibleStep(piece.single.amountMinor, priceMinor) && _confirmed(series, cadence, now);
+}
+
+/// [segments] with the last one split at exact-price steps: a series
+/// inside one amount band (a rise of 5–15%, ₹649 → ₹699) whose payments
+/// form runs at one price each (within 1%) is that many segments, so its
+/// current price is the newest run's and the change is seen. Every run but
+/// the newest needs two payments (three before a newest run of one); a
+/// newest run of one counts once it is confirmed (as in [_continues]:
+/// the old-price renewal has not come by the expected date plus
+/// [_confirmDays]), and until then is left out. Prices that vary
+/// (shopping) form no such runs and stay one segment.
+List<List<Payment>> _withSteps(List<List<Payment>> segments, DateTime now) {
+  final last = [...segments.last]..sort(byTime);
+  final runs = <List<Payment>>[];
+  for (final p in last) {
+    final run = runs.lastOrNull;
+    if (run != null && (p.amountMinor - run.first.amountMinor).abs() * 100 <= run.first.amountMinor) {
+      run.add(p);
+    } else {
+      runs.add([p]);
+    }
+  }
+  if (runs.length < 2) return segments;
+  for (var i = 0; i < runs.length - 1; i++) {
+    if (runs[i].length < 2) return segments;
+  }
+  final single = runs.last.length == 1;
+  if (single && runs[runs.length - 2].length < 3) return segments;
+  final earlier = segments.sublist(0, segments.length - 1);
+  if (single) {
+    final prior = [...earlier.expand((s) => s), ...runs.take(runs.length - 1).expand((r) => r)]..sort(byTime);
+    final cadence = _cadenceOf(prior);
+    if (cadence == null || !_confirmed(prior, cadence, now)) return [...earlier, ...runs.take(runs.length - 1)];
+  }
+  return [...earlier, ...runs];
+}
+
+/// [amountMinor] is a plausible new price for [priceMinor]: half to twice it.
+bool _plausibleStep(int amountMinor, int priceMinor) =>
+    amountMinor * _minStepDen >= priceMinor && amountMinor <= priceMinor * _maxStep;
+
+/// The renewal [series] (oldest first) expects at [cadence] has not come by
+/// its date plus [_confirmDays] (as of [now]).
+bool _confirmed(List<Payment> series, Cadence cadence, DateTime now) {
   final expected = _next(cadence, series);
   final confirm = cadence.graceDays < _confirmDays ? cadence.graceDays : _confirmDays;
   return !now.isBefore(DateTime(expected.year, expected.month, expected.day + confirm, expected.hour, expected.minute));

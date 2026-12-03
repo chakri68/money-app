@@ -45,12 +45,19 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   mandate) still show "Seen <date>" for 7 days. Parse their due date into the
   reading (T11 for card bills), show by due date, and drop one once a
   matching debit posts (reconciliation).
-- **Upcoming and Subscriptions follow the insights job only when the app sees
-  it end** (T10): the screens reload when the UI polls a job ending
-  (`jobFinished('insights')`), which it does while another job (apply, read)
-  runs; a chained insights run alone ends unseen, so the new dates show at
-  the next load (resume, a write). A cheap change signal from the job (a kv
-  key the UI watches) would close it.
+- **Insights chained by background work while the app is open** (T10 review
+  I2, mostly closed): a run chained by the app (start, a write) is listed by
+  Kotlin's job status while it waits and the screens reload when it ends; one
+  chained by the queue worker after a live SMS is seen only if the app's poll
+  is already running (else at the next load). A kv change stream would close
+  it.
+- **Renewal grouping edge** (T10 review M8): A is told alone two days
+  before; if B becomes due the same day by the next morning, the group nudge
+  names A again. Rare; acceptable.
+- **Pre-debit notices as an AutoPay hint** (T10 review I1, optional): RBI
+  requires one before each e-mandate debit; they are already upcoming items
+  and could mark a payee as AutoPay-backed even when the debit message does
+  not say so.
 - **A price that went down is not told** (T10): only rises post a nudge and
   get the pill; consider a quiet "now ₹X" line.
 - **Measure the ledger reload cost on the phone**: each refresh opens the
@@ -287,17 +294,22 @@ Then:
    - Nothing spent but items in Review: "Nothing spent today · N to
      review" opens Review.
 13. **Check subscriptions on the phone** (T10, capture build):
-   - After the upgrade start, Overview → Upcoming shows renewals with real
-     dates ("Due 6 Dec", "In 3 days · AutoPay") once the insights job has
-     run (saved shape v3; until then the ledger's reminders as before).
+   - After the upgrade start, Subscriptions says "Looking for
+     subscriptions…" until the insights job has run (saved shape v4), then
+     fills in without leaving the page; Overview → Upcoming shows renewals
+     with real dates ("Due 6 Dec", "In 3 days · AutoPay").
+   - A plan whose price rose a little (₹649 → ₹699) is still listed, at the
+     new price, with the pill; a mandate or AutoPay debit says "AutoPay"
+     (after the apply job re-reads the stored messages once).
    - Upcoming "See all", Settings → Subscriptions and `money://subscriptions`
      open the page: "₹X a month", renewing ones soonest first, a price rise
      pill, Stopped collapsed. The owner checks the list: no shop bought from
      monthly at varying amounts, no SIP; anything wrong goes with ⋮ → Not a
-     subscription (Undo in the snackbar), and stays gone after a restart.
+     subscription (Undo in the snackbar), and stays gone after a restart;
+     "Not subscriptions (n)" at the bottom brings one back with Show again.
    - A tap opens the newest payment's sheet.
    - Two days before a renewal, at 09:00: "<Name> renews in 2 days · ₹X"
-     (lock screen "Upcoming renewal"); two due the same day come as one
+     (lock screen "A subscription update"); two due the same day come as one
      "2 renewals in 2 days · ₹Y"; never twice; the tap opens Subscriptions.
      Settings → Notifications → Renewals off stops them.
 

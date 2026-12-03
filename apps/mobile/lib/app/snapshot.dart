@@ -185,9 +185,20 @@ class AccountChoice {
 }
 
 class UpcomingCharge {
-  const UpcomingCharge({required this.title, required this.amountMinor, this.due, this.noticed, required this.via})
-    : assert(due != null || noticed != null);
+  const UpcomingCharge({
+    required this.title,
+    required this.amountMinor,
+    this.due,
+    this.noticed,
+    required this.via,
+    this.payeeKey,
+  }) : assert(due != null || noticed != null);
   final String title;
+
+  /// Payee memory's key for whom it pays (`PayeeRef.key`, from the derived
+  /// name, never a display-name override), when known: a renewal and the
+  /// ledger's reminder for it are one.
+  final String? payeeKey;
   final int amountMinor;
 
   /// When it is due, if known. The ledger knows only when the message came
@@ -454,6 +465,7 @@ class MoneySnapshot {
     this.lastEntryAccount,
     this.budgets = const [],
     this.recurrences = const [],
+    this.recurrencesSaved = true,
     DateTime? asOf,
   }) : _asOf = asOf; // ignore: prefer_initializing_formals
 
@@ -475,6 +487,7 @@ class MoneySnapshot {
       lastEntryAccount = null,
       budgets = const [],
       recurrences = const [],
+      recurrencesSaved = true,
       _asOf = null;
 
   final DateTime month;
@@ -521,6 +534,11 @@ class MoneySnapshot {
   /// a screen): subscriptions (T10, `subscriptions.dart`) and Upcoming's
   /// due dates. Empty before its first run.
   final List<SavedRecurrence> recurrences;
+
+  /// The insights job has saved [recurrences] in their current shape. False
+  /// before its first run (or after an upgrade, until it reruns): Subscriptions
+  /// then says it is still looking rather than that it found none.
+  final bool recurrencesSaved;
 
   /// When this snapshot was loaded ("now" for its figures: days left in a
   /// budget). Without one, the evening of the last day in

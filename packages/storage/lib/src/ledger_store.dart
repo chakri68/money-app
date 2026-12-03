@@ -108,6 +108,10 @@ final class PostedTxn {
   /// The payment the user entered by hand that is evidence of it, if any.
   final ManualEntry? manual;
 
+  /// A live reading of it says it came through a mandate, AutoPay or a
+  /// standing instruction (`Observation.viaMandate`, in the stored JSON).
+  final bool mandate;
+
   const PostedTxn({
     required this.txn,
     this.account,
@@ -115,6 +119,7 @@ final class PostedTxn {
     this.merchant,
     this.category,
     this.manual,
+    this.mandate = false,
   });
 
   /// Only an entry by hand backs it (it can be edited and deleted).
@@ -546,6 +551,7 @@ final class LedgerStore {
     final merchants = <String, (int, String)>{};
     final categories = <String, (int, String)>{};
     final entryOf = <int, String>{};
+    final mandates = <String>{};
     for (final e in await (_db.select(
       _db.evidenceRows,
     )..where((e) => e.txnId.isIn(ids) & e.removedAt.isNull())).get()) {
@@ -555,6 +561,7 @@ final class LedgerStore {
       final rank = _readerRank(e.reader);
       if (m != null && (merchants[e.txnId]?.$1 ?? -1) < rank) merchants[e.txnId] = (rank, m);
       if (c != null && (categories[e.txnId]?.$1 ?? -1) < rank) categories[e.txnId] = (rank, c);
+      if (_viaMandate(e.observation)) mandates.add(e.txnId);
     }
     final accountIds = {for (final r in rows) ?r.accountId};
     final accounts = {
@@ -575,6 +582,7 @@ final class LedgerStore {
           merchant: merchants[r.id]?.$2,
           category: categories[r.id]?.$2,
           manual: manual[r.id],
+          mandate: mandates.contains(r.id),
         ),
     ];
   }
@@ -1539,6 +1547,17 @@ final class _WorkingSet {
 
 /// A reading's merchant and category suggestions (non-blank), from its
 /// stored JSON.
+/// A stored reading's `mandate` flag (`Observation.viaMandate`); a cheap
+/// look before decoding: only readings marked carry the key.
+bool _viaMandate(String json) {
+  if (!json.contains('"mandate"')) return false;
+  try {
+    return (jsonDecode(json) as Map<String, Object?>)['mandate'] == true;
+  } on FormatException {
+    return false;
+  }
+}
+
 (String?, String?) _displayOf(String json) {
   try {
     final j = jsonDecode(json) as Map<String, Object?>;

@@ -6,6 +6,47 @@ Observation validate(String body, FieldProposal p) =>
     validateProposal(body, p, parserId: 'llm:test').observation;
 
 void main() {
+  group('via a mandate (read by code from the text)', () {
+    SourceMessage msg(String body) => SourceMessage(
+      id: 'sms:1',
+      source: MessageSource.sms,
+      sender: 'XX-TESTBK',
+      senderKey: 'TESTBK',
+      sentAt: DateTime(2026, 12, 5, 6),
+      receivedAt: DateTime(2026, 12, 5, 6),
+      body: body,
+    );
+    const reading = Observation(status: ObservationStatus.parsed, parser: 'rule:r1', amountMinor: 19900);
+
+    test('mandate and AutoPay debits are marked; a set-up footer is not', () {
+      for (final body in [
+        'UPI Mandate: Sent Rs.199.00 from A/c XX1234 To Acme Music on 05-12-26 (sample)',
+        'AutoPay (E-mandate) Successful! Txn Amt: INR199.00 for Acme Music (sample)',
+        'Rs 199.00 debited via E-Mandate to Acme Music (sample)',
+        'Rs.199.00 debited towards Standing Instruction for Acme Insurance (sample)',
+      ]) {
+        expect(reading.withMessage(msg(body)).viaMandate, isTrue, reason: body);
+      }
+      for (final body in [
+        'Rs.199.00 spent on Card XX2391 at Acme Store (sample)',
+        'Card bill paid. Set up AutoPay to never miss a due date (sample)',
+        'Rs 500 paid. Register e-mandate for easy payments (sample)',
+        'Your AutoPay reminder: Rs 199 will be debited tomorrow (sample)',
+      ]) {
+        expect(reading.withMessage(msg(body)).viaMandate, isFalse, reason: body);
+      }
+    });
+
+    test('stored only when true; older readings encode the same; kept by withContext', () {
+      expect(reading.toJson().containsKey('mandate'), isFalse);
+      final marked = reading.withMessage(msg('UPI Mandate: Sent Rs.199.00 (sample)'));
+      expect(marked.toJson()['mandate'], isTrue);
+      expect(Observation.fromJson(marked.toJson()).viaMandate, isTrue);
+      expect(Observation.fromJson(reading.toJson()).toJson(), reading.toJson());
+      expect(marked.withContext(occurredAt: DateTime(2026)).viaMandate, isTrue);
+    });
+  });
+
   group('legacy json', () {
     test('amountChecked absent: derived from status (parsed only)', () {
       expect(Observation.fromJson({'status': 'parsed', 'parser': 'ai:g', 'amountMinor': 1}).amountChecked, isTrue);

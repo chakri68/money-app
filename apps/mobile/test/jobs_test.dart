@@ -258,6 +258,22 @@ void main() {
       expect(saved.skip(1).every((x) => x.lapsed), isTrue);
     });
 
+    test('the cap keeps subscriptions before other live series (weekly habits)', () async {
+      final r = Rig();
+      final ps = [
+        // 45 weekly series (no mandate: not subscriptions), all due sooner.
+        for (var i = 0; i < 45; i++)
+          for (var w = 0; w < 4; w++)
+            pay('wk$i-$w', DateTime(2026, 11, 8 + w * 7, 8).add(Duration(minutes: i)), 20000 + i * 100, payee: 'cafe $i'),
+        pay('y1', DateTime(2025, 2, 10, 9), 149900, payee: 'cloudbox'),
+        pay('y2', DateTime(2026, 2, 10, 9), 149900, payee: 'cloudbox'),
+      ];
+      await r.runner().run(const InsightsEntry(), await r.at(noon, payments: ps));
+      final saved = (await r.log.insights())!.recurrences;
+      expect(saved, hasLength(SavedInsights.maxRecurrences));
+      expect((saved.first.payeeKey, saved.first.subscription), ('cloudbox', true));
+    });
+
     test('payment order does not change the period', () async {
       final r = Rig();
       final a = await r.at(noon, payments: monthly());

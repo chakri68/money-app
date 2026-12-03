@@ -7,14 +7,18 @@ import '../insights.dart';
 /// anomalies (T17) as their tasks add them, with when it was computed. The
 /// screens and the other jobs read this; nothing recomputes it on screen.
 /// Kept in the job's run (`job:insights`, encrypted), so it stays under the
-/// store's 20 000 characters: at most [maxRecurrences], soonest first.
+/// store's 20 000 characters: at most [maxRecurrences]: live subscriptions,
+/// other live series, lapsed subscriptions, other lapsed series (each soonest
+/// first), so the cap never drops a subscription for a weekly habit.
 @immutable
 class SavedInsights {
   const SavedInsights({required this.computedAt, this.todaySpentMinor = 0, this.recurrences = const []});
 
   /// Bump when the saved shape changes: an older one reads as none, and the
-  /// next insights run saves the new shape (3: subscriptions, T10).
-  static const version = 3;
+  /// next insights run saves the new shape (3: subscriptions, T10; 4: price
+  /// steps within a band and the mandate hint read from messages, so a
+  /// subscription a small rise dropped comes back at once).
+  static const version = 4;
 
   static const maxRecurrences = 40;
 
@@ -42,6 +46,9 @@ class SavedInsights {
     _ => null,
   };
 }
+
+/// How long after a price went up the Subscriptions screen still says so.
+const priceRiseShownDays = 35;
 
 /// A recurrence as saved: insights' [Recurrence] facts without its payment
 /// ids (only how many and the newest), so many fit, and whether insights
@@ -107,7 +114,8 @@ class SavedRecurrence {
   final String? lastId;
   final DateTime nextAt;
 
-  /// The newest payment is the first at a new price.
+  /// The newest payment shows a new price: the first at it (or the second,
+  /// for a step beyond half to twice: insights' `Recurrence.priceChanged`).
   final bool priceChanged;
 
   /// When the current price started, if it changed.
@@ -122,7 +130,15 @@ class SavedRecurrence {
   final bool subscription;
 
   /// The price went up with the newest payment: [previousMinor] → [currentMinor].
-  bool get priceWentUp => priceChanged && previousMinor != null && currentMinor > previousMinor!;
+  bool get priceWentUp => priceChanged && _rose;
+
+  /// The price went up ([previousMinor] → [currentMinor]) recently as of
+  /// [now]: with the newest payment, or at most [priceRiseShownDays] days
+  /// ago ([priceChangedAt]). The Subscriptions screen's "went up" pill.
+  bool priceRoseAsOf(DateTime now) =>
+      _rose && (priceChanged || (priceChangedAt != null && daysBetween(priceChangedAt!, now) <= priceRiseShownDays));
+
+  bool get _rose => previousMinor != null && currentMinor > previousMinor!;
 
   Map<String, Object?> toJson() => {
     'key': payeeKey,

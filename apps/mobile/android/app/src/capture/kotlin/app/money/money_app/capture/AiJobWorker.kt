@@ -86,6 +86,13 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
         const val WAITING_TAG = "mode:backlog"
 
         /**
+         * A light run due within [CHAIN_DELAY_SECONDS] (chained after a change,
+         * or due now): listed in [status] while it waits, so the app's job
+         * poll keeps going and sees it end (the screens reload after it).
+         */
+        const val SOON_TAG = "light:soon"
+
+        /**
          * Job kind -> lane. Lanes run independently: applying rules (no model)
          * can run while the model is reading formats. One job per lane.
          */
@@ -250,9 +257,18 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
             val b = OneTimeWorkRequestBuilder<AiJobWorker>()
                 .setInputData(Data.Builder().putString(KIND, kind).putString(MODE, MODE_AUTO).build())
                 .addTag("kind:$kind")
+            if (delayMillis <= TimeUnit.SECONDS.toMillis(CHAIN_DELAY_SECONDS)) b.addTag(SOON_TAG)
             if (delayMillis > 0) b.setInitialDelay(delayMillis, TimeUnit.MILLISECONDS)
             return b.build()
         }
+
+        /**
+         * A light job counts as busy in [status] while it runs, or while one
+         * due soon ([SOON_TAG]) waits: one scheduled for tonight is not busy.
+         */
+        fun lightListed(state: WorkInfo.State, tags: Set<String>): Boolean =
+            state == WorkInfo.State.RUNNING ||
+                ((state == WorkInfo.State.ENQUEUED || state == WorkInfo.State.BLOCKED) && SOON_TAG in tags)
 
         /**
          * How to enqueue a light job given the states of its unique work, or
@@ -313,9 +329,9 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
             WorkManager.getInstance(context).getWorkInfosForUniqueWork(unique(lane)).get()
                 .firstOrNull { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.RUNNING }
 
-        private fun running(context: Context, lane: String): WorkInfo? =
+        private fun listedLight(context: Context, lane: String): WorkInfo? =
             WorkManager.getInstance(context).getWorkInfosForUniqueWork(unique(lane)).get()
-                .firstOrNull { it.state == WorkInfo.State.RUNNING }
+                .let { infos -> infos.firstOrNull { it.state == WorkInfo.State.RUNNING } ?: infos.firstOrNull { lightListed(it.state, it.tags) } }
 
         private val WorkInfo.kind get() = tags.firstOrNull { it.startsWith("kind:") }?.removePrefix("kind:")
 
@@ -324,11 +340,11 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
 
         /**
          * Running/queued jobs: [{kind, done, total, waiting}]. A light job
-         * counts only while it runs: one scheduled for tonight is not busy.
+         * counts while it runs or waits to run soon ([lightListed]).
          */
         fun status(context: Context): List<Map<String, Any?>> =
             LANES.values.toSet().mapNotNull { lane ->
-                val w = (if (lane in LIGHT) running(context, lane) else active(context, lane))
+                val w = (if (lane in LIGHT) listedLight(context, lane) else active(context, lane))
                     ?: return@mapNotNull null
                 val kind = w.kind ?: return@mapNotNull null
                 val p = progress[lane] ?: intArrayOf(0, 0)

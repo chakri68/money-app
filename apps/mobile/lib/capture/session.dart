@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
@@ -26,7 +28,11 @@ import 'process_queue.dart';
 class DeviceSession {
   DeviceSession({this.api = const CaptureApi(), LedgerMoneySource? source})
     : source =
-          source ?? LedgerMoneySource(api, nudges: nudgesOf(api), taps: NudgeActionInbox(CaptureKeyValueStore(api)));
+          source ?? LedgerMoneySource(api, nudges: nudgesOf(api), taps: NudgeActionInbox(CaptureKeyValueStore(api))) {
+    // A write chained insights: the job status lists the run while it waits
+    // (Kotlin), so the poll sees it end and [jobFinished] reloads the screens.
+    this.source.onChained = () => unawaited(jobs.reload());
+  }
 
   final CaptureApi api;
   final LedgerMoneySource source;
@@ -69,6 +75,8 @@ class DeviceSession {
           // nothing changed).
           await _planJobs();
           await ledgerChanged(api);
+          // The chained run is listed while it waits: the poll sees it end.
+          await jobs.reload();
         }
         // Nudges held for quiet hours that have ended.
         await nudges.flush();

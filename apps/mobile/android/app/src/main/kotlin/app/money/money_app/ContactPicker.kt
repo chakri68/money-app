@@ -62,19 +62,40 @@ object ContactPicker {
         val main = Handler(Looper.getMainLooper())
         Thread {
             val picked = runCatching {
-                resolver.query(uri, arrayOf(Phone.DISPLAY_NAME, Phone.NUMBER), null, null, null)?.use { c ->
+                resolver.query(
+                    uri,
+                    arrayOf(Phone.DISPLAY_NAME, Phone.NUMBER, Phone.NORMALIZED_NUMBER),
+                    null,
+                    null,
+                    null,
+                )?.use { c ->
                     if (!c.moveToFirst()) return@use null
-                    val number = c.getString(1)?.takeIf { it.isNotBlank() } ?: return@use null
-                    mapOf("name" to (c.getString(0) ?: ""), "phone" to number)
+                    row(c.getString(0), c.getString(1), c.getString(2))
                 }
-            }
+            }.getOrNull()
             main.post {
-                // A row that cannot be read (the grant refused, no number) is
-                // a cancel: the user can type the name instead.
-                r.success(picked.getOrNull())
+                // A row that cannot be read (the grant refused, no number)
+                // says so: the user can type the name instead.
+                if (picked == null) r.error("NO_NUMBER", "No number to read", null) else r.success(picked)
             }
         }.start()
         return true
+    }
+
+    /**
+     * What Dart gets of the picked row: the name, the number as written and
+     * the contacts app's E.164 form (Dart's fallback when the written one
+     * does not read as a number); null without any number.
+     */
+    fun row(name: String?, number: String?, normalized: String?): Map<String, String>? {
+        val written = number?.takeIf { it.isNotBlank() }
+        val e164 = normalized?.takeIf { it.isNotBlank() }
+        if (written == null && e164 == null) return null
+        return buildMap {
+            put("name", name ?: "")
+            put("phone", written ?: e164!!)
+            if (e164 != null) put("normalized", e164)
+        }
     }
 
     /** The activity went away with the picker open: the pick is cancelled. */

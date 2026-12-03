@@ -10,6 +10,7 @@ import 'app/links.dart';
 import 'app/money_source.dart';
 import 'app/money_view.dart';
 import 'app/nudges/nudge_center.dart';
+import 'app/person_sheet.dart';
 import 'app/prefs.dart';
 import 'app/route_focus.dart';
 import 'app/route_opener.dart';
@@ -102,7 +103,7 @@ class _PreviewAppState extends State<PreviewApp> {
   @override
   void initState() {
     super.initState();
-    // ?open=settings|txn|message|split|add|entry|category|budget|budgetsheet|subscriptions|bill|billpaid
+    // ?open=settings|txn|message|split|splitask|person|add|entry|category|budget|budgetsheet|subscriptions|bill|billpaid
     // opens that page or sheet (screenshots).
     final open = Uri.base.queryParameters['open'];
     if (open != null) WidgetsBinding.instance.addPostFrameCallback((_) => _open(open));
@@ -129,6 +130,18 @@ class _PreviewAppState extends State<PreviewApp> {
         // The split editor on a split payment (screenshots).
         final txn = data.txns.firstWhere((t) => t.split != null, orElse: () => data.txns.first);
         showSplitEditor(context, txn, actions: _source, knownPeople: data.knownPeople);
+      case 'splitask' when data.txns.isNotEmpty:
+        // The editor asking whether the sample contact is a remembered person.
+        final txn = data.txns.firstWhere((t) => t.split == null, orElse: () => data.txns.first);
+        final pick = await _source.people.pickContact();
+        if (pick != null && context.mounted) {
+          showSplitEditor(context, txn, actions: _source, knownPeople: data.knownPeople, contactQuestion: pick);
+        }
+      case 'person':
+        // A person's sheet (rename, phone, UPI ids, merge).
+        final asha = await _source.people.actions.personWithPhone('98765 43210', name: 'Asha');
+        await _source.people.actions.addVpa(asha.id, '9876543210@ybl');
+        if (context.mounted) showPersonSheet(context, people: _source.people, name: 'Asha', txns: data.txns);
       case 'add':
         showEntrySheet(
           context,

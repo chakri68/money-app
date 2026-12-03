@@ -10,9 +10,13 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   editor tap "From contacts", pick someone (no contacts permission is
   asked), check they are added by name and that picking them again (or the
   same number under another name) reuses them; Back from the picker adds
-  nobody; typing a name still works. Both flavors install (core has no
-  ledger, so its editor is not reachable yet). After the upgrade to schema 6
-  the existing people and splits are all there.
+  nobody; typing a name still works. Pick the contact of a friend typed
+  earlier by first name only: the editor asks "Is <contact> the <name> you
+  split with?"; answer with the name and check no second person appears.
+  From the Splits tab tap a person: rename, set or clear the phone, merge a
+  duplicate. Both flavors install (core has no ledger, so its editor is not
+  reachable yet). After the upgrade to schema 7 the existing people and
+  splits are all there.
 - **Digest: payments the model is still reading** (T9 review M3): the
   digest counts Review as the tab does, so holds waiting for the model (a
   read waiting for the charger at 21:00) are in neither the total nor "to
@@ -391,6 +395,7 @@ Branch `everyday` ([ADR-005](architecture/adr-005-shared-foundations.md)):
 - T11 review fixes: a card bill payment needs a known paying account that is not the card (purchases worded like payments stay spend); credits only on the card; hand-marked bills stay under Upcoming as "Marked paid" until due (undo reachable); provisional "Not checked" bills when the model's answer is unusable; year-less due dates and more card number shapes; nearest labelled due date; cycle from the newest statement; Spent/Received leave transfers out, rows neutral with ⇄; ask once skips transfers; matcher compares nested JSON (`21c42bc`)
 - T11 re-review: a cycle restarts only when the total changes (a paid bill stays paid after an "ignore if paid" reminder without a minimum); reminders of bills the model later disagrees with are taken back (`1970c39`)
 - T11b People (F7) and contacts: schema 6 (`people.phone`, unique; `person_vpas`), one people API in storage (find or create by name, phone or UPI id; add/remove UPI ids; rename; merge with exact paise) and in the app (`lib/app/people.dart`); phone and UPI id normalisation, VPA memory and `UpiLink` (`upi://pay`, NPCI escaping, exact rupees) in packages/domain; "From contacts" in the split editor through one `PersonChooser` (system picker on phone numbers, no contacts permission, Kotlin `ContactPicker` on `money/people`, both flavors); preview picker gives a sample contact (`19b2bb0`)
+- T11b review fixes: a contact that may be a person typed by a shorter name is asked about first ([Asha] / [New person]); person sheet (Splits tab row, long press in the chooser): rename, change/clear phone, UPI id "Not theirs" (schema 7 `person_vpa_refusals`, VPA memory skips it), merge with the blocking payments named; phone normalisation hardened (format marks, `+91 0`, extensions; Kotlin's normalised number as fallback; "no number" said); narration UPI ids; UpiLink trims; chooser gives the person; merge property and encrypted two-engine migration tests (HASH)
 
 Branch `real-ui`:
 - Web preview builds again: device tabs moved to `lib/app/device_pages.dart` (only `lib/main.dart` imports it); `AppShell` takes its pages; `test/preview_imports_test.dart` guards the preview's import graph (`32c79ef`)

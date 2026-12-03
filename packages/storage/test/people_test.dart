@@ -1,6 +1,7 @@
 // All names, phone numbers, UPI ids and amounts in this file are synthetic
 // test data.
 import 'dart:io';
+import 'dart:math';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions, QueryExecutor;
 import 'package:drift/native.dart';
@@ -209,7 +210,155 @@ void main() {
     });
   });
 
-  group('schema version 6 (people: phone, UPI ids) on a file', () {
+  group('people API: phone, not theirs, conflicts', () {
+    late LedgerStore store;
+    setUp(() => store = LedgerStore.open(NativeDatabase.memory(), clock: () => fixedClock));
+    tearDown(() => store.close());
+
+    test('a removed UPI id is not theirs: VPA memory never adds it back; adding it by hand does', () async {
+      final a = await store.personWithPhone('9876543210', name: 'Asha');
+      expect(await store.rememberVpas(['UPI/9876543210@ybl/x']), 1);
+      await store.removePersonVpa(a.id, '9876543210@YBL');
+      expect((await store.person(a.id))!.vpas, isEmpty);
+      expect(await store.rememberVpas(['UPI/9876543210@ybl/x']), 0);
+      expect(await store.personOfVpa('9876543210@ybl'), isNull);
+      expect((await store.personWithVpa('9876543210@ybl', name: 'Shop')).name, 'Shop', reason: 'not matched to Asha');
+      expect((await store.addPersonVpa(a.id, '9876543210@ybl')).vpas, {'9876543210@ybl'});
+      await store.removePersonVpa(a.id, '9876543210@ybl');
+      expect(await store.rememberVpas(['9876543210@ybl']), 0);
+      expect(await store.rememberVpas(['9876543210@okaxis']), 1, reason: 'only that UPI id is refused');
+    });
+
+    test('change or clear a phone: UPI ids learned from the old number go; a taken number conflicts', () async {
+      final a = await store.personWithPhone('9876543210', name: 'Asha');
+      await store.rememberVpas(['9876543210@ybl']);
+      await store.addPersonVpa(a.id, 'asha@okaxis');
+      final changed = await store.setPersonPhone(a.id, '+91 91234 56789');
+      expect(changed.phone, '+919123456789');
+      expect(changed.vpas, {'asha@okaxis'});
+      expect((await store.setPersonPhone(a.id, '91234-56789')).phone, '+919123456789', reason: 'same: no change');
+      final r = await store.personWithPhone('9000000001', name: 'Ravi');
+      await expectLater(store.setPersonPhone(r.id, '09123456789'), throwsA(isA<PersonConflict>()));
+      expect(() => store.setPersonPhone(r.id, 'abc'), throwsArgumentError);
+      final cleared = await store.setPersonPhone(a.id, ' ');
+      expect(cleared.phone, isNull);
+      expect((await store.personWithPhone('9123456789', name: 'Someone')).id, isNot(a.id));
+    });
+
+    test('told apart by the stored name as written, not the contact\'s casing', () async {
+      await store.personWithPhone('9876543210', name: 'Asha Rao');
+      final other = await store.personWithPhone('9876543211', name: 'asha rao');
+      expect(other.name, 'Asha Rao (…3211)');
+    });
+
+    test('a merge conflict names every blocking split', () async {
+      Future<String> split(String id, int total) async {
+        final txn = await post(store, id, reading(amount: total, reference: id));
+        await store.saveSplit(
+          txn,
+          method: SplitMethod.amounts,
+          yourMinor: total - 200,
+          shares: const [ShareInput('Asha', 100), ShareInput('A. Rao', 100)],
+        );
+        return txn;
+      }
+
+      final t1 = await split('sms:1', 1000);
+      final t2 = await split('sms:2', 2000);
+      await split('sms:3', 3000);
+      final people = await store.people();
+      final a = people.firstWhere((p) => p.name == 'Asha');
+      final d = people.firstWhere((p) => p.name == 'A. Rao');
+      await store.settleShare(t1, d.id, settled: true);
+      await store.settleShare(t2, a.id, settled: true);
+      final conflict = await store
+          .mergePeople(d.id, into: a.id)
+          .then<PersonConflict?>((_) => null, onError: (Object e) => e as PersonConflict);
+      expect(conflict!.txnIds, [t1, t2]..sort());
+    });
+
+    test('property: a merge keeps every split exact and each total of the two people, or changes nothing', () async {
+      final rnd = Random(20261204);
+      var merged = 0, refused = 0;
+      for (var round = 0; round < 40; round++) {
+        final s = LedgerStore.open(NativeDatabase.memory(), clock: () => fixedClock);
+        final txns = <String>[];
+        for (var i = 0; i < 6; i++) {
+          final total = 300 + rnd.nextInt(100000);
+          final txn = await post(s, 'sms:$i', reading(amount: total, reference: 'r$round-$i'));
+          txns.add(txn);
+          final names = [
+            for (final n in ['A', 'B', 'C'])
+              if (rnd.nextBool()) n,
+          ];
+          if (names.isEmpty) names.add('B');
+          final method = SplitMethod.values[rnd.nextInt(SplitMethod.values.length)];
+          final parts = switch (method) {
+            SplitMethod.equal => splitEqually(total, names.length),
+            SplitMethod.shares => splitByShares(total, you: 1, others: [for (final _ in names) 1 + rnd.nextInt(3)]),
+            SplitMethod.amounts => splitByAmounts(total, [
+              for (final _ in names) 1 + rnd.nextInt(total ~/ (names.length + 1)),
+            ]),
+          };
+          final weights = method == SplitMethod.shares ? [for (final _ in names) 1 + rnd.nextInt(3)] : null;
+          await s.saveSplit(
+            txn,
+            method: method,
+            yourMinor: parts.yourMinor,
+            yourWeight: weights == null ? null : 1,
+            shares: [for (final (k, n) in names.indexed) ShareInput(n, parts.othersMinor[k], weight: weights?[k])],
+          );
+          for (final x in (await s.split(txn))!.shares) {
+            if (rnd.nextInt(3) == 0) await s.settleShare(txn, x.person.id, settled: true);
+          }
+        }
+        final people = {for (final p in await s.people()) p.name: p.id};
+        if (!people.containsKey('A') || !people.containsKey('B')) {
+          await s.close();
+          continue;
+        }
+        Future<Map<int, (int, int)>> totals() async {
+          final out = <int, (int, int)>{};
+          for (final split in await s.splits()) {
+            for (final x in split.shares) {
+              final (settled, open) = out[x.person.id] ?? (0, 0);
+              out[x.person.id] = x.settled ? (settled + x.amountMinor, open) : (settled, open + x.amountMinor);
+            }
+          }
+          return out;
+        }
+
+        Future<List<String>> state() async => [
+          for (final split in await s.splits())
+            '${split.txnId} ${split.method} ${split.yourMinor} ${[for (final x in split.shares) '${x.person.id}:${x.amountMinor}:${x.settled}']}',
+        ];
+        final before = await totals();
+        final beforeState = await state();
+        final a = people['A']!, b = people['B']!;
+        try {
+          await s.mergePeople(b, into: a);
+          merged++;
+          final after = await totals();
+          final (aSettled, ao) = before[a] ?? (0, 0);
+          final (bs, bo) = before[b] ?? (0, 0);
+          expect(after[a], (aSettled + bs, ao + bo), reason: 'round $round');
+          expect(after.containsKey(b), isFalse);
+          if (people['C'] case final c?) expect(after[c], before[c]);
+        } on PersonConflict {
+          refused++;
+          expect(await state(), beforeState, reason: 'round $round: nothing changed');
+        }
+        for (final split in await s.splits()) {
+          expect(split.parts.totalMinor, split.totalMinor, reason: 'round $round');
+        }
+        await s.close();
+      }
+      expect(merged, greaterThan(5));
+      expect(refused, greaterThan(0));
+    });
+  });
+
+  group('schema versions 6 and 7 (people: phone, UPI ids, not theirs) on a file', () {
     late Directory dir;
     late String path;
     setUp(() {
@@ -221,8 +370,9 @@ void main() {
     /// A ledger with people and splits at schema 5: its tables, indexes and
     /// version are exactly those of a v5 file (checked against one created
     /// from the v5 schema).
-    Future<String> v5File() async {
-      final s = LedgerStore.open(NativeDatabase(File(path)), clock: () => fixedClock);
+    Future<String> v5File({String? key}) async {
+      void setup(Database db) => key == null ? null : prepareLedgerConnection(db, hexKey: key);
+      final s = LedgerStore.open(NativeDatabase(File(path), setup: setup), clock: () => fixedClock);
       final txn = await post(s, 'sms:1', reading(amount: 1000));
       await s.saveSplit(
         txn,
@@ -234,6 +384,8 @@ void main() {
       await s.setPayeeCategory(const PayeeKey(Direction.debit, 'shop'), 'food');
       await s.close();
       final raw = sqlite3.open(path);
+      setup(raw);
+      raw.execute('DROP TABLE person_vpa_refusals');
       raw.execute('DROP TABLE person_vpas');
       raw.execute('DROP INDEX people_phone');
       raw.execute('ALTER TABLE people DROP COLUMN phone');
@@ -339,7 +491,7 @@ void main() {
       final s = LedgerStore.open(NativeDatabase(File(path)), clock: () => fixedClock);
       expect([for (final p in await s.people()) p.phone], [null, null]);
       await s.close();
-      expect(version(), 6);
+      expect(version(), 7);
       expect(dump(path, withoutPhone: true), before, reason: 'no row of the v5 tables changed');
       final again = LedgerStore.open(NativeDatabase(File(path)), clock: () => fixedClock);
       await expectUpgraded(again, txn);
@@ -354,7 +506,7 @@ void main() {
       final s = LedgerStore.open(NativeDatabase(File(path)), clock: () => fixedClock);
       await expectUpgraded(s, txn);
       await s.close();
-      expect(version(), 6);
+      expect(version(), 7);
       final reference = '${dir.path}/fresh.db';
       final fresh = LedgerStore.open(NativeDatabase(File(reference)), clock: () => fixedClock);
       await fresh.people();
@@ -375,7 +527,59 @@ void main() {
       expect((await s.people()).first.vpas, {'asha@okaxis'});
       await s.close();
       expect(dump(path), before);
-      expect(version(), 6);
+      expect(version(), 7);
+    });
+
+    test('two engines opening an encrypted v5 ledger at once both upgrade it, rows kept', () async {
+      const key = 'd4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4';
+      void setup(Database db) => prepareLedgerConnection(db, hexKey: key);
+      for (var round = 0; round < 5; round++) {
+        final txn = await v5File(key: key);
+        QueryExecutor connect() => NativeDatabase.createInBackground(File(path), setup: setup);
+        final stores = await Future.wait([LedgerStore.openReady(connect), LedgerStore.openReady(connect)]);
+        await Future.wait([stores[0].personWithPhone('9123456789', name: 'Ravi'), stores[1].people()]);
+        expect((await stores[1].people()).last.phone, '+919123456789', reason: 'round $round');
+        final split = (await stores[1].split(txn))!;
+        expect(
+          [for (final x in split.shares) (x.person.name, x.amountMinor, x.settled)],
+          [('Asha', 333, true), ('Ravi', 333, false)],
+        );
+        for (final x in stores) {
+          await x.close();
+        }
+        final raw = sqlite3.open(path);
+        setup(raw);
+        expect(raw.select('PRAGMA user_version').single.values.single, 7);
+        expect(raw.select('PRAGMA integrity_check').single.values.single, 'ok');
+        raw.close();
+        final plain = sqlite3.open(path);
+        expect(() => plain.select('SELECT count(*) FROM people'), throwsA(anything), reason: 'still encrypted');
+        plain.close();
+        for (final f in dir.listSync()) {
+          f.deleteSync();
+        }
+      }
+    });
+
+    test('a v6 ledger gains the not-theirs table (6 → 7), every row kept', () async {
+      final txn = await v5File();
+      var s = LedgerStore.open(NativeDatabase(File(path)), clock: () => fixedClock);
+      final a = await s.personWithPhone('9876543210', name: 'Asha');
+      await s.addPersonVpa(a.id, 'asha@okaxis');
+      await s.close();
+      var raw = sqlite3.open(path);
+      raw.execute('DROP TABLE person_vpa_refusals');
+      raw.execute('PRAGMA user_version = 6');
+      raw.close();
+      final before = dump(path);
+      s = LedgerStore.open(NativeDatabase(File(path)), clock: () => fixedClock);
+      expect((await s.person(a.id))!.vpas, {'asha@okaxis'});
+      await s.removePersonVpa(a.id, '9876543210@ybl');
+      expect(await s.rememberVpas(['9876543210@ybl']), 0);
+      expect((await s.split(txn))!.shares, hasLength(2));
+      await s.close();
+      expect(dump(path), before);
+      expect(version(), 7);
     });
 
     test('two engines opening a v5 ledger at once both upgrade it', () async {
@@ -396,12 +600,12 @@ void main() {
     });
   });
 
-  test('migrations 5 → 6 (and from 1 to 4) give exactly the version-6 schema', () async {
+  test('migrations 6 → 7 and 5 → 7 (and from 1 to 4) give exactly the version-7 schema', () async {
     final verifier = SchemaVerifier(GeneratedHelper());
-    for (final from in [1, 2, 3, 4, 5]) {
+    for (final from in [1, 2, 3, 4, 5, 6]) {
       final schema = await verifier.schemaAt(from);
       final db = LedgerDatabase(schema.newConnection());
-      await verifier.migrateAndValidate(db, 6);
+      await verifier.migrateAndValidate(db, 7);
       await db.close();
     }
   });

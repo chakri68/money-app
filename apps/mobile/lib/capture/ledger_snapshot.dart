@@ -921,6 +921,9 @@ class LedgerMoneySource extends ChangeNotifier
   Future<KnownPerson> renamePerson(int id, String name) => _person((s) => s.renamePerson(id, name));
 
   @override
+  Future<KnownPerson> setPersonPhone(int id, String? rawPhone) => _person((s) => s.setPersonPhone(id, rawPhone));
+
+  @override
   Future<KnownPerson> mergePeople(int from, {required int into}) => _person((s) => s.mergePeople(from, into: into));
 
   @override
@@ -929,8 +932,15 @@ class LedgerMoneySource extends ChangeNotifier
     null => null,
   };
 
+  /// A people write, then the screens reload; storage's conflict as the
+  /// app's ([PeopleConflict]: screens never import storage).
   Future<KnownPerson> _person(Future<Person> Function(LedgerStore) write) async {
-    final p = await _read(write);
+    final Person p;
+    try {
+      p = await _read(write);
+    } on PersonConflict catch (e) {
+      throw PeopleConflict(e.reason, txnIds: e.txnIds);
+    }
     changed();
     return _known(p);
   }

@@ -200,6 +200,7 @@ void main() {
       raw.execute('DROP TABLE payee_raw_keys');
       // Schema 6's people additions.
       raw.execute('DROP TABLE person_vpas');
+      raw.execute('DROP TABLE person_vpa_refusals');
       raw.execute('DROP INDEX people_phone');
       raw.execute('ALTER TABLE people DROP COLUMN phone');
       raw.execute('PRAGMA user_version = 4');
@@ -311,7 +312,7 @@ void main() {
       await expectMoved(s);
       await s.close();
       final raw = sqlite3.open(path);
-      expect(raw.select('PRAGMA user_version').single.values.single, 6);
+      expect(raw.select('PRAGMA user_version').single.values.single, 7);
       raw.close();
       expect(dump(path), before, reason: 'no row of the v4 tables changed, category_choices included');
       s = LedgerStore.open(NativeDatabase(File(path)), clock: () => fixedClock);

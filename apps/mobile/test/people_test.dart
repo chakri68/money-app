@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:money_app/app/people.dart';
 import 'package:money_app/app/person_chooser.dart';
+import 'package:money_app/app/person_sheet.dart';
 import 'package:money_app/app/prefs.dart';
 import 'package:money_app/app/snapshot.dart';
 import 'package:money_app/app/split_actions.dart';
@@ -71,17 +72,27 @@ void main() {
     late SamplePeople book;
     late _Picker picker;
     late List<String> chosen;
+    late List<KnownPerson?> persons;
     setUp(() {
       book = SamplePeople(const ['Asha', 'Ravi'], onChanged: () {});
       picker = _Picker(() => _kavya);
       chosen = [];
+      persons = [];
     });
 
     Future<void> host(WidgetTester t, {People? people, List<String> taken = const []}) => t.pumpWidget(
       MaterialApp(
         theme: buildTheme(Brightness.dark),
         home: Scaffold(
-          body: PersonChooser(known: const ['Asha', 'Ravi'], chosen: taken, people: people, onChosen: chosen.add),
+          body: PersonChooser(
+            known: const ['Asha', 'Ravi'],
+            chosen: taken,
+            people: people,
+            onChosen: (name, person) {
+              chosen.add(name);
+              persons.add(person);
+            },
+          ),
         ),
       ),
     );
@@ -93,6 +104,7 @@ void main() {
       expect(chosen, ['Kavya Iyer']);
       final kavya = (await book.allPeople()).firstWhere((p) => p.name == 'Kavya Iyer');
       expect(kavya.phone, '+919876543210');
+      expect(persons, [kavya], reason: 'the chooser gives the person');
 
       // The same number written another way, under another name: the same person.
       picker.answer = () => const PickedContact(name: 'K Iyer (work)', phone: '+91 98765 43210');
@@ -100,6 +112,62 @@ void main() {
       await t.pumpAndSettle();
       expect(chosen, ['Kavya Iyer', 'Kavya Iyer']);
       expect(await book.allPeople(), hasLength(3));
+    });
+
+    testWidgets('a contact that may be someone typed by a shorter name: asked; [Asha] gives her the number', (t) async {
+      picker.answer = () => const PickedContact(name: 'Asha Rao', phone: '98765 43210');
+      await host(t, people: People(book, picker));
+      await t.tap(find.text('From contacts'));
+      await t.pumpAndSettle();
+      expect(find.text('Is Asha Rao the Asha you split with?'), findsOneWidget);
+      expect(chosen, isEmpty, reason: 'nothing until answered');
+      expect(await book.allPeople(), hasLength(2));
+      await t.tap(find.widgetWithText(FilledButton, 'Asha'));
+      await t.pumpAndSettle();
+      expect(chosen, ['Asha']);
+      expect(persons.single!.phone, '+919876543210');
+      expect([for (final p in await book.allPeople()) (p.name, p.phone)], [('Asha', '+919876543210'), ('Ravi', null)]);
+      expect(find.textContaining('Is Asha Rao'), findsNothing);
+    });
+
+    testWidgets('the same question: [New person] remembers the contact as someone new', (t) async {
+      picker.answer = () => const PickedContact(name: 'Asha Rao', phone: '98765 43210');
+      await host(t, people: People(book, picker));
+      await t.tap(find.text('From contacts'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('New person'));
+      await t.pumpAndSettle();
+      expect(chosen, ['Asha Rao']);
+      expect(
+        [for (final p in await book.allPeople()) (p.name, p.phone)],
+        [('Asha', null), ('Asha Rao', '+919876543210'), ('Ravi', null)],
+      );
+      // Picked again: known by the number, so not asked.
+      await t.tap(find.text('From contacts'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('Is Asha Rao'), findsNothing);
+      expect(chosen, ['Asha Rao', 'Asha Rao']);
+    });
+
+    testWidgets('a contact without a number says so; the contacts app\'s own number is the fallback', (t) async {
+      picker.answer = () => throw const ContactWithoutNumber();
+      await host(t, people: People(book, picker));
+      await t.tap(find.text('From contacts'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('has no number'), findsOneWidget);
+      picker.answer = () => const PickedContact(name: 'Meera', phone: '*99#', normalized: '+919123456789');
+      await t.tap(find.text('From contacts'));
+      await t.pumpAndSettle();
+      expect(chosen, ['Meera']);
+      expect(persons.single!.phone, '+919123456789');
+    });
+
+    testWidgets('a long press on a remembered person opens their sheet', (t) async {
+      await host(t, people: People(book, picker));
+      await t.longPress(find.widgetWithText(ActionChip, 'Ravi'));
+      await t.pumpAndSettle();
+      expect(find.text('Same person as'), findsOneWidget);
+      expect(chosen, isEmpty);
     });
 
     testWidgets('a contact whose name is remembered without a number gains it', (t) async {
@@ -178,6 +246,93 @@ void main() {
     expect([for (final x in splits.saved.single.shares) (x.name, x.amountMinor)], [('Kavya Iyer', 500)]);
   });
 
+  group('person sheet', () {
+    late SamplePeople book;
+    setUp(() => book = SamplePeople(const ['Asha', 'Ravi'], onChanged: () {}));
+
+    Future<void> open(WidgetTester t, String name, {PeopleActions? actions, List<Txn> txns = const []}) async {
+      t.view.physicalSize = const Size(412 * 2, 915 * 2);
+      t.view.devicePixelRatio = 2;
+      addTearDown(t.view.reset);
+      await t.pumpWidget(
+        MaterialApp(
+          theme: buildTheme(Brightness.dark),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showPersonSheet(
+                  context,
+                  people: People(actions ?? book, const FixedContactPicker(null)),
+                  name: name,
+                  txns: txns,
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.tap(find.text('open'));
+      await t.pumpAndSettle();
+    }
+
+    testWidgets('rename, change and clear the phone, a UPI id not theirs', (t) async {
+      final asha = await book.personWithPhone('9876543210', name: 'Asha');
+      await book.addVpa(asha.id, '9876543210@ybl');
+      await book.addVpa(asha.id, 'asha@okaxis');
+      await open(t, 'asha');
+      await t.enterText(find.byKey(const ValueKey('person-name')), 'Asha Rao');
+      await t.pumpAndSettle();
+      await t.tap(find.text('Rename'));
+      await t.pumpAndSettle();
+      expect((await book.allPeople()).first.name, 'Asha Rao');
+
+      await t.enterText(find.byKey(const ValueKey('person-phone')), '91234 56789');
+      await t.pumpAndSettle();
+      await t.tap(find.text('Save'));
+      await t.pumpAndSettle();
+      var a = (await book.allPeople()).first;
+      expect(a.phone, '+919123456789');
+      expect(a.vpas, {'asha@okaxis'}, reason: 'the UPI id learned from the old number went with it');
+
+      await t.tap(find.text('Not theirs'));
+      await t.pumpAndSettle();
+      expect((await book.allPeople()).first.vpas, isEmpty);
+      expect(await book.personOfVpa('asha@okaxis'), isNull);
+
+      await t.tap(find.byTooltip('Clear'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Save'));
+      await t.pumpAndSettle();
+      a = (await book.allPeople()).first;
+      expect(a.phone, isNull);
+
+      await t.enterText(find.byKey(const ValueKey('person-phone')), 'abc');
+      await t.pumpAndSettle();
+      await t.tap(find.text('Save'));
+      await t.pumpAndSettle();
+      expect(find.text("That isn't a phone number."), findsOneWidget);
+
+      await t.enterText(find.byKey(const ValueKey('person-name')), 'ravi');
+      await t.pumpAndSettle();
+      await t.tap(find.text('Rename'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('Someone else is called that'), findsOneWidget);
+    });
+
+    testWidgets('merge into someone else, after a confirm', (t) async {
+      final r = await book.personWithPhone('9123456789', name: 'Ravi');
+      await open(t, 'Asha');
+      await t.tap(find.widgetWithText(ActionChip, 'Ravi'));
+      await t.pumpAndSettle();
+      expect(find.text('Merge Asha into Ravi?'), findsOneWidget);
+      await t.tap(find.widgetWithText(TextButton, 'Merge'));
+      await t.pumpAndSettle();
+      expect([for (final p in await book.allPeople()) p.id], [r.id]);
+      expect(find.text('Same person as'), findsNothing, reason: 'the sheet closed');
+    });
+  });
+
   group('on the ledger', () {
     late LedgerStore store;
     late LedgerMoneySource source;
@@ -230,6 +385,53 @@ void main() {
       await source.load();
       expect((await source.personOfVpa('9876543210@ybl'))?.id, a.id);
       expect((await store.person(a.id))!.vpas, {'9876543210@ybl'});
+    });
+
+    testWidgets('a refused merge names the payment to settle or reopen first', (t) async {
+      late final Txn listed;
+      await t.runAsync(() async {
+        final o = reading(amount: 1000, at: DateTime(2026, 12, 14, 20), payee: 'Dinner Place');
+        await store.record(message('sms:1', o), o);
+        final txn = (await store.observation('sms:1'))!.txnId!;
+        await store.saveSplit(
+          txn,
+          method: SplitMethod.amounts,
+          yourMinor: 600,
+          shares: const [ShareInput('Asha', 200), ShareInput('A Rao', 200)],
+        );
+        final a = (await store.people()).firstWhere((p) => p.name == 'Asha');
+        await store.settleShare(txn, a.id, settled: true);
+        listed = (await source.load()).txns.single;
+      });
+      t.view.physicalSize = const Size(412 * 2, 915 * 2);
+      t.view.devicePixelRatio = 2;
+      addTearDown(t.view.reset);
+      await t.pumpWidget(
+        MaterialApp(
+          theme: buildTheme(Brightness.dark),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showPersonSheet(context, people: source.people, name: 'A Rao', txns: [listed]),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.tap(find.text('open'));
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
+      await t.pumpAndSettle();
+      await t.tap(find.widgetWithText(ActionChip, 'Asha'));
+      await t.pumpAndSettle();
+      await t.tap(find.widgetWithText(TextButton, 'Merge'));
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
+      await t.pumpAndSettle();
+      expect(
+        find.text('Both are in Dinner Place, one settled and one not. Settle or reopen one first.'),
+        findsOneWidget,
+      );
+      expect(await t.runAsync(() => store.people()), hasLength(2));
     });
 
     test('rename, UPI ids and merge go through the ledger', () async {

@@ -295,6 +295,19 @@ class PayeeRawKeys extends Table {
   Set<Column> get primaryKey => {direction, payeeKey, rawKey};
 }
 
+/// UPI ids the user said are not a person's (foundation F7): removed from
+/// them by hand, so VPA memory never adds them back by phone. Adding the UPI
+/// id to them again takes it back. Since schema 7.
+@DataClassName('PersonVpaRefusalRow')
+class PersonVpaRefusals extends Table {
+  TextColumn get vpa => text()();
+  IntColumn get personId => integer()();
+  IntColumn get refusedAt => integer()();
+
+  @override
+  Set<Column> get primaryKey => {vpa, personId};
+}
+
 @DriftDatabase(
   tables: [
     Observations,
@@ -311,6 +324,7 @@ class PayeeRawKeys extends Table {
     PayeeProfiles,
     PayeeRawKeys,
     PersonVpas,
+    PersonVpaRefusals,
   ],
 )
 class LedgerDatabase extends _$LedgerDatabase {
@@ -320,9 +334,9 @@ class LedgerDatabase extends _$LedgerDatabase {
   /// `split_shares`. 4: `manual_entries`, `category_choices`. 5:
   /// `payee_profiles` (the payee keys of `category_choices` moved in) and
   /// `payee_raw_keys`. 6: `people.phone` (unique index `people_phone`) and
-  /// `person_vpas`.
+  /// `person_vpas`. 7: `person_vpa_refusals`.
   @override
-  int get schemaVersion => 6;
+  int get schemaVersion => 7;
 
   /// Creating the schema is idempotent (`IF NOT EXISTS` for tables and
   /// indexes): another engine may be creating it in the same file right now.
@@ -363,6 +377,9 @@ class LedgerDatabase extends _$LedgerDatabase {
         await m.createIndex(_ifNotExists(schema.peoplePhone));
         await m.create(schema.personVpas);
         await m.createIndex(_ifNotExists(schema.personVpasPerson));
+      },
+      from6To7: (m, schema) async {
+        await m.create(schema.personVpaRefusals);
       },
     ),
   );

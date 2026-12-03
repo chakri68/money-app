@@ -9,14 +9,19 @@ import 'dart:convert' show utf8;
 import 'money.dart';
 
 /// [raw] as an E.164 number (`+<country><number>`), or null when it is not a
-/// phone number. Spaces, dashes, dots and brackets are dropped. Indian
-/// numbers are the default (India first): ten digits, or eleven with a
-/// leading 0 (trunk prefix), or twelve starting 91, become `+91` and the
-/// ten digits. A number written with `+` or `00` keeps its own country
-/// code (foreign numbers are kept, 8 to 15 digits; a `+91` one must have
-/// ten digits after it).
+/// phone number. Spaces, dashes, dots, brackets and invisible format marks
+/// (the direction marks numbers copied from chats carry) are dropped, and a
+/// pause, wait or extension suffix (`p`, `w`, `,`, `;`, `x`, `#`, `ext`)
+/// is cut off. Indian numbers are the default (India first): ten digits, or
+/// eleven with a leading 0 (trunk prefix), or twelve starting 91, become
+/// `+91` and the ten digits; `+91` (or `0091`) is followed by ten digits,
+/// a trunk 0 between them allowed. A number written with `+` or `00` keeps
+/// its own country code (foreign numbers are kept, 8 to 15 digits).
 String? normalisePhone(String raw) {
-  var s = raw.trim().replaceAll(RegExp(r'[\s\-.() ]'), '');
+  var s = raw.replaceAll(RegExp(r'\p{Cf}', unicode: true), '');
+  final cut = RegExp(r'[pPwWxX,;#]|ext', caseSensitive: false).firstMatch(s);
+  if (cut != null) s = s.substring(0, cut.start);
+  s = s.trim().replaceAll(RegExp(r'[\s\-.()\u00a0]'), '');
   if (s.isEmpty) return null;
   var international = false;
   if (s.startsWith('+')) {
@@ -28,13 +33,17 @@ String? normalisePhone(String raw) {
   }
   if (!RegExp(r'^\d+$').hasMatch(s)) return null;
   if (international) {
-    if (s.startsWith('91')) return s.length == 12 ? '+$s' : null;
+    if (s.startsWith('91')) {
+      final rest = s.substring(2);
+      if (rest.length == 11 && rest.startsWith('0') && rest[1] != '0') return '+91${rest.substring(1)}';
+      return rest.length == 10 && !rest.startsWith('0') ? '+$s' : null;
+    }
     return s.length >= 8 && s.length <= 15 ? '+$s' : null;
   }
   return switch (s.length) {
     10 when !s.startsWith('0') => '+91$s',
     11 when s.startsWith('0') && s[1] != '0' => '+91${s.substring(1)}',
-    12 when s.startsWith('91') => '+$s',
+    12 when s.startsWith('91') && s[2] != '0' => '+$s',
     _ => null,
   };
 }
@@ -57,26 +66,41 @@ String? normaliseVpa(String raw) {
 bool isVpa(String raw) => normaliseVpa(raw) != null;
 
 /// The UPI ids written in a payment's counterparty text ("VPA
-/// asha.r@okaxis", "UPI/9876543210@ybl/..."), normalised, in order.
-List<String> vpasIn(String counterparty) => [
+/// asha.r@okaxis", "UPI/9876543210@ybl/..."), normalised, in order. In a
+/// bank narration fields are joined by `-` ("UPI-ASHA RAO-9876543210@YBL-
+/// SBIN0001234-…"): a match whose name part has a `-` also gives the part
+/// after its last `-` (`9876543210@ybl`) when that alone is a UPI id.
+List<String> vpasIn(String counterparty) {
+  final out = <String>[];
   for (final m in RegExp(
     r'(?<![A-Za-z0-9.\-_])[A-Za-z0-9][A-Za-z0-9.\-_]*@[A-Za-z][A-Za-z0-9]*(?![A-Za-z0-9]|\.[A-Za-z0-9])',
-  ).allMatches(counterparty))
-    ?normaliseVpa(m.group(0)!),
-];
+  ).allMatches(counterparty)) {
+    final whole = normaliseVpa(m.group(0)!);
+    if (whole == null) continue;
+    final at = whole.indexOf('@');
+    final dash = whole.lastIndexOf('-', at);
+    if (dash >= 0) {
+      if (normaliseVpa(whole.substring(dash + 1)) case final tail? when !out.contains(tail)) out.add(tail);
+    }
+    if (!out.contains(whole)) out.add(whole);
+  }
+  return out;
+}
 
-/// What VPA memory needs of a person: their id, phone (E.164) and VPAs
-/// (normalised).
+/// What VPA memory needs of a person: their id, phone (E.164), VPAs
+/// (normalised) and the UPI ids the user said are not theirs ([notTheirs]:
+/// never matched to them by phone again).
 final class PersonHandles {
-  const PersonHandles(this.id, {this.phone, this.vpas = const {}});
+  const PersonHandles(this.id, {this.phone, this.vpas = const {}, this.notTheirs = const {}});
   final int id;
   final String? phone;
   final Set<String> vpas;
+  final Set<String> notTheirs;
 }
 
 /// The person [vpa] belongs to: the one it is already on, else the one whose
-/// Indian phone is its name (`9876543210@ybl` is +919876543210's). Null when
-/// none, or [vpa] is not a UPI id.
+/// Indian phone is its name (`9876543210@ybl` is +919876543210's), unless
+/// the user said it is not theirs. Null when none, or [vpa] is not a UPI id.
 int? personForVpa(String vpa, Iterable<PersonHandles> people) {
   final v = normaliseVpa(vpa);
   if (v == null) return null;
@@ -86,7 +110,7 @@ int? personForVpa(String vpa, Iterable<PersonHandles> people) {
   final local = v.substring(0, v.indexOf('@'));
   if (!RegExp(r'^\d{10}$').hasMatch(local)) return null;
   for (final p in people) {
-    if (p.phone case final phone? when indianNationalNumber(phone) == local) return p.id;
+    if (p.phone case final phone? when indianNationalNumber(phone) == local && !p.notTheirs.contains(v)) return p.id;
   }
   return null;
 }
@@ -117,7 +141,10 @@ Map<String, int> vpasToRemember(Iterable<String> counterparties, Iterable<Person
 /// any script in a name or note survive. The amount is rupees from paise
 /// exactly (`12550` → `125.50`), never through floating point.
 final class UpiLink {
-  UpiLink({required String payee, this.payeeName, this.amountMinor, this.note}) : payee = _checkedVpa(payee) {
+  UpiLink({required String payee, String? payeeName, this.amountMinor, String? note})
+    : payee = _checkedVpa(payee),
+      payeeName = _text(payeeName),
+      note = _text(note) {
     if (amountMinor case final a? when a <= 0 || a > maxAbsMinor) {
       throw ArgumentError.value(a, 'amountMinor', 'must be above zero');
     }
@@ -125,9 +152,14 @@ final class UpiLink {
 
   /// The UPI id paid (normalised).
   final String payee;
+
+  /// Trimmed, null when blank (so is [note]).
   final String? payeeName;
   final int? amountMinor;
   final String? note;
+
+  /// Trimmed; null when blank (left out of the link).
+  static String? _text(String? s) => s == null || s.trim().isEmpty ? null : s.trim();
 
   static String _checkedVpa(String raw) =>
       normaliseVpa(raw) ?? (throw ArgumentError.value(raw, 'payee', 'not a UPI id'));
@@ -142,9 +174,9 @@ final class UpiLink {
   String toString() {
     final params = [
       ('pa', payee),
-      if (payeeName case final n? when n.trim().isNotEmpty) ('pn', n.trim()),
+      if (payeeName case final n?) ('pn', n),
       if (amount case final a?) ('am', a),
-      if (note case final n? when n.trim().isNotEmpty) ('tn', n.trim()),
+      if (note case final n?) ('tn', n),
       ('cu', 'INR'),
     ];
     return 'upi://pay?${[for (final (k, v) in params) '$k=${_encode(v)}'].join('&')}';
@@ -165,7 +197,7 @@ final class UpiLink {
     }
     final pa = fields['pa'];
     if (pa == null || !isVpa(pa)) throw FormatException('No UPI id to pay', link);
-    if ((fields['cu'] ?? 'INR') != 'INR') throw FormatException('Not in rupees', link);
+    if ((fields['cu'] ?? 'INR').toUpperCase() != 'INR') throw FormatException('Not in rupees', link);
     int? minor;
     if (fields['am'] case final am?) {
       if (!RegExp(r'^\d+(\.\d{1,2})?$').hasMatch(am)) throw FormatException('Not an amount', link);

@@ -6536,6 +6536,271 @@ class PersonVpasCompanion extends UpdateCompanion<PersonVpaRow> {
   }
 }
 
+class $PersonVpaRefusalsTable extends PersonVpaRefusals
+    with TableInfo<$PersonVpaRefusalsTable, PersonVpaRefusalRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $PersonVpaRefusalsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _vpaMeta = const VerificationMeta('vpa');
+  @override
+  late final GeneratedColumn<String> vpa = GeneratedColumn<String>(
+    'vpa',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _personIdMeta = const VerificationMeta(
+    'personId',
+  );
+  @override
+  late final GeneratedColumn<int> personId = GeneratedColumn<int>(
+    'person_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _refusedAtMeta = const VerificationMeta(
+    'refusedAt',
+  );
+  @override
+  late final GeneratedColumn<int> refusedAt = GeneratedColumn<int>(
+    'refused_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [vpa, personId, refusedAt];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'person_vpa_refusals';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<PersonVpaRefusalRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('vpa')) {
+      context.handle(
+        _vpaMeta,
+        vpa.isAcceptableOrUnknown(data['vpa']!, _vpaMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_vpaMeta);
+    }
+    if (data.containsKey('person_id')) {
+      context.handle(
+        _personIdMeta,
+        personId.isAcceptableOrUnknown(data['person_id']!, _personIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_personIdMeta);
+    }
+    if (data.containsKey('refused_at')) {
+      context.handle(
+        _refusedAtMeta,
+        refusedAt.isAcceptableOrUnknown(data['refused_at']!, _refusedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_refusedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {vpa, personId};
+  @override
+  PersonVpaRefusalRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return PersonVpaRefusalRow(
+      vpa: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}vpa'],
+      )!,
+      personId: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}person_id'],
+      )!,
+      refusedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}refused_at'],
+      )!,
+    );
+  }
+
+  @override
+  $PersonVpaRefusalsTable createAlias(String alias) {
+    return $PersonVpaRefusalsTable(attachedDatabase, alias);
+  }
+}
+
+class PersonVpaRefusalRow extends DataClass
+    implements Insertable<PersonVpaRefusalRow> {
+  final String vpa;
+  final int personId;
+  final int refusedAt;
+  const PersonVpaRefusalRow({
+    required this.vpa,
+    required this.personId,
+    required this.refusedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['vpa'] = Variable<String>(vpa);
+    map['person_id'] = Variable<int>(personId);
+    map['refused_at'] = Variable<int>(refusedAt);
+    return map;
+  }
+
+  PersonVpaRefusalsCompanion toCompanion(bool nullToAbsent) {
+    return PersonVpaRefusalsCompanion(
+      vpa: Value(vpa),
+      personId: Value(personId),
+      refusedAt: Value(refusedAt),
+    );
+  }
+
+  factory PersonVpaRefusalRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return PersonVpaRefusalRow(
+      vpa: serializer.fromJson<String>(json['vpa']),
+      personId: serializer.fromJson<int>(json['personId']),
+      refusedAt: serializer.fromJson<int>(json['refusedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'vpa': serializer.toJson<String>(vpa),
+      'personId': serializer.toJson<int>(personId),
+      'refusedAt': serializer.toJson<int>(refusedAt),
+    };
+  }
+
+  PersonVpaRefusalRow copyWith({String? vpa, int? personId, int? refusedAt}) =>
+      PersonVpaRefusalRow(
+        vpa: vpa ?? this.vpa,
+        personId: personId ?? this.personId,
+        refusedAt: refusedAt ?? this.refusedAt,
+      );
+  PersonVpaRefusalRow copyWithCompanion(PersonVpaRefusalsCompanion data) {
+    return PersonVpaRefusalRow(
+      vpa: data.vpa.present ? data.vpa.value : this.vpa,
+      personId: data.personId.present ? data.personId.value : this.personId,
+      refusedAt: data.refusedAt.present ? data.refusedAt.value : this.refusedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PersonVpaRefusalRow(')
+          ..write('vpa: $vpa, ')
+          ..write('personId: $personId, ')
+          ..write('refusedAt: $refusedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(vpa, personId, refusedAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is PersonVpaRefusalRow &&
+          other.vpa == this.vpa &&
+          other.personId == this.personId &&
+          other.refusedAt == this.refusedAt);
+}
+
+class PersonVpaRefusalsCompanion extends UpdateCompanion<PersonVpaRefusalRow> {
+  final Value<String> vpa;
+  final Value<int> personId;
+  final Value<int> refusedAt;
+  final Value<int> rowid;
+  const PersonVpaRefusalsCompanion({
+    this.vpa = const Value.absent(),
+    this.personId = const Value.absent(),
+    this.refusedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  PersonVpaRefusalsCompanion.insert({
+    required String vpa,
+    required int personId,
+    required int refusedAt,
+    this.rowid = const Value.absent(),
+  }) : vpa = Value(vpa),
+       personId = Value(personId),
+       refusedAt = Value(refusedAt);
+  static Insertable<PersonVpaRefusalRow> custom({
+    Expression<String>? vpa,
+    Expression<int>? personId,
+    Expression<int>? refusedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (vpa != null) 'vpa': vpa,
+      if (personId != null) 'person_id': personId,
+      if (refusedAt != null) 'refused_at': refusedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  PersonVpaRefusalsCompanion copyWith({
+    Value<String>? vpa,
+    Value<int>? personId,
+    Value<int>? refusedAt,
+    Value<int>? rowid,
+  }) {
+    return PersonVpaRefusalsCompanion(
+      vpa: vpa ?? this.vpa,
+      personId: personId ?? this.personId,
+      refusedAt: refusedAt ?? this.refusedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (vpa.present) {
+      map['vpa'] = Variable<String>(vpa.value);
+    }
+    if (personId.present) {
+      map['person_id'] = Variable<int>(personId.value);
+    }
+    if (refusedAt.present) {
+      map['refused_at'] = Variable<int>(refusedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PersonVpaRefusalsCompanion(')
+          ..write('vpa: $vpa, ')
+          ..write('personId: $personId, ')
+          ..write('refusedAt: $refusedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$LedgerDatabase extends GeneratedDatabase {
   _$LedgerDatabase(QueryExecutor e) : super(e);
   $LedgerDatabaseManager get managers => $LedgerDatabaseManager(this);
@@ -6555,6 +6820,8 @@ abstract class _$LedgerDatabase extends GeneratedDatabase {
   late final $PayeeProfilesTable payeeProfiles = $PayeeProfilesTable(this);
   late final $PayeeRawKeysTable payeeRawKeys = $PayeeRawKeysTable(this);
   late final $PersonVpasTable personVpas = $PersonVpasTable(this);
+  late final $PersonVpaRefusalsTable personVpaRefusals =
+      $PersonVpaRefusalsTable(this);
   late final Index evidenceMessage = Index(
     'evidence_message',
     'CREATE INDEX evidence_message ON evidence (message_id)',
@@ -6602,6 +6869,7 @@ abstract class _$LedgerDatabase extends GeneratedDatabase {
     payeeProfiles,
     payeeRawKeys,
     personVpas,
+    personVpaRefusals,
     evidenceMessage,
     evidenceTxn,
     evidenceReference,
@@ -10098,6 +10366,192 @@ typedef $$PersonVpasTableProcessedTableManager =
       PersonVpaRow,
       PrefetchHooks Function()
     >;
+typedef $$PersonVpaRefusalsTableCreateCompanionBuilder =
+    PersonVpaRefusalsCompanion Function({
+      required String vpa,
+      required int personId,
+      required int refusedAt,
+      Value<int> rowid,
+    });
+typedef $$PersonVpaRefusalsTableUpdateCompanionBuilder =
+    PersonVpaRefusalsCompanion Function({
+      Value<String> vpa,
+      Value<int> personId,
+      Value<int> refusedAt,
+      Value<int> rowid,
+    });
+
+class $$PersonVpaRefusalsTableFilterComposer
+    extends Composer<_$LedgerDatabase, $PersonVpaRefusalsTable> {
+  $$PersonVpaRefusalsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get vpa => $composableBuilder(
+    column: $table.vpa,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get personId => $composableBuilder(
+    column: $table.personId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get refusedAt => $composableBuilder(
+    column: $table.refusedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$PersonVpaRefusalsTableOrderingComposer
+    extends Composer<_$LedgerDatabase, $PersonVpaRefusalsTable> {
+  $$PersonVpaRefusalsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get vpa => $composableBuilder(
+    column: $table.vpa,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get personId => $composableBuilder(
+    column: $table.personId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get refusedAt => $composableBuilder(
+    column: $table.refusedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$PersonVpaRefusalsTableAnnotationComposer
+    extends Composer<_$LedgerDatabase, $PersonVpaRefusalsTable> {
+  $$PersonVpaRefusalsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get vpa =>
+      $composableBuilder(column: $table.vpa, builder: (column) => column);
+
+  GeneratedColumn<int> get personId =>
+      $composableBuilder(column: $table.personId, builder: (column) => column);
+
+  GeneratedColumn<int> get refusedAt =>
+      $composableBuilder(column: $table.refusedAt, builder: (column) => column);
+}
+
+class $$PersonVpaRefusalsTableTableManager
+    extends
+        RootTableManager<
+          _$LedgerDatabase,
+          $PersonVpaRefusalsTable,
+          PersonVpaRefusalRow,
+          $$PersonVpaRefusalsTableFilterComposer,
+          $$PersonVpaRefusalsTableOrderingComposer,
+          $$PersonVpaRefusalsTableAnnotationComposer,
+          $$PersonVpaRefusalsTableCreateCompanionBuilder,
+          $$PersonVpaRefusalsTableUpdateCompanionBuilder,
+          (
+            PersonVpaRefusalRow,
+            BaseReferences<
+              _$LedgerDatabase,
+              $PersonVpaRefusalsTable,
+              PersonVpaRefusalRow
+            >,
+          ),
+          PersonVpaRefusalRow,
+          PrefetchHooks Function()
+        > {
+  $$PersonVpaRefusalsTableTableManager(
+    _$LedgerDatabase db,
+    $PersonVpaRefusalsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$PersonVpaRefusalsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$PersonVpaRefusalsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$PersonVpaRefusalsTableAnnotationComposer(
+                $db: db,
+                $table: table,
+              ),
+          updateCompanionCallback:
+              ({
+                Value<String> vpa = const Value.absent(),
+                Value<int> personId = const Value.absent(),
+                Value<int> refusedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => PersonVpaRefusalsCompanion(
+                vpa: vpa,
+                personId: personId,
+                refusedAt: refusedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String vpa,
+                required int personId,
+                required int refusedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => PersonVpaRefusalsCompanion.insert(
+                vpa: vpa,
+                personId: personId,
+                refusedAt: refusedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$PersonVpaRefusalsTable, PersonVpaRefusalRow>(
+                    table,
+                  ),
+                  BaseReferences<
+                    _$LedgerDatabase,
+                    $PersonVpaRefusalsTable,
+                    PersonVpaRefusalRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$PersonVpaRefusalsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$LedgerDatabase,
+      $PersonVpaRefusalsTable,
+      PersonVpaRefusalRow,
+      $$PersonVpaRefusalsTableFilterComposer,
+      $$PersonVpaRefusalsTableOrderingComposer,
+      $$PersonVpaRefusalsTableAnnotationComposer,
+      $$PersonVpaRefusalsTableCreateCompanionBuilder,
+      $$PersonVpaRefusalsTableUpdateCompanionBuilder,
+      (
+        PersonVpaRefusalRow,
+        BaseReferences<
+          _$LedgerDatabase,
+          $PersonVpaRefusalsTable,
+          PersonVpaRefusalRow
+        >,
+      ),
+      PersonVpaRefusalRow,
+      PrefetchHooks Function()
+    >;
 
 class $LedgerDatabaseManager {
   final _$LedgerDatabase _db;
@@ -10129,4 +10583,6 @@ class $LedgerDatabaseManager {
       $$PayeeRawKeysTableTableManager(_db, _db.payeeRawKeys);
   $$PersonVpasTableTableManager get personVpas =>
       $$PersonVpasTableTableManager(_db, _db.personVpas);
+  $$PersonVpaRefusalsTableTableManager get personVpaRefusals =>
+      $$PersonVpaRefusalsTableTableManager(_db, _db.personVpaRefusals);
 }

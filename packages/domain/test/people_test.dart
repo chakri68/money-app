@@ -19,6 +19,15 @@ void main() {
         '+91-98765-43210',
         '0091 98765 43210',
         ' +919876543210 ',
+        '\u202a+91 98765 43210\u202c', // direction marks from a chat
+        '+91 0 98765 43210', // trunk 0 after the country code
+        '+91 (0) 98765-43210',
+        '9876543210p1',
+        '98765 43210,123',
+        '9876543210;5',
+        '9876543210 ext 5',
+        '9876543210 x12',
+        '9876543210#',
       ]) {
         expect(normalisePhone(raw), '+919876543210', reason: raw);
       }
@@ -45,6 +54,8 @@ void main() {
         '+1234567890123456', // over fifteen
         '98765#43210',
         '+',
+        '+91 00 98765 43210',
+        'p9876543210',
       ]) {
         expect(normalisePhone(raw), isNull, reason: raw);
       }
@@ -72,6 +83,13 @@ void main() {
       expect(vpasIn('VPA Asha.R@okaxis on 01-12'), ['asha.r@okaxis']);
       expect(vpasIn('mail asha@example.com'), isEmpty);
       expect(vpasIn('Swiggy'), isEmpty);
+      // Bank narrations join fields with '-' (HDFC-like and ICICI-like shapes).
+      expect(vpasIn('UPI-ASHA RAO-9876543210@YBL-SBIN0001234-123456789012-PAYMENT'), [
+        '9876543210@ybl',
+        'rao-9876543210@ybl',
+      ]);
+      expect(vpasIn('UPI/123456789012/Dinner/9876543210@okaxis/ICIC'), ['9876543210@okaxis']);
+      expect(vpasIn('UPI-asha.r@okaxis-HDFC0000123'), ['asha.r@okaxis', 'upi-asha.r@okaxis']);
     });
   });
 
@@ -88,6 +106,13 @@ void main() {
       expect(personForVpa('4155550132@ybl', [asha, ravi, meera]), isNull, reason: 'only Indian numbers are UPI ids');
       expect(personForVpa('1111111111@ybl', [asha, ravi, meera]), isNull);
       expect(personForVpa('not a vpa', [asha, ravi, meera]), isNull);
+    });
+
+    test('a UPI id the user said is not theirs is never matched to them by phone', () {
+      const refused = PersonHandles(1, phone: '+919876543210', notTheirs: {'9876543210@ybl'});
+      expect(personForVpa('9876543210@ybl', [refused]), isNull);
+      expect(personForVpa('9876543210@okaxis', [refused]), 1);
+      expect(vpasToRemember(['UPI/9876543210@ybl/x'], [refused]), isEmpty);
     });
 
     test('a VPA already on someone wins over a phone match', () {
@@ -125,6 +150,10 @@ void main() {
       expect(UpiLink(payee: 'a1@ybl', amountMinor: 100).amount, '1.00');
       expect(UpiLink(payee: 'a1@ybl', amountMinor: 90001).amount, '900.01');
       expect(UpiLink(payee: 'a1@ybl', payeeName: '  ', note: '').toString(), 'upi://pay?pa=a1@ybl&cu=INR');
+      final padded = UpiLink(payee: 'a1@ybl', payeeName: ' Asha ', note: ' tea ');
+      expect((padded.payeeName, padded.note), ('Asha', 'tea'));
+      expect(UpiLink.parse(padded.toString()), padded, reason: 'a padded name round-trips');
+      expect(UpiLink.parse('upi://pay?pa=a1@ybl&cu=inr').payee, 'a1@ybl');
     });
 
     test('escapes &, =, #, %, + and spaces; never + for a space', () {
@@ -195,6 +224,7 @@ void main() {
         String? trimmed(String? t) => t == null || t.trim().isEmpty ? null : t.trim();
         expect(back.payeeName, trimmed(name));
         expect(back.note, trimmed(note));
+        expect(back, link);
         if (minor != null) {
           expect(Money.parse(link.amount!, 'INR').minor, minor);
           expect(link.amount, '${minor ~/ 100}.${(minor % 100).toString().padLeft(2, '0')}');

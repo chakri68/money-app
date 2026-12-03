@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/amount.dart';
 import '../../app/entry_actions.dart';
 import '../../app/payee_memory.dart';
+import '../../app/person_sheet.dart';
 import '../../app/money_view.dart';
 import '../../app/review_actions.dart';
 import '../../app/snapshot.dart';
@@ -107,28 +108,36 @@ class SplitsPage extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Row(
-                    children: [
-                      _Initial(p.name, color: p.amountMinor > 0 ? c.accent : c.muted),
-                      const SizedBox(width: Space.md),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(p.name, style: t.titleMedium),
-                            Text(
-                              p.amountMinor > 0
-                                  ? 'owes you'
-                                  : p.amountMinor < 0
-                                  ? 'you owe'
-                                  : 'settled up',
-                              style: t.bodySmall?.copyWith(color: c.muted),
-                            ),
-                          ],
+                  InkWell(
+                    // Their sheet (F7): rename, phone, UPI ids, merge.
+                    onTap: actions?.people == null
+                        ? null
+                        : () => showPersonSheet(context, people: actions!.people!, name: p.name, txns: txns),
+                    borderRadius: BorderRadius.circular(Radii.tile),
+                    child: Row(
+                      children: [
+                        _Initial(p.name, color: p.amountMinor > 0 ? c.accent : c.muted),
+                        const SizedBox(width: Space.md),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(p.name, style: t.titleMedium),
+                              Text(
+                                p.amountMinor > 0
+                                    ? 'owes you'
+                                    : p.amountMinor < 0
+                                    ? 'you owe'
+                                    : 'settled up',
+                                style: t.bodySmall?.copyWith(color: c.muted),
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                      Amount(p.amountMinor.abs(), credit: p.amountMinor > 0, style: t.titleMedium),
-                    ],
+                        Amount(p.amountMinor.abs(), credit: p.amountMinor > 0, style: t.titleMedium),
+                        if (actions?.people != null) Icon(Icons.chevron_right, color: c.muted),
+                      ],
+                    ),
                   ),
                   const SizedBox(height: Space.sm),
                   const Divider(height: 1),

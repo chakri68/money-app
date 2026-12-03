@@ -13,6 +13,7 @@ library;
 
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:money_domain/money_domain.dart' show normalisePhone;
 
 /// A person as the app knows them.
 final class KnownPerson {
@@ -64,29 +65,54 @@ abstract interface class PeopleActions {
   /// Adds UPI id [rawVpa] to person [id] (moved from whoever had it).
   Future<KnownPerson> addVpa(int id, String rawVpa);
 
-  /// Removes UPI id [vpa] from person [id].
+  /// Removes UPI id [vpa] from person [id] and remembers it is not theirs
+  /// (VPA memory never adds it back from a payment; [addVpa] does).
   Future<KnownPerson> removeVpa(int id, String vpa);
 
-  /// Renames person [id]; throws when someone else has that name.
+  /// Renames person [id]. Throws [PeopleConflict] when someone else has
+  /// that name (merge them instead), [ArgumentError] when it is blank.
   Future<KnownPerson> renamePerson(int id, String name);
+
+  /// Sets person [id]'s phone (as written), or clears it (null or blank);
+  /// the UPI ids learned from the old number go with it. Throws
+  /// [PeopleConflict] when someone else has that number, [ArgumentError]
+  /// when it is not a phone number.
+  Future<KnownPerson> setPersonPhone(int id, String? rawPhone);
 
   /// Merges person [from] into [into]: their parts of splits (added up
   /// exactly where both have one), UPI ids and phone move; [from] is
-  /// forgotten. Throws when one of two parts of a split is settled and the
-  /// other open.
+  /// forgotten. Throws [PeopleConflict] naming the splits where one of the
+  /// two parts is settled and the other open (nothing changes).
   Future<KnownPerson> mergePeople(int from, {required int into});
 
   /// The person [vpa] belongs to, if any (reads only).
   Future<KnownPerson?> personOfVpa(String vpa);
 }
 
+/// A people write refused because it would break what the ledger keeps
+/// true: a name or number someone else has, or a merge where one of two
+/// parts of a split is settled and the other open ([txnIds]: those splits'
+/// payments). Nothing was changed.
+class PeopleConflict implements Exception {
+  const PeopleConflict(this.reason, {this.txnIds = const []});
+  final String reason;
+  final List<String> txnIds;
+  @override
+  String toString() => 'PeopleConflict($reason)';
+}
+
 /// One contact the user picked: its name and the number they chose, as the
-/// contacts app gave them (never normalised here; nothing else of the
-/// contact is read).
+/// contacts app gave them ([normalized]: the contacts app's own E.164 form,
+/// when it has one), never normalised here; nothing else of the contact is
+/// read.
 final class PickedContact {
-  const PickedContact({required this.name, required this.phone});
+  const PickedContact({required this.name, required this.phone, this.normalized});
   final String name;
   final String phone;
+  final String? normalized;
+
+  /// The number to store: [phone] when it reads as one, else [normalized].
+  String get number => normalisePhone(phone) == null && normalized != null ? normalized! : phone;
 }
 
 /// The phone's contact picker: the user picks one contact's number; the app
@@ -99,6 +125,11 @@ abstract interface class ContactPicker {
 /// No contacts app to pick from (or it could not be opened).
 class ContactsUnavailable implements Exception {
   const ContactsUnavailable();
+}
+
+/// The contact picked has no number the app could read.
+class ContactWithoutNumber implements Exception {
+  const ContactWithoutNumber();
 }
 
 /// The system picker (`ACTION_PICK` on phone numbers), through
@@ -117,13 +148,26 @@ class PlatformContactPicker implements ContactPicker {
     } on PlatformException catch (e) {
       // The code only: never the contact.
       debugPrint('Contact pick failed: ${e.code}');
-      throw const ContactsUnavailable();
+      switch (e.code) {
+        case 'NO_NUMBER':
+          throw const ContactWithoutNumber();
+        case 'BUSY':
+          // A pick is already open: this tap does nothing.
+          return null;
+        default:
+          throw const ContactsUnavailable();
+      }
     }
     if (r == null) return null;
     final name = r['name'];
     final phone = r['phone'];
-    if (phone is! String || phone.trim().isEmpty) return null;
-    return PickedContact(name: name is String ? name : '', phone: phone);
+    final normalized = r['normalized'];
+    if (phone is! String || phone.trim().isEmpty) throw const ContactWithoutNumber();
+    return PickedContact(
+      name: name is String ? name : '',
+      phone: phone,
+      normalized: normalized is String && normalized.isNotEmpty ? normalized : null,
+    );
   }
 }
 
@@ -137,6 +181,32 @@ class FixedContactPicker implements ContactPicker {
   Future<PickedContact?> pick() async => contact;
 }
 
+/// A contact picked, before anyone is found or remembered for it: when
+/// [candidates] is not empty the user is asked first whether the contact is
+/// one of them (people typed by a shorter name before, with no number;
+/// [similarPeople]).
+final class ContactPick {
+  const ContactPick(this.contact, this.candidates);
+  final PickedContact contact;
+  final List<KnownPerson> candidates;
+}
+
+/// The people [contactName] may be, among [people], when nobody has the
+/// contact's [phone] yet: those without a number whose name is not the
+/// same (the same name gains the number by itself) but starts with the
+/// same word ("Asha" for "Asha Rao", or the reverse). By name, at most
+/// three. None when someone already has the number (they are reused).
+List<KnownPerson> similarPeople(String contactName, String? phone, List<KnownPerson> people) {
+  if (phone != null && people.any((p) => p.phone == phone)) return const [];
+  List<String> words(String n) => n.trim().toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
+  final mine = words(contactName);
+  if (mine.isEmpty) return const [];
+  return [
+    for (final p in people)
+      if (p.phone == null && words(p.name).join(' ') != mine.join(' ') && words(p.name).firstOrNull == mine.first) p,
+  ].take(3).toList();
+}
+
 /// The people foundation as a feature gets it: [actions] to find and change
 /// people, [contacts] to pick one from the phone.
 final class People {
@@ -144,12 +214,28 @@ final class People {
   final PeopleActions actions;
   final ContactPicker contacts;
 
-  /// Opens the contact picker and returns the person picked, found or
-  /// remembered by the number chosen ([PeopleActions.personWithPhone]); null when
-  /// the user cancels. Throws [ContactsUnavailable] when there is no picker.
-  Future<KnownPerson?> fromContacts() async {
+  /// Opens the contact picker: what was picked and whom it may be
+  /// ([ContactPick.candidates]); null when the user cancels. Nothing is
+  /// written yet ([addContact]). Throws [ContactsUnavailable] when there is
+  /// no picker, [ContactWithoutNumber] when the contact has no number.
+  Future<ContactPick?> pickContact() async {
     final c = await contacts.pick();
     if (c == null) return null;
-    return actions.personWithPhone(c.phone, name: c.name);
+    final phone = normalisePhone(c.number);
+    return ContactPick(c, similarPeople(c.name, phone, await actions.allPeople()));
+  }
+
+  /// The person for [pick], found or remembered by its number
+  /// ([PeopleActions.personWithPhone]): [same] when the user said the
+  /// contact is that person (they gain the number), else by the contact's
+  /// own name.
+  Future<KnownPerson> addContact(ContactPick pick, {KnownPerson? same}) =>
+      actions.personWithPhone(pick.contact.number, name: same?.name ?? pick.contact.name);
+
+  /// [pickContact] then [addContact] without asking (the first candidate is
+  /// never assumed): null when the user cancels.
+  Future<KnownPerson?> fromContacts() async {
+    final pick = await pickContact();
+    return pick == null ? null : addContact(pick);
   }
 }

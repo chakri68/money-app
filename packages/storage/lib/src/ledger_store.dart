@@ -1272,12 +1272,14 @@ final class LedgerStore {
     if (phone == null) return _named(given, now);
     final known = await (_db.select(_db.people)..where((p) => p.phone.equals(phone))).getSingleOrNull();
     if (known != null) return (await person(known.id))!;
-    final base = given.isEmpty ? phone : given;
-    final named = await _rowNamed(base);
+    final wanted = given.isEmpty ? phone : given;
+    final named = await _rowNamed(wanted);
     if (named != null && named.phone == null) {
       await (_db.update(_db.people)..where((p) => p.id.equals(named.id))).write(PeopleCompanion(phone: Value(phone)));
       return (await person(named.id))!;
     }
+    // Told apart from the one with that name, as they are written.
+    final base = named?.name ?? wanted;
     var candidate = base;
     final last4 = phone.substring(phone.length - 4);
     for (var n = 1; await _rowNamed(candidate) != null; n++) {
@@ -1323,15 +1325,49 @@ final class LedgerStore {
         .insertOnConflictUpdate(
           PersonVpasCompanion.insert(vpa: vpa, personId: id, addedAt: _clock().millisecondsSinceEpoch),
         );
+    await (_db.delete(_db.personVpaRefusals)..where((r) => r.vpa.equals(vpa) & r.personId.equals(id))).go();
     return (await person(id))!;
   });
 
-  /// Removes UPI id [vpa] from person [id] (nothing when it is not theirs).
+  /// Removes UPI id [vpa] from person [id] and remembers it is not theirs:
+  /// VPA memory never adds it back by their phone (adding it by hand does).
+  /// Throws [StateError] when there is no such person.
   Future<Person> removePersonVpa(int id, String vpa) => _db.transaction(() async {
     await _writeLock();
     await _existing(id);
-    final v = normaliseVpa(vpa) ?? vpa;
+    final v = normaliseVpa(vpa) ?? vpa.trim().toLowerCase();
     await (_db.delete(_db.personVpas)..where((r) => r.vpa.equals(v) & r.personId.equals(id))).go();
+    await _db
+        .into(_db.personVpaRefusals)
+        .insertOnConflictUpdate(
+          PersonVpaRefusalsCompanion.insert(vpa: v, personId: id, refusedAt: _clock().millisecondsSinceEpoch),
+        );
+    return (await person(id))!;
+  });
+
+  /// Sets person [id]'s phone to [rawPhone] (any way it is written), or
+  /// clears it (null or blank). The UPI ids named after their old number
+  /// (`<number>@<handle>`, learned from it) go with it. Throws
+  /// [ArgumentError] when [rawPhone] is not a phone number, [StateError]
+  /// when there is no such person, and [PersonConflict] when someone else
+  /// has that number (merge them instead).
+  Future<Person> setPersonPhone(int id, String? rawPhone) => _db.transaction(() async {
+    await _writeLock();
+    final row = await _existing(id);
+    String? phone;
+    if (rawPhone != null && rawPhone.trim().isNotEmpty) {
+      final p = normalisePhone(rawPhone) ?? (throw ArgumentError.value(rawPhone, 'phone', 'not a phone number'));
+      final other = await (_db.select(_db.people)..where((r) => r.phone.equals(p))).getSingleOrNull();
+      if (other != null && other.id != id) throw const PersonConflict('someone else has that number');
+      phone = p;
+    }
+    if (phone == row.phone) return (await person(id))!;
+    if (row.phone case final old?) {
+      if (indianNationalNumber(old) case final number?) {
+        await (_db.delete(_db.personVpas)..where((r) => r.personId.equals(id) & r.vpa.like('$number@%'))).go();
+      }
+    }
+    await (_db.update(_db.people)..where((p) => p.id.equals(id))).write(PeopleCompanion(phone: Value(phone)));
     return (await person(id))!;
   });
 
@@ -1366,6 +1402,20 @@ final class LedgerStore {
     final a = await _existing(from);
     final b = await _existing(into);
     final theirs = await (_db.select(_db.splitShares)..where((r) => r.personId.equals(from))).get();
+    final blocked = <int>[];
+    for (final x in theirs) {
+      final mine = await (_db.select(
+        _db.splitShares,
+      )..where((r) => r.splitId.equals(x.splitId) & r.personId.equals(into))).getSingleOrNull();
+      if (mine != null && (x.settledAt == null) != (mine.settledAt == null)) blocked.add(x.splitId);
+    }
+    if (blocked.isNotEmpty) {
+      final rows = await (_db.select(_db.splits)..where((r) => r.id.isIn(blocked))).get();
+      throw PersonConflict(
+        'one part of a split is settled and the other open',
+        txnIds: [for (final r in rows) r.txnId]..sort(),
+      );
+    }
     for (final x in theirs) {
       final mine = await (_db.select(
         _db.splitShares,
@@ -1375,9 +1425,6 @@ final class LedgerStore {
           SplitSharesCompanion(personId: Value(into)),
         );
         continue;
-      }
-      if ((x.settledAt == null) != (mine.settledAt == null)) {
-        throw const PersonConflict('one part of a split is settled and the other open');
       }
       final settledAt = x.settledAt == null ? null : (x.settledAt! > mine.settledAt! ? x.settledAt : mine.settledAt);
       await (_db.update(_db.splitShares)..where((r) => r.splitId.equals(x.splitId) & r.personId.equals(into))).write(
@@ -1394,6 +1441,12 @@ final class LedgerStore {
     await (_db.update(
       _db.personVpas,
     )..where((r) => r.personId.equals(from))).write(PersonVpasCompanion(personId: Value(into)));
+    await _db.customStatement(
+      'INSERT OR IGNORE INTO person_vpa_refusals (vpa, person_id, refused_at) '
+      'SELECT vpa, ?, refused_at FROM person_vpa_refusals WHERE person_id = ?',
+      [into, from],
+    );
+    await (_db.delete(_db.personVpaRefusals)..where((r) => r.personId.equals(from))).go();
     await (_db.delete(_db.people)..where((p) => p.id.equals(from))).go();
     if (b.phone == null && a.phone != null) {
       await (_db.update(_db.people)..where((p) => p.id.equals(into))).write(PeopleCompanion(phone: Value(a.phone)));
@@ -1470,9 +1523,13 @@ final class LedgerStore {
 
   Future<List<PersonHandles>> _handles() async {
     final vpas = await _vpasOf(null);
+    final refused = <int, Set<String>>{};
+    for (final r in await _db.select(_db.personVpaRefusals).get()) {
+      (refused[r.personId] ??= {}).add(r.vpa);
+    }
     return [
       for (final r in await (_db.select(_db.people)..orderBy([(p) => OrderingTerm.asc(p.id)])).get())
-        PersonHandles(r.id, phone: r.phone, vpas: vpas[r.id] ?? const {}),
+        PersonHandles(r.id, phone: r.phone, vpas: vpas[r.id] ?? const {}, notTheirs: refused[r.id] ?? const {}),
     ];
   }
 

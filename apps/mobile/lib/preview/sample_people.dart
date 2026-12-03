@@ -2,8 +2,9 @@ import 'package:money_domain/money_domain.dart' show normalisePhone, normaliseVp
 
 import '../app/people.dart';
 
-/// The contact the preview's picker gives (made up).
-const sampleContact = PickedContact(name: 'Kavya Iyer', phone: '+91 98765 43210');
+/// The contact the preview's picker gives (made up): "Asha Rao", so the
+/// preview asks whether she is the remembered "Asha".
+const sampleContact = PickedContact(name: 'Asha Rao', phone: '+91 98765 43210');
 
 /// People in memory for the web preview (PeopleActions): the same rules as
 /// the ledger's people API for finding someone by name, phone or UPI id
@@ -67,13 +68,14 @@ class SamplePeople implements PeopleActions {
     if (named != null && named.phone == null) {
       return _put(KnownPerson(id: named.id, name: named.name, phone: phone, vpas: named.vpas));
     }
-    final p = _add(named == null ? base : '$base (…${phone.substring(phone.length - 4)})', phone: phone);
+    final p = _add(named == null ? base : '${named.name} (…${phone.substring(phone.length - 4)})', phone: phone);
     onChanged();
     return p;
   }
 
   List<PersonHandles> get _handles => [
-    for (final p in _people.values) PersonHandles(p.id, phone: p.phone, vpas: p.vpas),
+    for (final p in _people.values)
+      PersonHandles(p.id, phone: p.phone, vpas: p.vpas, notTheirs: _notTheirs[p.id] ?? const {}),
   ];
 
   @override
@@ -89,6 +91,7 @@ class SamplePeople implements PeopleActions {
   Future<KnownPerson> addVpa(int id, String rawVpa) async {
     final vpa = normaliseVpa(rawVpa) ?? (throw ArgumentError.value(rawVpa, 'vpa', 'not a UPI id'));
     final p = _existing(id);
+    _notTheirs[id]?.remove(vpa);
     for (final o in _people.values.toList()) {
       if (o.id != id && o.vpas.contains(vpa)) {
         _people[o.id] = KnownPerson(id: o.id, name: o.name, phone: o.phone, vpas: {...o.vpas}..remove(vpa));
@@ -97,11 +100,36 @@ class SamplePeople implements PeopleActions {
     return _put(KnownPerson(id: id, name: p.name, phone: p.phone, vpas: {...p.vpas, vpa}));
   }
 
+  /// UPI ids removed by hand, by person: never matched to them again.
+  final _notTheirs = <int, Set<String>>{};
+
   @override
   Future<KnownPerson> removeVpa(int id, String vpa) async {
     final p = _existing(id);
     final v = normaliseVpa(vpa) ?? vpa;
+    (_notTheirs[id] ??= {}).add(v);
     return _put(KnownPerson(id: id, name: p.name, phone: p.phone, vpas: {...p.vpas}..remove(v)));
+  }
+
+  @override
+  Future<KnownPerson> setPersonPhone(int id, String? rawPhone) async {
+    final p = _existing(id);
+    String? phone;
+    if (rawPhone != null && rawPhone.trim().isNotEmpty) {
+      phone = normalisePhone(rawPhone) ?? (throw ArgumentError.value(rawPhone, 'phone', 'not a phone number'));
+      if (_people.values.any((o) => o.id != id && o.phone == phone)) {
+        throw const PeopleConflict('someone else has that number');
+      }
+    }
+    final old = p.phone?.substring(p.phone!.length - 10);
+    return _put(
+      KnownPerson(
+        id: id,
+        name: p.name,
+        phone: phone,
+        vpas: phone == p.phone ? p.vpas : {...p.vpas.where((v) => old == null || !v.startsWith('$old@'))},
+      ),
+    );
   }
 
   @override
@@ -109,7 +137,7 @@ class SamplePeople implements PeopleActions {
     final p = _existing(id);
     if (_key(name).isEmpty) throw ArgumentError.value(name, 'name', 'blank');
     final other = _byName(name);
-    if (other != null && other.id != id) throw StateError('someone else has that name');
+    if (other != null && other.id != id) throw const PeopleConflict('someone else has that name');
     return _put(KnownPerson(id: id, name: name.trim().replaceAll(RegExp(r'\s+'), ' '), phone: p.phone, vpas: p.vpas));
   }
 

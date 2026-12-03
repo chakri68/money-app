@@ -4,6 +4,7 @@ import 'package:money_domain/money_domain.dart'
     show AmountOutOfRange, InvalidSplit, Money, formatInr, splitByAmounts, splitByShares, splitEqually;
 
 import '../../app/amount.dart';
+import '../../app/people.dart' show ContactPick;
 import '../../app/person_chooser.dart';
 import '../../app/snapshot.dart';
 import '../../app/split_actions.dart';
@@ -24,6 +25,7 @@ Future<SplitEdit?> showSplitEditor(
   Txn txn, {
   required SplitActions actions,
   List<String> knownPeople = const [],
+  ContactPick? contactQuestion,
 }) {
   final privacy = PrivacyMode.of(context);
   return showModalBottomSheet<SplitEdit>(
@@ -34,7 +36,7 @@ Future<SplitEdit?> showSplitEditor(
     useSafeArea: true,
     elevation: 0,
     builder: (_) {
-      final sheet = SplitEditor(txn: txn, actions: actions, knownPeople: knownPeople);
+      final sheet = SplitEditor(txn: txn, actions: actions, knownPeople: knownPeople, contactQuestion: contactQuestion);
       return privacy == null ? sheet : PrivacyMode(notifier: privacy, child: sheet);
     },
   );
@@ -59,10 +61,19 @@ String _rupees(int minor) => formatInr(minor, symbol: false).replaceAll(',', '')
 /// add up to the payment exactly (the remainder paise are yours); Save is
 /// off until they do. Edit and delete an existing split.
 class SplitEditor extends StatefulWidget {
-  const SplitEditor({super.key, required this.txn, required this.actions, this.knownPeople = const []});
+  const SplitEditor({
+    super.key,
+    required this.txn,
+    required this.actions,
+    this.knownPeople = const [],
+    this.contactQuestion,
+  });
   final Txn txn;
   final SplitActions actions;
   final List<String> knownPeople;
+
+  /// A picked contact the chooser asks about at once (preview screenshots).
+  final ContactPick? contactQuestion;
 
   @override
   State<SplitEditor> createState() => _SplitEditorState();
@@ -288,7 +299,9 @@ class _SplitEditorState extends State<SplitEditor> {
                       known: widget.knownPeople,
                       chosen: [for (final p in _people) p.name],
                       people: widget.actions.people,
-                      onChosen: _add,
+                      txns: [widget.txn],
+                      question: widget.contactQuestion,
+                      onChosen: (name, _) => _add(name),
                     ),
                     const SectionTitle('How'),
                     SegmentedButton<SplitMethod>(

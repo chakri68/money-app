@@ -39,12 +39,14 @@ final class Person {
   String toString() => 'Person($id, $name)';
 }
 
-/// A people write that would break what the ledger keeps true: a rename to
-/// a name someone else has, or a merge of two parts of one split where one
-/// is settled and the other open. Nothing was changed.
+/// A people write that would break what the ledger keeps true: a rename or
+/// a phone that someone else has, or a merge of two parts of one split where
+/// one is settled and the other open ([txnIds]: those splits' transactions,
+/// to settle or reopen one part first). Nothing was changed.
 final class PersonConflict implements Exception {
-  const PersonConflict(this.reason);
+  const PersonConflict(this.reason, {this.txnIds = const []});
   final String reason;
+  final List<String> txnIds;
   @override
   String toString() => 'PersonConflict($reason)';
 }

@@ -69,8 +69,11 @@ final class FieldProposal {
       return t.isEmpty || t.toLowerCase() == 'null' ? null : t;
     }
 
+    // A bare number is taken as written (450.00 arrives as 450.0); it is
+    // checked against the message like any amount.
+    final rawAmount = j['amount'];
     return FieldProposal(
-      amount: s('amount'),
+      amount: rawAmount is num ? rawAmount.toString() : s('amount'),
       direction: s('direction')?.toLowerCase(),
       kind: s('kind')?.toLowerCase(),
       account: s('account'),
@@ -98,7 +101,14 @@ final class ValidatedProposal {
   final Observation observation;
   final Map<Field, FieldSpan> spans;
   final List<String> dropped; // fields rejected by validation, for diagnostics
-  const ValidatedProposal(this.observation, this.spans, this.dropped);
+
+  /// The model gave no amount that is in the message (none, unparseable
+  /// output, or not one of its amounts) and did not call it anything but a
+  /// transaction: it read nothing usable, so it is no evidence against
+  /// another reader's reading (see `resolveReading`). False when the model
+  /// says failed, reversal, upcoming, balance or other: that doubt stays.
+  final bool amountRejected;
+  const ValidatedProposal(this.observation, this.spans, this.dropped, {this.amountRejected = false});
 }
 
 /// An account/card number must follow account wording ("A/c", "Card x",
@@ -243,7 +253,8 @@ ValidatedProposal validateProposal(
   }
   if (amount == null) {
     dropped.add('amount');
-    return ValidatedProposal(review('model amount not verifiable', kind: kind), spans, dropped);
+    return ValidatedProposal(review('model amount not verifiable', kind: kind), spans, dropped,
+        amountRejected: modelKind == null);
   }
 
   // Direction: must be backed by a keyword in the message.
@@ -260,7 +271,8 @@ ValidatedProposal validateProposal(
     return ValidatedProposal(
         review('model amount disagrees with text', amount: amount, dir: dir, kind: kind),
         spans,
-        dropped);
+        dropped,
+        amountRejected: modelKind == null);
   }
 
   if (modelDisputed) {

@@ -66,5 +66,34 @@ void main() {
     test('garbage is invalid JSON', () {
       expect(scoreOutput(byId('cc-upi'), 'sorry').outcome, EvalOutcome.invalidJson);
     });
+
+    test('harmless syntax slips are tolerated: comments, stray and trailing commas', () {
+      final r = scoreOutput(byId('cc-upi'),
+          '```json\n{   "amount": "450.00", ,\n  "direction": "debit",   // copied as written\n'
+          '  "kind": "transaction",\n  "account": "XX1234", ,  "reference": "612345678901",\n'
+          '  "counterparty": "zomato.payu@hdfcbank", "url": "https://x.y/a", "category": "food",\n} \n```');
+      expect(r.outcome, EvalOutcome.correct);
+      expect(r.validated!.observation.counterparty, 'zomato.payu@hdfcbank');
+    });
+
+    test('extra fields, a number amount and an unknown category never fail a reading', () {
+      final r = scoreOutput(byId('cc-upi'),
+          '{"amount":450.00,"direction":"debit","kind":"transaction","account":"XX1234",'
+          '"reference":"612345678901","counterparty":"zomato.payu@hdfcbank",'
+          '"merchant_name":"Zomato","category":"dining","confidence":0.9,"notes":["x"]}');
+      expect(r.outcome, EvalOutcome.correct);
+      expect(r.validated!.observation.categorySuggestion, isNull);
+      expect(r.validated!.observation.merchantSuggestion, 'Zomato');
+    });
+
+    test('a cut-off answer is still invalid, never repaired into a reading', () {
+      expect(scoreOutput(byId('cc-upi'), '```json\n{"amount": "450.00", "direction": "deb').outcome,
+          EvalOutcome.invalidJson);
+    });
+
+    test('a tolerated answer still has its amount checked strictly', () {
+      final r = scoreOutput(byId('cc-upi'), '{"amount": 4500, "direction": "debit", "kind": "transaction",}');
+      expect(r.outcome, EvalOutcome.review);
+    });
   });
 }

@@ -69,6 +69,48 @@ void main() {
     expect(o.status, ObservationStatus.parsed);
   });
 
+  group('a model reading with no usable amount never withdraws a reading that had one', () {
+    // Unparseable model text reaches resolveReading as an empty proposal.
+    final cases = {
+      'bad JSON': FieldProposal.fromJson(parseModelJson('```json\n{"amount": "299.00", "direction": "deb') ?? const {}),
+      'amount not in the message': const FieldProposal(amount: '2990000', direction: 'debit', kind: 'transaction'),
+      'amount disagrees with the text': const FieldProposal(amount: '4455', direction: 'debit', kind: 'transaction'),
+    };
+    for (final MapEntry(key: name, value: p) in cases.entries) {
+      test('$name: the basic parser\'s reading stands, unverified', () {
+        final before = resolveReading(sent, RuleBook());
+        expect(before.status, ObservationStatus.parsed);
+        final o = resolveReading(sent, RuleBook(), ai: p, model: 'g');
+        expect(o.status, ObservationStatus.parsed);
+        expect(o.parser, genericParserId);
+        expect(o.amountMinor, before.amountMinor);
+        expect(o.direction, before.direction);
+      });
+      test('$name: a confirmed rule\'s reading stands', () {
+        final o = resolveReading(sent, RuleBook([ruleFor(sent)]), ai: p, model: 'g');
+        expect(o.parser, 'rule:r');
+        expect(o.status, ObservationStatus.parsed);
+      });
+    }
+
+    test('the model saying "not a payment" still holds it for a person, with or without an amount', () {
+      expect(resolveReading(sent, RuleBook(), ai: ai(kind: 'other')).status, ObservationStatus.needsReview);
+      for (final k in ['other', 'balance', 'failed', 'reversal']) {
+        final o = resolveReading(sent, RuleBook(), ai: FieldProposal(kind: k), model: 'g');
+        expect(o.status, ObservationStatus.needsReview, reason: k);
+        expect(o.parser, 'ai:g', reason: k);
+      }
+    });
+
+    test('with no reading to keep, the validator\'s reason stays', () {
+      const two = 'Rs.299.00 and Rs.100.00 debited from A/c 4455';
+      expect(resolveReading(two, RuleBook()).status, ObservationStatus.needsReview);
+      final o = resolveReading(two, RuleBook(), ai: const FieldProposal(), model: 'g');
+      expect(o.status, ObservationStatus.needsReview);
+      expect(o.parser, 'ai:g');
+    });
+  });
+
   test('a confirmed rule never makes the model\'s upcoming a transaction', () {
     const later = 'Rs.299.00 will be deducted from HDFC Bank A/c 4455 for Streamly Media';
     final o = resolveReading(later, RuleBook([ruleFor(later)]), ai: ai());

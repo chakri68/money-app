@@ -7,17 +7,59 @@ import 'dart:convert';
 import 'proposal.dart';
 import 'source_message.dart';
 
-/// Extracts the first JSON object from model text (handles ```json fences).
+/// Extracts the JSON object from model text: handles ```json fences, and
+/// tolerates small syntax slips a small model makes (`//` comments, stray or
+/// trailing commas). Never repairs a cut-off answer: values are not guessed.
 Map<String, Object?>? parseModelJson(String raw) {
   final start = raw.indexOf('{');
   final end = raw.lastIndexOf('}');
   if (start < 0 || end <= start) return null;
+  final text = raw.substring(start, end + 1);
+  return _decodeObject(text) ?? _decodeObject(_relaxed(text));
+}
+
+Map<String, Object?>? _decodeObject(String text) {
   try {
-    final v = jsonDecode(raw.substring(start, end + 1));
+    final v = jsonDecode(text);
     return v is Map<String, Object?> ? v : null;
   } on FormatException {
     return null;
   }
+}
+
+/// [text] without `//` comments outside strings and without empty list
+/// items (`, ,`, `{ ,`, `, }`); strings are kept as they are.
+String _relaxed(String text) {
+  final out = StringBuffer();
+  var inString = false;
+  var last = ''; // last non-space character written outside a string
+  for (var i = 0; i < text.length; i++) {
+    final c = text[i];
+    if (inString) {
+      out.write(c);
+      if (c == r'\' && i + 1 < text.length) {
+        out.write(text[++i]);
+      } else if (c == '"') {
+        inString = false;
+        last = c;
+      }
+      continue;
+    }
+    if (c == '/' && i + 1 < text.length && text[i + 1] == '/') {
+      while (i + 1 < text.length && text[i + 1] != '\n') {
+        i++;
+      }
+      continue;
+    }
+    if (c == ',') {
+      final next = text.substring(i + 1).trimLeft();
+      if (last == '{' || last == '[' || last == ',' || next.startsWith(RegExp(r'[,}\]]'))) continue;
+    }
+    if (c == '"') inString = true;
+    if (c.trim().isNotEmpty) last = c;
+    out.write(c);
+  }
+  return out.toString();
 }
 
 enum EvalOutcome {

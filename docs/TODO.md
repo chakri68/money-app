@@ -6,6 +6,21 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
 
 ## Next
 
+- **The current prompt garbles Gemma 4 E2B's answers on the phone (P0)**:
+  with the prompt from `caf788a`/`9ba01e7` (7.1k characters) the self-test on
+  the Pixel 8 (GPU) gives 1/23 right, 18 bad JSON: digits dropped or doubled
+  (`450.00` → `40.0`, `299.00` → `9999.0.0`), stray commas, `//` comments,
+  `AMAZAMAZON`. Same build, same model, the prompt from `ca885ed` (4.9k
+  characters, no `category`): **23/23 right**. Raising the engine's
+  `maxNumTokens` from its default 4096 to 8192 does not help, so it is not
+  the context cap. Not yet known: length (a threshold in prefill) or content.
+  Next: run the self-test with (a) the old prompt padded to ~7k characters
+  and (b) the new prompt cut to ~5k characters (synthetic only; a debug-only
+  adb hook that runs the self-test with a prompt file from the app's external
+  files dir is not committed, it was used on branch `model-json`), then
+  shorten or fix the prompt keeping `merchant_name` and `category`. Until
+  then, garbled answers no longer withdraw payments (`model-json`), but they
+  leave payments unverified and unnamed.
 - **Re-read old messages so they get the model's names and categories**:
   messages read before the prompt asked for `merchant_name` for every business
   and a `category` keep the old reading (e.g. a store payment shown as

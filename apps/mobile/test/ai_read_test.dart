@@ -44,12 +44,16 @@ void main() {
     expect(again.proposeCalls, 2);
   });
 
-  test('a reading that fails checks goes to review and to the formats list', () async {
+  test('a model amount that is not in the message keeps the basic reading, unverified, on the formats list',
+      () async {
     final api = JobApi([stored(1, upiA), stored(2, upiB)], wrongOn: {upiA});
     await runReadJob(api);
     final obs = await observations(api);
-    expect(obs[0].status, ObservationStatus.needsReview);
+    // A wrong model answer never withdraws the payment the basic parser read.
+    expect(obs[0].status, ObservationStatus.parsed);
+    expect(obs[0].parser, genericParserId);
     expect(obs[1].status, ObservationStatus.parsed);
+    expect(obs[1].parser, startsWith('ai:'));
     expect(unconfirmedFormats(await api.events(), await loadRuleBook(api)).single.events.single.id, 1);
   });
 

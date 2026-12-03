@@ -13,7 +13,7 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
 - **Words and phrases for non-HDFC institutions from real messages** (the
   registry carries vocabulary for HDFC only).
 - **Check the ledger on the phone**: first open in the headless worker,
-  "reconcile all" over the backlog, the Activity summary line.
+  "reconcile all" over the backlog, the summary line (now on Settings).
 - **Check track-from on the phone**: the summary drops the 90-day backfill to this
   month; moving the date earlier imports and records the range.
 - **Check polite reads on the phone**: an import leaves the read waiting with the
@@ -72,7 +72,8 @@ Then:
 ## Done
 
 Branch `real-ui`:
-- Web preview builds again: device tabs moved to `lib/app/device_pages.dart` (only `lib/main.dart` imports it); `AppShell` takes its pages; `test/preview_imports_test.dart` guards the preview's import graph (commit `Preview builds for the web again`)
+- Web preview builds again: device tabs moved to `lib/app/device_pages.dart` (only `lib/main.dart` imports it); `AppShell` takes its pages; `test/preview_imports_test.dart` guards the preview's import graph (`32c79ef`)
+- Overview and Activity from the ledger: `MoneySource` seam (`lib/app/money_source.dart`; `LedgerMoneySource` device-only, `SampleMoneySource` in the preview) with loading, empty and "ledger unavailable" states; payee keyword → category table; storage reads `postedBetween`, `inReview`, `upcoming(since:)`; Splits empty state; Review read-only from the ledger; the old Activity spike controls on a device-only Settings page from the Overview gear; `DeviceSession` starts the apply job once per app start (commit `Overview and Activity from the ledger; Settings page`)
 
 Branch `track-from`:
 - Track from a date: import, read, record and count only from it; default start of this month, saved once; Activity row with three choices (`baddd09`); formats card and decisions follow the date (`571d0ce`)

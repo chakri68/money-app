@@ -1,37 +1,73 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../features/activity/activity_page.dart';
+import '../capture/session.dart';
+import '../features/activity/transactions_page.dart';
+import '../features/overview/overview_page.dart';
+import '../features/review/review_page.dart';
+import '../features/settings/settings_page.dart';
 import '../features/splits/splits_page.dart';
+import 'money_source.dart';
+import 'money_view.dart';
+import 'shell.dart';
 
-/// The device app's tabs (device entry points only: this reaches the ledger,
-/// i.e. storage and dart:ffi, which the web preview must never import).
-/// Activity is still the
-/// capture spike screen.
-List<Widget> devicePages(void Function(int) go) => const [
-      _Placeholder('Overview', 'Spend, upcoming charges, coverage meter'),
-      ActivityPage(),
-      SplitsPage(),
-      _Placeholder('Review', 'Ambiguous matches and unknown formats'),
-    ];
+/// The device app: the four tabs on the ledger, and Settings from the
+/// Overview gear. Device entry point only (imported by lib/main.dart): this
+/// reaches the ledger, i.e. storage and dart:ffi, which the web preview must
+/// never import. Screens get a plain [MoneySnapshot] from one [MoneyModel]
+/// over the session's ledger source.
+class DeviceShell extends StatefulWidget {
+  const DeviceShell({super.key, this.session});
 
-class _Placeholder extends StatelessWidget {
-  final String title;
-  final String subtitle;
-  const _Placeholder(this.title, this.subtitle);
+  /// The session to use (tests); else one is made for the app.
+  final DeviceSession? session;
 
   @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context).textTheme;
-    return Padding(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(title, style: t.headlineMedium),
-          const SizedBox(height: 8),
-          Text(subtitle, style: t.bodyMedium),
-        ],
-      ),
-    );
+  State<DeviceShell> createState() => _DeviceShellState();
+}
+
+class _DeviceShellState extends State<DeviceShell> {
+  late final DeviceSession _session = widget.session ?? DeviceSession();
+  late final MoneyModel _money = MoneyModel(_session.source);
+  late final AppLifecycleListener _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(onResume: _session.catchUp);
+    _session.catchUp();
   }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    _money.dispose();
+    if (widget.session == null) _session.dispose();
+    super.dispose();
+  }
+
+  void _openSettings(BuildContext context) => Navigator.of(
+    context,
+  ).push(MaterialPageRoute<void>(builder: (_) => SettingsPage(session: _session)));
+
+  @override
+  Widget build(BuildContext context) => AppShell(
+    pages: (go) => [
+      Builder(
+        builder: (context) => MoneyView(
+          model: _money,
+          title: 'Overview',
+          actions: [settingsButton(() => _openSettings(context))],
+          builder: (context, data) => OverviewPage(
+            data: data,
+            onSeeAll: () => go(1),
+            onReview: () => go(3),
+            onSettings: () => _openSettings(context),
+          ),
+        ),
+      ),
+      MoneyView(model: _money, title: 'Activity', builder: (_, data) => TransactionsPage(txns: data.txns)),
+      MoneyView(model: _money, title: 'Splits', builder: (_, data) => SplitsPage(people: data.people)),
+      MoneyView(model: _money, title: 'Review', builder: (_, data) => ReviewPage(items: data.review)),
+    ],
+  );
 }

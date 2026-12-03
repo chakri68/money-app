@@ -73,6 +73,20 @@ final class ObservationRecord {
   });
 }
 
+/// A posted transaction as the screens show it.
+final class PostedTxn {
+  final LedgerTxn txn;
+
+  /// Its account, if the readings named one.
+  final Account? account;
+
+  /// Readers of its live evidence (`rule:<id>`, `ai:<model>`, the generic
+  /// parser), sorted.
+  final List<String> readers;
+
+  const PostedTxn({required this.txn, this.account, this.readers = const []});
+}
+
 /// Stored name of [d]; a [Detach] is named after what followed it.
 String decisionName(Decision d) => switch (d) {
   Skip() => 'skip',
@@ -297,16 +311,70 @@ final class LedgerStore {
 
   Future<List<Account>> accounts() async => [for (final r in await _db.select(_db.accounts).get()) _account(r)];
 
-  Future<List<UpcomingItem>> upcoming() async => [
-    for (final r in await _db.select(_db.upcomingItems).get())
-      UpcomingItem(
-        messageId: r.messageId,
-        amountMinor: r.amountMinor,
-        occurredAt: _time(r.occurredAt),
-        counterparty: r.counterparty,
-        institutionId: r.institutionId,
-      ),
-  ];
+  /// Upcoming items. With [since], only those whose message time is at or
+  /// after it (an item without a time always counts, as in [summary]), newest
+  /// first.
+  Future<List<UpcomingItem>> upcoming({DateTime? since}) async {
+    final q = _db.select(_db.upcomingItems);
+    if (since != null) {
+      q
+        ..where((u) => u.occurredAt.isNull() | u.occurredAt.isBiggerOrEqualValue(since.millisecondsSinceEpoch))
+        ..orderBy([(u) => OrderingTerm.desc(u.occurredAt)]);
+    }
+    return [
+      for (final r in await q.get())
+        UpcomingItem(
+          messageId: r.messageId,
+          amountMinor: r.amountMinor,
+          occurredAt: _time(r.occurredAt),
+          counterparty: r.counterparty,
+          institutionId: r.institutionId,
+        ),
+    ];
+  }
+
+  /// Posted transactions whose time is in [[since], [until]) (either bound
+  /// optional), newest first, each with its account and the readers of its
+  /// live evidence. Reads only.
+  Future<List<PostedTxn>> postedBetween({DateTime? since, DateTime? until}) async {
+    final q = _db.select(_db.txns)..where((t) => t.state.equals(TxnState.posted.name));
+    if (since != null) q.where((t) => t.occurredAt.isBiggerOrEqualValue(since.millisecondsSinceEpoch));
+    if (until != null) q.where((t) => t.occurredAt.isSmallerThanValue(until.millisecondsSinceEpoch));
+    q.orderBy([(t) => OrderingTerm.desc(t.occurredAt), (t) => OrderingTerm.desc(t.n)]);
+    final rows = await q.get();
+    if (rows.isEmpty) return const [];
+    final ids = {for (final r in rows) r.id};
+    final readers = <String, Set<String>>{};
+    for (final e in await (_db.select(
+      _db.evidenceRows,
+    )..where((e) => e.txnId.isIn(ids) & e.removedAt.isNull())).get()) {
+      (readers[e.txnId] ??= {}).add(e.reader);
+    }
+    final accountIds = {for (final r in rows) ?r.accountId};
+    final accounts = {
+      if (accountIds.isNotEmpty)
+        for (final a in await (_db.select(_db.accounts)..where((a) => a.id.isIn(accountIds))).get()) a.id: _account(a),
+    };
+    return [
+      for (final r in rows)
+        PostedTxn(
+          txn: _txn(r),
+          account: accounts[r.accountId],
+          readers: (readers[r.id]?.toList() ?? <String>[])..sort(),
+        ),
+    ];
+  }
+
+  /// Messages waiting for review whose time is at or after [since] (one
+  /// without a time always counts, as in [summary]), newest first.
+  Future<List<ObservationRecord>> inReview({DateTime? since}) async {
+    final q = _db.select(_db.observations)..where((o) => o.decision.equals('review'));
+    if (since != null) {
+      q.where((o) => o.occurredAt.isNull() | o.occurredAt.isBiggerOrEqualValue(since.millisecondsSinceEpoch));
+    }
+    q.orderBy([(o) => OrderingTerm.desc(o.occurredAt), (o) => OrderingTerm.desc(o.messageId)]);
+    return [for (final r in await q.get()) _record(r)];
+  }
 
   /// Messages waiting for review, by message id.
   Future<Map<String, Review>> reviews() async => {
@@ -317,17 +385,7 @@ final class LedgerStore {
   /// The stored reading of [messageId], if it was ever recorded.
   Future<ObservationRecord?> observation(String messageId) async {
     final r = await (_db.select(_db.observations)..where((o) => o.messageId.equals(messageId))).getSingleOrNull();
-    if (r == null) return null;
-    return ObservationRecord(
-      messageId: r.messageId,
-      reader: r.reader,
-      observation: Observation.fromJson(jsonDecode(r.json) as Map<String, Object?>),
-      decision: r.decision,
-      txnId: r.txnId,
-      reason: r.reason,
-      candidateTxnIds: _candidates(r.candidates),
-      updatedAt: DateTime.fromMillisecondsSinceEpoch(r.updatedAt, isUtc: true),
-    );
+    return r == null ? null : _record(r);
   }
 
   /// Counts for the home screen. With [since] (the user's "track from" date),
@@ -357,6 +415,17 @@ final class LedgerStore {
     );
   }
 }
+
+ObservationRecord _record(ObservationRow r) => ObservationRecord(
+  messageId: r.messageId,
+  reader: r.reader,
+  observation: Observation.fromJson(jsonDecode(r.json) as Map<String, Object?>),
+  decision: r.decision,
+  txnId: r.txnId,
+  reason: r.reason,
+  candidateTxnIds: _candidates(r.candidates),
+  updatedAt: DateTime.fromMillisecondsSinceEpoch(r.updatedAt, isUtc: true),
+);
 
 List<String> _candidates(String? json) => json == null ? const [] : (jsonDecode(json) as List).cast<String>();
 

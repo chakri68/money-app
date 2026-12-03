@@ -3,24 +3,33 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:money_app/main.dart';
 
 void main() {
-  testWidgets('shell shows four tabs and the sample split', (tester) async {
+  testWidgets('core build: four tabs, ledger unavailable, Settings from the gear, Splits empty', (tester) async {
     // No native side in widget tests: behave like the core flavor.
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('money/capture'),
       (call) async => {'supported': false},
     );
+    tester.view.physicalSize = const Size(412 * 2, 915 * 2);
+    tester.view.devicePixelRatio = 2;
+    addTearDown(tester.view.reset);
     await tester.pumpWidget(const MoneyApp());
+    await tester.pumpAndSettle();
 
     expect(find.text('Overview'), findsWidgets);
-    expect(find.text('Activity'), findsOneWidget);
-    expect(find.text('Review'), findsOneWidget);
+    expect(find.text('Activity'), findsWidgets);
+    expect(find.text('Review'), findsWidgets);
+    expect(find.text('No ledger in this build'), findsWidgets);
+
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('Settings'), findsOneWidget);
+    expect(find.text('SMS capture is not included in this build (core).'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
 
     await tester.tap(find.text('Splits'));
     await tester.pumpAndSettle();
-
-    // Sample order total: ₹789.00, split exactly across three people.
-    expect(find.text('Sample order · '), findsOneWidget);
-    expect(find.text('₹789.00'), findsOneWidget);
-    expect(find.text('You'), findsOneWidget);
+    // The core build has no ledger, so Splits shows the unavailable state too.
+    expect(find.text('No ledger in this build'), findsWidgets);
   });
 }

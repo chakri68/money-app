@@ -1,0 +1,211 @@
+// All messages and observations in this file are synthetic test data, not real messages.
+import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:money_app/app/money_source.dart';
+import 'package:money_app/app/snapshot.dart';
+import 'package:money_app/capture/capture_api.dart';
+import 'package:money_app/capture/ledger_snapshot.dart';
+import 'package:money_app/capture/track_from.dart';
+import 'package:money_ingestion/money_ingestion.dart';
+import 'package:money_storage/money_storage.dart';
+
+final now = DateTime(2026, 12, 15, 12);
+
+Observation reading({
+  required int amount,
+  required DateTime at,
+  Direction direction = Direction.debit,
+  String parser = 'rule:r1',
+  ObservationKind kind = ObservationKind.transaction,
+  String? payee,
+  String? reference,
+}) => Observation(
+  status: ObservationStatus.parsed,
+  parser: parser,
+  kind: kind,
+  amountMinor: amount,
+  direction: direction,
+  accountLast4: '1234',
+  reference: reference,
+  counterparty: payee,
+  occurredAt: at,
+  institutionId: 'hdfc',
+  source: MessageSource.sms,
+);
+
+SourceMessage message(String id, Observation o) => SourceMessage(
+  id: id,
+  source: MessageSource.sms,
+  sender: 'XX-TESTBK',
+  senderKey: 'TESTBK',
+  institutionId: o.institutionId,
+  sentAt: o.occurredAt!,
+  receivedAt: o.occurredAt!,
+  body: 'synthetic',
+);
+
+/// A month and a half of synthetic payments around [now].
+Future<LedgerStore> seeded() async {
+  final store = LedgerStore.open(NativeDatabase.memory());
+  Future<void> rec(String id, Observation o) => store.record(message(id, o), o);
+  // Before a 1 Oct track-from date: never counted.
+  await rec('sms:0', reading(amount: 99900, at: DateTime(2026, 9, 30, 10), payee: 'Old shop'));
+  await rec('sms:1', reading(amount: 30000, at: DateTime(2026, 11, 20, 10), payee: 'Uber'));
+  await rec(
+    'sms:2',
+    reading(amount: 10000000, at: DateTime(2026, 12, 1, 9), direction: Direction.credit, payee: 'ACME PAYROLL'),
+  );
+  await rec('sms:3', reading(amount: 50000, at: DateTime(2026, 12, 3, 13), payee: 'SWIGGY', reference: 'R1'));
+  // A second message about the Swiggy payment, read by the model: one payment.
+  await rec(
+    'sms:4',
+    reading(amount: 50000, at: DateTime(2026, 12, 3, 13, 1), parser: 'ai:g', payee: 'SWIGGY', reference: 'R1'),
+  );
+  await rec('sms:5', reading(amount: 12050, at: DateTime(2026, 12, 3, 20), parser: 'ai:g', payee: 'Uber India'));
+  // Did not go through: never spend.
+  await rec('sms:6', reading(amount: 77700, at: DateTime(2026, 12, 5, 9), kind: ObservationKind.failed));
+  await rec('sms:7', reading(amount: 23400, at: DateTime(2026, 12, 15, 8), parser: genericParserId, payee: 'zepto'));
+  // Upcoming: one noticed this week, one too long ago to still be ahead.
+  await rec('sms:8', reading(amount: 64900, at: DateTime(2026, 12, 12, 9), kind: ObservationKind.upcoming, payee: 'NETFLIX'));
+  await rec('sms:9', reading(amount: 14900, at: DateTime(2026, 12, 1, 9), kind: ObservationKind.upcoming, payee: 'Music'));
+  // Same reference as a recorded payment, another amount: review.
+  await rec('sms:10', reading(amount: 100, at: DateTime(2026, 12, 10, 9), payee: 'Cafe', reference: 'R9'));
+  await rec('sms:11', reading(amount: 200, at: DateTime(2026, 12, 10, 10), payee: 'Cafe', reference: 'R9'));
+  return store;
+}
+
+void main() {
+  driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+  late LedgerStore store;
+  setUp(() async => store = await seeded());
+  tearDown(() => store.close());
+
+  test('this month: debits are spend, credits income, each payment once, paise exact', () async {
+    final s = await snapshotFromLedger(store, trackFrom: DateTime(2026, 10), now: now);
+    expect(s.month, DateTime(2026, 12));
+    // Swiggy 500.00 (two messages, once) + Uber 120.50 + Zepto 234.00 + Cafe 1.00.
+    expect(s.spentMinor, 50000 + 12050 + 23400 + 100);
+    expect(s.incomeMinor, 10000000);
+    expect(s.spentLastMonthMinor, 30000);
+    expect(s.trackedFrom, DateTime(2026, 10));
+    expect(s.coverage, isNull);
+    expect(s.people, isEmpty);
+  });
+
+  test('daily bars: one per day up to today, summing to the month', () async {
+    final s = await snapshotFromLedger(store, trackFrom: DateTime(2026, 10), now: now);
+    expect(s.dailySpendMinor, hasLength(15));
+    expect(s.dailySpendMinor[2], 50000 + 12050);
+    expect(s.dailySpendMinor[9], 100);
+    expect(s.dailySpendMinor[14], 23400);
+    expect(s.dailySpendMinor[0], 0, reason: 'a credit is not spend');
+    expect(s.dailySpendMinor.fold(0, (a, b) => a + b), s.spentMinor);
+  });
+
+  test('transactions newest first, with category, account, reader and id', () async {
+    final s = await snapshotFromLedger(store, trackFrom: DateTime(2026, 10), now: now);
+    expect([for (final t in s.txns) t.title], ['zepto', 'Cafe', 'Uber India', 'SWIGGY', 'ACME PAYROLL', 'Uber']);
+    final swiggy = s.txns.firstWhere((t) => t.title == 'SWIGGY');
+    expect(swiggy.category, Category.food);
+    expect(swiggy.source, TxnSource.rule);
+    expect(swiggy.verified, isTrue);
+    expect(swiggy.account, 'HDFC Bank ••1234');
+    expect(swiggy.id, startsWith('txn:'));
+    expect(swiggy.at, DateTime(2026, 12, 3, 13));
+    final zepto = s.txns.first;
+    expect(zepto.category, Category.groceries);
+    expect(zepto.source, TxnSource.parser);
+    expect(zepto.verified, isFalse);
+    expect(s.txns.firstWhere((t) => t.title == 'Uber India').source, TxnSource.ai);
+    final pay = s.txns.firstWhere((t) => t.credit);
+    expect(pay.category, Category.income);
+    expect(s.spendByCategory[Category.food], 50000);
+  });
+
+  test('tracked range only: a later track-from date drops earlier payments and last month', () async {
+    final s = await snapshotFromLedger(store, trackFrom: DateTime(2026, 12, 4), now: now);
+    expect(s.spentMinor, 23400 + 100);
+    expect(s.incomeMinor, 0);
+    expect(s.spentLastMonthMinor, isNull);
+    expect([for (final t in s.txns) t.title], ['zepto', 'Cafe']);
+    expect(s.dailySpendMinor[2], 0);
+
+    // Last month only partly tracked: no comparison either.
+    final partly = await snapshotFromLedger(store, trackFrom: DateTime(2026, 11, 15), now: now);
+    expect(partly.spentLastMonthMinor, isNull);
+    expect(partly.txns.last.title, 'Uber', reason: 'still listed');
+    // From the 1st of last month: compared.
+    final full = await snapshotFromLedger(store, trackFrom: DateTime(2026, 11), now: now);
+    expect(full.spentLastMonthMinor, 30000);
+  });
+
+  test('upcoming: reminders from the last week, newest first', () async {
+    final s = await snapshotFromLedger(store, trackFrom: DateTime(2026, 10), now: now);
+    expect([for (final u in s.upcoming) u.title], ['NETFLIX']);
+    expect(s.upcoming.single.amountMinor, 64900);
+    expect(s.upcoming.single.noticed, DateTime(2026, 12, 12, 9));
+    expect(s.upcoming.single.via, 'HDFC Bank');
+    // Never before the track-from date.
+    final later = await snapshotFromLedger(store, trackFrom: DateTime(2026, 12, 13), now: now);
+    expect(later.upcoming, isEmpty);
+  });
+
+  test('review items: the ledger\'s, tracked only', () async {
+    final s = await snapshotFromLedger(store, trackFrom: DateTime(2026, 10), now: now);
+    expect(s.review, hasLength(1));
+    final r = s.review.single;
+    expect(r.id, 'sms:11');
+    expect(r.kind, ReviewKind.check);
+    expect(r.amountMinor, 200);
+    expect(r.title, 'Same reference, different amount');
+    expect(r.detail, startsWith('Cafe · 10 Dec 2026.'));
+    expect((await snapshotFromLedger(store, trackFrom: DateTime(2026, 12, 11), now: now)).review, isEmpty);
+  });
+
+  test('an empty ledger is an empty snapshot', () async {
+    final empty = LedgerStore.open(NativeDatabase.memory());
+    addTearDown(empty.close);
+    final s = await snapshotFromLedger(empty, trackFrom: DateTime(2026, 12), now: now);
+    expect(s.isEmpty, isTrue);
+    expect(s.spentMinor, 0);
+    expect(s.dailySpendMinor, List.filled(15, 0));
+  });
+
+  group('LedgerMoneySource', () {
+    test('reads the saved track-from date and the given ledger', () async {
+      final api = _Api(supported: true)..kv[trackFromKey] = trackFromJson(DateTime(2026, 12, 4));
+      final source = LedgerMoneySource(api, now: () => now, ledger: store);
+      final s = await source.load();
+      expect(s.spentMinor, 23400 + 100);
+      expect(s.trackedFrom, DateTime(2026, 12, 4));
+      var told = 0;
+      source.addListener(() => told++);
+      source.changed();
+      expect(told, 1);
+    });
+
+    test('the core build has no ledger', () async {
+      final source = LedgerMoneySource(_Api(supported: false), now: () => now);
+      await expectLater(source.load(), throwsA(isA<MoneyUnavailable>().having((e) => e.canRetry, 'canRetry', false)));
+    });
+  });
+}
+
+class _Api extends CaptureApi {
+  _Api({required this.supported});
+  final bool supported;
+  final kv = <String, String>{};
+
+  @override
+  Future<CaptureStatus> capabilities() async => CaptureStatus(supported: supported);
+
+  @override
+  Future<Map<String, String>> aiGet(String prefix) async => {
+    for (final e in kv.entries)
+      if (e.key.startsWith(prefix)) e.key: e.value,
+  };
+
+  @override
+  Future<void> aiPut(String key, String json) async => kv[key] = json;
+}

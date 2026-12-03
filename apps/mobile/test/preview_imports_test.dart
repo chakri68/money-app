@@ -4,13 +4,16 @@ import 'package:flutter_test/flutter_test.dart';
 
 /// The web preview must not reach the ledger: packages/storage pulls in Drift
 /// and sqlite3 (dart:ffi), which does not compile for the web. Device-only code
-/// lives behind lib/app/device_pages.dart and lib/capture/, imported only by
-/// lib/main.dart.
+/// lives in lib/app/device_pages.dart, lib/capture/ and lib/features/settings/
+/// (the device Settings page), reached only from lib/main.dart.
 void main() {
   test('main_preview.dart does not import storage, ffi or capture code', () {
     final seen = <String>{};
     final bad = <String>[];
     final directive = RegExp(r'''^\s*(?:import|export)\s+['"]([^'"]+)['"]''', multiLine: true);
+    // Device-only files, by path under lib/ (relative imports included).
+    const deviceOnly = ['lib/capture/', 'lib/features/settings/', 'lib/app/device_pages.dart', 'lib/main.dart'];
+    final lib = Directory('lib').absolute.uri;
     const forbidden = [
       'dart:ffi',
       'package:money_storage',
@@ -35,7 +38,15 @@ void main() {
         } else if (!uri.contains(':')) {
           next = File.fromUri(f.uri.resolve(uri));
         }
-        if (next != null && next.existsSync()) walk(next, here);
+        if (next != null) {
+          final abs = next.absolute.uri.normalizePath().path;
+          final rel = abs.startsWith(lib.path) ? 'lib/${abs.substring(lib.path.length)}' : abs;
+          if (deviceOnly.any(rel.startsWith)) {
+            bad.add(here.join(' -> '));
+            continue;
+          }
+          if (next.existsSync()) walk(next, here);
+        }
       }
     }
 

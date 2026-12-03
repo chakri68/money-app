@@ -2,13 +2,16 @@ import 'dart:ui' show PointerDeviceKind;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'app/money_source.dart';
+import 'app/money_view.dart';
 import 'app/shell.dart';
 import 'app/theme.dart';
 import 'features/activity/transactions_page.dart';
 import 'features/overview/overview_page.dart';
 import 'features/review/review_page.dart';
 import 'features/splits/splits_page.dart';
-import 'preview/sample_snapshot.dart';
+import 'preview/sample_settings.dart';
+import 'preview/sample_source.dart';
 
 /// UI preview with made-up data, for working on screens without a phone:
 ///   flutter run -d chrome -t lib/main_preview.dart
@@ -16,7 +19,10 @@ import 'preview/sample_snapshot.dart';
 void main() => runApp(const PreviewApp());
 
 class PreviewApp extends StatefulWidget {
-  const PreviewApp({super.key});
+  const PreviewApp({super.key, this.state});
+
+  /// The state to show; else `?state=` (data, empty, loading, unavailable).
+  final SampleState? state;
 
   @override
   State<PreviewApp> createState() => _PreviewAppState();
@@ -28,9 +34,25 @@ class _PreviewAppState extends State<PreviewApp> {
       ? ThemeMode.light
       : ThemeMode.dark;
 
+  late final _money = MoneyModel(
+    SampleMoneySource(
+      widget.state ??
+          SampleState.values.asNameMap()[Uri.base.queryParameters['state']] ??
+          SampleState.data,
+    ),
+  );
+
+  @override
+  void dispose() {
+    _money.dispose();
+    super.dispose();
+  }
+
+  void _openSettings(BuildContext context) =>
+      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const SampleSettingsPage()));
+
   @override
   Widget build(BuildContext context) {
-    final data = sampleSnapshot();
     return MaterialApp(
       title: 'Money (preview)',
       debugShowCheckedModeBanner: false,
@@ -80,14 +102,26 @@ class _PreviewAppState extends State<PreviewApp> {
       home: AppShell(
         initialTab: int.tryParse(Uri.base.queryParameters['tab'] ?? '') ?? 0,
         pages: (go) => [
-          OverviewPage(
-            data: data,
-            onSeeAll: () => go(1),
-            onReview: () => go(3),
+          Builder(
+            builder: (context) => MoneyView(
+              model: _money,
+              title: 'Overview',
+              actions: [settingsButton(() => _openSettings(context))],
+              builder: (context, data) => OverviewPage(
+                data: data,
+                onSeeAll: () => go(1),
+                onReview: () => go(3),
+                onSettings: () => _openSettings(context),
+              ),
+            ),
           ),
-          TransactionsPage(txns: data.txns, now: DateTime(2026, 11, 24, 21)),
-          const SplitsPage(),
-          ReviewPage(items: data.review),
+          MoneyView(
+            model: _money,
+            title: 'Activity',
+            builder: (_, data) => TransactionsPage(txns: data.txns, now: DateTime(2026, 11, 24, 21)),
+          ),
+          MoneyView(model: _money, title: 'Splits', builder: (_, data) => SplitsPage(people: data.people)),
+          MoneyView(model: _money, title: 'Review', builder: (_, data) => ReviewPage(items: data.review)),
         ],
       ),
     );

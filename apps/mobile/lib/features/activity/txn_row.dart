@@ -107,6 +107,7 @@ class _SourceTag extends StatelessWidget {
       TxnSource.manual => (Icons.edit, 'Manual'),
       TxnSource.statement => (Icons.description_outlined, 'Statement'),
       TxnSource.rule => (Icons.check, 'Format'),
+      TxnSource.parser => (Icons.text_snippet_outlined, 'Parser'),
     };
     return Row(mainAxisSize: MainAxisSize.min, children: [
       Icon(icon, size: 11, color: scheme.onSurfaceVariant),

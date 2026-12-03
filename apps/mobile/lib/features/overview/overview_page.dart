@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
 import '../../app/glass.dart';
+import '../../app/money_view.dart';
 import '../../app/snapshot.dart';
 import '../activity/txn_row.dart';
 
@@ -14,42 +15,66 @@ const _months = [
 String monthName(DateTime d) => _months[d.month - 1];
 String shortDate(DateTime d) => '${d.day} ${_months[d.month - 1].substring(0, 3)}';
 
+/// Splits have no data source until email receipts are read.
+const splitsEmptyText = 'Splits come with email receipts.';
+
+/// The Settings gear; disabled without [onSettings].
+Widget settingsButton(VoidCallback? onSettings) =>
+    IconButton(tooltip: 'Settings', icon: const Icon(Icons.settings_outlined), onPressed: onSettings);
+
 /// Overview (spec §7): this month's spend vs last, upcoming charges,
 /// coverage, people balances, recent activity.
 class OverviewPage extends StatelessWidget {
-  const OverviewPage({super.key, required this.data, this.onSeeAll, this.onReview});
+  const OverviewPage({super.key, required this.data, this.onSeeAll, this.onReview, this.onSettings});
   final MoneySnapshot data;
   final VoidCallback? onSeeAll;
   final VoidCallback? onReview;
 
+  /// Opens Settings (the gear). The caller owns the Settings page.
+  final VoidCallback? onSettings;
+
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
-    final scheme = Theme.of(context).colorScheme;
     final privacy = PrivacyMode.of(context);
+    final header = PageHeader(
+      monthName(data.month),
+      overline: 'Overview',
+      actions: [
+        if (privacy != null)
+          IconButton(
+            tooltip: privacy.value ? 'Show amounts' : 'Hide amounts',
+            icon: Icon(privacy.value ? Icons.visibility_off_outlined : Icons.visibility_outlined),
+            onPressed: () => privacy.value = !privacy.value,
+          ),
+        settingsButton(onSettings),
+      ],
+    );
+    if (data.isEmpty) {
+      final from = data.trackedFrom;
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 120),
+        children: [
+          header,
+          const SizedBox(height: 16),
+          StateCard(
+            icon: Icons.receipt_long_outlined,
+            title: 'No payments yet',
+            detail:
+                'Payments ${from == null ? '' : 'since ${shortDate(from)} '}show up here once your bank\'s '
+                'messages are read. Import past messages or change the date in Settings.',
+            action: onSettings == null
+                ? null
+                : OutlinedButton(onPressed: onSettings, child: const Text('Open Settings')),
+          ),
+        ],
+      );
+    }
+    final coverage = data.coverage;
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 120),
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Overview', style: t.labelLarge?.copyWith(color: scheme.onSurfaceVariant)),
-                  Text(monthName(data.month), style: t.headlineMedium?.copyWith(fontWeight: FontWeight.w600)),
-                ],
-              ),
-            ),
-            if (privacy != null)
-              IconButton(
-                tooltip: privacy.value ? 'Show amounts' : 'Hide amounts',
-                icon: Icon(privacy.value ? Icons.visibility_off_outlined : Icons.visibility_outlined),
-                onPressed: () => privacy.value = !privacy.value,
-              ),
-            IconButton(tooltip: 'Settings', icon: const Icon(Icons.settings_outlined), onPressed: () {}),
-          ],
-        ),
+        header,
         const SizedBox(height: 12),
         _SpendCard(data: data),
         if (data.review.where((r) => r.kind != ReviewKind.held).isNotEmpty) ...[
@@ -57,34 +82,46 @@ class OverviewPage extends StatelessWidget {
           _ReviewNudge(count: data.review.where((r) => r.kind != ReviewKind.held).length, onTap: onReview),
         ],
         SectionTitle('Upcoming'),
-        SizedBox(
-          height: 128,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            clipBehavior: Clip.none,
-            itemCount: data.upcoming.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 10),
-            itemBuilder: (context, i) => _UpcomingTile(data.upcoming[i]),
+        if (data.upcoming.isEmpty)
+          Glass(child: Text('Nothing coming up that we know of.', style: t.bodyMedium))
+        else
+          SizedBox(
+            height: 128,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              clipBehavior: Clip.none,
+              itemCount: data.upcoming.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 10),
+              itemBuilder: (context, i) => _UpcomingTile(data.upcoming[i]),
+            ),
           ),
-        ),
         const SizedBox(height: 12),
-        IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(child: _CoverageCard(coverage: data.coverage)),
-              const SizedBox(width: 12),
-              Expanded(child: _PeopleCard(people: data.people)),
-            ],
+        // Coverage needs a statement: no card until there is one.
+        if (coverage == null)
+          _PeopleCard(people: data.people)
+        else
+          IntrinsicHeight(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Expanded(child: _CoverageCard(coverage: coverage)),
+                const SizedBox(width: 12),
+                Expanded(child: _PeopleCard(people: data.people)),
+              ],
+            ),
           ),
-        ),
         SectionTitle(
           'Recent',
           action: TextButton(onPressed: onSeeAll, child: const Text('See all')),
         ),
         Glass(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-          child: Column(children: [for (final tx in data.txns.take(5)) TxnRow(tx)]),
+          child: data.txns.isEmpty
+              ? Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: Text('No payments this month yet.', style: t.bodyMedium),
+                )
+              : Column(children: [for (final tx in data.txns.take(5)) TxnRow(tx)]),
         ),
       ],
     );
@@ -100,7 +137,7 @@ class _SpendCard extends StatelessWidget {
     final t = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
     final last = data.spentLastMonthMinor;
-    final pct = last == 0 ? null : ((data.spentMinor - last) * 100 / last).round();
+    final pct = last == null || last == 0 ? null : ((data.spentMinor - last) * 100 / last).round();
     final byCat = data.spendByCategory;
     final catTotal = byCat.values.fold(0, (a, b) => a + b);
     return Glass(
@@ -292,7 +329,7 @@ class _UpcomingTile extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(shortDate(c.due), style: t.labelMedium?.copyWith(color: scheme.primary, fontWeight: FontWeight.w600)),
+            Text(c.due != null ? shortDate(c.due!) : 'Seen ${shortDate(c.noticed!)}', style: t.labelMedium?.copyWith(color: scheme.primary, fontWeight: FontWeight.w600)),
             const Spacer(),
             Text(c.title, style: t.bodyMedium, maxLines: 1, overflow: TextOverflow.ellipsis),
             Amount(c.amountMinor, compact: true, style: t.titleMedium),
@@ -306,7 +343,7 @@ class _UpcomingTile extends StatelessWidget {
 
 class _CoverageCard extends StatelessWidget {
   const _CoverageCard({required this.coverage});
-  final double? coverage;
+  final double coverage;
 
   @override
   Widget build(BuildContext context) {
@@ -324,19 +361,16 @@ class _CoverageCard extends StatelessWidget {
               width: 52,
               height: 52,
               child: CustomPaint(
-                painter: _Ring(c ?? 0, color: scheme.primary, track: scheme.onSurface.withValues(alpha: 0.1)),
+                painter: _Ring(c, color: scheme.primary, track: scheme.onSurface.withValues(alpha: 0.1)),
                 child: Center(
-                  child: Text(c == null ? '—' : '${(c * 100).round()}%',
+                  child: Text('${(c * 100).round()}%',
                       style: t.labelLarge?.copyWith(fontWeight: FontWeight.w700)),
                 ),
               ),
             ),
             const SizedBox(width: 12),
             Expanded(
-              child: Text(
-                c == null ? 'Import a statement to check' : 'of statement rows captured',
-                style: t.bodySmall,
-              ),
+              child: Text('of statement rows captured', style: t.bodySmall),
             ),
           ]),
         ],
@@ -382,11 +416,15 @@ class _PeopleCard extends StatelessWidget {
         children: [
           Text('Splits', style: t.labelLarge?.copyWith(color: scheme.onSurfaceVariant)),
           const SizedBox(height: 8),
-          Text('Owed to you', style: t.labelSmall),
-          Amount(owed, compact: true, credit: true, style: t.titleMedium),
-          const SizedBox(height: 4),
-          Text('You owe', style: t.labelSmall),
-          Amount(owe, compact: true, style: t.titleMedium),
+          if (people.isEmpty)
+            Text(splitsEmptyText, style: t.bodySmall)
+          else ...[
+            Text('Owed to you', style: t.labelSmall),
+            Amount(owed, compact: true, credit: true, style: t.titleMedium),
+            const SizedBox(height: 4),
+            Text('You owe', style: t.labelSmall),
+            Amount(owe, compact: true, style: t.titleMedium),
+          ],
         ],
       ),
     );

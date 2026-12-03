@@ -2,8 +2,9 @@ import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
 
-/// What the screens show. Built from the ledger once it exists; for now the
-/// web preview fills it with sample data (`lib/preview/`).
+/// What the screens show: built from the ledger on the phone
+/// (`lib/capture/ledger_snapshot.dart`, through a `MoneySource` in
+/// `money_source.dart`), from sample data in the web preview (`lib/preview/`).
 
 enum Category {
   food('Food', Icons.restaurant, Palette.amber),
@@ -23,11 +24,13 @@ enum Category {
   final Color color;
 }
 
-/// Where a transaction was read from.
-enum TxnSource { ai, rule, manual, statement }
+/// Where a transaction was read from. [parser]: only the basic parser read
+/// it (a provisional reading, spec §8).
+enum TxnSource { ai, rule, parser, manual, statement }
 
 class Txn {
   const Txn({
+    this.id,
     required this.at,
     required this.title,
     required this.amountMinor,
@@ -36,7 +39,11 @@ class Txn {
     this.account,
     this.source = TxnSource.ai,
     this.splitWith = const [],
+    this.verified = true,
   });
+
+  /// The ledger's transaction id (null in sample data).
+  final String? id;
   final DateTime at;
   final String title;
   final int amountMinor;
@@ -45,13 +52,21 @@ class Txn {
   final String? account; // e.g. "Card ••1287"
   final TxnSource source;
   final List<String> splitWith;
+
+  /// Backed by a confirmed format or a validated model reading.
+  final bool verified;
 }
 
 class UpcomingCharge {
-  const UpcomingCharge({required this.title, required this.amountMinor, required this.due, required this.via});
+  const UpcomingCharge({required this.title, required this.amountMinor, this.due, this.noticed, required this.via})
+    : assert(due != null || noticed != null);
   final String title;
   final int amountMinor;
-  final DateTime due;
+
+  /// When it is due, if known. The ledger knows only when the message came
+  /// ([noticed]): dates in message text are not parsed.
+  final DateTime? due;
+  final DateTime? noticed;
   final String via; // "AutoPay", "E-Mandate", "Card bill"
 }
 
@@ -66,7 +81,10 @@ class PersonBalance {
 enum ReviewKind { held, check, format }
 
 class ReviewItem {
-  const ReviewItem({required this.kind, required this.title, required this.detail, this.amountMinor});
+  const ReviewItem({this.id, required this.kind, required this.title, required this.detail, this.amountMinor});
+
+  /// The ledger's message id (null in sample data).
+  final String? id;
   final ReviewKind kind;
   final String title;
   final String detail;
@@ -85,10 +103,26 @@ class MoneySnapshot {
     required this.people,
     required this.txns,
     required this.review,
+    this.trackedFrom,
   });
+
+  /// Nothing recorded: no transactions, upcoming charges or review items.
+  const MoneySnapshot.empty({required this.month, this.trackedFrom})
+    : spentMinor = 0,
+      spentLastMonthMinor = null,
+      incomeMinor = 0,
+      dailySpendMinor = const [],
+      upcoming = const [],
+      coverage = null,
+      people = const [],
+      txns = const [],
+      review = const [];
+
   final DateTime month;
   final int spentMinor;
-  final int spentLastMonthMinor;
+
+  /// Null when last month was not tracked in full (no fair comparison).
+  final int? spentLastMonthMinor;
   final int incomeMinor;
 
   /// Spend per day of [month] so far, index 0 = the 1st.
@@ -101,6 +135,11 @@ class MoneySnapshot {
   final List<PersonBalance> people;
   final List<Txn> txns; // newest first
   final List<ReviewItem> review;
+
+  /// The Track-from date: nothing before it is counted (null in sample data).
+  final DateTime? trackedFrom;
+
+  bool get isEmpty => txns.isEmpty && upcoming.isEmpty && review.isEmpty && people.isEmpty;
 
   Map<Category, int> get spendByCategory {
     final out = <Category, int>{};

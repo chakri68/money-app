@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
 import '../../app/glass.dart';
+import '../../app/money_view.dart' show StateCard;
 import '../../app/snapshot.dart';
 import '../overview/overview_page.dart' show shortDate;
 import 'txn_row.dart';
@@ -150,11 +151,17 @@ class _TransactionsPageState extends State<TransactionsPage> {
           SliverPadding(
             padding: const EdgeInsets.all(32),
             sliver: SliverToBoxAdapter(
-              child: Text(
-                'Nothing matches.',
-                textAlign: TextAlign.center,
-                style: t.bodyMedium,
-              ),
+              child: widget.txns.isEmpty
+                  ? const StateCard(
+                      icon: Icons.receipt_long_outlined,
+                      title: 'No payments yet',
+                      detail: "Payments appear here once your bank's messages are read.",
+                    )
+                  : Text(
+                      'Nothing matches.',
+                      textAlign: TextAlign.center,
+                      style: t.bodyMedium,
+                    ),
             ),
           ),
         for (final MapEntry(key: day, value: txns) in days.entries)

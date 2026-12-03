@@ -939,10 +939,34 @@ class LedgerMoneySource extends ChangeNotifier
     try {
       p = await _read(write);
     } on PersonConflict catch (e) {
-      throw PeopleConflict(e.reason, txnIds: e.txnIds);
+      throw PeopleConflict(switch (e.kind) {
+        PersonConflictKind.nameTaken => PeopleConflictKind.nameTaken,
+        PersonConflictKind.numberTaken => PeopleConflictKind.numberTaken,
+        PersonConflictKind.splitsDiffer => PeopleConflictKind.splitsDiffer,
+      }, payments: await _blocking(e.txnIds));
     }
     changed();
     return _known(p);
+  }
+
+  /// The payments [txnIds] as the user knows them: payee, date, amount
+  /// (a payment no longer recorded by its split's amount alone).
+  Future<List<BlockingPayment>> _blocking(List<String> txnIds) async {
+    if (txnIds.isEmpty) return const [];
+    return _read((store) async {
+      return [
+        for (final id in txnIds)
+          switch (await store.txn(id)) {
+            final t? => BlockingPayment(
+              txnId: id,
+              title: displayPayee(t.counterparty) ?? (t.direction == Direction.credit ? 'Money received' : 'Payment'),
+              at: t.occurredAt.toLocal(),
+              amountMinor: t.amountMinor,
+            ),
+            null => BlockingPayment(txnId: id, title: 'Payment', amountMinor: (await store.split(id))?.totalMinor),
+          },
+      ];
+    });
   }
 
   static KnownPerson _known(Person p) => KnownPerson(id: p.id, name: p.name, phone: p.phone, vpas: p.vpas);

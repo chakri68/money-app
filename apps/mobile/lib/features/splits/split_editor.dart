@@ -299,7 +299,6 @@ class _SplitEditorState extends State<SplitEditor> {
                       known: widget.knownPeople,
                       chosen: [for (final p in _people) p.name],
                       people: widget.actions.people,
-                      txns: [widget.txn],
                       question: widget.contactQuestion,
                       onChosen: (name, _) => _add(name),
                     ),

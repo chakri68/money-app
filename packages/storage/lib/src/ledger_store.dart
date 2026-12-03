@@ -1358,7 +1358,7 @@ final class LedgerStore {
     if (rawPhone != null && rawPhone.trim().isNotEmpty) {
       final p = normalisePhone(rawPhone) ?? (throw ArgumentError.value(rawPhone, 'phone', 'not a phone number'));
       final other = await (_db.select(_db.people)..where((r) => r.phone.equals(p))).getSingleOrNull();
-      if (other != null && other.id != id) throw const PersonConflict('someone else has that number');
+      if (other != null && other.id != id) throw const PersonConflict(PersonConflictKind.numberTaken);
       phone = p;
     }
     if (phone == row.phone) return (await person(id))!;
@@ -1380,7 +1380,7 @@ final class LedgerStore {
     await _existing(id);
     final clean = _checkedName(name);
     final other = await _rowNamed(clean);
-    if (other != null && other.id != id) throw const PersonConflict('someone else has that name');
+    if (other != null && other.id != id) throw const PersonConflict(PersonConflictKind.nameTaken);
     await (_db.update(
       _db.people,
     )..where((p) => p.id.equals(id))).write(PeopleCompanion(name: Value(clean), nameKey: Value(personKey(clean))));
@@ -1411,10 +1411,7 @@ final class LedgerStore {
     }
     if (blocked.isNotEmpty) {
       final rows = await (_db.select(_db.splits)..where((r) => r.id.isIn(blocked))).get();
-      throw PersonConflict(
-        'one part of a split is settled and the other open',
-        txnIds: [for (final r in rows) r.txnId]..sort(),
-      );
+      throw PersonConflict(PersonConflictKind.splitsDiffer, txnIds: [for (final r in rows) r.txnId]..sort());
     }
     for (final x in theirs) {
       final mine = await (_db.select(

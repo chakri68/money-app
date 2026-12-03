@@ -39,14 +39,25 @@ final class Person {
   String toString() => 'Person($id, $name)';
 }
 
-/// A people write that would break what the ledger keeps true: a rename or
-/// a phone that someone else has, or a merge of two parts of one split where
-/// one is settled and the other open ([txnIds]: those splits' transactions,
-/// to settle or reopen one part first). Nothing was changed.
+/// What a [PersonConflict] is about.
+enum PersonConflictKind {
+  /// Someone else has that name (rename).
+  nameTaken,
+
+  /// Someone else has that number (phone).
+  numberTaken,
+
+  /// A merge where one of two parts of a split is settled and the other open.
+  splitsDiffer,
+}
+
+/// A people write that would break what the ledger keeps true ([kind]); for
+/// [PersonConflictKind.splitsDiffer], [txnIds] are those splits'
+/// transactions, to settle or reopen one part first. Nothing was changed.
 final class PersonConflict implements Exception {
-  const PersonConflict(this.reason, {this.txnIds = const []});
-  final String reason;
+  const PersonConflict(this.kind, {this.txnIds = const []});
+  final PersonConflictKind kind;
   final List<String> txnIds;
   @override
-  String toString() => 'PersonConflict($reason)';
+  String toString() => 'PersonConflict(${kind.name})';
 }

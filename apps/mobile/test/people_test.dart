@@ -162,12 +162,53 @@ void main() {
       expect(persons.single!.phone, '+919123456789');
     });
 
-    testWidgets('a long press on a remembered person opens their sheet', (t) async {
+    testWidgets('a long press on a remembered person opens their sheet; a rename there updates the chips', (t) async {
       await host(t, people: People(book, picker));
       await t.longPress(find.widgetWithText(ActionChip, 'Ravi'));
       await t.pumpAndSettle();
       expect(find.text('Same person as'), findsOneWidget);
       expect(chosen, isEmpty);
+      await t.enterText(find.byKey(const ValueKey('person-name')), 'Ravi K');
+      await t.pumpAndSettle();
+      await t.tap(find.text('Rename'));
+      await t.pumpAndSettle();
+      Navigator.of(t.element(find.text('Same person as'))).pop();
+      await t.pumpAndSettle();
+      expect(find.widgetWithText(ActionChip, 'Ravi'), findsNothing, reason: 'the old name cannot be chosen again');
+      await t.tap(find.widgetWithText(ActionChip, 'Ravi K'));
+      expect(chosen, ['Ravi K']);
+    });
+
+    testWidgets('a merge from the sheet drops the merged person\'s chip', (t) async {
+      t.view.physicalSize = const Size(412 * 2, 915 * 2);
+      t.view.devicePixelRatio = 2;
+      addTearDown(t.view.reset);
+      await host(t, people: People(book, picker));
+      await t.longPress(find.widgetWithText(ActionChip, 'Ravi'));
+      await t.pumpAndSettle();
+      await t.tap(find.descendant(of: find.byType(PersonSheet), matching: find.widgetWithText(ActionChip, 'Asha')));
+      await t.pumpAndSettle();
+      await t.tap(find.widgetWithText(TextButton, 'Merge'));
+      await t.pumpAndSettle();
+      expect(find.byType(PersonSheet), findsNothing);
+      expect(find.widgetWithText(ActionChip, 'Ravi'), findsNothing);
+      expect(find.widgetWithText(ActionChip, 'Asha'), findsOneWidget);
+    });
+
+    testWidgets('a contact whose exact name is remembered without a number: not asked, that person gains it', (
+      t,
+    ) async {
+      await book.personNamed('Asha Rao');
+      picker.answer = () => const PickedContact(name: 'Asha Rao', phone: '98765 43210');
+      await host(t, people: People(book, picker));
+      await t.tap(find.text('From contacts'));
+      await t.pumpAndSettle();
+      expect(find.textContaining('Is Asha Rao'), findsNothing);
+      expect(chosen, ['Asha Rao']);
+      expect(
+        [for (final p in await book.allPeople()) (p.name, p.phone)],
+        [('Asha', null), ('Asha Rao', '+919876543210'), ('Ravi', null)],
+      );
     });
 
     testWidgets('a contact whose name is remembered without a number gains it', (t) async {
@@ -250,7 +291,7 @@ void main() {
     late SamplePeople book;
     setUp(() => book = SamplePeople(const ['Asha', 'Ravi'], onChanged: () {}));
 
-    Future<void> open(WidgetTester t, String name, {PeopleActions? actions, List<Txn> txns = const []}) async {
+    Future<void> open(WidgetTester t, String name, {PeopleActions? actions}) async {
       t.view.physicalSize = const Size(412 * 2, 915 * 2);
       t.view.devicePixelRatio = 2;
       addTearDown(t.view.reset);
@@ -264,7 +305,6 @@ void main() {
                   context,
                   people: People(actions ?? book, const FixedContactPicker(null)),
                   name: name,
-                  txns: txns,
                 ),
                 child: const Text('open'),
               ),
@@ -388,7 +428,6 @@ void main() {
     });
 
     testWidgets('a refused merge names the payment to settle or reopen first', (t) async {
-      late final Txn listed;
       await t.runAsync(() async {
         final o = reading(amount: 1000, at: DateTime(2026, 12, 14, 20), payee: 'Dinner Place');
         await store.record(message('sms:1', o), o);
@@ -401,7 +440,6 @@ void main() {
         );
         final a = (await store.people()).firstWhere((p) => p.name == 'Asha');
         await store.settleShare(txn, a.id, settled: true);
-        listed = (await source.load()).txns.single;
       });
       t.view.physicalSize = const Size(412 * 2, 915 * 2);
       t.view.devicePixelRatio = 2;
@@ -412,7 +450,7 @@ void main() {
           home: Scaffold(
             body: Builder(
               builder: (context) => TextButton(
-                onPressed: () => showPersonSheet(context, people: source.people, name: 'A Rao', txns: [listed]),
+                onPressed: () => showPersonSheet(context, people: source.people, name: 'A Rao'),
                 child: const Text('open'),
               ),
             ),
@@ -428,7 +466,7 @@ void main() {
       await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 200)));
       await t.pumpAndSettle();
       expect(
-        find.text('Both are in Dinner Place, one settled and one not. Settle or reopen one first.'),
+        find.text('Both are in Dinner Place · 14 Dec · ₹10.00, one settled and one not. Settle or reopen one first.'),
         findsOneWidget,
       );
       expect(await t.runAsync(() => store.people()), hasLength(2));

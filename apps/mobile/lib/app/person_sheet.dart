@@ -1,37 +1,32 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:money_domain/money_domain.dart' show formatInr;
 
 import 'people.dart';
 import 'shell.dart' show keepOnLink;
-import 'snapshot.dart' show Txn;
 import 'surfaces.dart';
 import 'theme.dart';
 
 /// Opens the sheet of the person named [name] (foundation F7): rename them,
 /// change or clear their phone, remove a UPI id that is not theirs, or merge
-/// them into someone else (one person entered twice). [txns] name the splits
-/// a refused merge waits on. Opened from the Splits tab and the person
+/// them into someone else (one person entered twice); a refused merge names
+/// the payments it waits on. Opened from the Splits tab and the person
 /// chooser; reused by groups and reminders. Each change is one small write
 /// through [People.actions] (the screens reload after it).
-Future<void> showPersonSheet(
-  BuildContext context, {
-  required People people,
-  required String name,
-  List<Txn> txns = const [],
-}) => showModalBottomSheet<void>(
-  context: context,
-  routeSettings: keepOnLink,
-  isScrollControlled: true,
-  useSafeArea: true,
-  elevation: 0,
-  builder: (_) => PersonSheet(people: people, name: name, txns: txns),
-);
+Future<void> showPersonSheet(BuildContext context, {required People people, required String name}) =>
+    showModalBottomSheet<void>(
+      context: context,
+      routeSettings: keepOnLink,
+      isScrollControlled: true,
+      useSafeArea: true,
+      elevation: 0,
+      builder: (_) => PersonSheet(people: people, name: name),
+    );
 
 /// The person sheet ([showPersonSheet]).
 class PersonSheet extends StatefulWidget {
-  const PersonSheet({super.key, required this.people, required this.name, this.txns = const []});
+  const PersonSheet({super.key, required this.people, required this.name});
   final People people;
   final String name;
-  final List<Txn> txns;
 
   @override
   State<PersonSheet> createState() => _PersonSheetState();
@@ -118,21 +113,28 @@ class _PersonSheetState extends State<PersonSheet> {
     }
   }
 
-  String _conflict(PeopleConflict e) {
-    if (e.txnIds.isEmpty) {
-      return e.reason.contains('number')
-          ? 'Someone else has that number. Merge them instead.'
-          : 'Someone else is called that. Merge them instead.';
-    }
-    final named = [
-      for (final id in e.txnIds)
-        if (widget.txns.where((t) => t.id == id).firstOrNull case final t?) t.title else 'a payment',
-    ];
-    return 'Both are in ${_list(named)}, one settled and one not. Settle or reopen one first.';
-  }
+  static String _conflict(PeopleConflict e) => switch (e.kind) {
+    PeopleConflictKind.nameTaken => 'Someone else is called that. Merge them instead.',
+    PeopleConflictKind.numberTaken => 'Someone else has that number. Merge them instead.',
+    PeopleConflictKind.splitsDiffer =>
+      'Both are in ${_list([for (final p in e.payments) _payment(p)])}, one settled and one not. '
+          'Settle or reopen one first.',
+  };
 
-  static String _list(List<String> xs) =>
-      xs.length <= 1 ? xs.join() : '${xs.sublist(0, xs.length - 1).join(', ')} and ${xs.last}';
+  /// "Dinner Place · 14 Dec · ₹10.00".
+  static String _payment(BlockingPayment p) => [
+    p.title,
+    if (p.at case final at?) '${at.day} ${_months[at.month - 1]}',
+    if (p.amountMinor case final a?) formatInr(a),
+  ].join(' · ');
+
+  static const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+  static String _list(List<String> xs) => xs.isEmpty
+      ? 'a split'
+      : xs.length == 1
+      ? xs.single
+      : '${xs.sublist(0, xs.length - 1).join(', ')} and ${xs.last}';
 
   Future<void> _merge(KnownPerson into) async {
     final me = _person;

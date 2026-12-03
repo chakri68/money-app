@@ -112,7 +112,7 @@ class SplitsPage extends StatelessWidget {
                     // Their sheet (F7): rename, phone, UPI ids, merge.
                     onTap: actions?.people == null
                         ? null
-                        : () => showPersonSheet(context, people: actions!.people!, name: p.name, txns: txns),
+                        : () => showPersonSheet(context, people: actions!.people!, name: p.name),
                     borderRadius: BorderRadius.circular(Radii.tile),
                     child: Row(
                       children: [

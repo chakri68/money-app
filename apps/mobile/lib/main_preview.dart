@@ -141,7 +141,7 @@ class _PreviewAppState extends State<PreviewApp> {
         // A person's sheet (rename, phone, UPI ids, merge).
         final asha = await _source.people.actions.personWithPhone('98765 43210', name: 'Asha');
         await _source.people.actions.addVpa(asha.id, '9876543210@ybl');
-        if (context.mounted) showPersonSheet(context, people: _source.people, name: 'Asha', txns: data.txns);
+        if (context.mounted) showPersonSheet(context, people: _source.people, name: 'Asha');
       case 'add':
         showEntrySheet(
           context,

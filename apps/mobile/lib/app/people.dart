@@ -89,16 +89,37 @@ abstract interface class PeopleActions {
   Future<KnownPerson?> personOfVpa(String vpa);
 }
 
+/// What a [PeopleConflict] is about.
+enum PeopleConflictKind {
+  /// Someone else has that name (rename: merge them instead).
+  nameTaken,
+
+  /// Someone else has that number (phone: merge them instead).
+  numberTaken,
+
+  /// A merge where one of two parts of a split is settled and the other open.
+  splitsDiffer,
+}
+
+/// A payment whose split blocks a merge, as the user knows it.
+final class BlockingPayment {
+  const BlockingPayment({required this.txnId, required this.title, this.at, this.amountMinor});
+  final String txnId;
+  final String title;
+  final DateTime? at;
+  final int? amountMinor;
+}
+
 /// A people write refused because it would break what the ledger keeps
-/// true: a name or number someone else has, or a merge where one of two
-/// parts of a split is settled and the other open ([txnIds]: those splits'
-/// payments). Nothing was changed.
+/// true ([kind]); for [PeopleConflictKind.splitsDiffer], [payments] are the
+/// splits' payments, to settle or reopen one part first. Nothing was
+/// changed.
 class PeopleConflict implements Exception {
-  const PeopleConflict(this.reason, {this.txnIds = const []});
-  final String reason;
-  final List<String> txnIds;
+  const PeopleConflict(this.kind, {this.payments = const []});
+  final PeopleConflictKind kind;
+  final List<BlockingPayment> payments;
   @override
-  String toString() => 'PeopleConflict($reason)';
+  String toString() => 'PeopleConflict(${kind.name})';
 }
 
 /// One contact the user picked: its name and the number they chose, as the
@@ -192,15 +213,17 @@ final class ContactPick {
 }
 
 /// The people [contactName] may be, among [people], when nobody has the
-/// contact's [phone] yet: those without a number whose name is not the
-/// same (the same name gains the number by itself) but starts with the
-/// same word ("Asha" for "Asha Rao", or the reverse). By name, at most
+/// contact's [phone] yet and nobody without a number has exactly its name
+/// (they gain the number by themselves): those without a number whose name
+/// starts with the same word ("Asha" for "Asha Rao", or the reverse). By name, at most
 /// three. None when someone already has the number (they are reused).
 List<KnownPerson> similarPeople(String contactName, String? phone, List<KnownPerson> people) {
   if (phone != null && people.any((p) => p.phone == phone)) return const [];
   List<String> words(String n) => n.trim().toLowerCase().split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
   final mine = words(contactName);
   if (mine.isEmpty) return const [];
+  // Someone with exactly that name and no number gains it: nothing to ask.
+  if (people.any((p) => p.phone == null && words(p.name).join(' ') == mine.join(' '))) return const [];
   return [
     for (final p in people)
       if (p.phone == null && words(p.name).join(' ') != mine.join(' ') && words(p.name).firstOrNull == mine.first) p,

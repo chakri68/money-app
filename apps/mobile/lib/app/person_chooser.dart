@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 
 import 'people.dart';
 import 'person_sheet.dart';
-import 'snapshot.dart' show Txn;
 import 'surfaces.dart';
 import 'theme.dart';
 
@@ -24,7 +23,6 @@ class PersonChooser extends StatefulWidget {
     this.known = const [],
     this.chosen = const [],
     this.people,
-    this.txns = const [],
     this.hint = 'Add a person by name',
     this.question,
   });
@@ -41,8 +39,6 @@ class PersonChooser extends StatefulWidget {
   /// name still works).
   final People? people;
 
-  /// The payments a person sheet names a refused merge by.
-  final List<Txn> txns;
   final String hint;
 
   /// A contact picked earlier, asked about at once (preview screenshots).
@@ -59,6 +55,27 @@ class _PersonChooserState extends State<PersonChooser> {
 
   /// A contact waiting for "Is … the … you split with?".
   late ContactPick? _question = widget.question;
+
+  /// The remembered people suggested: [PersonChooser.known], read again
+  /// after a person sheet changed someone (a renamed or merged person's old
+  /// name is gone, so it cannot be chosen and remembered again).
+  late List<String> _known = widget.known;
+
+  @override
+  void didUpdateWidget(PersonChooser old) {
+    super.didUpdateWidget(old);
+    if (old.known != widget.known) _known = widget.known;
+  }
+
+  Future<void> _openSheet(People people, String name) async {
+    await showPersonSheet(context, people: people, name: name);
+    try {
+      final all = await people.actions.allPeople();
+      if (mounted) setState(() => _known = [for (final p in all) p.name]);
+    } on Object catch (e) {
+      debugPrint('People not read: ${e.runtimeType}');
+    }
+  }
 
   @override
   void dispose() {
@@ -139,7 +156,7 @@ class _PersonChooserState extends State<PersonChooser> {
     final typed = _name.text.trim().toLowerCase();
     final taken = {for (final n in widget.chosen) n.toLowerCase()};
     final suggestions = [
-      for (final n in widget.known)
+      for (final n in _known)
         if (!taken.contains(n.toLowerCase()) && (typed.isEmpty || n.toLowerCase().contains(typed))) n,
     ].take(8).toList();
     final people = widget.people;
@@ -186,9 +203,7 @@ class _PersonChooserState extends State<PersonChooser> {
               for (final n in suggestions)
                 GestureDetector(
                   // Their sheet: rename, phone, UPI ids, merge.
-                  onLongPress: people == null
-                      ? null
-                      : () => showPersonSheet(context, people: people, name: n, txns: widget.txns),
+                  onLongPress: people == null ? null : () => _openSheet(people, n),
                   child: ActionChip(avatar: const Icon(Icons.add, size: 16), label: Text(n), onPressed: () => _add(n)),
                 ),
             ],

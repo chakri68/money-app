@@ -14,6 +14,7 @@ import 'package:test/test.dart';
 
 import 'drift/ledger/generated/schema.dart';
 import 'drift/ledger/generated/schema_v5.dart' show DatabaseAtV5;
+import 'drift/ledger/generated/schema_v6.dart' show DatabaseAtV6;
 import 'ledger_store_test.dart' show fixedClock, reading;
 import 'splits_test.dart' show post;
 
@@ -107,7 +108,10 @@ void main() {
       expect((await store.renamePerson(a.id, 'Asha Rao')).name, 'Asha Rao', reason: 'a change of case');
       expect((await store.split(txn))!.shares.single.person.name, 'Asha Rao');
       await store.personNamed('Ravi');
-      await expectLater(store.renamePerson(a.id, 'RAVI'), throwsA(isA<PersonConflict>()));
+      await expectLater(
+        store.renamePerson(a.id, 'RAVI'),
+        throwsA(isA<PersonConflict>().having((e) => e.kind, 'kind', PersonConflictKind.nameTaken)),
+      );
       expect(() => store.renamePerson(a.id, ' '), throwsArgumentError);
       expect((await store.person(a.id))!.name, 'Asha Rao');
     });
@@ -183,7 +187,10 @@ void main() {
         await store.settleShare(txn, d.id, settled: true);
         final before = await store.split(txn);
         final everyone = await store.people();
-        await expectLater(store.mergePeople(d.id, into: a.id), throwsA(isA<PersonConflict>()));
+        await expectLater(
+          store.mergePeople(d.id, into: a.id),
+          throwsA(isA<PersonConflict>().having((e) => e.kind, 'kind', PersonConflictKind.splitsDiffer)),
+        );
         expect(await store.people(), everyone);
         expect(
           [for (final x in (await store.split(txn))!.shares) (x.person.id, x.amountMinor, x.settled)],
@@ -238,7 +245,10 @@ void main() {
       expect(changed.vpas, {'asha@okaxis'});
       expect((await store.setPersonPhone(a.id, '91234-56789')).phone, '+919123456789', reason: 'same: no change');
       final r = await store.personWithPhone('9000000001', name: 'Ravi');
-      await expectLater(store.setPersonPhone(r.id, '09123456789'), throwsA(isA<PersonConflict>()));
+      await expectLater(
+        store.setPersonPhone(r.id, '09123456789'),
+        throwsA(isA<PersonConflict>().having((e) => e.kind, 'kind', PersonConflictKind.numberTaken)),
+      );
       expect(() => store.setPersonPhone(r.id, 'abc'), throwsArgumentError);
       final cleared = await store.setPersonPhone(a.id, ' ');
       expect(cleared.phone, isNull);
@@ -555,6 +565,83 @@ void main() {
         final plain = sqlite3.open(path);
         expect(() => plain.select('SELECT count(*) FROM people'), throwsA(anything), reason: 'still encrypted');
         plain.close();
+        for (final f in dir.listSync()) {
+          f.deleteSync();
+        }
+      }
+    });
+
+    /// A ledger with people (a phone, UPI ids), splits and a settled share
+    /// at schema 6, encrypted with [key] when given.
+    Future<String> v6File({String? key}) async {
+      void setup(Database db) => key == null ? null : prepareLedgerConnection(db, hexKey: key);
+      final txn = await v5File(key: key);
+      final s = LedgerStore.open(NativeDatabase(File(path), setup: setup), clock: () => fixedClock);
+      final a = await s.personWithPhone('9876543210', name: 'Asha');
+      await s.addPersonVpa(a.id, 'asha@okaxis');
+      await s.rememberVpas(['9876543210@ybl']);
+      await s.close();
+      final raw = sqlite3.open(path);
+      setup(raw);
+      raw.execute('DROP TABLE person_vpa_refusals');
+      raw.execute('PRAGMA user_version = 6');
+      raw.close();
+      return txn;
+    }
+
+    test('the v6 test file is a real v6 file', () async {
+      await v6File();
+      final reference = '${dir.path}/v6.db';
+      final v6 = DatabaseAtV6(NativeDatabase(File(reference)));
+      await v6.customSelect('SELECT 1').get();
+      await v6.close();
+      expect(schemaOf(path), schemaOf(reference));
+      expect(version(), 6);
+    });
+
+    test('an encrypted 6 → 7 upgrade cut short (table made, version 6) completes; nothing changed', () async {
+      const key = 'e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5';
+      void setup(Database db) => prepareLedgerConnection(db, hexKey: key);
+      final txn = await v6File(key: key);
+      var raw = sqlite3.open(path);
+      setup(raw);
+      raw.execute(
+        'CREATE TABLE person_vpa_refusals (vpa TEXT NOT NULL, person_id INTEGER NOT NULL, '
+        'refused_at INTEGER NOT NULL, PRIMARY KEY (vpa, person_id))',
+      );
+      raw.close();
+      final s = LedgerStore.open(NativeDatabase(File(path), setup: setup), clock: () => fixedClock);
+      final asha = (await s.people()).firstWhere((p) => p.name == 'Asha');
+      expect(asha.vpas, {'asha@okaxis', '9876543210@ybl'});
+      await s.removePersonVpa(asha.id, '9876543210@ybl');
+      expect(await s.rememberVpas(['9876543210@ybl']), 0);
+      expect((await s.split(txn))!.shares, hasLength(2));
+      await s.close();
+      raw = sqlite3.open(path);
+      setup(raw);
+      expect(raw.select('PRAGMA user_version').single.values.single, 7);
+      expect(raw.select('PRAGMA integrity_check').single.values.single, 'ok');
+      raw.close();
+    });
+
+    test('two engines opening a v6 ledger at once both upgrade it', () async {
+      for (var round = 0; round < 5; round++) {
+        final txn = await v6File();
+        final before = dump(path);
+        QueryExecutor connect() => NativeDatabase.createInBackground(File(path), setup: _plainForTests);
+        final stores = await Future.wait([LedgerStore.openReady(connect), LedgerStore.openReady(connect)]);
+        final asha = (await stores[0].people()).firstWhere((p) => p.name == 'Asha');
+        await Future.wait([stores[0].removePersonVpa(asha.id, '9876543210@ybl'), stores[1].people()]);
+        expect(await stores[1].rememberVpas(['9876543210@ybl']), 0, reason: 'round $round');
+        expect((await stores[1].split(txn))!.shares, hasLength(2));
+        for (final x in stores) {
+          await x.close();
+        }
+        expect(version(), 7);
+        final after = dump(path);
+        for (final t in tables) {
+          if (t != 'people') expect(after[t], before[t], reason: '$t, round $round');
+        }
         for (final f in dir.listSync()) {
           f.deleteSync();
         }

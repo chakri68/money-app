@@ -118,7 +118,7 @@ class SamplePeople implements PeopleActions {
     if (rawPhone != null && rawPhone.trim().isNotEmpty) {
       phone = normalisePhone(rawPhone) ?? (throw ArgumentError.value(rawPhone, 'phone', 'not a phone number'));
       if (_people.values.any((o) => o.id != id && o.phone == phone)) {
-        throw const PeopleConflict('someone else has that number');
+        throw const PeopleConflict(PeopleConflictKind.numberTaken);
       }
     }
     final old = p.phone?.substring(p.phone!.length - 10);
@@ -137,7 +137,7 @@ class SamplePeople implements PeopleActions {
     final p = _existing(id);
     if (_key(name).isEmpty) throw ArgumentError.value(name, 'name', 'blank');
     final other = _byName(name);
-    if (other != null && other.id != id) throw const PeopleConflict('someone else has that name');
+    if (other != null && other.id != id) throw const PeopleConflict(PeopleConflictKind.nameTaken);
     return _put(KnownPerson(id: id, name: name.trim().replaceAll(RegExp(r'\s+'), ' '), phone: p.phone, vpas: p.vpas));
   }
 

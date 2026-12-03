@@ -153,6 +153,7 @@ class _DeviceShellState extends State<DeviceShell> {
           payees: _session.source,
           payeeMemory: data.payees,
           accounts: data.accounts,
+          lastEntryAccount: data.lastEntryAccount,
           trackedFrom: data.trackedFrom,
         ),
       ),

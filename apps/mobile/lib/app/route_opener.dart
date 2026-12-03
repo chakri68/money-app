@@ -60,8 +60,8 @@ class RouteOpener {
           actions: entries,
           accounts: data.accounts,
           trackedFrom: data.trackedFrom,
-          txns: data.txns,
           payees: data.payees,
+          lastAccount: data.lastEntryAccount,
           credit: direction == AddDirection.received,
           account: cash ? cashAccountId : null,
           now: now,
@@ -82,7 +82,6 @@ class RouteOpener {
           payeeMemory: data.payees,
           accounts: data.accounts,
           trackedFrom: data.trackedFrom,
-          txns: data.txns,
         );
       case SplitRoute(:final txnId):
         final data = await _data();

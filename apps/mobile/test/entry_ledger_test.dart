@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:money_app/app/jobs/job_kind.dart';
 import 'package:money_app/app/prefs.dart';
 import 'package:money_app/app/entry_actions.dart';
+import 'package:money_app/app/payee_memory.dart';
 import 'package:money_app/app/snapshot.dart';
 import 'package:money_app/app/txn_detail.dart';
 import 'package:money_app/capture/capture_api.dart';
@@ -311,6 +312,26 @@ void main() {
     await source.deleteEntry(saved.entryId);
     await source.restoreEntry(saved.entryId);
     expect(jobs.chained, List.filled(6, JobKind.insights));
+  });
+
+  test("smart defaults: the last entry's account is remembered (Prefs); a payee's last account comes from its payments", () async {
+    var s = await source.load();
+    expect(s.lastEntryAccount, isNull);
+    final card = s.accounts.firstWhere((a) => a.id != cashAccountId);
+    // Swiggy was paid from the card (its SMS name the account).
+    final swiggy = s.payees.of(PayeeRef.entered('Swiggy', credit: false)!);
+    expect(swiggy.lastAccountIn(s.accounts), card.id);
+    expect(entryAccount(s.accounts, payee: swiggy, lastUsed: cashAccountId), card.id);
+
+    final saved = await source.addEntry(cash(4000, payee: 'Chai stall'));
+    s = await source.load();
+    expect(s.lastEntryAccount, cashAccountId);
+    expect(entryAccount(s.accounts, payee: s.payees.of(PayeeRef.entered('Chai stall', credit: false)!)), cashAccountId);
+    // An edit is not a new use.
+    await source.editEntry(saved.entryId, cash(4000, payee: 'Chai stall').withAccount(card.id));
+    expect((await source.load()).lastEntryAccount, cashAccountId);
+    await source.addEntry(cash(500, payee: 'Bakery').withAccount(card.id));
+    expect((await source.load()).lastEntryAccount, card.id);
   });
 
   test('an edit that now looks like a recorded payment says so', () async {

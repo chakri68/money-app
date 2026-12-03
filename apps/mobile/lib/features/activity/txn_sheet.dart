@@ -36,8 +36,8 @@ typedef TxnActionsBuilder = List<Widget> Function(BuildContext context, TxnDetai
 /// [splits], it can be split with people ([knownPeople] are suggested), and
 /// its split edited or deleted. Its category can be changed: with [payees]
 /// (payee memory) for its payee, with [entries] for a payment with no payee.
-/// With [entries] a payment entered by hand can be edited ([accounts],
-/// [txns] and [payeeMemory] feed the entry sheet) or deleted (with Undo).
+/// With [entries] a payment entered by hand can be edited ([accounts] and
+/// [payeeMemory] feed the entry sheet) or deleted (with Undo).
 Future<void> showTxnSheet(
   BuildContext context,
   Txn txn, {
@@ -51,7 +51,6 @@ Future<void> showTxnSheet(
   PayeeMemory? payeeMemory,
   List<AccountChoice> accounts = const [],
   DateTime? trackedFrom,
-  List<Txn> txns = const [],
 }) {
   // The sheet's route sits above the shell's PrivacyMode: carry it over so
   // amounts (and message text) stay blurred.
@@ -73,7 +72,6 @@ Future<void> showTxnSheet(
         payeeMemory: payeeMemory,
         accounts: accounts,
         trackedFrom: trackedFrom,
-        txns: txns,
       );
       return privacy == null ? sheet : PrivacyMode(notifier: privacy, child: sheet);
     },
@@ -95,7 +93,6 @@ class TxnSheet extends StatefulWidget {
     this.payeeMemory,
     this.accounts = const [],
     this.trackedFrom,
-    this.txns = const [],
   });
   final Txn txn;
   final TxnDetailSource? details;
@@ -113,7 +110,6 @@ class TxnSheet extends StatefulWidget {
   final PayeeMemory? payeeMemory;
   final List<AccountChoice> accounts;
   final DateTime? trackedFrom;
-  final List<Txn> txns;
 
   @override
   State<TxnSheet> createState() => _TxnSheetState();
@@ -200,7 +196,6 @@ class _TxnSheetState extends State<TxnSheet> {
       actions: widget.entries!,
       accounts: widget.accounts,
       trackedFrom: widget.trackedFrom,
-      txns: widget.txns,
       payees: widget.payeeMemory,
       editing: widget.txn.copyWith(category: _category, categoryChosen: _chosen),
     );

@@ -133,6 +133,19 @@ class Prefs extends ChangeNotifier {
   /// amount ("••••"; never payees either way).
   static final widgetShowsAmount = Pref.flag('widget.amount', true);
 
+  /// The account the last payment entered by hand named (an
+  /// `AccountChoice.id`; null: none yet, or "Other account"). The add sheet
+  /// starts on it when the payee was never paid from a known account (T6).
+  static final lastEntryAccount = Pref<String?>(
+    'entry.lastAccount',
+    null,
+    (v) => v == null ? null : {'v': v},
+    (j) => switch (j) {
+      {'v': final String v} when v.isNotEmpty => v,
+      _ => null,
+    },
+  );
+
   static final _version = Pref<int>('version', 0, (v) => {'v': v}, (j) => switch (j) {
     {'v': final int v} => v,
     _ => 0,

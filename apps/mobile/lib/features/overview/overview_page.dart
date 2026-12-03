@@ -81,8 +81,8 @@ class OverviewPage extends StatelessWidget {
     actions: entries!,
     accounts: data.accounts,
     trackedFrom: data.trackedFrom,
-    txns: data.txns,
     payees: data.payees,
+    lastAccount: data.lastEntryAccount,
     now: now == null ? null : () => now!,
   );
 
@@ -223,7 +223,6 @@ class OverviewPage extends StatelessWidget {
                           payeeMemory: data.payees,
                           accounts: data.accounts,
                           trackedFrom: data.trackedFrom,
-                          txns: data.txns,
                         ),
                       ),
                   ],

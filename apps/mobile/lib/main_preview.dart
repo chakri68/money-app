@@ -117,8 +117,9 @@ class _PreviewAppState extends State<PreviewApp> {
           actions: _source,
           accounts: data.accounts,
           trackedFrom: data.trackedFrom,
-          txns: data.txns,
           payees: data.payees,
+          lastAccount: data.lastEntryAccount,
+          payee: Uri.base.queryParameters['payee'],
           now: () => _sampleNow,
         );
       case 'entry' || 'category':
@@ -136,7 +137,6 @@ class _PreviewAppState extends State<PreviewApp> {
           payeeMemory: data.payees,
           accounts: data.accounts,
           trackedFrom: data.trackedFrom,
-          txns: data.txns,
         );
         if (what == 'category') {
           await Future<void>.delayed(const Duration(milliseconds: 400));
@@ -251,6 +251,7 @@ class _PreviewAppState extends State<PreviewApp> {
                     payees: _source,
                     payeeMemory: data.payees,
                     accounts: data.accounts,
+                    lastEntryAccount: data.lastEntryAccount,
                     trackedFrom: data.trackedFrom,
                   ),
                 ),

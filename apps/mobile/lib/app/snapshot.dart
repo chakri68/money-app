@@ -443,6 +443,7 @@ class MoneySnapshot {
     this.knownPeople = const [],
     this.accounts = const [],
     this.payeeChoices = const {},
+    this.lastEntryAccount,
   });
 
   /// Nothing recorded: no transactions, upcoming charges or review items.
@@ -459,7 +460,8 @@ class MoneySnapshot {
       settled = const [],
       knownPeople = const [],
       accounts = const [],
-      payeeChoices = const {};
+      payeeChoices = const {},
+      lastEntryAccount = null;
 
   final DateTime month;
   final int spentMinor;
@@ -488,6 +490,11 @@ class MoneySnapshot {
   /// What a payment entered by hand can name (cash first); empty when
   /// entering payments is not possible.
   final List<AccountChoice> accounts;
+
+  /// The [AccountChoice.id] the last payment entered by hand named
+  /// (`Prefs.lastEntryAccount`), if any: the add sheet's default account
+  /// when the payee gives none.
+  final String? lastEntryAccount;
   final List<Txn> txns; // newest first
   final List<ReviewItem> review;
 

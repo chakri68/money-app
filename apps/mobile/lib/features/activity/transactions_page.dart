@@ -31,6 +31,7 @@ class TransactionsPage extends StatefulWidget {
     this.payees,
     this.payeeMemory,
     this.accounts = const [],
+    this.lastEntryAccount,
     this.trackedFrom,
   });
   final List<Txn> txns;
@@ -59,6 +60,10 @@ class TransactionsPage extends StatefulWidget {
 
   /// What a payment entered by hand can name (cash first).
   final List<AccountChoice> accounts;
+
+  /// The account the last payment entered by hand named (the add sheet's
+  /// default when the payee gives none).
+  final String? lastEntryAccount;
 
   /// The first day counted: payments entered by hand start there.
   final DateTime? trackedFrom;
@@ -101,8 +106,8 @@ class _TransactionsPageState extends State<TransactionsPage> {
     actions: widget.entries!,
     accounts: widget.accounts,
     trackedFrom: widget.trackedFrom,
-    txns: widget.txns,
     payees: widget.payeeMemory,
+    lastAccount: widget.lastEntryAccount,
     now: widget.now == null ? null : () => widget.now!,
   );
 
@@ -258,7 +263,6 @@ class _TransactionsPageState extends State<TransactionsPage> {
                               payeeMemory: widget.payeeMemory,
                               accounts: widget.accounts,
                               trackedFrom: widget.trackedFrom,
-                              txns: widget.txns,
                             ),
                             onLongPress: widget.splits == null || tx.id == null ? null : () => _split(context, tx),
                           ),

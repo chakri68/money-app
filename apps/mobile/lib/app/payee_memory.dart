@@ -96,6 +96,25 @@ final class PayeeProfile {
   /// What the user confirmed as usual, else the median of their payments.
   int? get usualMinor => choices.usualMinor ?? facts?.usualMinor;
 
+  /// The amount to suggest when adding a payment to them: what the user
+  /// confirmed as usual, else insights' steady amount of their newest
+  /// payments (`PayeeFacts.steadyMinor`); null when neither (no hint).
+  int? get suggestedMinor => choices.usualMinor ?? facts?.steadyMinor;
+
+  /// The category their newest payment shows (the user's choice, else the
+  /// model's or the keyword table's), if any is listed.
+  Category? get lastCategory => switch (facts?.lastCategory) {
+    final key? => categoryOfKey(key),
+    null => null,
+  };
+
+  /// The one of [accounts] their newest payment that names an account was
+  /// on (matched by label, as payments carry it), if any.
+  String? lastAccountIn(List<AccountChoice> accounts) => switch (facts?.lastAccount) {
+    final last? => accounts.where((a) => a.label == last || a.id == last).firstOrNull?.id,
+    null => null,
+  };
+
   /// How many of their payments are listed (0: a new payee).
   int get count => facts?.count ?? 0;
   DateTime? get firstSeen => facts?.firstAt;
@@ -127,7 +146,83 @@ final class PayeeMemory {
 
   /// [of] for each of [payees].
   Map<PayeeRef, PayeeProfile> profiles(Iterable<PayeeRef> payees) => {for (final p in payees) p: of(p)};
+
+  List<PayeeSuggestion>? _spent;
+  List<PayeeSuggestion>? _received;
+
+  /// Every payee the user paid ([credit]: received money from), as the add
+  /// sheet suggests them: insights' [rankPayees] over the listed payments
+  /// (posted payments and entries by hand; frequency over the last 90 days,
+  /// recent ones counting more, ties by name). Computed once per memory
+  /// (one per snapshot) and direction, at the first call's [now]; the sheet
+  /// only filters it ([matchingPayees]).
+  List<PayeeSuggestion> suggestions({required bool credit, required DateTime now}) {
+    List<PayeeSuggestion> rank() => [
+      for (final r in rankPayees(
+        _payments,
+        flow: credit ? MoneyFlow.income : MoneyFlow.spend,
+        now: now,
+        // The hook for payees the user hid: none can be hidden yet.
+        exclude: const {},
+      ))
+        PayeeSuggestion(PayeeRef._(credit, r.key, null), r.name),
+    ];
+    return credit ? _received ??= rank() : _spent ??= rank();
+  }
 }
+
+/// A payee the add sheet offers as a chip: [name] fills the payee field.
+final class PayeeSuggestion {
+  const PayeeSuggestion(this.payee, this.name);
+  final PayeeRef payee;
+
+  /// As their newest payment is titled.
+  final String name;
+
+  @override
+  bool operator ==(Object other) => other is PayeeSuggestion && other.payee == payee && other.name == name;
+  @override
+  int get hashCode => Object.hash(payee, name);
+  @override
+  String toString() => 'PayeeSuggestion($name)';
+}
+
+/// The add sheet's payee chips: the first [limit] of [all] (in their order)
+/// whose name starts with [typed] or has a word that does, case and outer
+/// spaces ignored; all of them for nothing typed. The one named exactly as
+/// typed is left out (it is picked already). Cheap: one pass over a list.
+List<PayeeSuggestion> matchingPayees(List<PayeeSuggestion> all, String typed, {int limit = 6}) {
+  final q = typed.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
+  bool matches(String name) {
+    final n = name.toLowerCase();
+    if (q.isEmpty) return true;
+    if (n == q) return false;
+    return n.startsWith(q) || n.split(RegExp(r'[\s\-&.,/]+')).any((w) => w.startsWith(q));
+  }
+
+  return all.where((s) => matches(s.name)).take(limit).toList();
+}
+
+/// The category a payment entered by hand to [typed] starts on: Income for
+/// money received; else, for a payee ([PayeeRef.entered], as it will be
+/// saved), the user's choice for them, else the category their newest
+/// payment shows (the model's); else the keyword table's.
+Category entryCategory(PayeeMemory? memory, String typed, {required bool credit}) {
+  if (credit) return Category.income;
+  if (PayeeRef.entered(typed, credit: credit) case final payee? when memory != null) {
+    final profile = memory.of(payee);
+    if (profile.category ?? profile.lastCategory case final c?) return c;
+  }
+  return categoryOf(typed, credit: credit);
+}
+
+/// The account a new payment entered by hand starts on: the one [payee] was
+/// last paid on, else [lastUsed] (the last entry's, `Prefs.lastEntryAccount`),
+/// each only when it is one of [accounts]; else the first (cash).
+String? entryAccount(List<AccountChoice> accounts, {PayeeProfile? payee, String? lastUsed}) =>
+    payee?.lastAccountIn(accounts) ??
+    (accounts.any((a) => a.id == lastUsed) ? lastUsed : null) ??
+    accounts.firstOrNull?.id;
 
 /// Puts back what a write changed (a snackbar's Undo).
 typedef Undo = Future<void> Function();

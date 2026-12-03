@@ -10,12 +10,13 @@ import '../app/jobs/job_kind.dart';
 import '../app/money_source.dart';
 import '../app/payee.dart';
 import '../app/payee_memory.dart';
+import '../app/prefs.dart';
 import '../app/review_actions.dart';
 import '../app/snapshot.dart';
 import '../app/split_actions.dart';
 import '../app/txn_detail.dart';
 import 'capture_api.dart';
-import 'capture_kv.dart' show CaptureJobScheduler;
+import 'capture_kv.dart' show CaptureJobScheduler, prefsOf;
 import 'ledger.dart';
 import 'track_from.dart';
 
@@ -48,6 +49,7 @@ Future<MoneySnapshot> snapshotFromLedger(
   required DateTime now,
   bool modelInstalled = false,
   Future<Map<String, String>> Function(List<String> messageIds)? textsOf,
+  String? lastEntryAccount,
 }) async {
   final today = DateTime(now.year, now.month, now.day);
   final posted = await ledger.postedBetween(since: trackFrom);
@@ -211,6 +213,7 @@ Future<MoneySnapshot> snapshotFromLedger(
     settled: settled,
     trackedFrom: trackFrom,
     payeeChoices: payeeChoices,
+    lastEntryAccount: lastEntryAccount,
     accounts: [
       const AccountChoice(cashAccountId, 'Cash'),
       for (final a in known)
@@ -545,6 +548,7 @@ class LedgerMoneySource extends ChangeNotifier
     if (!status.supported) throw coreBuild;
     final trackFrom = await loadTrackFrom(api, now: now);
     final model = await modelInstalled(api);
+    final lastAccount = await _lastEntryAccount();
     return _read((store) async {
       final s = await snapshotFromLedger(
         store,
@@ -552,6 +556,7 @@ class LedgerMoneySource extends ChangeNotifier
         now: now(),
         modelInstalled: model,
         textsOf: _texts,
+        lastEntryAccount: lastAccount,
       );
       // Upkeep, not long work: notes each listed payee's raw counterparty on
       // its profile, so a later change of display name still finds it
@@ -567,6 +572,27 @@ class LedgerMoneySource extends ChangeNotifier
       }
       return s;
     });
+  }
+
+  /// The add sheet's default account (Prefs); null when it cannot be read
+  /// (the sheet then starts on the payee's account or cash).
+  Future<String?> _lastEntryAccount() async {
+    try {
+      return await prefsOf(api).read(Prefs.lastEntryAccount);
+    } on Object catch (e) {
+      debugPrint('Last entry account not read: ${e.runtimeType}');
+      return null;
+    }
+  }
+
+  /// Remembers the account a payment just added named (Prefs), for the next
+  /// one. Never fails the add: a default is not worth losing a payment.
+  Future<void> _rememberEntryAccount(String? accountId) async {
+    try {
+      await prefsOf(api).write(Prefs.lastEntryAccount, accountId);
+    } on Object catch (e) {
+      debugPrint('Last entry account not saved: ${e.runtimeType}');
+    }
   }
 
   /// The stored text of [messageIds] (SMS only; saved state, never logged).
@@ -694,6 +720,7 @@ class LedgerMoneySource extends ChangeNotifier
   @override
   Future<EntrySaved> addEntry(EntryInput input) async {
     final saved = await _read((store) => store.addManual(_manualInput(input)));
+    await _rememberEntryAccount(input.accountId);
     await _paymentsChanged();
     return EntrySaved(saved.entry.messageId, inReview: saved.txnId == null);
   }

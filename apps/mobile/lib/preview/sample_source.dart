@@ -41,9 +41,15 @@ class SampleMoneySource extends ChangeNotifier
         ),
         false,
       );
+      // A usual amount the user confirmed for one sample payee, so the add
+      // sheet's hint shows in the preview.
+      _payees[PayeeRef.named('Zomato', credit: false)!] = const PayeeChoices(usualMinor: 45000);
     }
   }
   final SampleState state;
+
+  /// The account the last payment added by hand named (Prefs on the phone).
+  String? _lastEntryAccount;
 
   /// The accounts a payment entered by hand can name in the preview.
   static const sampleCash = 'acct:cash';
@@ -149,6 +155,7 @@ class SampleMoneySource extends ChangeNotifier
       trackedFrom: s.trackedFrom,
       accounts: sampleAccounts,
       payeeChoices: Map.unmodifiable(_payees),
+      lastEntryAccount: _lastEntryAccount,
     );
   }
 
@@ -188,6 +195,7 @@ class SampleMoneySource extends ChangeNotifier
     final id = 'manual:${_entries.length + 1}';
     _entries[id] = (input, false);
     _remember(input, id);
+    _lastEntryAccount = input.accountId;
     notifyListeners();
     return EntrySaved(id);
   }

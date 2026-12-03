@@ -61,6 +61,7 @@ void main() {
       expect(all.get(Prefs.alertThresholds), [80, 100]);
       expect(all.get(Prefs.lock).on, isFalse);
       expect(all.get(Prefs.privacyMode), isFalse);
+      expect(all.get(Prefs.lastEntryAccount), isNull);
       expect(all.has(Prefs.quietHours), isFalse);
     });
 
@@ -93,6 +94,14 @@ void main() {
       expect(await prefs.read(Prefs.quietHours), const QuietHours());
       expect(await prefs.read(Prefs.alertThresholds), [80, 100]);
       expect(await prefs.read(Prefs.budgets), const [BudgetPref(limitMinor: 100)]);
+
+      await prefs.write(Prefs.lastEntryAccount, 'acct:cash');
+      expect(kv.entries['settings:entry.lastAccount'], '{"v":"acct:cash"}');
+      expect(await prefs.read(Prefs.lastEntryAccount), 'acct:cash');
+      await prefs.write(Prefs.lastEntryAccount, null);
+      expect(kv.entries.containsKey('settings:entry.lastAccount'), isFalse);
+      kv.entries['settings:entry.lastAccount'] = '{"v":7}';
+      expect(await prefs.read(Prefs.lastEntryAccount), isNull);
     });
 
     test('settings keys are plain and short (keys are not encrypted)', () {
@@ -107,6 +116,7 @@ void main() {
         Prefs.privacyMode.key,
         Prefs.lockScreenDetails.key,
         Prefs.notificationsAsked.key,
+        Prefs.lastEntryAccount.key,
         for (final k in NudgeKind.values) Prefs.nudgeOn(k).key,
       ];
       expect(keys.toSet(), hasLength(keys.length));

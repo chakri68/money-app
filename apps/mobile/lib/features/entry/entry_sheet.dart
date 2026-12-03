@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:money_domain/money_domain.dart' show formatInr;
 
 import '../../app/amount.dart';
-import '../../app/categories.dart';
 import '../../app/entry_actions.dart';
 import '../../app/payee_memory.dart';
 import '../../app/snapshot.dart';
@@ -28,11 +27,15 @@ enum EntryEdit { added, inReview, saved, savedLooksRecorded }
 /// category, when, account and a note. A quick cash expense is the amount
 /// and Save. With [editing] (a `Txn.byHand` payment) the sheet changes it.
 /// [accounts] are offered (cash first; [account] picked when it is one of
-/// them, e.g. Cash from the widget); [txns] give payee suggestions;
-/// [payees] (payee memory) the category the user chose for a payee, else
-/// the payee's category as last shown on [txns]; the date is between [trackedFrom]
-/// (a payment before it would never be counted or shown) and now. Shows a
-/// snackbar for the outcome
+/// them, e.g. Cash from the widget). Smart defaults (T6) come from [payees]
+/// (payee memory over the snapshot), the sheet only shows them: payee chips
+/// (`PayeeMemory.suggestions`, filtered as the user types), the payee's
+/// category (`entryCategory`), their usual amount as a hint the user taps
+/// (never filled in by itself), and the account (`entryAccount`: the payee's
+/// last, else [lastAccount], the last entry's, else cash; [account] wins).
+/// [payee] starts a new payment with that payee. The date is between
+/// [trackedFrom] (a payment before it would never be counted or shown) and
+/// now. Shows a snackbar for the outcome
 /// (Undo deletes a payment just added). It opens on the amount: the keypad
 /// is up and no text field has focus (the quick-add surfaces rely on it).
 Future<EntryEdit?> showEntrySheet(
@@ -40,11 +43,12 @@ Future<EntryEdit?> showEntrySheet(
   required EntryActions actions,
   List<AccountChoice> accounts = const [],
   DateTime? trackedFrom,
-  List<Txn> txns = const [],
   PayeeMemory? payees,
+  String? lastAccount,
   Txn? editing,
   bool credit = false,
   String? account,
+  String? payee,
   DateTime Function()? now,
 }) async {
   final privacy = PrivacyMode.of(context);
@@ -61,11 +65,12 @@ Future<EntryEdit?> showEntrySheet(
         actions: actions,
         accounts: accounts,
         trackedFrom: trackedFrom,
-        txns: txns,
         payees: payees,
+        lastAccount: lastAccount,
         editing: editing,
         credit: credit,
         account: account,
+        payee: payee,
         now: now,
       );
       return privacy == null ? sheet : PrivacyMode(notifier: privacy, child: sheet);
@@ -116,28 +121,35 @@ class EntrySheet extends StatefulWidget {
     required this.actions,
     this.accounts = const [],
     this.trackedFrom,
-    this.txns = const [],
     this.payees,
+    this.lastAccount,
     this.editing,
     this.credit = false,
     this.account,
+    this.payee,
     this.now,
   });
   final EntryActions actions;
   final List<AccountChoice> accounts;
   final DateTime? trackedFrom;
-  final List<Txn> txns;
 
-  /// Payee memory (null: nothing chosen).
+  /// Payee memory (null: no suggestions, nothing chosen).
   final PayeeMemory? payees;
+
+  /// The account the last payment entered by hand named
+  /// (`MoneySnapshot.lastEntryAccount`).
+  final String? lastAccount;
   final Txn? editing;
 
   /// A new payment starts as money received (ignored when [editing]).
   final bool credit;
 
   /// The account a new payment starts on, when it is one of [accounts]
-  /// (ignored when [editing]); else the first (cash).
+  /// (ignored when [editing]); else the default (`entryAccount`).
   final String? account;
+
+  /// The payee a new payment starts with (ignored when [editing]).
+  final String? payee;
   final DateTime Function()? now;
 
   @override
@@ -150,16 +162,30 @@ class _EntrySheetState extends State<EntrySheet> {
   /// The amount as typed on the keypad ("1250", "12.5").
   late String _typed = _old == null ? '' : _digitsOf(_old.amountMinor);
   late bool _credit = _old?.credit ?? widget.credit;
-  late final _payee = TextEditingController(text: _old?.entry?.payee ?? '');
+  late final _payee = TextEditingController(text: _old?.entry?.payee ?? widget.payee ?? '');
   late final _note = TextEditingController(text: _old?.entry?.note ?? '');
   final _payeeFocus = FocusNode();
   final _noteFocus = FocusNode();
   late DateTime _at = _old?.at ?? (widget.now ?? DateTime.now)();
 
-  /// The one asked for, else cash (first); an edited entry keeps what it named.
-  late String? _account = _old != null
-      ? _old.entry?.accountId
-      : (widget.accounts.any((a) => a.id == widget.account) ? widget.account : widget.accounts.firstOrNull?.id);
+  /// The account chosen: by the user, by the route that opened the sheet
+  /// (Cash from the widget), or the edited entry's (in a record, as null is
+  /// "Other account"); null: none, the default follows the payee.
+  late (String?,)? _accountChosen = _old != null
+      ? (_old.entry?.accountId,)
+      : (widget.accounts.any((a) => a.id == widget.account) ? (widget.account,) : null);
+
+  String? get _account => switch (_accountChosen) {
+    (final id,) => id,
+    null => entryAccount(widget.accounts, payee: _profile, lastUsed: widget.lastAccount),
+  };
+
+  /// What payee memory knows of the payee as typed (keyed as the entry will
+  /// be saved, `PayeeRef.entered`); null without a payee or memory.
+  PayeeProfile? get _profile => switch (PayeeRef.entered(_payee.text, credit: _credit)) {
+    final payee? => widget.payees?.of(payee),
+    null => null,
+  };
 
   /// The category the user picked (null: the one the app would pick).
   late Category? _picked = _old?.category;
@@ -224,21 +250,8 @@ class _EntrySheetState extends State<EntrySheet> {
     return dot < 0 ? grouped : '$grouped${_typed.substring(dot)}';
   }
 
-  /// The category the user chose for the payee (payee memory), else the one
-  /// it had last (as shown on a payment to them: the model's), else the
-  /// keyword table's.
-  Category get _auto {
-    if (_credit) return Category.income;
-    // Keyed as the entry will be saved (`displayPayee` of what is typed).
-    final payee = PayeeRef.entered(_payee.text, credit: _credit);
-    if (payee != null) {
-      if (widget.payees?.of(payee).category case final chosen?) return chosen;
-      for (final t in widget.txns) {
-        if (t.payeeRef == payee) return t.category;
-      }
-    }
-    return categoryOf(_payee.text, credit: _credit);
-  }
+  /// The category the app picks (`entryCategory`).
+  Category get _auto => entryCategory(widget.payees, _payee.text, credit: _credit);
 
   Category get _category => _picked ?? _auto;
 
@@ -319,25 +332,29 @@ class _EntrySheetState extends State<EntrySheet> {
     }
   }
 
-  List<String> get _suggestions {
-    final typed = _payee.text.trim().toLowerCase();
-    final seen = <String>{};
-    return [
-      for (final t in widget.txns)
-        if (t.payeeRef != null &&
-            t.title.toLowerCase() != typed &&
-            (typed.isEmpty || t.title.toLowerCase().contains(typed)) &&
-            seen.add(t.title.toLowerCase()))
-          t.title,
-    ].take(6).toList();
-  }
+  /// Payee chips: payee memory's ranked payees in this direction, filtered
+  /// by what is typed (a short list; computed once per snapshot).
+  List<PayeeSuggestion> get _suggestions => switch (widget.payees) {
+    final payees? => matchingPayees(
+      payees.suggestions(credit: _credit, now: (widget.now ?? DateTime.now)()),
+      _payee.text,
+    ),
+    null => const [],
+  };
+
+  void _pickPayee(PayeeSuggestion s) => setState(() {
+    _payee.text = s.name;
+    _payeeFocus.unfocus();
+  });
 
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final c = AppColors.of(context);
     final typing = _payeeFocus.hasFocus || _noteFocus.hasFocus;
-    final suggestions = _payeeFocus.hasFocus ? _suggestions : const <String>[];
+    // Chips while the payee is being typed, or before one is.
+    final suggestions = _payeeFocus.hasFocus || _payee.text.trim().isEmpty ? _suggestions : const <PayeeSuggestion>[];
+    final usual = _profile?.suggestedMinor;
     final now = (widget.now ?? DateTime.now)();
     final today = DateTime(now.year, now.month, now.day);
     final day = DateTime(_at.year, _at.month, _at.day);
@@ -398,6 +415,25 @@ class _EntrySheetState extends State<EntrySheet> {
                       ),
                     ),
                   ),
+                  if (usual != null && usual != _minor)
+                    Center(
+                      child: ActionChip(
+                        key: const ValueKey('entry-usual'),
+                        tooltip: 'Use the usual amount',
+                        avatar: Icon(Icons.history, size: 16, color: c.muted),
+                        label: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Amount(usual, compact: usual % 100 == 0),
+                            const Text(' usual'),
+                          ],
+                        ),
+                        onPressed: () => setState(() {
+                          _error = null;
+                          _typed = _digitsOf(usual);
+                        }),
+                      ),
+                    ),
                   const SizedBox(height: Space.lg),
                   TextField(
                     key: const ValueKey('entry-payee'),
@@ -419,13 +455,11 @@ class _EntrySheetState extends State<EntrySheet> {
                       spacing: Space.sm,
                       runSpacing: Space.sm,
                       children: [
-                        for (final n in suggestions)
+                        for (final s in suggestions)
                           ActionChip(
-                            label: Text(n),
-                            onPressed: () => setState(() {
-                              _payee.text = n;
-                              _payeeFocus.unfocus();
-                            }),
+                            key: ValueKey('entry-payee-${s.payee.key}'),
+                            label: Text(s.name),
+                            onPressed: () => _pickPayee(s),
                           ),
                       ],
                     ),
@@ -458,13 +492,13 @@ class _EntrySheetState extends State<EntrySheet> {
                           key: ValueKey('entry-account-${a.id}'),
                           label: Text(a.label),
                           selected: _account == a.id,
-                          onSelected: (_) => setState(() => _account = a.id),
+                          onSelected: (_) => setState(() => _accountChosen = (a.id,)),
                         ),
                       ChoiceChip(
                         key: const ValueKey('entry-account-none'),
                         label: const Text('Other account'),
                         selected: _account == null,
-                        onSelected: (_) => setState(() => _account = null),
+                        onSelected: (_) => setState(() => _accountChosen = (null,)),
                       ),
                     ],
                   ),

@@ -5,14 +5,23 @@ import 'package:money_app/app/payee_memory.dart';
 import 'package:money_app/app/snapshot.dart';
 import 'package:money_app/preview/sample_source.dart';
 
-Txn _txn(String title, int minor, DateTime at, {bool credit = false, String? raw}) => Txn(
+Txn _txn(
+  String title,
+  int minor,
+  DateTime at, {
+  bool credit = false,
+  String? raw,
+  Category category = Category.other,
+  String? account,
+}) => Txn(
   id: 'id-$title-$minor-$at',
   at: at,
   title: title,
   amountMinor: minor,
-  category: Category.other,
+  category: category,
   credit: credit,
   payee: raw,
+  account: account,
 );
 
 void main() {
@@ -122,5 +131,93 @@ void main() {
     expect(s.payees.of(ref).category, isNull);
     expect(s.payees.of(ref).choices.usualMinor, 4200, reason: 'other choices stay');
     expect(s.payees.of(ref).isFine(AnomalyReason.farAboveUsual), isFalse);
+  });
+
+  group('smart defaults (the add sheet)', () {
+    final now = DateTime(2026, 12, 3, 20);
+    DateTime ago(int days) => DateTime(2026, 12, 3 - days, 12);
+    const accounts = [
+      AccountChoice('acct:cash', 'Cash'),
+      AccountChoice('acct:card', 'Card ••0001'),
+      AccountChoice('acct:bank', 'A/c ••0002'),
+    ];
+
+    PayeeMemory memoryOf(List<Txn> txns, [Map<PayeeRef, PayeeChoices> choices = const {}]) =>
+        PayeeMemory(choices, paymentsOf(txns));
+
+    test('suggestions: ranked by insights, per direction, named as listed, computed once', () {
+      final memory = memoryOf([
+        _txn('Corner Shop', 100, ago(1)),
+        _txn('Corner Shop', 100, ago(3)),
+        _txn('Tea Point', 100, ago(0)),
+        _txn('Old Gym', 100, ago(200)),
+        _txn('Friend A', 100, ago(0), credit: true),
+        // No payee: never suggested.
+        Txn(at: ago(0), title: 'Payment', amountMinor: 1, category: Category.other, named: false),
+      ]);
+      final spent = memory.suggestions(credit: false, now: now);
+      expect([for (final s in spent) s.name], ['Corner Shop', 'Tea Point', 'Old Gym']);
+      expect(spent.first.payee, PayeeRef.named('Corner Shop', credit: false));
+      expect([for (final s in memory.suggestions(credit: true, now: now)) s.name], ['Friend A']);
+      expect(identical(memory.suggestions(credit: false, now: now), spent), isTrue);
+    });
+
+    test('matching: prefix of the name or of a word, case ignored; the exact one left out; at most six', () {
+      final all = [
+        for (final n in ['Corner Shop', 'Tea Point', 'Blue Tea House', 'Shopper Stop', 'Teal Mart'])
+          PayeeSuggestion(PayeeRef.named(n, credit: false)!, n),
+      ];
+      List<String> names(String typed) => [for (final s in matchingPayees(all, typed)) s.name];
+      expect(names(''), hasLength(5));
+      expect(names('  te '), ['Tea Point', 'Blue Tea House', 'Teal Mart']);
+      expect(names('SHOP'), ['Corner Shop', 'Shopper Stop']);
+      expect(names('ea'), isEmpty, reason: 'not a match inside a word');
+      expect(names('tea point'), isEmpty, reason: 'already picked');
+      final many = [for (var i = 0; i < 9; i++) PayeeSuggestion(PayeeRef.named('Shop $i', credit: false)!, 'Shop $i')];
+      expect(matchingPayees(many, 'shop'), hasLength(6));
+    });
+
+    test('category: the payee choice, else their last payment, else the keyword table; Income when received', () {
+      final memory = memoryOf(
+        [_txn('Corner Shop', 100, ago(1), category: Category.groceries), _txn('Tea Point', 100, ago(1))],
+        {PayeeRef.named('Tea Point', credit: false)!: const PayeeChoices(category: Category.food)},
+      );
+      expect(entryCategory(memory, 'Tea Point', credit: false), Category.food);
+      expect(entryCategory(memory, ' corner  shop ', credit: false), Category.groceries);
+      expect(entryCategory(memory, 'Swiggy', credit: false), Category.food, reason: 'keyword table');
+      expect(entryCategory(null, 'Corner Shop', credit: false), Category.other);
+      expect(entryCategory(memory, 'Corner Shop', credit: true), Category.income);
+    });
+
+    test('usual amount: the confirmed one, else a steady median, else none', () {
+      final steady = [for (var i = 0; i < 3; i++) _txn('Tea Point', 1800 + i * 10, ago(i))];
+      final spread = [for (final (i, m) in [1000, 5000, 20000].indexed) _txn('Corner Shop', m, ago(i))];
+      final two = [_txn('Bakery', 5000, ago(1)), _txn('Bakery', 5000, ago(2))];
+      final tea = PayeeRef.named('Tea Point', credit: false)!;
+      final memory = memoryOf([...steady, ...spread, ...two]);
+      expect(memory.of(tea).suggestedMinor, 1810);
+      expect(memory.of(PayeeRef.named('Corner Shop', credit: false)!).suggestedMinor, isNull);
+      expect(memory.of(PayeeRef.named('Bakery', credit: false)!).suggestedMinor, isNull);
+      final confirmed = memoryOf([...spread], {
+        PayeeRef.named('Corner Shop', credit: false)!: const PayeeChoices(usualMinor: 4500),
+      });
+      expect(confirmed.of(PayeeRef.named('Corner Shop', credit: false)!).suggestedMinor, 4500);
+    });
+
+    test("account: the payee's last known one, else the last entry's, else the first (cash)", () {
+      final memory = memoryOf([
+        _txn('Corner Shop', 100, ago(3), account: 'A/c ••0002'),
+        _txn('Corner Shop', 100, ago(1), account: 'Card ••0001'),
+        _txn('Corner Shop', 100, ago(0)),
+        _txn('Tea Point', 100, ago(1), account: 'Card ••9999'),
+      ]);
+      PayeeProfile p(String n) => memory.of(PayeeRef.named(n, credit: false)!);
+      expect(entryAccount(accounts, payee: p('Corner Shop'), lastUsed: 'acct:bank'), 'acct:card');
+      // An account no longer offered falls through.
+      expect(entryAccount(accounts, payee: p('Tea Point'), lastUsed: 'acct:bank'), 'acct:bank');
+      expect(entryAccount(accounts, payee: p('New Place'), lastUsed: 'acct:gone'), 'acct:cash');
+      expect(entryAccount(accounts), 'acct:cash');
+      expect(entryAccount(const []), isNull);
+    });
   });
 }

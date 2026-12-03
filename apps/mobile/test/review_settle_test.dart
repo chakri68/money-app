@@ -3,6 +3,7 @@ import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter/services.dart' show MissingPluginException;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:money_app/app/jobs/job_kind.dart';
 import 'package:money_app/app/prefs.dart';
 import 'package:money_app/app/snapshot.dart';
 import 'package:money_app/capture/capture_api.dart';
@@ -64,9 +65,11 @@ void main() {
   late LedgerStore store;
   late LedgerMoneySource source;
   late int told;
+  late MemoryJobScheduler jobs;
   setUp(() async {
     store = await reviewLedger();
-    source = LedgerMoneySource(_Api(), now: () => now, ledger: store);
+    jobs = MemoryJobScheduler();
+    source = LedgerMoneySource(_Api(), now: () => now, ledger: store, jobs: jobs);
     told = 0;
     source.addListener(() => told++);
   });
@@ -96,6 +99,7 @@ void main() {
   test("It's a payment: posted once, decided by you in its sheet, undo voids it and asks again", () async {
     await source.settle('sms:4', const Settlement.payment());
     expect(told, 1, reason: 'the screens reload');
+    expect(jobs.chained, [JobKind.insights], reason: 'saved figures (the widget) follow');
     var s = await source.load();
     expect(s.review.map((r) => r.id), ['email:1']);
     final cafe = s.txns.where((t) => t.title == 'Cafe').map((t) => t.amountMinor).toList();
@@ -107,6 +111,7 @@ void main() {
 
     await source.undo('sms:4');
     expect(told, 2);
+    expect(jobs.chained, [JobKind.insights, JobKind.insights]);
     s = await source.load();
     expect(s.review.map((r) => r.id), ['email:1', 'sms:4']);
     expect(s.spentMinor, 30000 * 2 + 100);

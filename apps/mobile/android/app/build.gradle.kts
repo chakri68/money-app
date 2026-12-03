@@ -43,8 +43,8 @@ android {
     }
 
     buildFeatures {
-        // shortcut_package (below), and BuildConfig.APPLICATION_ID for the test that checks it.
-        resValues = true
+        // BuildConfig.APPLICATION_ID: QuickLinksTest checks shortcuts.xml's
+        // literal targetPackage against each variant's id.
         buildConfig = true
     }
 
@@ -55,23 +55,6 @@ android {
             signingConfig = signingConfigs.getByName("debug")
         }
     }
-}
-
-// The launcher shortcuts (capture, res/xml/shortcuts.xml) name this build's
-// own package: generated per variant, so a suffix on a flavor or build type
-// can never point them at another app (QuickLinksTest checks it).
-androidComponents {
-    onVariants { variant ->
-        variant.resValues.put(
-            variant.makeResValueKey("string", "shortcut_package"),
-            variant.applicationId.map { com.android.build.api.variant.ResValue(it, null) },
-        )
-    }
-}
-
-// Unit tests read the generated resources of their variant.
-tasks.withType<Test>().configureEach {
-    systemProperty("money.buildDir", layout.buildDirectory.get().asFile.path)
 }
 
 kotlin {

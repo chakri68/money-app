@@ -57,22 +57,12 @@ class QuickLinksTest {
             val i = s.children("intent").single()
             assertEquals("android.intent.action.VIEW", i.getAttributeNS(android, "action"))
             assertEquals(ShortcutActivity::class.java.name, i.getAttributeNS(android, "targetClass"))
-            // This build's own package, generated per variant (never a literal).
-            assertEquals("@string/shortcut_package", i.getAttributeNS(android, "targetPackage"))
+            // A literal (the system cannot resolve a resource here), equal to
+            // the id of the variant under test: a suffix would fail here.
+            assertEquals(BuildConfig.APPLICATION_ID, i.getAttributeNS(android, "targetPackage"))
             s.getAttributeNS(android, "shortcutId") to i.getAttributeNS(android, "data")
         }
         assertEquals(mapOf("add" to QuickLinks.ADD, "cash" to QuickLinks.CASH, "review" to QuickLinks.REVIEW), byId)
-    }
-
-    @Test
-    fun theShortcutPackageIsThisVariantsApplicationId() {
-        // The resource Gradle generated for the variant under test (captureDebug
-        // or captureRelease) names the id the APK is installed under.
-        val buildType = if (BuildConfig.DEBUG) "debug" else "release"
-        val dir = System.getProperty("money.buildDir") ?: error("money.buildDir not set")
-        val values = xml("$dir/generated/res/resValues/capture/$buildType/values/gradleResValues.xml")
-        val generated = values.children("string").single { it.getAttribute("name") == "shortcut_package" }
-        assertEquals(BuildConfig.APPLICATION_ID, generated.textContent.trim())
     }
 
     @Test

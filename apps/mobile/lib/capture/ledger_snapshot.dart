@@ -502,7 +502,8 @@ class LedgerMoneySource extends ChangeNotifier
   final CaptureApi api;
   final DateTime Function() now;
 
-  /// Chains the insights job after a payment entered by hand changes, so
+  /// Chains the insights job after a payment entered by hand or a Review
+  /// decision changes the payments, so
   /// saved figures (the home-screen widget's today's spend) follow at once.
   final JobScheduler jobs;
 
@@ -521,7 +522,7 @@ class LedgerMoneySource extends ChangeNotifier
 
   void changed() => notifyListeners();
 
-  /// A hand-entry write changed the payments: the screens reload and the
+  /// A hand-entry write or a Review decision changed the payments: the screens reload and the
   /// insights job runs soon (as after an SMS pass). Never throws: no job
   /// system in tests and the core build; the next app start catches up.
   Future<void> _paymentsChanged() async {
@@ -646,13 +647,13 @@ class LedgerMoneySource extends ChangeNotifier
   @override
   Future<void> settle(String messageId, Settlement settlement) async {
     await _read((store) => store.settle(messageId, userDecisionOf(settlement)));
-    changed();
+    await _paymentsChanged();
   }
 
   @override
   Future<void> undo(String messageId) async {
     await _read((store) => store.settle(messageId, null));
-    changed();
+    await _paymentsChanged();
   }
 
   /// Writes the split to the ledger (one small write, on a tap) and reloads

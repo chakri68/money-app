@@ -157,8 +157,8 @@ Then:
    - Shortcuts: long-press the launcher icon: "Add payment", "Add cash",
      "Review" each open their screen; with the app open and text typed in a
      sheet, the app is not restarted (ShortcutActivity, not exported,
-     hands the link on); the shortcuts' package is generated per build
-     (`@string/shortcut_package`): they must open at all.
+     hands the link on); the shortcuts' `targetPackage` is a literal
+     checked against the build's id: they must open at all.
    - Each surface: the add sheet opens on the amount with the keypad up.
 
 ## Later

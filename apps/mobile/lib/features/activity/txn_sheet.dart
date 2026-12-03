@@ -5,9 +5,11 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/amount.dart';
 import '../../app/review_actions.dart';
 import '../../app/snapshot.dart';
+import '../../app/split_actions.dart';
 import '../../app/surfaces.dart';
 import '../../app/theme.dart';
 import '../../app/txn_detail.dart';
+import '../splits/split_editor.dart';
 import 'txn_row.dart';
 
 const _days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -27,13 +29,17 @@ typedef TxnActionsBuilder = List<Widget> Function(BuildContext context, TxnDetai
 /// [details] when the sheet opens (saved state only); without [details] or a
 /// `Txn.id` there are none to show. [actions] builds what goes at the foot of
 /// the sheet once the detail is loaded. With [decisions], the user's
-/// decisions behind the transaction show with Undo ([undoDecisions]).
+/// decisions behind the transaction show with Undo ([undoDecisions]). With
+/// [splits], it can be split with people ([knownPeople] are suggested), and
+/// its split edited or deleted.
 Future<void> showTxnSheet(
   BuildContext context,
   Txn txn, {
   TxnDetailSource? details,
   ReviewActions? decisions,
   TxnActionsBuilder? actions,
+  SplitActions? splits,
+  List<String> knownPeople = const [],
 }) {
   // The sheet's route sits above the shell's PrivacyMode: carry it over so
   // amounts (and message text) stay blurred.
@@ -48,6 +54,8 @@ Future<void> showTxnSheet(
         txn: txn,
         details: details,
         actions: actions ?? (decisions == null ? null : undoDecisions(decisions)),
+        splits: splits,
+        knownPeople: knownPeople,
       );
       return privacy == null ? sheet : PrivacyMode(notifier: privacy, child: sheet);
     },
@@ -57,10 +65,14 @@ Future<void> showTxnSheet(
 /// A transaction's detail: amount, payee, time, account, category, who read
 /// it, whether it is verified, and the messages linked to it.
 class TxnSheet extends StatefulWidget {
-  const TxnSheet({super.key, required this.txn, this.details, this.actions});
+  const TxnSheet({super.key, required this.txn, this.details, this.actions, this.splits, this.knownPeople = const []});
   final Txn txn;
   final TxnDetailSource? details;
   final TxnActionsBuilder? actions;
+
+  /// Split, edit or delete the split (without it the split is only shown).
+  final SplitActions? splits;
+  final List<String> knownPeople;
 
   @override
   State<TxnSheet> createState() => _TxnSheetState();
@@ -80,6 +92,17 @@ class _TxnSheetState extends State<TxnSheet> {
       debugPrint('Txn detail failed: ${e.runtimeType}');
       rethrow;
     }
+  }
+
+  /// Opens the split editor over the sheet; after a save or delete the sheet
+  /// closes (its transaction is a snapshot; the screens reload).
+  Future<void> _editSplit(BuildContext context) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final navigator = Navigator.of(context);
+    final done = await showSplitEditor(context, widget.txn, actions: widget.splits!, knownPeople: widget.knownPeople);
+    if (done == null) return;
+    if (navigator.mounted) navigator.pop();
+    messenger?.showSnackBar(SnackBar(content: Text(done == SplitEdit.saved ? 'Split saved.' : 'Split deleted.')));
   }
 
   @override
@@ -160,10 +183,23 @@ class _TxnSheetState extends State<TxnSheet> {
                         ? 'A confirmed format or a checked AI reading backs it.'
                         : 'Only a provisional reading backs it so far.',
                   ),
-                  if (txn.splitWith.isNotEmpty) _Field(Icons.call_split, 'Split with', txn.splitWith.join(', ')),
                 ],
               ),
             ),
+            if (txn.split case final split?)
+              _SplitSection(
+                txn: txn,
+                split: split,
+                onEdit: widget.splits == null || txn.id == null ? null : () => _editSplit(context),
+              )
+            else if (widget.splits != null && txn.id != null) ...[
+              const SizedBox(height: Space.lg),
+              OutlinedButton.icon(
+                onPressed: () => _editSplit(context),
+                icon: const Icon(Icons.call_split),
+                label: const Text('Split this payment'),
+              ),
+            ],
             const SectionTitle('Messages'),
             FutureBuilder<TxnDetail>(
               future: _detail,
@@ -357,6 +393,82 @@ class _DecisionRowState extends State<_DecisionRow> {
             ),
           ),
           TextButton(onPressed: _busy ? null : _undo, child: const Text('Undo')),
+        ],
+      ),
+    );
+  }
+}
+
+/// The split of a transaction in its sheet: your part and each person's,
+/// with Edit.
+class _SplitSection extends StatelessWidget {
+  const _SplitSection({required this.txn, required this.split, this.onEdit});
+  final Txn txn;
+  final TxnSplit split;
+  final VoidCallback? onEdit;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = AppColors.of(context);
+    final open = txn.credit ? 'You owe' : 'Owes you';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SectionTitle(
+          'Split',
+          action: onEdit == null ? null : TextButton(onPressed: onEdit, child: const Text('Edit')),
+        ),
+        if (split.totalMinor != txn.amountMinor)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(Space.xs, 0, Space.xs, Space.sm),
+            child: Text(
+              "The payment's amount changed since it was split. Edit the split to match.",
+              style: t.bodySmall?.copyWith(color: c.attention),
+            ),
+          ),
+        Surface(
+          level: SurfaceLevel.raised,
+          radius: Radii.tile + 4,
+          padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.xs),
+          child: RowGroup(
+            children: [
+              _ShareLine(name: 'You', detail: 'Your part', minor: split.yourMinor),
+              for (final x in split.shares)
+                _ShareLine(name: x.name, detail: x.settled ? 'Settled' : open, minor: x.amountMinor, done: x.settled),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ShareLine extends StatelessWidget {
+  const _ShareLine({required this.name, required this.detail, required this.minor, this.done = false});
+  final String name;
+  final String detail;
+  final int minor;
+  final bool done;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = AppColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: Space.md),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(name, style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w500)),
+                Text(detail, style: t.bodySmall?.copyWith(color: done ? c.accent : c.muted)),
+              ],
+            ),
+          ),
+          Amount(minor, style: t.bodyMedium?.copyWith(color: done ? c.muted : null)),
         ],
       ),
     );

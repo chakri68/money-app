@@ -1,0 +1,492 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:money_domain/money_domain.dart'
+    show InvalidSplit, Money, formatInr, splitByAmounts, splitByShares, splitEqually;
+
+import '../../app/amount.dart';
+import '../../app/snapshot.dart';
+import '../../app/split_actions.dart';
+import '../../app/surfaces.dart';
+import '../../app/theme.dart';
+
+/// What the split editor did.
+enum SplitEdit { saved, deleted }
+
+/// Opens the split editor for [txn] (its current split, if any, to edit).
+/// [knownPeople] are offered as suggestions. Completes with what was saved,
+/// or null when the editor was closed without a change.
+Future<SplitEdit?> showSplitEditor(
+  BuildContext context,
+  Txn txn, {
+  required SplitActions actions,
+  List<String> knownPeople = const [],
+}) {
+  final privacy = PrivacyMode.of(context);
+  return showModalBottomSheet<SplitEdit>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    elevation: 0,
+    builder: (_) {
+      final sheet = SplitEditor(txn: txn, actions: actions, knownPeople: knownPeople);
+      return privacy == null ? sheet : PrivacyMode(notifier: privacy, child: sheet);
+    },
+  );
+}
+
+/// One other person in the editor.
+class _Entry {
+  _Entry(this.name, {int amountMinor = 0, this.weight = 1})
+    : amount = TextEditingController(text: amountMinor == 0 ? '' : _rupees(amountMinor));
+  final String name;
+  final TextEditingController amount;
+  int weight;
+}
+
+String _rupees(int minor) => formatInr(minor, symbol: false).replaceAll(',', '').replaceFirst(RegExp(r'\.00$'), '');
+
+/// Split a payment between you and people: pick people (add by name;
+/// remembered), equal by default, or by amounts or shares. The parts always
+/// add up to the payment exactly (the remainder paise are yours); Save is
+/// off until they do. Edit and delete an existing split.
+class SplitEditor extends StatefulWidget {
+  const SplitEditor({super.key, required this.txn, required this.actions, this.knownPeople = const []});
+  final Txn txn;
+  final SplitActions actions;
+  final List<String> knownPeople;
+
+  @override
+  State<SplitEditor> createState() => _SplitEditorState();
+}
+
+class _SplitEditorState extends State<SplitEditor> {
+  late SplitMethod _method = widget.txn.split?.method ?? SplitMethod.equal;
+  late int _yourWeight = widget.txn.split?.yourWeight ?? 1;
+  late final List<_Entry> _people = [
+    for (final x in widget.txn.split?.shares ?? const <SplitShare>[])
+      _Entry(x.name, amountMinor: x.amountMinor, weight: x.weight ?? 1),
+  ];
+  final _name = TextEditingController();
+  var _busy = false;
+  String? _error;
+
+  int get _total => widget.txn.amountMinor;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    for (final p in _people) {
+      p.amount.dispose();
+    }
+    super.dispose();
+  }
+
+  void _add(String raw) {
+    final name = raw.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (name.isEmpty) return;
+    setState(() {
+      _name.clear();
+      if (_people.any((p) => p.name.toLowerCase() == name.toLowerCase())) return;
+      // In amounts mode a newcomer starts at 0: yours absorbs it.
+      _people.add(_Entry(name));
+    });
+  }
+
+  void _remove(_Entry e) => setState(() {
+    _people.remove(e);
+    e.amount.dispose();
+  });
+
+  void _setMethod(SplitMethod m) => setState(() {
+    // Amounts start from what the split was showing.
+    if (m == SplitMethod.amounts && _method != SplitMethod.amounts) {
+      final (parts, _) = _compute();
+      if (parts != null) {
+        for (final (i, p) in _people.indexed) {
+          p.amount.text = _rupees(parts.othersMinor[i]);
+        }
+      }
+    }
+    _method = m;
+  });
+
+  /// The parts as entered, or why they cannot be saved (null, null: nobody
+  /// added yet).
+  (SplitParts?, String?) _compute() {
+    if (_people.isEmpty) return (null, null);
+    try {
+      return switch (_method) {
+        SplitMethod.equal => (splitEqually(_total, _people.length), null),
+        SplitMethod.shares => (
+          splitByShares(_total, you: _yourWeight, others: [for (final p in _people) p.weight]),
+          null,
+        ),
+        SplitMethod.amounts => _amounts(),
+      };
+    } on InvalidSplit {
+      return (null, 'Give at least one share.');
+    }
+  }
+
+  (SplitParts?, String?) _amounts() {
+    final amounts = <int>[];
+    for (final p in _people) {
+      final text = p.amount.text.trim().replaceAll(',', '');
+      if (text.isEmpty) {
+        amounts.add(0);
+        continue;
+      }
+      try {
+        final m = Money.parse(text, 'INR').minor;
+        if (m < 0) return (null, 'Amounts cannot be negative.');
+        amounts.add(m);
+      } on FormatException {
+        return (null, 'Enter amounts like 250 or 250.50.');
+      }
+    }
+    final theirs = amounts.fold(0, (a, b) => a + b);
+    if (theirs > _total) return (null, '${formatInr(theirs - _total)} more than the payment.');
+    return (splitByAmounts(_total, amounts), null);
+  }
+
+  Future<void> _save(SplitParts parts) async {
+    final id = widget.txn.id;
+    if (id == null) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await widget.actions.saveSplit(
+        id,
+        TxnSplit(
+          totalMinor: _total,
+          method: _method,
+          yourMinor: parts.yourMinor,
+          yourWeight: _method == SplitMethod.shares ? _yourWeight : null,
+          shares: [
+            for (final (i, p) in _people.indexed)
+              SplitShare(p.name, parts.othersMinor[i], weight: _method == SplitMethod.shares ? p.weight : null),
+          ],
+        ),
+      );
+      if (mounted) Navigator.of(context).pop(SplitEdit.saved);
+    } on Object catch (e) {
+      // No content in logs: the type only.
+      debugPrint('Split save failed: ${e.runtimeType}');
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = "Couldn't save the split. Try again.";
+        });
+      }
+    }
+  }
+
+  Future<void> _delete() async {
+    final id = widget.txn.id;
+    if (id == null) return;
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete this split?'),
+        content: const Text('The payment stays. Who owes what for it, and what was settled, goes.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.of(context).pop(true), child: const Text('Delete')),
+        ],
+      ),
+    );
+    if (sure != true || !mounted) return;
+    setState(() => _busy = true);
+    try {
+      await widget.actions.deleteSplit(id);
+      if (mounted) Navigator.of(context).pop(SplitEdit.deleted);
+    } on Object catch (e) {
+      debugPrint('Split delete failed: ${e.runtimeType}');
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = "Couldn't delete the split. Try again.";
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = AppColors.of(context);
+    final txn = widget.txn;
+    final (parts, problem) = _compute();
+    final typed = _name.text.trim().toLowerCase();
+    final suggestions = [
+      for (final n in widget.knownPeople)
+        if (!_people.any((p) => p.name.toLowerCase() == n.toLowerCase()) &&
+            (typed.isEmpty || n.toLowerCase().contains(typed)))
+          n,
+    ].take(8).toList();
+    final theirs = parts == null ? 0 : parts.totalMinor - parts.yourMinor;
+
+    return DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.85,
+      minChildSize: 0.5,
+      maxChildSize: 0.95,
+      builder: (context, scroll) => SheetFrame(
+        child: Padding(
+          padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+          child: Column(
+            children: [
+              Expanded(
+                child: ListView(
+                  controller: scroll,
+                  padding: const EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.lg),
+                  children: [
+                    const SheetHandle(),
+                    Text(txn.split == null ? 'Split payment' : 'Edit split', style: t.titleLarge),
+                    const SizedBox(height: Space.xs),
+                    Row(
+                      children: [
+                        Flexible(
+                          child: Text(
+                            '${txn.title} · ',
+                            style: t.bodyMedium?.copyWith(color: c.muted),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        Amount(_total, style: t.bodyMedium?.copyWith(color: c.muted)),
+                      ],
+                    ),
+                    if (txn.split case final old? when old.totalMinor != _total) ...[
+                      const SizedBox(height: Space.sm),
+                      Text(
+                        'The payment changed since it was split; the parts below are worked out again.',
+                        style: t.bodySmall?.copyWith(color: c.attention),
+                      ),
+                    ],
+                    const SectionTitle('With'),
+                    TextField(
+                      controller: _name,
+                      textCapitalization: TextCapitalization.words,
+                      textInputAction: TextInputAction.done,
+                      onChanged: (_) => setState(() {}),
+                      onSubmitted: _add,
+                      decoration: InputDecoration(
+                        hintText: 'Add a person by name',
+                        prefixIcon: Icon(Icons.person_add_alt, color: c.muted),
+                        suffixIcon: _name.text.trim().isEmpty
+                            ? null
+                            : IconButton(
+                                tooltip: 'Add',
+                                icon: const Icon(Icons.add),
+                                onPressed: () => _add(_name.text),
+                              ),
+                      ),
+                    ),
+                    if (suggestions.isNotEmpty) ...[
+                      const SizedBox(height: Space.sm),
+                      Wrap(
+                        spacing: Space.sm,
+                        runSpacing: Space.sm,
+                        children: [
+                          for (final n in suggestions)
+                            ActionChip(
+                              avatar: const Icon(Icons.add, size: 16),
+                              label: Text(n),
+                              onPressed: () => _add(n),
+                            ),
+                        ],
+                      ),
+                    ],
+                    const SectionTitle('How'),
+                    SegmentedButton<SplitMethod>(
+                      showSelectedIcon: false,
+                      segments: const [
+                        ButtonSegment(value: SplitMethod.equal, label: Text('Equally')),
+                        ButtonSegment(value: SplitMethod.amounts, label: Text('Amounts')),
+                        ButtonSegment(value: SplitMethod.shares, label: Text('Shares')),
+                      ],
+                      selected: {_method},
+                      onSelectionChanged: (s) => _setMethod(s.single),
+                    ),
+                    const SizedBox(height: Space.md),
+                    Surface(
+                      level: SurfaceLevel.raised,
+                      radius: Radii.tile + 4,
+                      padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.xs),
+                      child: RowGroup(
+                        children: [
+                          _PartRow(
+                            name: 'You',
+                            minor: parts?.yourMinor,
+                            trailing: _method == SplitMethod.shares
+                                ? _Stepper(
+                                    value: _yourWeight,
+                                    min: 0,
+                                    label: 'your shares',
+                                    onChanged: (v) => setState(() => _yourWeight = v),
+                                  )
+                                : null,
+                          ),
+                          for (final (i, p) in _people.indexed)
+                            _PartRow(
+                              name: p.name,
+                              // In amounts mode the field shows it.
+                              minor: _method == SplitMethod.amounts ? null : parts?.othersMinor[i],
+                              onRemove: () => _remove(p),
+                              trailing: switch (_method) {
+                                SplitMethod.amounts => SizedBox(
+                                  width: 112,
+                                  child: TextField(
+                                    key: ValueKey('amount-${p.name}'),
+                                    controller: p.amount,
+                                    onChanged: (_) => setState(() {}),
+                                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                                    textAlign: TextAlign.end,
+                                    decoration: const InputDecoration(prefixText: '₹ ', hintText: '0', isDense: true),
+                                  ),
+                                ),
+                                SplitMethod.shares => _Stepper(
+                                  value: p.weight,
+                                  min: 0,
+                                  label: "${p.name}'s shares",
+                                  onChanged: (v) => setState(() => p.weight = v),
+                                ),
+                                SplitMethod.equal => null,
+                              },
+                            ),
+                        ],
+                      ),
+                    ),
+                    if (_people.isEmpty) ...[
+                      const SizedBox(height: Space.sm),
+                      Text('Add someone to split with.', style: t.bodySmall?.copyWith(color: c.muted)),
+                    ],
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(Space.xl, Space.sm, Space.xl, Space.lg),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if ((_error ?? problem) case final message?)
+                      Text(message, style: t.bodySmall?.copyWith(color: c.negative))
+                    else if (parts != null)
+                      Row(
+                        children: [
+                          Text(
+                            txn.credit ? 'You owe them ' : 'They owe you ',
+                            style: t.bodySmall?.copyWith(color: c.muted),
+                          ),
+                          Amount(theirs, style: t.bodySmall?.copyWith(fontWeight: FontWeight.w600)),
+                          const SizedBox(width: Space.sm),
+                          Expanded(
+                            child: Text(
+                              'Adds up to the payment',
+                              textAlign: TextAlign.end,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: t.bodySmall?.copyWith(color: c.muted),
+                            ),
+                          ),
+                        ],
+                      ),
+                    const SizedBox(height: Space.sm),
+                    Row(
+                      children: [
+                        if (txn.split != null) ...[
+                          TextButton(onPressed: _busy ? null : _delete, child: const Text('Delete split')),
+                          const SizedBox(width: Space.sm),
+                        ],
+                        Expanded(
+                          child: FilledButton(
+                            onPressed: _busy || parts == null ? null : () => _save(parts),
+                            child: const Text('Save split'),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A person's part: name, the part, and how it is set ([trailing]).
+class _PartRow extends StatelessWidget {
+  const _PartRow({required this.name, required this.minor, this.trailing, this.onRemove});
+  final String name;
+  final int? minor;
+  final Widget? trailing;
+  final VoidCallback? onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = AppColors.of(context);
+    final part = minor;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: Space.sm),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(name, style: t.bodyLarge?.copyWith(fontWeight: FontWeight.w500)),
+                if (part != null) Amount(part, style: t.bodySmall?.copyWith(color: c.muted)),
+              ],
+            ),
+          ),
+          ?trailing,
+          if (onRemove != null)
+            IconButton(
+              tooltip: 'Remove $name',
+              icon: Icon(Icons.close, size: 18, color: c.muted),
+              onPressed: onRemove,
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// − n + for a number of shares.
+class _Stepper extends StatelessWidget {
+  const _Stepper({required this.value, required this.onChanged, required this.label, this.min = 0});
+  final int value;
+  final int min;
+  final String label;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        IconButton(
+          tooltip: 'Fewer $label',
+          icon: const Icon(Icons.remove),
+          onPressed: value > min ? () => onChanged(value - 1) : null,
+        ),
+        SizedBox(
+          width: 24,
+          child: Text('$value', textAlign: TextAlign.center, style: t.titleSmall),
+        ),
+        IconButton(
+          tooltip: 'More $label',
+          icon: const Icon(Icons.add),
+          onPressed: value < 99 ? () => onChanged(value + 1) : null,
+        ),
+      ],
+    );
+  }
+}

@@ -34,6 +34,13 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
 - **Check settling review items on the phone** (a write from the UI engine
   while a headless job writes; a "Not a payment" survives the next read and
   apply job), and how many held readings the owner's ledger shows on Review.
+- **Check splits on the phone**: split, edit, settle and delete on the real
+  ledger (the first open after the update runs the 2 → 3 migration in the UI
+  or a headless engine); the split survives the next read and apply job.
+- **A split does not follow its payment when a re-read changes the amount**:
+  the re-read posts a new transaction and the split stays on the voided one
+  (orphaned, still counted). Offer "Move the split to this payment" when the
+  orphan's messages now back exactly one posted payment.
 - **Re-decide a message left alone on a transaction after a Detach**: when a
   message is detached from a transaction (re-read, decision change), the other
   messages still linked to it are not re-decided (same for automatic and
@@ -125,6 +132,8 @@ Branch `real-ui`:
 - The model names payees and picks categories (owner's call): the prompt asks for `merchant_name` for every business (from a UPI id, card descriptor or company name; null only for a person) and a `category` from the app's list; both validated lightly and display only (`Observation.categorySuggestion`, `PostedTxn.category`); the model's name and category win, `displayPayee` and the keyword table are the fallback. Payee cleanup: store-id UPI ids give the brand, a person's id their name, email addresses their domain, reference words dropped per word, glued Ltd dropped, lower case capitalised; Upcoming "AutoPay" only for mandates, else "Card bill"/"Payment due"; "claude" no longer a UPI prefix, clothes and electronics stores are shopping; search matches the raw payee and the name; the sheet's Account row says "<Bank> credit card"/"account" without last 4 digits (`15585c5`)
 - Restyle review fixes: light accent #09804A (AA), Settings text readable (`outline` muted), distinct Fix reading highlights and a boxed dropdown, state-card icon tones, neutral secondary actions, investments/groceries away from the accent, near-opaque sheets that stop above the navigation bar, hairline raised tiles, Upcoming tiles sized from content (1.3x font test), Settings top gap, first-run margins and track, status bar icons by theme, chip labels by state, shadow and row-amount tokens, `AppColors` lerp; tests for backdrop blur count, per-tab and Settings top bars (`1c0d4aa`)
 - Fix-round review fixes: made-up values replace real ones in examples, tests and docs; a dropped name or category no longer fails a format check; the prompt's "copy exactly" rule scoped to the money fields; mandate hex ids never a name ("AutoPay", also from mandate wording in the text); gateway-first UPI ids stay masked; short model names kept; onAccentSoft/onNegativeSoft for small text on soft fills; investments indigo; zara/lifestyle/trends fallback keywords tightened; selected chips w600; account kind prefers "A/c" over a bare "card" (`ec0c0dd`)
+- Re-review minors: a card issuer's upcoming item is "Card bill" before AutoPay wording in its text; investments a lighter indigo in dark mode (3:1 on its tint, tested for every category) (`ce9d3d5`)
+- Split a payment with people (owner: "Allow splits from activity too"): from the transaction sheet or a long press on an Activity row; people added by name and remembered; equally, by amounts or by shares, exact in paise with the remainder yours (`packages/domain` `split.dart`, property tests); stored in the ledger (`people`, `splits`, `split_shares`, schema 3, Drift step 2 → 3 tested on a version-2 file); survives re-reads, orphaned (kept, marked) when its payment is voided; Splits tab with balances, payments per person, Settle and Undo; edit and delete from the sheet; Overview "₹X owed to you" beside the full spend; preview sample people and splits (this commit)
 
 Branch `track-from`:
 - Track from a date: import, read, record and count only from it; default start of this month, saved once; Activity row with three choices (`baddd09`); formats card and decisions follow the date (`571d0ce`)

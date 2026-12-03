@@ -17,11 +17,15 @@ class CategoryBadge extends StatelessWidget {
   Widget build(BuildContext context) => IconDisc(category.icon, color: category.colorIn(context), size: size);
 }
 
-/// One transaction in a list. Plain: it sits on a [Surface].
+/// One transaction in a list. Plain: it sits on a [Surface]. A split one
+/// shows the split chip (how many people share it, you included).
 class TxnRow extends StatelessWidget {
-  const TxnRow(this.txn, {super.key, this.onTap});
+  const TxnRow(this.txn, {super.key, this.onTap, this.onLongPress});
   final Txn txn;
   final VoidCallback? onTap;
+
+  /// E.g. split the payment (Activity).
+  final VoidCallback? onLongPress;
 
   @override
   Widget build(BuildContext context) {
@@ -30,6 +34,7 @@ class TxnRow extends StatelessWidget {
     final meta = [hhmm(txn.at), ?txn.account].join(' · ');
     return InkWell(
       onTap: onTap,
+      onLongPress: onLongPress,
       borderRadius: BorderRadius.circular(Radii.tile),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: Space.md),
@@ -57,8 +62,18 @@ class TxnRow extends StatelessWidget {
                     ),
                     if (txn.splitWith.isNotEmpty) ...[
                       const SizedBox(width: 6),
-                      Icon(Icons.call_split, size: 14, color: c.accent),
-                      Text(' ${txn.splitWith.length + 1}', style: t.labelSmall?.copyWith(color: c.accent)),
+                      Semantics(
+                        label: 'Split with ${txn.splitWith.length} people',
+                        child: ExcludeSemantics(
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.call_split, size: 14, color: c.accent),
+                              Text(' ${txn.splitWith.length + 1}', style: t.labelSmall?.copyWith(color: c.accent)),
+                            ],
+                          ),
+                        ),
+                      ),
                     ],
                   ]),
                 ],

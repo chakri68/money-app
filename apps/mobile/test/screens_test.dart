@@ -54,7 +54,7 @@ void main() {
     testWidgets('Splits shows its empty state', (t) async {
       await show(t, SplitsPage(people: empty.people));
       expect(find.text('No splits yet'), findsOneWidget);
-      expect(find.textContaining('email receipts'), findsOneWidget);
+      expect(find.text(splitsEmptyText), findsOneWidget);
     });
   });
 
@@ -75,7 +75,7 @@ void main() {
       );
       await show(t, OverviewPage(data: noCoverage));
       expect(find.text('Coverage'), findsNothing);
-      expect(find.text('Splits come with email receipts.'), findsOneWidget);
+      expect(find.text(splitsEmptyText), findsOneWidget);
       expect(find.textContaining('% vs'), findsNothing, reason: 'no last month to compare with');
       expect(find.text('Nothing coming up that we know of.'), findsOneWidget);
       expect(find.text('Spent this month'), findsOneWidget);
@@ -155,6 +155,7 @@ void main() {
 
     testWidgets('Overview shows coverage when there is one', (t) async {
       await show(t, OverviewPage(data: sampleSnapshot()));
+      await t.scrollUntilVisible(find.text('Coverage'), 200, scrollable: find.byType(Scrollable).first);
       expect(find.text('Coverage'), findsOneWidget);
       expect(find.text('94%'), findsOneWidget);
     });
@@ -186,10 +187,15 @@ void main() {
       expect(find.text('Check'), findsNothing);
     });
 
-    testWidgets('Splits lists balances', (t) async {
+    testWidgets('Splits lists balances, the payments under each person, and orphaned splits', (t) async {
       await show(t, SplitsPage(people: sampleSnapshot().people));
+      expect(find.text('Meera'), findsOneWidget);
+      expect(find.text('Ravi'), findsOneWidget);
+      expect(find.text('owes you'), findsWidgets);
+      expect(find.text('Concert tickets'), findsOneWidget);
+      expect(find.textContaining('No longer recorded'), findsOneWidget);
+      await t.scrollUntilVisible(find.text('Asha'), 200, scrollable: find.byType(Scrollable).first);
       expect(find.text('Asha'), findsOneWidget);
-      expect(find.text('you owe'), findsOneWidget);
     });
 
     testWidgets('a wide preview window floats the theme switch outside the phone', (t) async {

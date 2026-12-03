@@ -4,16 +4,26 @@ import '../../app/amount.dart';
 import '../../app/money_view.dart' show PageHeader, StateCard, StateTone;
 import '../../app/review_actions.dart';
 import '../../app/snapshot.dart';
+import '../../app/split_actions.dart';
 import '../../app/surfaces.dart';
 import '../../app/theme.dart';
 import '../../app/txn_detail.dart';
 import '../overview/overview_page.dart' show shortDate;
+import '../splits/split_editor.dart';
 import 'txn_row.dart';
 import 'txn_sheet.dart';
 
 /// Activity (spec §7): search, filter chips, transactions grouped by day.
 class TransactionsPage extends StatefulWidget {
-  const TransactionsPage({super.key, required this.txns, this.now, this.details, this.decisions});
+  const TransactionsPage({
+    super.key,
+    required this.txns,
+    this.now,
+    this.details,
+    this.decisions,
+    this.splits,
+    this.knownPeople = const [],
+  });
   final List<Txn> txns;
   final DateTime? now;
 
@@ -22,6 +32,12 @@ class TransactionsPage extends StatefulWidget {
 
   /// Undo for the user's decisions behind a transaction, in its sheet.
   final ReviewActions? decisions;
+
+  /// Splitting a payment: from its sheet, or a long press on its row.
+  final SplitActions? splits;
+
+  /// People split with before (the split editor's suggestions).
+  final List<String> knownPeople;
 
   @override
   State<TransactionsPage> createState() => _TransactionsPageState();
@@ -55,6 +71,14 @@ class _TransactionsPageState extends State<TransactionsPage> {
       _Filter.split => t.splitWith.isNotEmpty,
       _Filter.ai => t.source == TxnSource.ai,
     };
+  }
+
+  /// Long press: the split editor straight away.
+  Future<void> _split(BuildContext context, Txn tx) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final done = await showSplitEditor(context, tx, actions: widget.splits!, knownPeople: widget.knownPeople);
+    if (done == null) return;
+    messenger?.showSnackBar(SnackBar(content: Text(done == SplitEdit.saved ? 'Split saved.' : 'Split deleted.')));
   }
 
   String _dayLabel(DateTime d) {
@@ -118,7 +142,7 @@ class _TransactionsPageState extends State<TransactionsPage> {
                       (_Filter.all, 'All'),
                       (_Filter.spent, 'Spent'),
                       (_Filter.received, 'Received'),
-                      // Only when something is split (no source yet on the phone).
+                      // Only when something is split.
                       if (widget.txns.any((t) => t.splitWith.isNotEmpty)) (_Filter.split, 'Split'),
                       (_Filter.ai, 'Read by AI'),
                     ])
@@ -188,7 +212,18 @@ class _TransactionsPageState extends State<TransactionsPage> {
                       indent: 52,
                       children: [
                         for (final tx in txns)
-                          TxnRow(tx, onTap: () => showTxnSheet(context, tx, details: widget.details, decisions: widget.decisions)),
+                          TxnRow(
+                            tx,
+                            onTap: () => showTxnSheet(
+                              context,
+                              tx,
+                              details: widget.details,
+                              decisions: widget.decisions,
+                              splits: widget.splits,
+                              knownPeople: widget.knownPeople,
+                            ),
+                            onLongPress: widget.splits == null || tx.id == null ? null : () => _split(context, tx),
+                          ),
                       ],
                     ),
                   ),

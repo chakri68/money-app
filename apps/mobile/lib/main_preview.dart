@@ -11,6 +11,7 @@ import 'features/activity/txn_sheet.dart';
 import 'features/overview/overview_page.dart';
 import 'features/review/review_page.dart';
 import 'features/setup/first_run_page.dart';
+import 'features/splits/split_editor.dart';
 import 'features/splits/splits_page.dart';
 import 'preview/sample_settings.dart';
 import 'preview/sample_setup.dart';
@@ -55,7 +56,7 @@ class _PreviewAppState extends State<PreviewApp> {
   @override
   void initState() {
     super.initState();
-    // ?open=settings|txn|message opens that page or sheet (screenshots).
+    // ?open=settings|txn|message|split opens that page or sheet (screenshots).
     final open = Uri.base.queryParameters['open'];
     if (open != null) WidgetsBinding.instance.addPostFrameCallback((_) => _open(open));
   }
@@ -69,7 +70,18 @@ class _PreviewAppState extends State<PreviewApp> {
       case 'settings':
         _openSettings(context);
       case 'txn' when data.txns.isNotEmpty:
-        showTxnSheet(context, data.txns.first, details: _source, decisions: _source);
+        showTxnSheet(
+          context,
+          data.txns.first,
+          details: _source,
+          decisions: _source,
+          splits: _source,
+          knownPeople: data.knownPeople,
+        );
+      case 'split' when data.txns.isNotEmpty:
+        // The split editor on a split payment (screenshots).
+        final txn = data.txns.firstWhere((t) => t.split != null, orElse: () => data.txns.first);
+        showSplitEditor(context, txn, actions: _source, knownPeople: data.knownPeople);
       case 'message':
         final id = data.review.map((i) => i.id).nonNulls.firstOrNull;
         if (id != null) showMessageSheet(context, () => _source.message(id));
@@ -143,6 +155,8 @@ class _PreviewAppState extends State<PreviewApp> {
                       onSettings: () => _openSettings(context),
                       details: _source,
                       decisions: _source,
+                      splits: _source,
+                      onSplits: () => go(2),
                     ),
                   ),
                 ),
@@ -154,12 +168,21 @@ class _PreviewAppState extends State<PreviewApp> {
                     now: DateTime(2026, 11, 24, 21),
                     details: _source,
                     decisions: _source,
+                    splits: _source,
+                    knownPeople: data.knownPeople,
                   ),
                 ),
                 MoneyView(
                   model: _money,
                   title: 'Splits',
-                  builder: (_, data) => SplitsPage(people: data.people),
+                  builder: (_, data) => SplitsPage(
+                    people: data.people,
+                    txns: data.txns,
+                    actions: _source,
+                    details: _source,
+                    decisions: _source,
+                    knownPeople: data.knownPeople,
+                  ),
                 ),
                 MoneyView(
                   model: _money,

@@ -261,7 +261,8 @@ void main() {
       await store.close();
 
       final after = sqlite3.open(path);
-      expect(after.select('PRAGMA user_version').single.values.single, 2);
+      // Upgraded to the current version (2 → 3 adds the split tables).
+      expect(after.select('PRAGMA user_version').single.values.single, 3);
       for (final t in ['accounts', 'txns', 'evidence', 'upcoming']) {
         expect(after.select('SELECT * FROM "$t" ORDER BY 1').map((r) => r.values.toString()).toList(), before[t]);
       }

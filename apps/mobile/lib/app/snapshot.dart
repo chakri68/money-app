@@ -1,6 +1,9 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:money_domain/money_domain.dart' show SplitMethod, SplitParts;
 
 import 'theme.dart';
+
+export 'package:money_domain/money_domain.dart' show SplitMethod, SplitParts;
 
 /// What the screens show: built from the ledger on the phone
 /// (`lib/capture/ledger_snapshot.dart`, through a `MoneySource` in
@@ -45,7 +48,7 @@ class Txn {
     this.credit = false,
     this.account,
     this.source = TxnSource.ai,
-    this.splitWith = const [],
+    this.split,
     this.verified = true,
     this.payee,
     this.merchant,
@@ -68,7 +71,42 @@ class Txn {
   final Category category;
   final String? account; // e.g. "Card ••1287"
   final TxnSource source;
-  final List<String> splitWith;
+
+  /// How the user split it with people, if they did.
+  final TxnSplit? split;
+
+  /// This transaction split as [split] (null: not split).
+  Txn withSplit(TxnSplit? split) => Txn(
+    id: id,
+    at: at,
+    title: title,
+    amountMinor: amountMinor,
+    category: category,
+    credit: credit,
+    account: account,
+    source: source,
+    split: split,
+    verified: verified,
+    payee: payee,
+    merchant: merchant,
+  );
+
+  /// The split as the Splits tab lists it (null when not split or without
+  /// an id).
+  SplitPayment? get splitPayment => switch ((id, split)) {
+    (final id?, final split?) => SplitPayment(
+      txnId: id,
+      title: title,
+      at: at,
+      credit: credit,
+      split: split,
+      amountMinor: amountMinor,
+    ),
+    _ => null,
+  };
+
+  /// The people it is split with.
+  List<String> get splitWith => [for (final x in split?.shares ?? const <SplitShare>[]) x.name];
 
   /// Backed by a confirmed format or a validated model reading.
   final bool verified;
@@ -87,13 +125,121 @@ class UpcomingCharge {
   final String via; // "AutoPay", "E-Mandate", "Card bill"
 }
 
+/// A payment split between you and other people (spec §5, manual splits).
+/// Also what the split editor saves (`SplitActions.saveSplit`).
+class TxnSplit {
+  const TxnSplit({
+    required this.totalMinor,
+    required this.method,
+    required this.yourMinor,
+    this.yourWeight,
+    required this.shares,
+  });
+
+  /// The payment's amount when it was split. When the payment's amount
+  /// changes later (a re-read), the split keeps this and says so.
+  final int totalMinor;
+  final SplitMethod method;
+  final int yourMinor;
+
+  /// [SplitMethod.shares] only.
+  final int? yourWeight;
+
+  /// The other people's parts, in the order they were added.
+  final List<SplitShare> shares;
+
+  SplitParts get parts => SplitParts(yourMinor, [for (final x in shares) x.amountMinor]);
+}
+
+/// One other person's part of a split.
+class SplitShare {
+  const SplitShare(this.name, this.amountMinor, {this.weight, this.settled = false});
+  final String name;
+  final int amountMinor;
+
+  /// [SplitMethod.shares] only.
+  final int? weight;
+
+  /// Paid back (marked by the user).
+  final bool settled;
+}
+
+/// A split payment as the Splits tab lists it.
+class SplitPayment {
+  const SplitPayment({
+    required this.txnId,
+    required this.title,
+    required this.split,
+    this.at,
+    this.credit = false,
+    this.orphaned = false,
+    this.amountMinor,
+  });
+  final String txnId;
+  final String title;
+  final DateTime? at;
+
+  /// Money received, split: the others' parts are what you owe them.
+  final bool credit;
+  final TxnSplit split;
+
+  /// The payment is no longer recorded (its messages were found not to be a
+  /// payment, or were merged into another): the split is kept and shown,
+  /// never dropped; the user deletes it.
+  final bool orphaned;
+
+  /// The payment's amount now, when it is still recorded.
+  final int? amountMinor;
+
+  /// The payment's amount changed since it was split.
+  bool get changed => amountMinor != null && amountMinor != split.totalMinor;
+}
+
+/// One payment under a person on the Splits tab.
+class PersonShare {
+  const PersonShare({required this.payment, required this.amountMinor, required this.settled});
+  final SplitPayment payment;
+  final int amountMinor;
+  final bool settled;
+}
+
 class PersonBalance {
-  const PersonBalance(this.name, this.amountMinor);
+  const PersonBalance(this.name, this.amountMinor, {this.payments = const []});
   final String name;
 
-  /// Positive: they owe you. Negative: you owe them.
+  /// Positive: they owe you. Negative: you owe them. Open shares only.
   final int amountMinor;
+
+  /// Their parts of split payments, newest first, settled ones included.
+  final List<PersonShare> payments;
 }
+
+/// Each person's balance over [payments] (their open shares: owed to you for
+/// a payment you made, owed by you for money you received), people with a
+/// balance first (largest first), then by name. A person whose shares are
+/// all settled is listed with 0.
+List<PersonBalance> balancesOf(List<SplitPayment> payments) {
+  final byName = <String, (String, int, List<PersonShare>)>{};
+  final ordered = [...payments]
+    ..sort((a, b) => (b.at ?? DateTime(0)).compareTo(a.at ?? DateTime(0)));
+  for (final p in ordered) {
+    for (final x in p.split.shares) {
+      final key = x.name.trim().toLowerCase();
+      final (name, sum, list) = byName[key] ?? (x.name, 0, <PersonShare>[]);
+      list.add(PersonShare(payment: p, amountMinor: x.amountMinor, settled: x.settled));
+      byName[key] = (name, x.settled ? sum : sum + (p.credit ? -x.amountMinor : x.amountMinor), list);
+    }
+  }
+  final out = [for (final (name, sum, list) in byName.values) PersonBalance(name, sum, payments: list)];
+  out.sort((a, b) {
+    final c = b.amountMinor.abs().compareTo(a.amountMinor.abs());
+    return c != 0 ? c : a.name.toLowerCase().compareTo(b.name.toLowerCase());
+  });
+  return out;
+}
+
+/// What people owe you in total (positive balances).
+int owedToYou(List<PersonBalance> people) => people.fold(0, (a, p) => p.amountMinor > 0 ? a + p.amountMinor : a);
 
 /// [held]: held back, nothing to do. [check]: settle it. [format]: confirm a
 /// format. [waiting]: a parser hold the model has not read yet (it may settle
@@ -208,6 +354,7 @@ class MoneySnapshot {
     required this.review,
     this.settled = const [],
     this.trackedFrom,
+    this.knownPeople = const [],
   });
 
   /// Nothing recorded: no transactions, upcoming charges or review items.
@@ -221,7 +368,8 @@ class MoneySnapshot {
       people = const [],
       txns = const [],
       review = const [],
-      settled = const [];
+      settled = const [],
+      knownPeople = const [];
 
   final DateTime month;
   final int spentMinor;
@@ -238,7 +386,13 @@ class MoneySnapshot {
   /// Share of statement rows matched to a captured transaction (0..1), or
   /// null before the first statement import.
   final double? coverage;
+  /// Balances of the people payments are split with, each with their split
+  /// payments (orphaned ones included).
   final List<PersonBalance> people;
+
+  /// Everyone the user has split with, remembered by name (the split
+  /// editor's suggestions).
+  final List<String> knownPeople;
   final List<Txn> txns; // newest first
   final List<ReviewItem> review;
 

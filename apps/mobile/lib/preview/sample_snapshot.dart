@@ -53,7 +53,12 @@ MoneySnapshot sampleSnapshot() {
       amountMinor: 64800,
       category: Category.food,
       account: 'Card ••2391',
-      splitWith: ['Asha', 'Ravi'],
+      split: const TxnSplit(
+        totalMinor: 64800,
+        method: SplitMethod.equal,
+        yourMinor: 21600,
+        shares: [SplitShare('Asha', 21600), SplitShare('Ravi', 21600)],
+      ),
     ),
     Txn(
       id: 'sample-2',
@@ -95,6 +100,12 @@ MoneySnapshot sampleSnapshot() {
       amountMinor: 38700,
       category: Category.transport,
       account: 'Card ••2391',
+      split: const TxnSplit(
+        totalMinor: 38700,
+        method: SplitMethod.equal,
+        yourMinor: 19350,
+        shares: [SplitShare('Meera', 19350, settled: true)],
+      ),
     ),
     Txn(
       id: 'sample-7',
@@ -137,6 +148,12 @@ MoneySnapshot sampleSnapshot() {
       amountMinor: 56300,
       category: Category.food,
       account: 'Card ••2391',
+      split: const TxnSplit(
+        totalMinor: 56300,
+        method: SplitMethod.amounts,
+        yourMinor: 26300,
+        shares: [SplitShare('Asha', 30000, settled: true)],
+      ),
     ),
     Txn(
       id: 'sample-12',
@@ -145,7 +162,12 @@ MoneySnapshot sampleSnapshot() {
       amountMinor: 92000,
       category: Category.other,
       account: 'Card ••2391',
-      splitWith: ['Ravi'],
+      split: const TxnSplit(
+        totalMinor: 92000,
+        method: SplitMethod.equal,
+        yourMinor: 46000,
+        shares: [SplitShare('Ravi', 46000)],
+      ),
     ),
     Txn(
       id: 'sample-13',
@@ -225,7 +247,8 @@ MoneySnapshot sampleSnapshot() {
       UpcomingCharge(title: 'Mobile plan', amountMinor: 34900, due: DateTime(2026, 12, 6), via: 'AutoPay'),
     ],
     coverage: 0.94,
-    people: const [PersonBalance('Asha', 21600), PersonBalance('Ravi', 67600), PersonBalance('Meera', -45000)],
+    people: balancesOf([...txns.map((t) => t.splitPayment).nonNulls, ...sampleOrphanedSplits()]),
+    knownPeople: const ['Asha', 'Meera', 'Ravi', 'Kabir'],
     txns: txns,
     review: [
       const ReviewItem(
@@ -319,3 +342,20 @@ TxnDetail sampleDetail(Txn t) {
     },
   );
 }
+
+/// A made-up split whose payment is no longer recorded (orphaned): shown on
+/// the Splits tab, never dropped.
+List<SplitPayment> sampleOrphanedSplits() => [
+  SplitPayment(
+    txnId: 'sample-gone-1',
+    title: 'Concert tickets',
+    at: DateTime(2026, 11, 9, 18, 30),
+    orphaned: true,
+    split: const TxnSplit(
+      totalMinor: 180000,
+      method: SplitMethod.equal,
+      yourMinor: 90000,
+      shares: [SplitShare('Meera', 90000)],
+    ),
+  ),
+];

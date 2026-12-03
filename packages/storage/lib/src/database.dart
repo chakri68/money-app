@@ -133,13 +133,72 @@ class UserDecisions extends Table {
   Set<Column> get primaryKey => {messageId};
 }
 
-@DriftDatabase(tables: [Observations, Accounts, Txns, EvidenceRows, UpcomingItems, UserDecisions])
+/// People the user splits payments with, remembered by name (one row per
+/// name, compared by [nameKey]). Kept when their splits are deleted.
+@DataClassName('PersonRow')
+class People extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get name => text()();
+
+  /// `personKey(name)`: trimmed, spaces collapsed, lower case.
+  TextColumn get nameKey => text().unique()();
+  IntColumn get createdAt => integer()();
+}
+
+/// A payment split with people (spec §5, manual splits): one per
+/// transaction, hanging off its id. Kept apart from the ledger's own tables,
+/// so no re-read or reconcile pass touches it; when the transaction is voided
+/// the split stays (shown as orphaned).
+@DataClassName('SplitRow')
+class Splits extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get txnId => text().unique()();
+
+  /// The payment's amount and direction when it was split.
+  IntColumn get totalMinor => integer()();
+  TextColumn get direction => text()();
+
+  /// `SplitMethod.name`.
+  TextColumn get method => text()();
+  IntColumn get yourMinor => integer()();
+
+  /// `shares` only.
+  IntColumn get yourWeight => integer().nullable()();
+  IntColumn get createdAt => integer()();
+  IntColumn get updatedAt => integer()();
+}
+
+/// One other person's part of a split.
+@DataClassName('SplitShareRow')
+@TableIndex(name: 'split_shares_person', columns: {#personId})
+class SplitShares extends Table {
+  IntColumn get splitId => integer()();
+  IntColumn get personId => integer()();
+
+  /// Order in the split, from 0.
+  IntColumn get position => integer()();
+  IntColumn get amountMinor => integer()();
+
+  /// `shares` only.
+  IntColumn get weight => integer().nullable()();
+
+  /// When the user marked it paid back (null: open).
+  IntColumn get settledAt => integer().nullable()();
+
+  @override
+  Set<Column> get primaryKey => {splitId, personId};
+}
+
+@DriftDatabase(
+  tables: [Observations, Accounts, Txns, EvidenceRows, UpcomingItems, UserDecisions, People, Splits, SplitShares],
+)
 class LedgerDatabase extends _$LedgerDatabase {
   LedgerDatabase(super.e);
 
-  /// 1: the first ledger. 2: `user_decisions`.
+  /// 1: the first ledger. 2: `user_decisions`. 3: `people`, `splits`,
+  /// `split_shares`.
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
   /// Creating the schema is idempotent (`IF NOT EXISTS` for tables and
   /// indexes): another engine may be creating it in the same file right now.
@@ -148,8 +207,7 @@ class LedgerDatabase extends _$LedgerDatabase {
     onCreate: (m) async {
       for (final e in allSchemaEntities) {
         if (e is Index) {
-          final sql = e.createStatementsByDialect[SqlDialect.sqlite]!;
-          await m.createIndex(Index(e.entityName, sql.replaceFirst('CREATE INDEX ', 'CREATE INDEX IF NOT EXISTS ')));
+          await m.createIndex(_ifNotExists(e));
         } else {
           await m.create(e);
         }
@@ -161,6 +219,18 @@ class LedgerDatabase extends _$LedgerDatabase {
       from1To2: (m, schema) async {
         await m.create(schema.userDecisions);
       },
+      from2To3: (m, schema) async {
+        await m.create(schema.people);
+        await m.create(schema.splits);
+        await m.create(schema.splitShares);
+        await m.createIndex(_ifNotExists(schema.splitSharesPerson));
+      },
     ),
   );
+}
+
+/// [e] created with `IF NOT EXISTS` (tables are already: drift's `create`).
+Index _ifNotExists(Index e) {
+  final sql = e.createStatementsByDialect[SqlDialect.sqlite]!;
+  return Index(e.entityName, sql.replaceFirst('CREATE INDEX ', 'CREATE INDEX IF NOT EXISTS '));
 }

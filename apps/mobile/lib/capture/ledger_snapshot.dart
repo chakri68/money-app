@@ -9,6 +9,7 @@ import '../app/money_source.dart';
 import '../app/payee.dart';
 import '../app/review_actions.dart';
 import '../app/snapshot.dart';
+import '../app/split_actions.dart';
 import '../app/txn_detail.dart';
 import 'capture_api.dart';
 import 'ledger.dart';
@@ -50,6 +51,7 @@ Future<MoneySnapshot> snapshotFromLedger(
   final lastEnd = sameTimeLastMonth(now);
   final today = DateTime(now.year, now.month, now.day);
   final posted = await ledger.postedBetween(since: trackFrom);
+  final stored = {for (final x in await ledger.splits()) x.txnId: x};
 
   var spent = 0;
   var income = 0;
@@ -74,6 +76,7 @@ Future<MoneySnapshot> snapshotFromLedger(
         account: accountLabel(p.account),
         source: sourceOf(p.readers),
         verified: t.verified,
+        split: txnSplitOf(stored[t.id]),
       ),
     );
     if (!at.isBefore(month)) {
@@ -158,6 +161,28 @@ Future<MoneySnapshot> snapshotFromLedger(
       if (d.decision is NotPayment) _settledItem(d.record),
   ];
 
+  // Splits: those of the payments listed, then the rest (a payment before
+  // the Track-from date, or one no longer recorded: orphaned, never dropped).
+  final splitPayments = [...txns.map((t) => t.splitPayment).nonNulls];
+  final listed = {for (final p in splitPayments) p.txnId};
+  for (final x in stored.values) {
+    if (listed.contains(x.txnId)) continue;
+    final t = await ledger.txn(x.txnId);
+    final live = t != null && t.state == TxnState.posted;
+    final credit = x.direction == Direction.credit;
+    splitPayments.add(
+      SplitPayment(
+        txnId: x.txnId,
+        title: displayPayee(t?.counterparty) ?? (credit ? 'Money received' : 'Payment'),
+        at: t?.occurredAt.toLocal() ?? x.createdAt.toLocal(),
+        credit: credit,
+        split: txnSplitOf(x)!,
+        orphaned: !live,
+        amountMinor: live ? t.amountMinor : null,
+      ),
+    );
+  }
+
   return MoneySnapshot(
     month: month,
     spentMinor: spent,
@@ -167,13 +192,27 @@ Future<MoneySnapshot> snapshotFromLedger(
     dailySpendMinor: daily,
     upcoming: upcoming,
     coverage: null,
-    people: const [],
+    people: balancesOf(splitPayments),
+    knownPeople: [for (final p in await ledger.people()) p.name],
     txns: txns,
     review: review,
     settled: settled,
     trackedFrom: trackFrom,
   );
 }
+
+/// A stored split as the screens show it.
+TxnSplit? txnSplitOf(StoredSplit? s) => s == null
+    ? null
+    : TxnSplit(
+        totalMinor: s.totalMinor,
+        method: s.method,
+        yourMinor: s.yourMinor,
+        yourWeight: s.yourWeight,
+        shares: [
+          for (final x in s.shares) SplitShare(x.person.name, x.amountMinor, weight: x.weight, settled: x.settled),
+        ],
+      );
 
 /// The end (exclusive) of the like-for-like window in last month: the same
 /// day of month and time as [now], clamped to last month's end.
@@ -361,7 +400,8 @@ SettleKind settleKindOf(UserDecision d) => switch (d) {
 /// The ledger behind the screens (device only). Each [load] opens the ledger,
 /// reads it and closes it, so the headless jobs' writes are always seen.
 /// [changed] tells the screens to load again.
-class LedgerMoneySource extends ChangeNotifier implements MoneySource, TxnDetailSource, ReviewActions, MessageReader {
+class LedgerMoneySource extends ChangeNotifier
+    implements MoneySource, TxnDetailSource, ReviewActions, MessageReader, SplitActions {
   LedgerMoneySource(this.api, {this.now = DateTime.now, this.ledger});
   final CaptureApi api;
   final DateTime Function() now;
@@ -472,8 +512,41 @@ class LedgerMoneySource extends ChangeNotifier implements MoneySource, TxnDetail
     changed();
   }
 
+  /// Writes the split to the ledger (one small write, on a tap) and reloads
+  /// the screens. The ledger checks it adds up to the payment exactly.
+  @override
+  Future<void> saveSplit(String txnId, TxnSplit split) async {
+    await _read(
+      (store) => store.saveSplit(
+        txnId,
+        method: split.method,
+        yourMinor: split.yourMinor,
+        yourWeight: split.yourWeight,
+        shares: [for (final x in split.shares) ShareInput(x.name, x.amountMinor, weight: x.weight)],
+      ),
+    );
+    changed();
+  }
+
+  @override
+  Future<void> deleteSplit(String txnId) async {
+    await _read((store) => store.deleteSplit(txnId));
+    changed();
+  }
+
+  @override
+  Future<void> settleShare(String txnId, String person, {required bool settled}) async {
+    await _read((store) async {
+      final key = personKey(person);
+      final share = (await store.split(txnId))?.shares.where((x) => personKey(x.person.name) == key).firstOrNull;
+      if (share == null) throw StateError('no such share');
+      await store.settleShare(txnId, share.person.id, settled: settled);
+    });
+    changed();
+  }
+
   /// Runs [body] on the given ledger, or on one opened for it and closed
-  /// after (reads, and the user's decisions).
+  /// after (reads, the user's decisions and splits).
   Future<T> _read<T>(Future<T> Function(LedgerStore) body) async {
     final given = ledger;
     if (given != null) return body(given);

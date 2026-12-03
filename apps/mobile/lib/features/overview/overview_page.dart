@@ -6,6 +6,7 @@ import '../../app/amount.dart';
 import '../../app/money_view.dart';
 import '../../app/review_actions.dart';
 import '../../app/snapshot.dart';
+import '../../app/split_actions.dart';
 import '../../app/surfaces.dart';
 import '../../app/theme.dart';
 import '../../app/txn_detail.dart';
@@ -19,8 +20,8 @@ const _months = [
 String monthName(DateTime d) => _months[d.month - 1];
 String shortDate(DateTime d) => '${d.day} ${_months[d.month - 1].substring(0, 3)}';
 
-/// Splits have no data source until email receipts are read.
-const splitsEmptyText = 'Splits come with email receipts.';
+/// How to split a payment, when nothing is split yet.
+const splitsEmptyText = 'Split a payment from Activity: open it, or press and hold it.';
 
 /// The Settings gear; disabled without [onSettings].
 Widget settingsButton(VoidCallback? onSettings) =>
@@ -37,6 +38,8 @@ class OverviewPage extends StatelessWidget {
     this.onSettings,
     this.details,
     this.decisions,
+    this.splits,
+    this.onSplits,
   });
   final MoneySnapshot data;
   final VoidCallback? onSeeAll;
@@ -50,6 +53,12 @@ class OverviewPage extends StatelessWidget {
 
   /// Undo for the user's decisions behind a transaction, in its sheet.
   final ReviewActions? decisions;
+
+  /// Splitting a payment from its sheet.
+  final SplitActions? splits;
+
+  /// Opens the Splits tab (the Splits card).
+  final VoidCallback? onSplits;
 
   @override
   Widget build(BuildContext context) {
@@ -139,7 +148,7 @@ class OverviewPage extends StatelessWidget {
         const SizedBox(height: Space.md),
         // Coverage needs a statement: no card until there is one.
         if (coverage == null)
-          _PeopleCard(people: data.people)
+          _PeopleCard(people: data.people, onTap: onSplits)
         else
           IntrinsicHeight(
             child: Row(
@@ -147,7 +156,7 @@ class OverviewPage extends StatelessWidget {
               children: [
                 Expanded(child: _CoverageCard(coverage: coverage)),
                 const SizedBox(width: Space.md),
-                Expanded(child: _PeopleCard(people: data.people)),
+                Expanded(child: _PeopleCard(people: data.people, onTap: onSplits)),
               ],
             ),
           ),
@@ -166,7 +175,17 @@ class OverviewPage extends StatelessWidget {
                   indent: 52,
                   children: [
                     for (final tx in data.txns.take(5))
-                      TxnRow(tx, onTap: () => showTxnSheet(context, tx, details: details, decisions: decisions)),
+                      TxnRow(
+                        tx,
+                        onTap: () => showTxnSheet(
+                          context,
+                          tx,
+                          details: details,
+                          decisions: decisions,
+                          splits: splits,
+                          knownPeople: data.knownPeople,
+                        ),
+                      ),
                   ],
                 ),
         ),
@@ -202,6 +221,19 @@ class _SpendCard extends StatelessWidget {
             alignment: Alignment.centerLeft,
             child: Amount(data.spentMinor, compact: true, style: heroAmountStyle(context)),
           ),
+          // Spend counts the full payments; what people owe you back is a
+          // receivable, shown beside it (decisions.md).
+          if (owedToYou(data.people) case final owed when owed > 0) ...[
+            const SizedBox(height: Space.xs),
+            Row(
+              children: [
+                Icon(Icons.call_split, size: 14, color: c.accent),
+                const SizedBox(width: Space.xs),
+                Amount(owed, compact: true, credit: true, style: t.bodySmall?.copyWith(fontWeight: FontWeight.w600)),
+                Text(' owed to you', style: t.bodySmall?.copyWith(color: c.muted)),
+              ],
+            ),
+          ],
           const SizedBox(height: Space.xl),
           SizedBox(
             height: 56,
@@ -492,16 +524,18 @@ class _Ring extends CustomPainter {
 }
 
 class _PeopleCard extends StatelessWidget {
-  const _PeopleCard({required this.people});
+  const _PeopleCard({required this.people, this.onTap});
   final List<PersonBalance> people;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final c = AppColors.of(context);
-    final owed = people.where((p) => p.amountMinor > 0).fold(0, (a, p) => a + p.amountMinor);
+    final owed = owedToYou(people);
     final owe = people.where((p) => p.amountMinor < 0).fold(0, (a, p) => a - p.amountMinor);
     return Surface(
+      onTap: onTap,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

@@ -5,3 +5,4 @@ library;
 export 'src/connection.dart';
 export 'src/database.dart' show LedgerDatabase;
 export 'src/ledger_store.dart';
+export 'src/split_records.dart';

@@ -6,10 +6,12 @@ library;
 import 'dart:convert';
 
 import 'package:drift/drift.dart';
+import 'package:money_domain/money_domain.dart';
 import 'package:money_ingestion/money_ingestion.dart';
 import 'package:money_reconciliation/money_reconciliation.dart';
 
 import 'database.dart';
+import 'split_records.dart';
 
 /// Counts for the home screen.
 final class LedgerSummary {
@@ -612,6 +614,180 @@ final class LedgerStore {
       upcoming: row.read<int>('upcoming'),
     );
   }
+
+  // --- Splits (the user's own records; no record or reconcile pass touches
+  // them) ------------------------------------------------------------------
+
+  /// Everyone the user has split a payment with, by name.
+  Future<List<Person>> people() async => [
+    for (final r in await (_db.select(_db.people)..orderBy([(p) => OrderingTerm.asc(p.nameKey)])).get())
+      Person(id: r.id, name: r.name),
+  ];
+
+  /// Splits the posted transaction [txnId]: [yourMinor] is yours, [shares]
+  /// the others' parts ([yourWeight] and the shares' weights for
+  /// [SplitMethod.shares]). One database transaction: new names are
+  /// remembered as people, and an existing split of the transaction is
+  /// replaced; a share keeps its settled mark when that person's amount is
+  /// unchanged. Throws [StateError] when the transaction is not posted, and
+  /// [InvalidSplit] when the parts do not add up to its amount exactly, a
+  /// part is negative, or a name is blank or given twice.
+  Future<StoredSplit> saveSplit(
+    String txnId, {
+    required SplitMethod method,
+    required int yourMinor,
+    int? yourWeight,
+    required List<ShareInput> shares,
+  }) => _db.transaction(() async {
+    await _writeLock();
+    final t = await txn(txnId);
+    if (t == null || t.state != TxnState.posted) throw StateError('only a posted payment can be split');
+    final keys = <String>{};
+    for (final s in shares) {
+      final k = personKey(s.name);
+      if (k.isEmpty) throw const InvalidSplit('a name is blank');
+      if (!keys.add(k)) throw const InvalidSplit('a person is named twice');
+    }
+    checkSplit(t.amountMinor, SplitParts(yourMinor, [for (final s in shares) s.amountMinor]));
+    final now = _clock().millisecondsSinceEpoch;
+
+    final personIds = <int>[];
+    for (final s in shares) {
+      final k = personKey(s.name);
+      final found = await (_db.select(_db.people)..where((p) => p.nameKey.equals(k))).getSingleOrNull();
+      personIds.add(
+        found?.id ??
+            await _db
+                .into(_db.people)
+                .insert(
+                  PeopleCompanion.insert(
+                    name: s.name.trim().replaceAll(RegExp(r'\s+'), ' '),
+                    nameKey: k,
+                    createdAt: now,
+                  ),
+                ),
+      );
+    }
+
+    final old = await (_db.select(_db.splits)..where((r) => r.txnId.equals(txnId))).getSingleOrNull();
+    final int splitId;
+    var kept = <int, SplitShareRow>{};
+    final row = SplitsCompanion(
+      txnId: Value(txnId),
+      totalMinor: Value(t.amountMinor),
+      direction: Value(t.direction.name),
+      method: Value(method.name),
+      yourMinor: Value(yourMinor),
+      yourWeight: Value(method == SplitMethod.shares ? yourWeight : null),
+      updatedAt: Value(now),
+    );
+    if (old == null) {
+      splitId = await _db.into(_db.splits).insert(row.copyWith(createdAt: Value(now)));
+    } else {
+      splitId = old.id;
+      kept = {
+        for (final r in await (_db.select(_db.splitShares)..where((r) => r.splitId.equals(splitId))).get())
+          r.personId: r,
+      };
+      await (_db.update(_db.splits)..where((r) => r.id.equals(splitId))).write(row);
+      await (_db.delete(_db.splitShares)..where((r) => r.splitId.equals(splitId))).go();
+    }
+    for (final (i, s) in shares.indexed) {
+      final before = kept[personIds[i]];
+      await _db
+          .into(_db.splitShares)
+          .insert(
+            SplitSharesCompanion.insert(
+              splitId: splitId,
+              personId: personIds[i],
+              position: i,
+              amountMinor: s.amountMinor,
+              weight: Value(method == SplitMethod.shares ? s.weight : null),
+              settledAt: Value(before != null && before.amountMinor == s.amountMinor ? before.settledAt : null),
+            ),
+          );
+    }
+    return (await split(txnId))!;
+  });
+
+  /// Removes the split of [txnId] (its people stay remembered). False when
+  /// there was none.
+  Future<bool> deleteSplit(String txnId) => _db.transaction(() async {
+    await _writeLock();
+    final old = await (_db.select(_db.splits)..where((r) => r.txnId.equals(txnId))).getSingleOrNull();
+    if (old == null) return false;
+    await (_db.delete(_db.splitShares)..where((r) => r.splitId.equals(old.id))).go();
+    await (_db.delete(_db.splits)..where((r) => r.id.equals(old.id))).go();
+    return true;
+  });
+
+  /// Marks [personId]'s share of the split of [txnId] paid back
+  /// ([settled]), or open again (undo). Throws [StateError] when there is no
+  /// such share.
+  Future<void> settleShare(String txnId, int personId, {required bool settled}) => _db.transaction(() async {
+    final split = await (_db.select(_db.splits)..where((r) => r.txnId.equals(txnId))).getSingleOrNull();
+    final n = split == null
+        ? 0
+        : await (_db.update(_db.splitShares)..where((r) => r.splitId.equals(split.id) & r.personId.equals(personId)))
+              .write(SplitSharesCompanion(settledAt: Value(settled ? _clock().millisecondsSinceEpoch : null)));
+    if (n == 0) throw StateError('no such share');
+  });
+
+  /// The split of [txnId], if it is split.
+  Future<StoredSplit?> split(String txnId) async {
+    final r = await (_db.select(_db.splits)..where((s) => s.txnId.equals(txnId))).getSingleOrNull();
+    if (r == null) return null;
+    return (await _splitsOf([r])).single;
+  }
+
+  /// Every stored split, newest first (whatever its transaction's state:
+  /// a voided or missing one is the caller's to show, never dropped here).
+  Future<List<StoredSplit>> splits() async => _splitsOf(
+    await (_db.select(
+      _db.splits,
+    )..orderBy([(s) => OrderingTerm.desc(s.createdAt), (s) => OrderingTerm.desc(s.id)])).get(),
+  );
+
+  Future<List<StoredSplit>> _splitsOf(List<SplitRow> rows) async {
+    if (rows.isEmpty) return const [];
+    final ids = {for (final r in rows) r.id};
+    final q =
+        _db.select(_db.splitShares).join([innerJoin(_db.people, _db.people.id.equalsExp(_db.splitShares.personId))])
+          ..where(_db.splitShares.splitId.isIn(ids))
+          ..orderBy([OrderingTerm.asc(_db.splitShares.position)]);
+    final shares = <int, List<StoredShare>>{};
+    for (final j in await q.get()) {
+      final s = j.readTable(_db.splitShares);
+      final p = j.readTable(_db.people);
+      (shares[s.splitId] ??= []).add(
+        StoredShare(
+          person: Person(id: p.id, name: p.name),
+          amountMinor: s.amountMinor,
+          weight: s.weight,
+          settledAt: _time(s.settledAt),
+        ),
+      );
+    }
+    return [
+      for (final r in rows)
+        StoredSplit(
+          txnId: r.txnId,
+          totalMinor: r.totalMinor,
+          direction: Direction.values.byName(r.direction),
+          method: SplitMethod.values.byName(r.method),
+          yourMinor: r.yourMinor,
+          yourWeight: r.yourWeight,
+          shares: shares[r.id] ?? const [],
+          createdAt: DateTime.fromMillisecondsSinceEpoch(r.createdAt, isUtc: true),
+          updatedAt: DateTime.fromMillisecondsSinceEpoch(r.updatedAt, isUtc: true),
+        ),
+    ];
+  }
+
+  /// Takes the write lock before anything is read in this transaction (as
+  /// [record] does with its first write): another engine's write is waited
+  /// out with busy_timeout instead of failing a read-then-write upgrade.
+  Future<void> _writeLock() => _db.customUpdate('UPDATE people SET id = id WHERE id < 0', updates: {_db.people});
 }
 
 ObservationRecord _record(ObservationRow r) => ObservationRecord(

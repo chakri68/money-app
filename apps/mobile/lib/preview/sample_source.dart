@@ -1,9 +1,11 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:money_domain/money_domain.dart' show checkSplit;
 
 import '../app/money_source.dart';
 import '../app/review_actions.dart';
+import '../app/split_actions.dart';
 import '../app/snapshot.dart';
 import '../app/txn_detail.dart';
 import 'sample_snapshot.dart';
@@ -12,15 +14,20 @@ import 'sample_snapshot.dart';
 enum SampleState { data, empty, loading, unavailable }
 
 /// Sample data for the web preview. Its transactions' detail sheets show
-/// made-up messages. Review items can be settled and undone: the decisions
-/// live in memory only (until the preview reloads), and it notifies so the
-/// screens reload, as the ledger source does.
-class SampleMoneySource extends ChangeNotifier implements MoneySource, TxnDetailSource, ReviewActions, MessageReader {
+/// made-up messages. Review items can be settled and undone, and payments
+/// split, edited, settled and deleted: the changes live in memory only
+/// (until the preview reloads), and it notifies so the screens reload, as
+/// the ledger source does.
+class SampleMoneySource extends ChangeNotifier
+    implements MoneySource, TxnDetailSource, ReviewActions, MessageReader, SplitActions {
   SampleMoneySource([this.state = SampleState.data]);
   final SampleState state;
 
   /// The user's decisions, by review item id.
   final _decisions = <String, Settlement>{};
+
+  /// Splits saved or deleted (null) in the preview, by transaction id.
+  final _splits = <String, TxnSplit?>{};
 
   @override
   Future<MoneySnapshot> load() => switch (state) {
@@ -45,6 +52,23 @@ class SampleMoneySource extends ChangeNotifier implements MoneySource, TxnDetail
       for (final MapEntry(:key, :value) in _decisions.entries)
         if (value.kind == SettleKind.payment && items[key] != null) _paymentTxn(key, items[key]!),
     ];
+    final txns = [
+      for (final t in [...paid, ...s.txns])
+        if (t.id != null && _splits.containsKey(t.id)) t.withSplit(_splits[t.id]) else t,
+    ];
+    final orphans = [
+      for (final p in sampleOrphanedSplits())
+        if (!_splits.containsKey(p.txnId))
+          p
+        else if (_splits[p.txnId] case final split?)
+          SplitPayment(txnId: p.txnId, title: p.title, at: p.at, orphaned: true, split: split),
+    ];
+    final names = {...s.knownPeople};
+    for (final split in _splits.values.nonNulls) {
+      for (final x in split.shares) {
+        if (!names.any((n) => n.toLowerCase() == x.name.toLowerCase())) names.add(x.name);
+      }
+    }
     return MoneySnapshot(
       month: s.month,
       spentMinor: s.spentMinor + paid.fold(0, (a, t) => a + t.amountMinor),
@@ -53,8 +77,9 @@ class SampleMoneySource extends ChangeNotifier implements MoneySource, TxnDetail
       dailySpendMinor: s.dailySpendMinor,
       upcoming: s.upcoming,
       coverage: s.coverage,
-      people: s.people,
-      txns: [...paid, ...s.txns],
+      people: balancesOf([...txns.map((t) => t.splitPayment).nonNulls, ...orphans]),
+      knownPeople: names.toList(),
+      txns: txns,
       review: [for (final i in s.review) if (!_decisions.containsKey(i.id)) i],
       settled: [
         for (final i in s.review)
@@ -105,6 +130,39 @@ class SampleMoneySource extends ChangeNotifier implements MoneySource, TxnDetail
   @override
   Future<void> undo(String messageId) async {
     _decisions.remove(messageId);
+    notifyListeners();
+  }
+
+  @override
+  Future<void> saveSplit(String txnId, TxnSplit split) async {
+    checkSplit(split.totalMinor, split.parts);
+    _splits[txnId] = split;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> deleteSplit(String txnId) async {
+    _splits[txnId] = null;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> settleShare(String txnId, String person, {required bool settled}) async {
+    final current = _splits.containsKey(txnId)
+        ? _splits[txnId]
+        : (sampleSnapshot().txns.where((t) => t.id == txnId).firstOrNull?.split ??
+              sampleOrphanedSplits().where((p) => p.txnId == txnId).firstOrNull?.split);
+    if (current == null) throw StateError('no such split');
+    _splits[txnId] = TxnSplit(
+      totalMinor: current.totalMinor,
+      method: current.method,
+      yourMinor: current.yourMinor,
+      yourWeight: current.yourWeight,
+      shares: [
+        for (final x in current.shares)
+          x.name == person ? SplitShare(x.name, x.amountMinor, weight: x.weight, settled: settled) : x,
+      ],
+    );
     notifyListeners();
   }
 }

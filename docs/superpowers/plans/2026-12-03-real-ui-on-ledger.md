@@ -150,3 +150,27 @@ Pinterest finance-app references):
 - Check: web preview screenshots in both themes at 412 px (headless Chrome) for
   every screen; widget tests still green.
 Commit: `Restyle: solid surfaces, emerald accent, glass only on floating chrome`.
+
+### Task 8: Split a payment from Activity
+The owner (2026-12-03): "Allow splits from activity too". First slice of spec
+§5 (manual splits; the allocation engine, rules, receipts and settlement
+matching stay P2).
+- Detail sheet (and a swipe/long-press on an Activity row) → **Split**: pick
+  people (add by name; remembered), equal by default or custom amounts/shares;
+  the shares must add up to the payment exactly (int paise, remainder paise to
+  you, tested); your share included.
+- Stored in the ledger (new tables `people`, `splits`, `split_shares` in
+  `packages/storage`, Drift step migration v2→v3, `CREATE TABLE IF NOT EXISTS`
+  style like v1→v2); the split math in `packages/domain` (pure Dart, property
+  tests: shares sum to the total, never negative). A split hangs off the
+  transaction id and survives re-reads and reconcile-all; if the transaction
+  disappears (detach), the split is shown as orphaned, never silently dropped.
+- Splits tab: per-person balance (they owe you / you owe them), the split
+  payments under each person, **Settle** (mark a share paid, undo). Overview's
+  Splits card shows the total owed to you. Activity rows show the split chip;
+  the "Split" filter works on real data. Edit and delete a split from the sheet.
+- Spend counts only your share? No: Overview keeps counting the full payment
+  for now (a split is a receivable); show "₹X owed to you" beside it. Record
+  this in decisions.md.
+- Preview: sample people and splits. Widget tests for split create/edit/settle.
+Commit: `Split a payment with people`.

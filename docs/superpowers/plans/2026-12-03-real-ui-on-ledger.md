@@ -1,0 +1,99 @@
+# The real UI on the phone, on the ledger: Implementation Plan
+
+Branch `real-ui` off `main` (f31dd7a). The owner (2026-12-03): the app on the
+phone "looks shit"; asked to dive in with the existing glass designs and check
+the result. The designs exist only in the web preview with sample data
+(`lib/main_preview.dart`, `lib/preview/sample_snapshot.dart`); the phone shows
+placeholders (`lib/app/shell.dart` `devicePages`) and the capture spike screen
+(`lib/features/activity/activity_page.dart`). The ledger (`packages/storage`,
+`apps/mobile/lib/capture/ledger.dart`) now holds posted transactions, reviews
+and upcoming items, filtered by the Track-from date.
+
+## Design (controller's calls; the owner handed over the how)
+
+- **Keep the existing look**: glass surfaces (`lib/app/glass.dart`), theme,
+  the preview pages' layouts. Improve where real data needs it; no restyle.
+- **Screens take a `MoneySnapshot`** (`lib/app/snapshot.dart`), built from the
+  ledger by a loader that only reads saved state (ADR-002). The preview keeps
+  sample data. Extend `MoneySnapshot` where the real data needs it (e.g. a txn
+  id for the detail sheet, review item ids); keep the preview compiling.
+- **Categories**: the ledger has none. A small data table of payee keywords →
+  `Category` (Swiggy/Zomato → food, Uber/Rapido/Ola → transport, Zepto/Blinkit/
+  BigBasket → groceries, Amazon/Flipkart/Myntra → shopping, SIP/mutual fund/
+  Zerodha/Groww → investments, credits → income, else other). Data, not code
+  branches; India-first like the region pack. User editing is out of scope.
+- **Overview** from the ledger: spent this month (debits posted, tracked),
+  last month for the "vs" chip, income, left this month, daily spend bars,
+  category bar, upcoming charges (ledger upcoming items due from today),
+  "N things to check" (review count). **Coverage** needs statements: hide the
+  card while `coverage == null`. **Splits** has no data source yet: the Splits
+  card/tab shows a plain empty state ("Splits come with email receipts").
+- **Activity tab** = the real transaction list (`TransactionsPage`) from the
+  ledger, newest first, search and filter chips working on real data. The old
+  spike content (track-from row, import history, model card, AI reading card,
+  formats card, rules, jobs) moves to a **Settings** page reachable from the
+  Overview header (gear icon) — same widgets, regrouped, nothing lost.
+- **Transaction detail sheet**: tap a row → bottom sheet with amount, payee,
+  time, account, reader (AI / your format / parser), verified, and the
+  messages linked to it (time + sender only — never the SMS body in logs; the
+  body may be shown on screen to the owner since it is their own data).
+- **Review tab** from the ledger's review items, each with what's unclear and
+  actions to settle it: **It's a payment** (post it), **Same as …** (attach to
+  a candidate transaction), **Not a payment** (ignore). A settled decision is
+  the user's: stored in the ledger, survives re-reads and reconcile-all
+  (decide() must respect a user decision for that message), and can be undone
+  from the detail sheet. Unknown-format items keep linking to the existing fix
+  format flow.
+- **First run** (no Track-from date saved and no stored messages, or a
+  "setup done" flag absent): a guided flow — SMS permission → Track from (the
+  three choices) → import → model (import .litertlm, or skip: works without
+  it) → done. Existing installs with data skip it (mark done).
+- **Empty and loading states** on every screen (no data yet, model reading in
+  progress, ledger unavailable on the core flavor → friendly message).
+- **Web preview builds again**: the UI must not import `packages/storage`
+  (dart:ffi) on web; put the ledger behind an interface / conditional import so
+  `flutter build web -t lib/main_preview.dart` works. Preview gains the
+  Settings page and detail sheet with sample data.
+
+## Global Constraints
+- Read `CLAUDE.md`, `docs/architecture/decisions.md`, ADR-002/003/004 first.
+- Screens only read saved state and start/stop jobs (ADR-002); no long work in a screen.
+- Money is int paise; `packages/domain` does not import Flutter.
+- Never log or commit SMS/email content; synthetic test data only.
+- Capture safety and ledger invariants (one payment = one transaction, never post a non-payment) hold.
+- Material from `package:material_ui/material_ui.dart`; `Glass` surfaces.
+- Checks before each commit: `dart test` in each touched package; `export PATH=$HOME/development/flutter/bin:$PATH; cd apps/mobile && flutter analyze && flutter test`; `flutter build web -t lib/main_preview.dart` (from Task 1 on); if Kotlin changed, both debug APK flavors.
+- Commit trailer: your own session's Co-Authored-By line. Never push. Do not spawn subagents.
+- Update `docs/architecture/decisions.md` (new rows) and `docs/TODO.md` (Done with hashes of earlier commits) in each task's commit.
+
+## Review Focus
+- Numbers on screen match the ledger (no double counting, tracked range only, paise exact, credits vs debits).
+- User decisions on review items persist through re-reads and reconcile-all, and undo works.
+- Nothing lost from the old Activity screen; first run cannot strand an existing install.
+- Screens read saved state only; no SMS content in logs.
+- Widget tests check real behaviour; preview builds for web.
+
+### Task 1: Web preview builds again; ledger behind an interface
+Make `flutter build web -t lib/main_preview.dart` succeed (no dart:ffi on web)
+while the device app keeps the real ledger. Add a test or check that guards it
+(e.g. a CI-style script or test noted in CLAUDE.md). Commit: `Preview builds for the web again`.
+
+### Task 2: Ledger → MoneySnapshot, categories, Overview and Activity on the phone; Settings page
+Loader from the ledger (storage read APIs as needed, tested), category table,
+`devicePages` shows Overview, TransactionsPage, Splits (empty state), Review
+(read-only list for now); Settings page from the Overview gear holds all the
+old Activity spike controls; empty/loading states; preview updated.
+Commit: `Overview and Activity from the ledger; Settings page`.
+
+### Task 3: Transaction detail sheet
+Tap a transaction → sheet with fields, reader, verified, linked messages; in
+preview with sample data. Commit: `Transaction detail sheet`.
+
+### Task 4: Review screen that settles items
+User decisions (payment / same as / not a payment) stored in the ledger,
+respected by decide() and reconcile-all, undo from the detail sheet; tests in
+reconciliation, storage and app. Commit: `Review items can be settled`.
+
+### Task 5: First-run flow
+Guided setup for new installs; existing installs skip it. Widget tests.
+Commit: `First-run setup`.

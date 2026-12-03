@@ -311,15 +311,41 @@ void main() {
       await r.center.post(r.nudge('a'));
       await r.prefs.write(Prefs.quietHours, const QuietHours(startMinute: 22 * 60, endMinute: 9 * 60));
       await r.center.post(r.nudge('b', kind: NudgeKind.renewal));
-      await r.prefs.write(Prefs.quietHours, const QuietHours());
       r.jobs.scheduled.clear();
+      // The first one is due, but quiet hours now last until 09:00: it waits
+      // again, and the flush is scheduled for then.
       r.now = DateTime(2026, 12, 4, 8, 1);
-      expect(await r.center.flush(), 1);
+      expect(await r.center.flush(), 0);
       expect(r.jobs.scheduled[JobKind.nudgeFlush], DateTime(2026, 12, 4, 9));
       r.jobs.scheduled.clear();
       r.now = DateTime(2026, 12, 4, 9);
-      expect(await r.center.flush(), 1);
+      expect(await r.center.flush(), 2);
       expect(r.jobs.scheduled, isEmpty, reason: 'nothing waits');
+    });
+
+    test('quiet hours turned off or shortened: a flush shows what they no longer hold', () async {
+      final r = Rig(at: DateTime(2026, 12, 3, 23));
+      await r.center.post(r.nudge('held'));
+      r.now = DateTime(2026, 12, 3, 23, 5);
+      expect(await r.center.flush(), 0, reason: 'still quiet');
+      await r.prefs.write(Prefs.quietHours, const QuietHours(on: false));
+      expect(await r.center.flush(), 1);
+
+      final s = Rig(at: DateTime(2026, 12, 4, 6));
+      await s.center.post(s.nudge('early'));
+      await s.prefs.write(Prefs.quietHours, const QuietHours(endMinute: 6 * 60 + 30));
+      s.now = DateTime(2026, 12, 4, 6, 31);
+      expect(await s.center.flush(), 1, reason: 'they now end at 06:30, not 08:00');
+    });
+
+    test('one held nudge that fails to show does not lose the others', () async {
+      final r = Rig(at: DateTime(2026, 12, 3, 23));
+      await r.center.post(r.nudge('a'));
+      await r.center.post(r.nudge('b'));
+      r.now = DateTime(2026, 12, 4, 8);
+      final once = _FailOnce();
+      expect(await r.other(notifier: once).flush(), 1);
+      expect(once.shown.single.id, NudgeCenter.notificationId(NudgeKind.budget, 'b'));
     });
 
     test('a nudge held past its kind\'s staleAfter is dropped, not shown', () async {
@@ -356,4 +382,17 @@ void main() {
 class _FailingNotifier extends MemoryNudgeNotifier {
   @override
   Future<void> show(ShownNudge n) async => throw StateError('no notification service');
+}
+
+class _FailOnce extends MemoryNudgeNotifier {
+  var _failed = false;
+
+  @override
+  Future<void> show(ShownNudge n) async {
+    if (!_failed) {
+      _failed = true;
+      throw StateError('no notification service');
+    }
+    await super.show(n);
+  }
 }

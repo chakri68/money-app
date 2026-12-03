@@ -62,8 +62,11 @@ Future<void> runAppJob(
     case JobKind.digest || JobKind.reminders:
       try {
         await _withPayments(api, ledger, clock, (payments) async {
-          final c = await _context(prefs, log, clock(), payments);
           final runner = JobRunner(log: log, nudges: center);
+          // Insights up to date first (a no-op on the same day and ledger):
+          // "lapsed" and "next" depend on the date.
+          await runner.run(const InsightsEntry(), await _context(prefs, log, clock(), payments));
+          final c = await _context(prefs, log, clock(), payments);
           if (kind == JobKind.digest) {
             await runner.run(const DigestEntry(), c);
           } else {
@@ -71,9 +74,10 @@ Future<void> runAppJob(
           }
         });
       } finally {
-        // The next one, from the settings as they are now (the job runs
-        // while scheduled, so this queues it after this run).
-        await JobPlanner(jobs, now: clock).apply(JobPlan.of(await prefs.readAll()));
+        // Its own next run, from the settings as they are now (the job runs
+        // while scheduled, so this queues it after this run). Only its own:
+        // the other kind may be due and not started yet.
+        await JobPlanner(jobs, now: clock).apply(JobPlan.of(await prefs.readAll()), only: kind);
       }
   }
 }

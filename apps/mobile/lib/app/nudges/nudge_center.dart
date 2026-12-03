@@ -204,23 +204,31 @@ class NudgeCenter {
     }
   });
 
-  /// Shows the nudges whose quiet hours have ended (each decided again: a
-  /// kind turned off meanwhile stays quiet; one held past its kind's
-  /// `staleAfter` is dropped). Returns how many were shown. If some still
-  /// wait, the flush job is scheduled for the first of them.
+  /// Shows the nudges whose quiet hours have ended, or that the current
+  /// quiet hours no longer hold (turned off or shortened since), each
+  /// decided again: a kind turned off meanwhile stays quiet, one held past
+  /// its kind's `staleAfter` is dropped. Returns how many were shown. One
+  /// that fails to show is logged and the rest still show. If some still
+  /// wait, the flush job is scheduled for the first of them. Call it when
+  /// the quiet hours change (the device session does).
   Future<int> flush() => _locked(() async {
     final now = _now();
+    final quietNow = (await prefs.read(Prefs.quietHours)).contains(now);
     var shown = 0;
     for (final kind in NudgeKind.values) {
       final due = await _update(kind, (log) {
-        final due = [for (final w in log.waiting) if (!w.until.isAfter(now)) w];
+        final due = [for (final w in log.waiting) if (!w.until.isAfter(now) || !quietNow) w];
         log.waiting.removeWhere(due.contains);
         return (due, due.isNotEmpty);
       });
       for (final w in due) {
         if (now.difference(w.nudge.createdAt) > kind.staleAfter) continue;
-        // Never asks: a flush runs at app start and in jobs.
-        if (await _post(w.nudge, mayAsk: false) == NudgeOutcome.shown) shown++;
+        try {
+          // Never asks: a flush runs at app start and in jobs.
+          if (await _post(w.nudge, mayAsk: false) == NudgeOutcome.shown) shown++;
+        } on Object catch (e) {
+          debugPrint('Held nudge not shown: ${e.runtimeType}');
+        }
       }
     }
     await _scheduleFlush();

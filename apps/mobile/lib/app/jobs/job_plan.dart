@@ -120,9 +120,11 @@ class JobPlanner {
 
   JobPlan? _last;
 
-  /// Schedules (or cancels) the digest and reminders for [plan].
-  Future<void> apply(JobPlan plan) async {
-    _last = plan;
+  /// Schedules (or cancels) the digest and reminders for [plan]; with
+  /// [only], just that kind (a scheduled job's engine plans only its own
+  /// next run: planning the other kind without the log could push its
+  /// overdue, not yet started run to tomorrow).
+  Future<void> apply(JobPlan plan, {JobKind? only}) async {
     final now = _now();
     final runs = await log?.all();
     DateTime when(JobKind kind, DateTime? due, DateTime next) {
@@ -132,7 +134,9 @@ class JobPlanner {
     }
 
     final digest = plan.digest;
-    if (digest == null) {
+    if (only != null && only != JobKind.digest) {
+      // Not this one.
+    } else if (digest == null) {
       await scheduler.cancel(JobKind.digest);
     } else {
       await scheduler.schedule(
@@ -140,11 +144,16 @@ class JobPlanner {
         when(JobKind.digest, dueDigestAt(digest, now), nextDigestAt(digest, now)),
       );
     }
-    if (plan.reminders) {
+    if (only != null && only != JobKind.reminders) {
+      // Not this one.
+    } else if (plan.reminders) {
       await scheduler.schedule(JobKind.reminders, when(JobKind.reminders, dueRemindersAt(now), nextRemindersAt(now)));
     } else {
       await scheduler.cancel(JobKind.reminders);
     }
+    // Only once it is all scheduled: a failure is tried again at the next
+    // change of a setting.
+    if (only == null) _last = plan;
   }
 
   /// Reschedules whenever [prefs] change what the schedule depends on.

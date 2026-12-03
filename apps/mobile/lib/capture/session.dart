@@ -85,6 +85,31 @@ class DeviceSession {
       debugPrint('Jobs not scheduled: ${e.runtimeType}');
     }
     _unwatchPrefs ??= _planner.watch(prefs);
+    if (!_watchingQuiet) {
+      _watchingQuiet = true;
+      try {
+        _quiet = await prefs.read(Prefs.quietHours);
+      } on Object catch (e) {
+        debugPrint('Quiet hours unreadable: ${e.runtimeType}');
+      }
+      prefs.addListener(_quietChanged);
+    }
+  }
+
+  var _watchingQuiet = false;
+  QuietHours? _quiet;
+
+  /// Quiet hours changed: held nudges they no longer cover show now, and
+  /// the flush is scheduled again for the rest.
+  Future<void> _quietChanged() async {
+    try {
+      final q = await prefs.read(Prefs.quietHours);
+      final before = _quiet;
+      _quiet = q;
+      if (before != null && before != q) await nudges.flush();
+    } on Object catch (e) {
+      debugPrint('Held nudges not flushed: ${e.runtimeType}');
+    }
   }
 
   /// A job ended (called by [jobs]).
@@ -109,6 +134,7 @@ class DeviceSession {
 
   void dispose() {
     _unwatchPrefs?.call();
+    if (_watchingQuiet) prefs.removeListener(_quietChanged);
     jobs.dispose();
     source.dispose();
   }

@@ -44,6 +44,16 @@ class LightJobTest {
     }
 
     @Test
+    fun aLightJobIsNeverStartedOrCancelledLikeAModelJob() {
+        // start and cancel take their lane from screenLane first.
+        for (k in AiJobWorker.LIGHT) {
+            assertTrue(k, runCatching { AiJobWorker.screenLane(k) }.exceptionOrNull() is IllegalArgumentException)
+        }
+        assertEquals("model", AiJobWorker.screenLane("read"))
+        assertEquals("rules", AiJobWorker.screenLane("apply"))
+    }
+
+    @Test
     fun nothingPendingIsEnqueued() {
         assertEquals(ExistingWorkPolicy.REPLACE, AiJobWorker.enqueuePolicy(emptyList(), soon = false))
         assertEquals(ExistingWorkPolicy.REPLACE, AiJobWorker.enqueuePolicy(emptyList(), soon = true))

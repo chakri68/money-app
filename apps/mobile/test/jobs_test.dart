@@ -115,6 +115,82 @@ void main() {
       expect([...cut.shown, ...shown.shown].map((s) => s.id).toSet(), hasLength(3), reason: 'each once');
     });
 
+    test('records each nudge\'s real outcome; a resumed run posts again only what could not show', () async {
+      final r = Rig();
+      await r.prefs.write(Prefs.nudgeOn(NudgeKind.budget), false);
+      final entry = _Counting(
+        (now) => [
+          _nudge('r:shown', now),
+          Nudge(kind: NudgeKind.budget, title: 'Synthetic', body: 'Off', dedupeKey: 'b:off', createdAt: now),
+        ],
+      );
+      final run = (await r.runner().run(entry, await r.at(noon)))!;
+      expect(run.outcomes, {'r:shown': NudgeOutcome.shown, 'b:off': NudgeOutcome.off});
+
+      // A cut run whose nudge was rate-limited posts it again on resume.
+      final cut = JobRun(
+        kind: JobKind.reminders,
+        period: '2026-12-04',
+        startedAt: noon,
+        outcomes: const {'r:later': NudgeOutcome.rateLimited, 'r:done': NudgeOutcome.shown},
+        state: 1,
+      );
+      await r.log.save(cut);
+      final shown = MemoryNudgeNotifier();
+      final resumed = await r
+          .runner(shown)
+          .run(
+            _Counting((now) => [_nudge('r:later', now), _nudge('r:done', now)]),
+            await r.at(DateTime(2026, 12, 4, 12)),
+          );
+      expect(resumed!.outcomes['r:later'], NudgeOutcome.shown);
+      expect(shown.shown, hasLength(1), reason: 'r:done was shown before the cut');
+    });
+
+    test('a finished period whose saved state no longer decodes runs again', () async {
+      final r = Rig();
+      await r.log.save(
+        JobRun(kind: JobKind.reminders, period: '2026-12-03', startedAt: noon, finishedAt: noon, state: 'old shape'),
+      );
+      final run = (await r.runner().run(_Counting((_) => const []), await r.at(noon.add(const Duration(hours: 1)))))!;
+      expect(run.state, 1, reason: 'run again from scratch with the new code');
+      final again = (await r.runner().run(_Counting((_) => const []), await r.at(noon.add(const Duration(hours: 2)))))!;
+      expect(again.state, 1, reason: 'then idempotent');
+    });
+
+    test(
+      'a stateless alert still posts after a death between the save and the post, and once per real period',
+      () async {
+        final store = _DyingStore();
+        final prefs = Prefs(store);
+        final log = JobLog(store);
+        final notifier = MemoryNudgeNotifier();
+        JobRunner runner() => JobRunner(
+          log: log,
+          nudges: NudgeCenter(prefs: prefs, store: store, notifier: notifier),
+        );
+        Future<JobContext> at(DateTime now, List<Payment> ps) async =>
+            JobContext(now: now, prefs: await prefs.readAll(), payments: ps, insights: await log.insights());
+        final spent = [pay('a', DateTime(2026, 12, 1), 450000)];
+
+        store.dieOnNudge = true;
+        await expectLater(runner().run(const _BudgetLike(), await at(noon, spent)), throwsStateError);
+        expect((await log.last(JobKind.insights))!.state, isNotNull, reason: 'state saved before the death');
+        expect(notifier.shown, isEmpty);
+
+        store.dieOnNudge = false;
+        await runner().run(const _BudgetLike(), await at(noon.add(const Duration(minutes: 1)), spent));
+        expect(notifier.shown.single.title, 'Over 80% of the month');
+
+        // The ledger changed (a new insights period): the alert is the same
+        // real-world one, so NudgeCenter does not show it again.
+        final more = [...spent, pay('b', DateTime(2026, 12, 2), 1000)];
+        final run = (await runner().run(const _BudgetLike(), await at(noon.add(const Duration(hours: 1)), more)))!;
+        expect(run.outcomes.values.single, NudgeOutcome.duplicate);
+        expect(notifier.shown, hasLength(1));
+      },
+    );
+
     test('nothing due: nothing runs or is saved', () async {
       final r = Rig();
       expect(await r.runner().run(const DigestEntry(), await r.at(DateTime(2026, 12, 3, 9))), isNull);
@@ -151,6 +227,26 @@ void main() {
       expect(changed!.period, isNot(run.period));
       final after = (await r.log.insights())!.recurrences.single;
       expect((after.count, after.nextAt), (5, DateTime(2027, 1, 5, 10)));
+    });
+
+    test('the period carries the saved shape\'s version', () async {
+      final r = Rig();
+      expect(const InsightsEntry().periodOf(await r.at(noon)), startsWith('v${SavedInsights.version}:2026-12-03:'));
+    });
+
+    test('the cap keeps live series before lapsed ones', () async {
+      final r = Rig();
+      final ps = [
+        // 45 series that ended in 2025: lapsed, and soonest by "next".
+        for (var i = 0; i < 45; i++)
+          for (var m = 1; m <= 3; m++) pay('old$i-$m', DateTime(2025, m, 1 + i % 20), 10000 + i, payee: 'old $i'),
+        ...monthly(),
+      ];
+      await r.runner().run(const InsightsEntry(), await r.at(noon, payments: ps));
+      final saved = (await r.log.insights())!.recurrences;
+      expect(saved, hasLength(SavedInsights.maxRecurrences));
+      expect(saved.first.payeeKey, 'streamco', reason: 'the live one is kept, first');
+      expect(saved.skip(1).every((x) => x.lapsed), isTrue);
     });
 
     test('payment order does not change the period', () async {
@@ -312,4 +408,52 @@ void main() {
       expect(jobs.scheduled, isEmpty, reason: 'no longer watching');
     });
   });
+}
+
+/// Budget-like, as T8 will be: an alert from the absolute state (this
+/// month's spend over 80% of a ₹5,000 limit), keyed by the month.
+final class _BudgetLike extends JobEntry<int> {
+  const _BudgetLike();
+
+  @override
+  JobKind get kind => JobKind.insights;
+
+  @override
+  String periodOf(JobContext c) => InsightsEntry.fingerprint(c);
+
+  @override
+  JobStep<int> run(JobContext c, int? saved) {
+    final spent = c.payments.fold(0, (t, p) => t + p.amountMinor);
+    return JobStep(
+      spent,
+      nudges: [
+        if (spent * 100 >= 500000 * 80)
+          Nudge(
+            kind: NudgeKind.budget,
+            title: 'Over 80% of the month',
+            body: 'Synthetic budget',
+            dedupeKey: 'budget:${c.now.year}-${c.now.month}:total:80',
+            createdAt: c.now,
+          ),
+      ],
+    );
+  }
+
+  @override
+  Object? encode(int state) => state;
+
+  @override
+  int? decode(Object? json) => json is int ? json : null;
+}
+
+/// A store whose nudge-log writes fail while [dieOnNudge]: the process
+/// "dies" after the job saved its state and before any nudge is recorded.
+class _DyingStore extends MemoryKeyValueStore {
+  var dieOnNudge = false;
+
+  @override
+  Future<bool> update(String key, String? expected, String json) async {
+    if (dieOnNudge && key.startsWith('nudge:')) throw StateError('process died');
+    return super.update(key, expected, json);
+  }
 }

@@ -360,8 +360,9 @@ Future<void> runFormatsJob(CaptureApi api) async {
 /// verified format. Then reconciles the ledger with every stored reading
 /// ([reconcileAll]; [ledger] if given, else one opened for this run), which
 /// also records what a failed or missing ledger write left out. Idempotent;
-/// an interrupted run is finished by the next. Rewrites may rename payees,
-/// so payee memory's upkeep (`notePostedPayees`) runs before them. Returns
+/// an interrupted run is finished by the next. Rewrites and reconcile-all
+/// may rename payees, so payee memory's upkeep (`notePostedPayees`) runs
+/// first. Returns
 /// whether it recorded anything (the caller chains the insights job).
 Future<bool> runApplyJob(CaptureApi api, {bool verifiedOnly = false, LedgerStore? ledger}) =>
     withLedger(api, ledger, (ledger) => _apply(api, verifiedOnly, ledger));
@@ -417,7 +418,9 @@ Future<bool> _apply(CaptureApi api, bool verifiedOnly, LedgerStore? ledger) asyn
       changes.add((e, next));
     }
   }
-  if (ledger != null && changes.isNotEmpty) await notePostedPayees(ledger, trackFrom: from);
+  // Before any rewrite and before reconcile-all (which records stored
+  // re-readings the ledger missed): only writes what is missing.
+  if (ledger != null) await notePostedPayees(ledger, trackFrom: from);
   // Progress covers both passes: rewritten readings, then the ledger.
   final total = changes.length + (ledger == null ? 0 : events.where((e) => isTracked(e.message, from)).length);
   var recorded = 0;

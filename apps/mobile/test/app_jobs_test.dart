@@ -16,6 +16,7 @@ import 'package:money_app/capture/ai_read.dart';
 import 'package:money_app/capture/app_jobs.dart';
 import 'package:money_app/capture/capture_api.dart';
 import 'package:money_app/capture/capture_kv.dart';
+import 'package:money_app/capture/formats.dart';
 import 'package:money_ingestion/money_ingestion.dart';
 import 'package:money_storage/money_storage.dart';
 
@@ -96,7 +97,7 @@ void main() {
     final r = (await log().last(JobKind.digest))!;
     expect((r.period, r.finished), ('2026-12-15', true));
     expect(jobs.scheduled[JobKind.digest], DateTime(2026, 12, 16, 21));
-    expect(jobs.scheduled[JobKind.reminders], DateTime(2026, 12, 16, 9));
+    expect(jobs.scheduled.containsKey(JobKind.reminders), isFalse, reason: 'only its own kind');
 
     // The user moved the digest to 22:00 while tomorrow's run was queued
     // for 21:00 (it ran anyway): nothing is due at 21:00, and the run
@@ -106,6 +107,21 @@ void main() {
     await run(JobKind.digest);
     expect((await log().last(JobKind.digest))!.period, '2026-12-15', reason: 'nothing due at 21:00 now');
     expect(jobs.scheduled[JobKind.digest], DateTime(2026, 12, 16, 22));
+  });
+
+  test('a digest run plans only its own next run: an overdue reminders run is left alone', () async {
+    // Both came due in one maintenance window: today's reminders (09:00)
+    // are queued and not started when the digest runs.
+    jobs.scheduled[JobKind.reminders] = DateTime(2026, 12, 15, 9);
+    await run(JobKind.digest);
+    expect(jobs.scheduled[JobKind.reminders], DateTime(2026, 12, 15, 9));
+    expect(jobs.scheduled[JobKind.digest], DateTime(2026, 12, 16, 21));
+  });
+
+  test('digest and reminders bring insights up to date first', () async {
+    expect(await log().insights(), isNull);
+    await run(JobKind.digest);
+    expect((await log().insights())!.recurrences.single.payeeKey, 'streamco');
   });
 
   test('the digest turned off: its run is not scheduled again', () async {
@@ -136,6 +152,24 @@ void main() {
     job.store[readKey(1)] = jsonEncode(const AiRead(raw: '{}', model: 'm.litertlm', prompt: 'older', ms: 1).toJson());
     expect(await runReadJob(job, ledger: store), isTrue, reason: 'it recorded the re-read: insights is chained');
     expect(job.rawKeysAtFirstRead, {ref.raw}, reason: 'noted before the model read anything');
+  });
+
+  test('N1: apply notes payee raw keys before reconcile-all records a re-reading the ledger missed', () async {
+    const raw = 'acmefoods.4471@okbank';
+    final o = reading(amount: 9900, at: DateTime(2026, 12, 10, 12), payee: raw);
+    await store.record(message(smsMessageId(1), o), o);
+    final ref = PayeeRef.named(displayPayee(raw), credit: false, raw: raw)!;
+    final key = PayeeKey(Direction.debit, ref.key);
+    await store.setPayeeCategory(key, 'shopping');
+
+    // The stored readings are current (a first apply ran without a ledger),
+    // but the ledger lacks message 2: only reconcile-all records anything.
+    final job = JobApi([stored(1, upiA), stored(2, upiA)]);
+    await runApplyJob(job);
+    await store.record(message(smsMessageId(1), o), o);
+    expect((await store.payeeProfile(key))!.rawKeys, isEmpty);
+    expect(await runApplyJob(job, ledger: store), isTrue, reason: 'reconcile-all recorded');
+    expect((await store.payeeProfile(key))!.rawKeys, {ref.raw});
   });
 
   test('N1: a first read (nothing read before) needs no upkeep', () async {

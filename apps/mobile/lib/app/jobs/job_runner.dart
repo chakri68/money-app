@@ -20,7 +20,9 @@ class JobContext {
   final PrefValues prefs;
   final List<Payment> payments;
 
-  /// What the insights job saved last (null before its first run).
+  /// What the insights job saved last (null before its first run). For the
+  /// other jobs; the insights entry must not compare with it (it may be its
+  /// own period's state, saved before a cut).
   final SavedInsights? insights;
 }
 
@@ -55,8 +57,9 @@ abstract base class JobEntry<S> {
 }
 
 /// One run of a job kind, saved under `job:<kind>` as it goes: its period,
-/// when it started and finished, the dedupe keys of the nudges it posted
-/// and its entry's state. The last run per kind is kept (Settings shows it).
+/// when it started and finished, what `NudgeCenter` did with each nudge it
+/// posted (by dedupe key) and its entry's state. The last run per kind is
+/// kept (Settings shows it).
 @immutable
 class JobRun {
   const JobRun({
@@ -64,7 +67,7 @@ class JobRun {
     required this.period,
     required this.startedAt,
     this.finishedAt,
-    this.posted = const {},
+    this.outcomes = const {},
     this.state,
   });
 
@@ -74,17 +77,23 @@ class JobRun {
 
   /// Null while it runs, or when it was cut short (the next run resumes).
   final DateTime? finishedAt;
-  final Set<String> posted;
+
+  /// Each nudge's outcome, as `NudgeCenter.post` returned it (shown,
+  /// deferred, duplicate, off, rateLimited, …), by dedupe key.
+  final Map<String, NudgeOutcome> outcomes;
   final Object? state;
 
   bool get finished => finishedAt != null;
 
-  JobRun copyWith({DateTime? finishedAt, Set<String>? posted, Object? state}) => JobRun(
+  /// The dedupe keys posted (whatever the outcome).
+  Set<String> get posted => outcomes.keys.toSet();
+
+  JobRun copyWith({DateTime? finishedAt, Map<String, NudgeOutcome>? outcomes, Object? state}) => JobRun(
     kind: kind,
     period: period,
     startedAt: startedAt,
     finishedAt: finishedAt ?? this.finishedAt,
-    posted: posted ?? this.posted,
+    outcomes: outcomes ?? this.outcomes,
     state: state ?? this.state,
   );
 
@@ -92,7 +101,7 @@ class JobRun {
     'period': period,
     'started': startedAt.millisecondsSinceEpoch,
     'finished': finishedAt?.millisecondsSinceEpoch,
-    'posted': posted.toList(),
+    'outcomes': {for (final e in outcomes.entries) e.key: e.value.name},
     'state': state,
   };
 
@@ -105,12 +114,10 @@ class JobRun {
         final int f => DateTime.fromMillisecondsSinceEpoch(f),
         _ => null,
       },
-      posted: {
-        for (final k in switch (j['posted']) {
-          final List l => l,
-          _ => const [],
-        })
-          if (k is String) k,
+      outcomes: {
+        if (j['outcomes'] case final Map m)
+          for (final e in m.entries)
+            if ((e.key, NudgeOutcome.values.asNameMap()[e.value]) case (final String k, final NudgeOutcome o)) k: o,
       },
       state: j['state'],
     ),
@@ -163,15 +170,28 @@ class JobLog {
 /// Runs entries: idempotent per period, saving as it goes, resumable.
 ///
 /// 1. the entry's period at `now`; none due: nothing runs;
-/// 2. that period's run already finished: nothing runs (idempotent);
+/// 2. that period's run already finished: nothing runs (idempotent), unless
+///    its saved state no longer decodes (a new build changed the state's
+///    shape: the period runs again with the new code);
 /// 3. the entry runs with the state saved for the period (a run cut short
 ///    resumes with it), and its state is saved before anything is posted;
 /// 4. each nudge not yet posted in this period is posted through
-///    `NudgeCenter` (which dedupes too) and recorded at once, so a run
-///    cut short never posts one twice;
+///    `NudgeCenter` (which dedupes too) and its real outcome recorded at
+///    once, so a run cut short never posts one twice; a resumed run posts
+///    again only those that were rate-limited or lacked the permission;
 /// 5. the run is marked finished.
+///
+/// The state saved before posting is what a resumed run gets, so an entry
+/// must not derive "what is new" from comparing it with the state it saves
+/// (a cut between the save and the post would lose the nudge). Derive
+/// nudges from the absolute state, with a dedupe key for the real-world
+/// period (`budget:2026-12:80`): `NudgeCenter` then shows each once.
 class JobRunner {
   JobRunner({required this.log, required this.nudges});
+
+  /// Outcomes a resumed run posts again: they may show now.
+  static const _retry = {NudgeOutcome.rateLimited, NudgeOutcome.noPermission};
+
   final JobLog log;
   final NudgeCenter nudges;
 
@@ -180,21 +200,26 @@ class JobRunner {
     final period = entry.periodOf(context);
     if (period == null) return null;
     final last = await log.last(entry.kind);
-    if (last != null && last.period == period && last.finished) return last;
-    final resumed = last?.period == period ? last : null;
-    final step = entry.run(context, resumed == null ? null : entry.decode(resumed.state));
+    final same = last != null && last.period == period;
+    final saved = same ? entry.decode(last.state) : null;
+    if (same && last.finished && saved != null) return last;
+    // Resumed: what it saved and posted. A state this build cannot read
+    // starts the period over (its posts are kept: NudgeCenter dedupes).
+    final resumed = same ? last : null;
+    final step = entry.run(context, saved);
     var run = JobRun(
       kind: entry.kind,
       period: period,
       startedAt: resumed?.startedAt ?? context.now,
-      posted: resumed?.posted ?? const {},
+      outcomes: resumed?.outcomes ?? const {},
       state: entry.encode(step.state),
     );
     await log.save(run);
     for (final n in step.nudges) {
-      if (run.posted.contains(n.dedupeKey)) continue;
-      await nudges.post(n);
-      run = run.copyWith(posted: {...run.posted, n.dedupeKey});
+      final before = run.outcomes[n.dedupeKey];
+      if (before != null && !_retry.contains(before)) continue;
+      final outcome = await nudges.post(n);
+      run = run.copyWith(outcomes: {...run.outcomes, n.dedupeKey: outcome});
       await log.save(run);
     }
     run = run.copyWith(finishedAt: context.now);

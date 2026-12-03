@@ -110,10 +110,23 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
         /** A chained insights run waits this long, so a burst of passes makes one run. */
         const val CHAIN_DELAY_SECONDS = 10L
 
+        /** A light job's engine gets this long, then the run counts as failed (retried). */
+        const val LIGHT_TIMEOUT_MINUTES = 10L
+
         /** A light job is never scheduled further ahead than this. */
         const val MAX_SCHEDULE_DAYS = 8L
 
         private fun unique(lane: String) = "money.ai.$lane"
+
+        /**
+         * The lane of a job a screen may start or stop ([start], [cancel]):
+         * not a light job, which is only scheduled ([schedule]).
+         */
+        fun screenLane(kind: String): String {
+            val lane = LANES[kind] ?: throw IllegalArgumentException("unknown job")
+            require(kind !in LIGHT) { "light job" }
+            return lane
+        }
 
         /** The unique work name of [kind]'s lane. */
         fun uniqueName(kind: String): String =
@@ -147,7 +160,7 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
          * Blocking: call off the main thread.
          */
         fun start(context: Context, kind: String, now: Boolean = false): Boolean {
-            val lane = LANES[kind] ?: throw IllegalArgumentException("unknown job")
+            val lane = screenLane(kind)
             val wm = WorkManager.getInstance(context)
             val mode = if (kind == "read" && now) MODE_NOW else MODE_AUTO
             val active = active(context, lane)
@@ -225,7 +238,7 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
         }
 
         fun cancel(context: Context, kind: String) {
-            val lane = LANES[kind] ?: throw IllegalArgumentException("unknown job")
+            val lane = screenLane(kind)
             WorkManager.getInstance(context).cancelUniqueWork(unique(lane))
         }
 
@@ -266,6 +279,7 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
          * inexact (Doze may hold it to a maintenance window); pending work
          * survives a reboot. Blocking: call off the main thread.
          */
+        @Synchronized
         fun schedule(context: Context, kind: String, atMillis: Long?) {
             require(kind in LIGHT) { "not a light job" }
             val now = System.currentTimeMillis()
@@ -274,11 +288,17 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
             val wm = WorkManager.getInstance(context)
             val name = uniqueName(kind)
             val states = wm.getWorkInfosForUniqueWork(name).get().map { it.state }
+            // Synchronized: every engine lives in this process, so two
+            // schedule calls never interleave. A run going from ENQUEUED to
+            // RUNNING between the look and the enqueue can still be replaced
+            // (it is then cancelled while its Dart finishes, and runs again);
+            // harmless: runs are idempotent per period and nudges dedupe.
             val policy = enqueuePolicy(states, soon = atMillis == null) ?: return
             wm.enqueueUniqueWork(name, policy, lightRequest(kind, delay))
         }
 
         /** Drops a pending run of light [kind]; a running one finishes. */
+        @Synchronized
         fun unschedule(context: Context, kind: String) {
             require(kind in LIGHT) { "not a light job" }
             val wm = WorkManager.getInstance(context)
@@ -365,7 +385,9 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
 
         // Dart polls isStopped between items, so a cancel (or the system's
         // timeout) ends within one item; that item is saved or read again later.
-        val finished = done.await(6, TimeUnit.HOURS)
+        // A light job takes seconds: a hung engine must not hold one of
+        // WorkManager's few threads (the system stops plain jobs at ~10 min).
+        val finished = if (kind in LIGHT) done.await(LIGHT_TIMEOUT_MINUTES, TimeUnit.MINUTES) else done.await(6, TimeUnit.HOURS)
         main.post { engine?.destroy(); engine = null }
         // Free the model's GPU memory and RAM until the next model job.
         if (lane == "model") runCatching { LlmEngine.close() }

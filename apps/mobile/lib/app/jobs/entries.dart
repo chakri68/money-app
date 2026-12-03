@@ -16,10 +16,16 @@ import 'saved_insights.dart';
 // --- insights ---------------------------------------------------------------
 
 /// Recomputes recurrences (and, from T8 and T17, budget state and anomalies)
-/// from the ledger's payments. Its period is the day and a fingerprint of
-/// what it reads (payments and the settings it uses), so it reruns exactly
-/// when the ledger changed (or a day passed: "lapsed" and "next" move) and
-/// is a no-op otherwise.
+/// from the ledger's payments. Its period is the saved shape's version, the
+/// day and a fingerprint of what it reads (payments and the settings it
+/// uses), so it reruns exactly when the ledger changed, a day passed
+/// ("lapsed" and "next" move) or a new build saves another shape, and is a
+/// no-op otherwise.
+///
+/// Its hooks are stateless: they derive nudges from the state just computed
+/// (never by comparing with the state saved before, which a resumed run has
+/// already overwritten), with dedupe keys for the real-world period
+/// (`budget:2026-12:80`) so `NudgeCenter` shows each once (`JobRunner`).
 final class InsightsEntry extends JobEntry<SavedInsights> {
   const InsightsEntry();
 
@@ -27,24 +33,28 @@ final class InsightsEntry extends JobEntry<SavedInsights> {
   JobKind get kind => JobKind.insights;
 
   @override
-  String periodOf(JobContext c) => '${dayKey(c.now)}:${fingerprint(c)}';
+  String periodOf(JobContext c) => 'v${SavedInsights.version}:${dayKey(c.now)}:${fingerprint(c)}';
 
   @override
   JobStep<SavedInsights> run(JobContext c, SavedInsights? saved) {
     final recurrences = findRecurrences(c.payments, now: c.now);
+    // Live series first (soonest first), then lapsed ones, so years of
+    // ended series never crowd out a live subscription under the cap.
+    final kept = [...recurrences.where((r) => !r.lapsed), ...recurrences.where((r) => r.lapsed)];
     final next = SavedInsights(
       computedAt: c.now,
-      recurrences: [for (final r in recurrences.take(SavedInsights.maxRecurrences)) SavedRecurrence.of(r)],
+      recurrences: [for (final r in kept.take(SavedInsights.maxRecurrences)) SavedRecurrence.of(r)],
     );
-    return JobStep(next, nudges: [...budgetNudges(c, c.insights, next), ...unusualNudges(c, next)]);
+    return JobStep(next, nudges: [...budgetNudges(c, next), ...unusualNudges(c, next)]);
   }
 
-  /// T8: budget state from `Prefs.budgets` and alerts for thresholds newly
-  /// crossed (compare [before]). Empty until then.
-  List<Nudge> budgetNudges(JobContext c, SavedInsights? before, SavedInsights now) => const [];
+  /// T8: budget state from `Prefs.budgets` and an alert per threshold
+  /// crossed this month, keyed `budget:<month>:<budget>:<threshold>` (the
+  /// kind's 40-day dedupe makes it once a month). Stateless. Empty until then.
+  List<Nudge> budgetNudges(JobContext c, SavedInsights now) => const [];
 
-  /// T17: anomaly reasons for new payments and alerts for high scores.
-  /// Empty until then.
+  /// T17: anomaly reasons for new payments and alerts for high scores,
+  /// keyed by payment. Stateless. Empty until then.
   List<Nudge> unusualNudges(JobContext c, SavedInsights now) => const [];
 
   @override

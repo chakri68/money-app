@@ -9,8 +9,10 @@ import 'app/theme.dart';
 import 'features/activity/transactions_page.dart';
 import 'features/overview/overview_page.dart';
 import 'features/review/review_page.dart';
+import 'features/setup/first_run_page.dart';
 import 'features/splits/splits_page.dart';
 import 'preview/sample_settings.dart';
+import 'preview/sample_setup.dart';
 import 'preview/sample_source.dart';
 
 /// UI preview with made-up data, for working on screens without a phone:
@@ -19,10 +21,14 @@ import 'preview/sample_source.dart';
 void main() => runApp(const PreviewApp());
 
 class PreviewApp extends StatefulWidget {
-  const PreviewApp({super.key, this.state});
+  const PreviewApp({super.key, this.state, this.firstRun});
 
   /// The state to show; else `?state=` (data, empty, loading, unavailable).
   final SampleState? state;
+
+  /// Start on the first-run setup flow (sample actions), then the app; else
+  /// `?state=firstrun`.
+  final bool? firstRun;
 
   @override
   State<PreviewApp> createState() => _PreviewAppState();
@@ -42,6 +48,7 @@ class _PreviewAppState extends State<PreviewApp> {
     widget.state ?? SampleState.values.asNameMap()[Uri.base.queryParameters['state']] ?? SampleState.data,
   );
   late final _money = MoneyModel(_source);
+  late var _firstRun = widget.firstRun ?? Uri.base.queryParameters['state'] == 'firstrun';
 
   @override
   void dispose() {
@@ -92,51 +99,49 @@ class _PreviewAppState extends State<PreviewApp> {
           ],
         ),
       ),
-      home: AppShell(
-        initialTab: int.tryParse(Uri.base.queryParameters['tab'] ?? '') ?? 0,
-        pages: (go) => [
-          Builder(
-            builder: (context) => MoneyView(
-              model: _money,
-              title: 'Overview',
-              actions: [settingsButton(() => _openSettings(context))],
-              builder: (context, data) => OverviewPage(
-                data: data,
-                onSeeAll: () => go(1),
-                onReview: () => go(3),
-                onSettings: () => _openSettings(context),
-                details: _source,
-                decisions: _source,
-              ),
+      home: _firstRun
+          ? FirstRunPage(actions: SampleSetup(), onDone: () => setState(() => _firstRun = false))
+          : AppShell(
+              initialTab: int.tryParse(Uri.base.queryParameters['tab'] ?? '') ?? 0,
+              pages: (go) => [
+                Builder(
+                  builder: (context) => MoneyView(
+                    model: _money,
+                    title: 'Overview',
+                    actions: [settingsButton(() => _openSettings(context))],
+                    builder: (context, data) => OverviewPage(
+                      data: data,
+                      onSeeAll: () => go(1),
+                      onReview: () => go(3),
+                      onSettings: () => _openSettings(context),
+                      details: _source,
+                      decisions: _source,
+                    ),
+                  ),
+                ),
+                MoneyView(
+                  model: _money,
+                  title: 'Activity',
+                  builder: (_, data) => TransactionsPage(
+                    txns: data.txns,
+                    now: DateTime(2026, 11, 24, 21),
+                    details: _source,
+                    decisions: _source,
+                  ),
+                ),
+                MoneyView(
+                  model: _money,
+                  title: 'Splits',
+                  builder: (_, data) => SplitsPage(people: data.people),
+                ),
+                MoneyView(
+                  model: _money,
+                  title: 'Review',
+                  builder: (_, data) =>
+                      ReviewPage(items: data.review, settled: data.settled, actions: _source, messages: _source),
+                ),
+              ],
             ),
-          ),
-          MoneyView(
-            model: _money,
-            title: 'Activity',
-            builder: (_, data) => TransactionsPage(
-              txns: data.txns,
-              now: DateTime(2026, 11, 24, 21),
-              details: _source,
-              decisions: _source,
-            ),
-          ),
-          MoneyView(
-            model: _money,
-            title: 'Splits',
-            builder: (_, data) => SplitsPage(people: data.people),
-          ),
-          MoneyView(
-            model: _money,
-            title: 'Review',
-            builder: (_, data) => ReviewPage(
-              items: data.review,
-              settled: data.settled,
-              actions: _source,
-              messages: _source,
-            ),
-          ),
-        ],
-      ),
     );
   }
 }

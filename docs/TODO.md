@@ -36,6 +36,9 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   screen on; it starts on the charger with the screen off (within ~10 min, or at
   once while the app process lives), stops when the screen comes on, and a new
   SMS is still read at once; Read now works.
+- **Check first-run setup on the phone**: a fresh install (permission dialog,
+  import count, model picker, "Start" opens Overview); an upgrade with data
+  opens straight on Overview; denying SMS still lets setup finish.
 - **Check the first upgrade start on the phone**: the legacy-reading rewrite and
   the ledger backfill run while the read job runs.
 - **OTP filter drops real transaction SMS** whose footer says "do not share" /
@@ -50,7 +53,6 @@ Then:
 
 1. **The real UI on the phone, on the ledger** (the glass designs exist in the
    web preview with sample data; the phone still shows placeholder screens):
-   - First run: SMS permission, import history, model import, in one guided flow.
    - Overview: spend this month, upcoming charges, coverage meter, from the ledger.
    - Activity: the real transaction list from the ledger (one row per payment,
      its messages underneath); job and format cards move to a settings page.
@@ -91,7 +93,9 @@ Branch `real-ui`:
 - Transaction detail sheet: tap a payment (Activity or Overview's Recent) for amount, payee, time, account, category, reader, verified and its linked messages with their text, loaded on demand (`TxnDetailSource`; storage `evidenceOf`, capture channel `messages`); sample messages in the preview (`25c2d84`)
 - Review items can be settled: It's a payment, Same as (candidates with payee, time and amount), Not a payment; the user's decision is stored in the ledger (`user_decisions`, schema 2 with a Drift step migration), stands over every re-read and reconcile-all, and is undone from the transaction sheet ("Decided by you · Undo") or the Review tab's settled list (`2bcce12`)
 - User decisions post only checked amounts (`Observation.amountChecked`; `verified` needs a parsed reading); "Undo your decision" on items back in review; buttons right-aligned (`d49ccd0`)
-- Held readings (`needsReview`, skipped by the ledger) on the Review tab with their reason, the amount only when checked, Show message, candidates for Same (same amount and direction, ±3 days) and the three decisions; parser holds the model has not read wait apart when a model is installed (commit `Held readings can be settled from Review`)
+- Held readings (`needsReview`, skipped by the ledger) on the Review tab with their reason, the amount only when checked, Show message, candidates for Same (same amount and direction, ±3 days) and the three decisions; parser holds the model has not read wait apart when a model is installed (`c346fa1`; plan `3b7e86e`)
+- Review fixes: the device shell test waits for loads (no flaky `pumpAndSettle` under the spinner); the basic parser's amount-less "not a completed" holds are held back, not counted; format items not counted (`1d1f345`)
+- First-run setup for new installs: SMS permission (denied: go on, Settings later) → Track from (three choices) → import with the count → local model (picker, or skip) → done; every step skippable, Back and system back go one step back; `settings:setup` in the capture key-value store; an existing install (Track-from saved or stored messages) is marked done without the flow; the session starts after setup; preview `?state=firstrun` (commit `First-run setup`)
 
 Branch `track-from`:
 - Track from a date: import, read, record and count only from it; default start of this month, saved once; Activity row with three choices (`baddd09`); formats card and decisions follow the date (`571d0ce`)

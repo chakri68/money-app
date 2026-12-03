@@ -225,9 +225,11 @@ final class SplitRoute extends AppRoute {
   int get hashCode => Object.hash('split', txnId);
 }
 
-/// The Splits tab, optionally at one person.
+/// The Splits tab, optionally at one person: their sheet (balance, Remind).
 final class SplitsRoute extends AppRoute {
   const SplitsRoute({this.personId});
+
+  /// A remembered person's id (F7 `KnownPerson.id`), as text.
   final String? personId;
 
   @override

@@ -17,6 +17,18 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   duplicate. Both flavors install (core has no ledger, so its editor is not
   reachable yet). After the upgrade to schema 7 the existing people and
   splits are all there.
+- **Remind with a UPI pay link on the phone** (T12): Splits → a person who
+  owes → Remind. The first time it asks for your UPI ID (try a wrong one,
+  then yours); check the message's amount. "Send on WhatsApp" (a person
+  with a number) opens their chat with the text typed in, nothing sent
+  until you send it; "Other apps" opens the share sheet. Check whether
+  WhatsApp makes the `upi://` link tappable; if not, consider an https
+  pay page or sending the link alone. On the friend's phone, open the link
+  in a UPI app (GPay, PhonePe, Paytm): it pays you, the amount and note
+  filled in, your name shown. Back on the Splits tab the row says
+  "Reminded today". A phone without WhatsApp falls back to the share
+  sheet. `money://splits/<id>` (adb `am start -d`) opens that person.
+  Settings → Reminders changes the UPI ID.
 - **Digest: payments the model is still reading** (T9 review M3): the
   digest counts Review as the tab does, so holds waiting for the model (a
   read waiting for the charger at 21:00) are in neither the total nor "to

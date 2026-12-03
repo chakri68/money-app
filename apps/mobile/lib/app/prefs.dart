@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:money_domain/money_domain.dart' show normaliseVpa;
 
 import 'insights.dart' show MonthlyBudget;
 import 'kv.dart';
@@ -165,6 +166,35 @@ class Prefs extends ChangeNotifier {
     },
   );
 
+  /// The owner's own UPI id (T12): what a split reminder's pay link pays,
+  /// so a friend pays the owner. Null until the owner types it (asked once,
+  /// the first time they remind someone; changed in Settings); never guessed.
+  /// Stored normalised; a stored value that is not a UPI id reads as unset.
+  /// Written through [setOwnerUpi], which refuses anything else.
+  static final ownerUpiId = Pref<String?>(
+    'me.upiId',
+    null,
+    (v) => v == null ? null : {'v': v},
+    (j) => switch (j) {
+      {'v': final String v} => normaliseVpa(v),
+      _ => null,
+    },
+  );
+
+  /// The name a pay link shows the payer (`pn`, T12); null: none given (the
+  /// link then names the UPI id). At most [ownerNameMax] characters.
+  static final ownerName = Pref<String?>(
+    'me.name',
+    null,
+    (v) => v == null ? null : {'v': v},
+    (j) => switch (j) {
+      {'v': final String v} when v.trim().isNotEmpty => v.trim(),
+      _ => null,
+    },
+  );
+
+  static const ownerNameMax = 50;
+
   static final _version = Pref<int>('version', 0, (v) => {'v': v}, (j) => switch (j) {
     {'v': final int v} => v,
     _ => 0,
@@ -202,6 +232,20 @@ class Prefs extends ChangeNotifier {
         if (b.category != category) b,
     ];
     await write(budgets, [...kept, if (limitMinor != null) MonthlyBudget(category: category, limitMinor: limitMinor)]);
+  }
+
+  /// Saves the owner's UPI id [rawVpa] (as typed; stored normalised) and the
+  /// name pay links show ([name]; blank: none). Throws [ArgumentError] when
+  /// [rawVpa] is not a UPI id (`normaliseVpa`) or the name is longer than
+  /// [ownerNameMax]; nothing is written then. Returns the id stored.
+  Future<String> setOwnerUpi(String rawVpa, {String? name}) async {
+    final vpa = normaliseVpa(rawVpa);
+    if (vpa == null) throw ArgumentError.value(rawVpa, 'rawVpa', 'not a UPI id');
+    final n = name?.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (n != null && n.runes.length > ownerNameMax) throw ArgumentError.value(n, 'name', 'too long');
+    await write(ownerUpiId, vpa);
+    await write(ownerName, n == null || n.isEmpty ? null : n);
+    return vpa;
   }
 
   /// Saves the schema [version] (a new install, or one from before Prefs).

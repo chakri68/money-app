@@ -10,7 +10,6 @@ import 'app/links.dart';
 import 'app/money_source.dart';
 import 'app/money_view.dart';
 import 'app/nudges/nudge_center.dart';
-import 'app/person_sheet.dart';
 import 'app/prefs.dart';
 import 'app/route_focus.dart';
 import 'app/route_opener.dart';
@@ -25,6 +24,7 @@ import 'features/entry/entry_sheet.dart';
 import 'features/overview/overview_page.dart';
 import 'features/review/review_page.dart';
 import 'features/setup/first_run_page.dart';
+import 'features/splits/remind.dart';
 import 'features/splits/split_editor.dart';
 import 'features/splits/splits_page.dart';
 import 'preview/sample_settings.dart';
@@ -77,6 +77,8 @@ class _PreviewAppState extends State<PreviewApp> {
     ...sampleBudgets(Uri.base.queryParameters['budget']),
     // ?digest=weekly|off: the spending summary's setting.
     ...sampleDigest(Uri.base.queryParameters['digest']),
+    // ?upi=none: no UPI id of the owner's yet (the first reminder asks).
+    ...sampleOwnerUpi(Uri.base.queryParameters['upi']),
   });
   late final _prefs = Prefs(_kv);
   late final _nudges = NudgeCenter(prefs: _prefs, store: _kv, notifier: MemoryNudgeNotifier(), interactive: true);
@@ -94,6 +96,7 @@ class _PreviewAppState extends State<PreviewApp> {
     budgets: _source,
     bills: _source,
     activity: _activity,
+    reminders: _source.reminders,
     openSettings: _openSettings,
     now: () => _sampleNow,
   );
@@ -103,7 +106,7 @@ class _PreviewAppState extends State<PreviewApp> {
   @override
   void initState() {
     super.initState();
-    // ?open=settings|txn|message|split|splitask|person|add|entry|category|budget|budgetsheet|subscriptions|bill|billpaid
+    // ?open=settings|txn|message|split|splitask|person|remind|add|entry|category|budget|budgetsheet|subscriptions|bill|billpaid
     // opens that page or sheet (screenshots).
     final open = Uri.base.queryParameters['open'];
     if (open != null) WidgetsBinding.instance.addPostFrameCallback((_) => _open(open));
@@ -138,10 +141,21 @@ class _PreviewAppState extends State<PreviewApp> {
           showSplitEditor(context, txn, actions: _source, knownPeople: data.knownPeople, contactQuestion: pick);
         }
       case 'person':
-        // A person's sheet (rename, phone, UPI ids, merge).
+        // A person's sheet (balance, rename, phone, UPI ids, merge).
         final asha = await _source.people.actions.personWithPhone('98765 43210', name: 'Asha');
         await _source.people.actions.addVpa(asha.id, '9876543210@ybl');
-        if (context.mounted) showPersonSheet(context, people: _source.people, name: 'Asha');
+        if (context.mounted) await _opener(context, SplitsRoute(personId: '${asha.id}'));
+      case 'remind':
+        // Ravi's sheet (money://splits/<id>), then Remind: the message, or
+        // with ?upi=none the first-time question for the owner's UPI id.
+        final ravi = (await _source.people.actions.allPeople()).firstWhere((p) => p.name == 'Ravi');
+        final balance = data.people.firstWhere((b) => b.personId == ravi.id);
+        if (!context.mounted) return;
+        unawaited(_opener(context, SplitsRoute(personId: '${ravi.id}')));
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+        final top = _nav.currentContext;
+        if (top == null || !top.mounted) return;
+        await showRemindSheet(top, reminders: _source.reminders, balance: balance, person: ravi);
       case 'add':
         showEntrySheet(
           context,
@@ -331,6 +345,7 @@ class _PreviewAppState extends State<PreviewApp> {
                     payeeMemory: data.payees,
                     accounts: data.accounts,
                     trackedFrom: data.trackedFrom,
+                    reminders: _source.reminders,
                   ),
                 ),
                 MoneyView(

@@ -5,13 +5,17 @@ import '../features/activity/txn_sheet.dart';
 import '../features/budgets/budgets_page.dart';
 import '../features/entry/entry_sheet.dart';
 import '../features/overview/bill_sheet.dart';
+import '../features/splits/remind.dart';
 import '../features/splits/split_editor.dart';
 import '../features/subscriptions/subscriptions_page.dart';
 import 'budgets.dart';
 import 'card_bills.dart';
 import 'entry_actions.dart';
 import 'money_source.dart';
+import 'insights.dart' show personKey;
 import 'payee_memory.dart';
+import 'people.dart';
+import 'reminders.dart';
 import 'review_actions.dart';
 import 'route_focus.dart';
 import 'routes.dart';
@@ -23,8 +27,9 @@ import 'txn_detail.dart';
 /// (add, a payment, its split), the Budgets or Subscriptions page or Settings. Shared by the device app and
 /// the preview, which pass their own sources (the ledger, sample data).
 /// Activity's day, week and filter go to its page through [activity].
-/// Routes that are a tab only (review, splits, ask) need nothing here. A
-/// payment no longer in the snapshot is ignored.
+/// `money://splits/<person id>` opens that person's sheet (balance, Remind).
+/// Routes that are a tab only (review, splits without a person, ask) need
+/// nothing here. A payment or person no longer there is ignored.
 class RouteOpener {
   RouteOpener({
     required this.money,
@@ -37,6 +42,7 @@ class RouteOpener {
     this.budgets,
     this.bills,
     this.activity,
+    this.reminders,
     this.now,
   });
 
@@ -54,6 +60,9 @@ class RouteOpener {
   /// Marking a card bill paid by hand (its sheet); null: the sheet is read
   /// only.
   final CardBillActions? bills;
+
+  /// Reminding a person who owes (T12) from their sheet; null: no Remind.
+  final Reminders? reminders;
 
   /// Where Activity's page takes its route from (its day or week, filter).
   final RouteFocus<ActivityRoute>? activity;
@@ -136,8 +145,31 @@ class RouteOpener {
         await showBudgets(context, money: money, actions: actions);
       case ActivityRoute():
         activity?.open(route);
+      case SplitsRoute(:final personId?):
+        await _person(context, personId);
       case ReviewRoute() || SplitsRoute() || AskRoute():
         break;
     }
+  }
+
+  /// The sheet of the person with id [personId] (F7), with their balance
+  /// from the snapshot when they have one.
+  Future<void> _person(BuildContext context, String personId) async {
+    final people = splits.people;
+    final id = int.tryParse(personId);
+    if (people == null || id == null) return;
+    final data = await _data();
+    final KnownPerson? person;
+    try {
+      person = (await people.actions.allPeople()).where((p) => p.id == id).firstOrNull;
+    } on Object catch (e) {
+      debugPrint('People not read: ${e.runtimeType}');
+      return;
+    }
+    if (person == null || !context.mounted) return;
+    final balance = data?.people
+        .where((b) => b.personId == id || (b.personId == null && personKey(b.name) == personKey(person!.name)))
+        .firstOrNull;
+    await showSplitsPerson(context, people: people, name: person.name, balance: balance, reminders: reminders);
   }
 }

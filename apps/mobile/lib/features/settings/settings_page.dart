@@ -20,6 +20,7 @@ import '../../capture/session.dart';
 import '../../capture/setup.dart' show requestSmsAndNotifications;
 import '../../capture/track_from.dart';
 import '../budgets/budgets_page.dart' show BudgetsSettingsSection;
+import '../splits/remind.dart' show PayToSettingsSection;
 import '../subscriptions/subscriptions_page.dart' show SubscriptionsSettingsSection;
 import 'ai_read_card.dart';
 import 'formats_card.dart';
@@ -230,6 +231,7 @@ class _SettingsPageState extends State<SettingsPage> {
         ]),
         if (widget.onBudgets case final open?) BudgetsSettingsSection(prefs: widget.session.prefs, onOpen: open),
         if (widget.onSubscriptions case final open?) SubscriptionsSettingsSection(onOpen: open),
+        PayToSettingsSection(prefs: widget.session.prefs),
         NotificationsSection(
           key: _notifications,
           prefs: widget.session.prefs,

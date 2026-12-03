@@ -3,8 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/amount.dart';
 import '../../app/entry_actions.dart';
 import '../../app/payee_memory.dart';
-import '../../app/person_sheet.dart';
 import '../../app/money_view.dart';
+import '../../app/reminders.dart';
 import '../../app/review_actions.dart';
 import '../../app/snapshot.dart';
 import '../../app/split_actions.dart';
@@ -13,6 +13,7 @@ import '../../app/theme.dart';
 import '../../app/txn_detail.dart';
 import '../activity/txn_sheet.dart';
 import '../overview/overview_page.dart' show shortDate, splitsEmptyText;
+import 'remind.dart';
 
 /// Splits (spec §7): who owes whom. Each person's balance over their open
 /// shares, and the split payments under them, each with Settle (and Undo).
@@ -32,8 +33,12 @@ class SplitsPage extends StatelessWidget {
     this.payeeMemory,
     this.accounts = const [],
     this.trackedFrom,
+    this.reminders,
   });
   final List<PersonBalance> people;
+
+  /// Remind a person who owes you (T12) from their sheet; null: no Remind.
+  final Reminders? reminders;
 
   /// The listed payments (a tapped share opens its payment's sheet).
   final List<Txn> txns;
@@ -109,10 +114,17 @@ class SplitsPage extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   InkWell(
-                    // Their sheet (F7): rename, phone, UPI ids, merge.
+                    // Their sheet (F7): balance and Remind, rename, phone,
+                    // UPI ids, merge.
                     onTap: actions?.people == null
                         ? null
-                        : () => showPersonSheet(context, people: actions!.people!, name: p.name),
+                        : () => showSplitsPerson(
+                            context,
+                            people: actions!.people!,
+                            name: p.name,
+                            balance: p,
+                            reminders: reminders,
+                          ),
                     borderRadius: BorderRadius.circular(Radii.tile),
                     child: Row(
                       children: [
@@ -124,12 +136,18 @@ class SplitsPage extends StatelessWidget {
                             children: [
                               Text(p.name, style: t.titleMedium),
                               Text(
-                                p.amountMinor > 0
-                                    ? 'owes you'
-                                    : p.amountMinor < 0
-                                    ? 'you owe'
-                                    : 'settled up',
+                                [
+                                  p.amountMinor > 0
+                                      ? 'owes you'
+                                      : p.amountMinor < 0
+                                      ? 'you owe'
+                                      : 'settled up',
+                                  if (p.amountMinor > 0 && p.remindedAt != null)
+                                    remindedLabel(p.remindedAt!, reminders?.now() ?? DateTime.now()),
+                                ].join(' · '),
                                 style: t.bodySmall?.copyWith(color: c.muted),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                               ),
                             ],
                           ),

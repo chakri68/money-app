@@ -7,14 +7,17 @@ import '../app/budgets.dart';
 import '../app/card_bills.dart';
 import '../app/categories.dart';
 import '../app/entry_actions.dart';
-import '../app/insights.dart' show AnomalyReason, MonthlyBudget, monthToDate, paymentsOf;
+import '../app/insights.dart' show AnomalyReason, MonthlyBudget, monthToDate, paymentsOf, personKey;
 import '../app/money_source.dart';
 import '../app/nudges/nudge.dart';
 import '../app/payee.dart';
 import '../app/payee_memory.dart';
 import '../app/people.dart';
+import '../app/kv.dart';
 import '../app/prefs.dart';
+import '../app/reminders.dart';
 import '../app/review_actions.dart';
+import '../app/share.dart';
 import '../app/split_actions.dart';
 import '../app/snapshot.dart';
 import '../app/txn_detail.dart';
@@ -61,6 +64,11 @@ class SampleMoneySource extends ChangeNotifier
       // A usual amount the user confirmed for one sample payee, so the add
       // sheet's hint shows in the preview.
       _payees[PayeeRef.named('Zomato', credit: false)!] = const PayeeChoices(usualMinor: 45000);
+      // Ravi owes and has a number (Remind offers WhatsApp); he was
+      // reminded two days ago.
+      _book.personWithPhone('98765 01234', name: 'Ravi').then((ravi) {
+        _reminded.write('${ReminderLog.prefix}${ravi.id}', '{"at":${DateTime(2026, 11, 22, 19).millisecondsSinceEpoch}}');
+      });
     }
   }
   final SampleState state;
@@ -123,9 +131,22 @@ class SampleMoneySource extends ChangeNotifier
   @override
   late final People people = People(_book, const FixedContactPicker(sampleContact));
 
+  /// When each person was last reminded (in memory).
+  final _reminded = MemoryKeyValueStore();
+
+  /// Reminders in the preview: the owner's UPI id from [prefs] (made up),
+  /// shared to nowhere ([MemoryTextSharer]).
+  late final Reminders reminders = Reminders(
+    prefs: prefs ?? Prefs(MemoryKeyValueStore()),
+    log: ReminderLog(_reminded),
+    sharer: MemoryTextSharer(),
+    now: () => sampleSnapshot().asOf,
+    onSent: notifyListeners,
+  );
+
   @override
   Future<MoneySnapshot> load() => switch (state) {
-    SampleState.data => _readBudgets().then((b) => _settled(sampleSnapshot(), b)),
+    SampleState.data => _readBudgets().then((b) async => _settled(sampleSnapshot(), b, await _people())),
     SampleState.empty => Future.value(MoneySnapshot.empty(month: DateTime(2026, 11), trackedFrom: DateTime(2026, 11))),
     // Never loads: shows the loading card.
     SampleState.loading => Completer<MoneySnapshot>().future,
@@ -140,7 +161,13 @@ class SampleMoneySource extends ChangeNotifier
 
   /// [s] with the user's decisions applied: settled items leave review; "It's
   /// a payment" adds a transaction; "Not a payment" is listed as settled.
-  MoneySnapshot _settled(MoneySnapshot s, List<MonthlyBudget> budgets) {
+  /// Everyone's id by name, and when each was last reminded.
+  Future<(Map<String, int>, Map<int, DateTime>)> _people() async => (
+    {for (final p in await _book.allPeople()) personKey(p.name): p.id},
+    await ReminderLog(_reminded).all(),
+  );
+
+  MoneySnapshot _settled(MoneySnapshot s, List<MonthlyBudget> budgets, (Map<String, int>, Map<int, DateTime>) people) {
     final items = {for (final i in s.review) i.id: i};
     final paid = [
       for (final MapEntry(:key, :value) in _decisions.entries)
@@ -183,7 +210,11 @@ class SampleMoneySource extends ChangeNotifier
       dailySpendMinor: daily,
       upcoming: s.upcoming,
       coverage: s.coverage,
-      people: balancesOf([...txns.map((t) => t.splitPayment).nonNulls, ...orphans]),
+      people: balancesOf(
+        [...txns.map((t) => t.splitPayment).nonNulls, ...orphans],
+        ids: people.$1,
+        remindedAt: people.$2,
+      ),
       knownPeople: names.toList(),
       txns: txns,
       review: [

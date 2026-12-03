@@ -9,6 +9,7 @@ import '../app/budgets.dart' show BudgetActions;
 import '../app/card_bills.dart';
 import '../app/entry_actions.dart';
 import '../app/insights.dart' show AnomalyReason, MonthlyBudget, monthToDate, paymentsOf;
+import '../app/insights.dart' as app show personKey;
 import '../app/jobs/job_kind.dart';
 import '../app/jobs/job_runner.dart' show JobLog;
 import '../app/jobs/saved_insights.dart';
@@ -19,7 +20,9 @@ import '../app/payee.dart';
 import '../app/payee_memory.dart';
 import '../app/people.dart';
 import '../app/prefs.dart';
+import '../app/reminders.dart';
 import '../app/review_actions.dart';
+import '../app/share.dart';
 import '../app/snapshot.dart';
 import '../app/split_actions.dart';
 import '../app/txn_detail.dart';
@@ -61,6 +64,7 @@ Future<MoneySnapshot> snapshotFromLedger(
   List<MonthlyBudget> budgets = const [],
   List<SavedRecurrence> recurrences = const [],
   bool recurrencesSaved = true,
+  Map<int, DateTime> remindedAt = const {},
 }) async {
   final today = DateTime(now.year, now.month, now.day);
   final posted = await ledger.postedBetween(since: trackFrom);
@@ -72,6 +76,7 @@ Future<MoneySnapshot> snapshotFromLedger(
     for (final a in known) ?a.mask,
     for (final b in billRecords) b.bill.card,
   };
+  final people = await ledger.people();
   final stored = {for (final x in await ledger.splits()) x.txnId: x};
   // Categories chosen for one payment (no payee), and payee memory for the
   // payees of the payments listed.
@@ -263,8 +268,8 @@ Future<MoneySnapshot> snapshotFromLedger(
     dailySpendMinor: figures.daily,
     upcoming: upcoming,
     coverage: null,
-    people: balancesOf(splitPayments),
-    knownPeople: [for (final p in await ledger.people()) p.name],
+    people: balancesOf(splitPayments, ids: {for (final p in people) app.personKey(p.name): p.id}, remindedAt: remindedAt),
+    knownPeople: [for (final p in people) p.name],
     txns: txns,
     review: review,
     settled: settled,
@@ -617,12 +622,16 @@ class LedgerMoneySource extends ChangeNotifier
     this.nudges,
     this.taps,
     this.contacts = const PlatformContactPicker(),
+    this.sharer = const PlatformTextSharer(),
   }) : jobs = jobs ?? CaptureJobScheduler(api);
   final CaptureApi api;
   final DateTime Function() now;
 
   /// The phone's contact picker (people from contacts, F7).
   final ContactPicker contacts;
+
+  /// The share sheet and WhatsApp (split reminders, T12).
+  final TextSharer sharer;
 
   /// Takes back a question about a payee's category once the user chose
   /// one (ask once, T7); null: none to take back (tests).
@@ -684,6 +693,7 @@ class LedgerMoneySource extends ChangeNotifier
     final lastAccount = await _lastEntryAccount();
     final budgets = await _budgets();
     final recurrences = await _recurrences();
+    final reminded = await _remindedAt();
     return _read((store) async {
       final s = await snapshotFromLedger(
         store,
@@ -695,6 +705,7 @@ class LedgerMoneySource extends ChangeNotifier
         budgets: budgets,
         recurrences: recurrences ?? const [],
         recurrencesSaved: recurrences != null,
+        remindedAt: reminded,
       );
       // Upkeep, not long work: notes each listed payee's raw counterparty on
       // its profile, so a later change of display name still finds it
@@ -742,6 +753,28 @@ class LedgerMoneySource extends ChangeNotifier
       return const [];
     }
   }
+
+  /// When each person was last reminded (T12); none when it cannot be read
+  /// (the rows then say nothing of it).
+  Future<Map<int, DateTime>> _remindedAt() async {
+    try {
+      return await ReminderLog(CaptureKeyValueStore(api)).all();
+    } on Object catch (e) {
+      debugPrint('Reminders not read: ${e.runtimeType}');
+      return const {};
+    }
+  }
+
+  /// Split reminders (T12): the owner's UPI id (Prefs), when each person
+  /// was last reminded, and the share sheet; the screens reload after one
+  /// is shared.
+  late final Reminders reminders = Reminders(
+    prefs: prefsOf(api),
+    log: ReminderLog(CaptureKeyValueStore(api)),
+    sharer: sharer,
+    now: now,
+    onSent: changed,
+  );
 
   /// Sets or removes a monthly budget (Prefs, one small write) and reloads
   /// the screens. The insights job picks it up at its next run (its period

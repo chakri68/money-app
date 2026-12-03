@@ -28,7 +28,8 @@ object ContactPicker {
         MethodChannel(messenger, CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
                 "pickContact" -> pick(activity, result)
-                else -> result.notImplemented()
+                // Sharing a reminder (Share.kt) shares the channel.
+                else -> if (!Share.handle(activity, call, result)) result.notImplemented()
             }
         }
     }

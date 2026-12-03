@@ -13,8 +13,15 @@ import 'theme.dart';
 /// chooser; reused by groups and reminders. Each change is one small write
 /// through [People.actions] (the screens reload after it). Completes with
 /// what changed (null: nothing), so a screen holding the person (the split
-/// editor's rows) follows them.
-Future<PersonChange?> showPersonSheet(BuildContext context, {required People people, required String name}) async {
+/// editor's rows) follows them. A feature puts its own card at the top with
+/// [lead] (the Splits tab: their balance and Remind), given the person as
+/// they are now.
+Future<PersonChange?> showPersonSheet(
+  BuildContext context, {
+  required People people,
+  required String name,
+  PersonLead? lead,
+}) async {
   final change = _Change();
   await showModalBottomSheet<void>(
     context: context,
@@ -22,10 +29,14 @@ Future<PersonChange?> showPersonSheet(BuildContext context, {required People peo
     isScrollControlled: true,
     useSafeArea: true,
     elevation: 0,
-    builder: (_) => PersonSheet(people: people, name: name, onChanged: change.set),
+    builder: (_) => PersonSheet(people: people, name: name, onChanged: change.set, lead: lead),
   );
   return change.value;
 }
+
+/// A feature's card at the top of a person's sheet, for [person] as they
+/// are now.
+typedef PersonLead = Widget Function(BuildContext context, KnownPerson person);
 
 /// A person the sheet changed: [id] and [name] as they were when it opened,
 /// [now] who they are after (renamed, or the person they were merged into:
@@ -47,9 +58,12 @@ class _Change {
 
 /// The person sheet ([showPersonSheet]).
 class PersonSheet extends StatefulWidget {
-  const PersonSheet({super.key, required this.people, required this.name, this.onChanged});
+  const PersonSheet({super.key, required this.people, required this.name, this.onChanged, this.lead});
   final People people;
   final String name;
+
+  /// A feature's card under the name ([showPersonSheet]).
+  final PersonLead? lead;
 
   /// After each change: who the person opened is now.
   final ValueChanged<PersonChange>? onChanged;
@@ -223,6 +237,7 @@ class _PersonSheetState extends State<PersonSheet> {
                   const SizedBox(height: Space.sm),
                   Text(e, style: t.bodySmall?.copyWith(color: c.negative)),
                 ],
+                if (widget.lead case final lead?) ...[const SizedBox(height: Space.lg), lead(context, p)],
                 const SectionTitle('Name'),
                 Row(
                   children: [

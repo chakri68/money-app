@@ -60,6 +60,7 @@ class _DeviceShellState extends State<DeviceShell> {
     budgets: _session.source,
     bills: _session.source,
     activity: _activity,
+    reminders: _session.source.reminders,
     openSettings: _openSettings,
   );
 
@@ -190,6 +191,7 @@ class _DeviceShellState extends State<DeviceShell> {
           payeeMemory: data.payees,
           accounts: data.accounts,
           trackedFrom: data.trackedFrom,
+          reminders: _session.source.reminders,
         ),
       ),
       MoneyView(

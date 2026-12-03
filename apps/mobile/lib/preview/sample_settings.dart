@@ -11,6 +11,7 @@ import '../app/prefs.dart';
 import '../app/routes.dart';
 import '../app/settings_frame.dart';
 import '../features/budgets/budgets_page.dart' show BudgetsSettingsSection;
+import '../features/splits/remind.dart' show PayToSettingsSection;
 import '../features/subscriptions/subscriptions_page.dart' show SubscriptionsSettingsSection;
 
 /// The Settings page with made-up state, from the capture-free pieces (the
@@ -108,6 +109,7 @@ class _SampleSettingsPageState extends State<SampleSettingsPage> {
         ),
         if (widget.onBudgets case final open?) BudgetsSettingsSection(prefs: widget.prefs, onOpen: open),
         if (widget.onSubscriptions case final open?) SubscriptionsSettingsSection(onOpen: open),
+        PayToSettingsSection(prefs: widget.prefs),
         NotificationsSection(key: _notifications, prefs: widget.prefs, nudges: widget.nudges, jobs: widget.jobs),
         SettingsSection(
           'Reading',
@@ -149,3 +151,12 @@ Map<String, String> sampleJobRuns(DateTime now) {
       ),
   };
 }
+
+/// The owner's made-up UPI id and name for reminders (preview only), unless
+/// [param] is `none` (`?upi=none`: the first reminder asks for it).
+Map<String, String> sampleOwnerUpi(String? param) => param == 'none'
+    ? const {}
+    : {
+        Prefs.ownerUpiId.key: Prefs.ownerUpiId.encode('me@okexample')!,
+        Prefs.ownerName.key: Prefs.ownerName.encode('Sam')!,
+      };

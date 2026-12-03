@@ -324,8 +324,14 @@ class PersonShare {
 }
 
 class PersonBalance {
-  const PersonBalance(this.name, this.amountMinor, {this.payments = const []});
+  const PersonBalance(this.name, this.amountMinor, {this.payments = const [], this.personId, this.remindedAt});
   final String name;
+
+  /// The remembered person's id (F7), when known.
+  final int? personId;
+
+  /// When a reminder of what they owe was last shared (T12), if ever.
+  final DateTime? remindedAt;
 
   /// Positive: they owe you. Negative: you owe them. Open shares of
   /// recorded payments only (orphaned splits are not counted).
@@ -340,8 +346,13 @@ class PersonBalance {
 /// insights' `balancesOf`), people with a balance first (largest first),
 /// then by name. Shares of orphaned splits are listed under the person but
 /// not counted. A person whose shares are all settled (or orphaned) is
-/// listed with 0.
-List<PersonBalance> balancesOf(List<SplitPayment> payments) {
+/// listed with 0. [ids] gives each remembered person's id by [personKey]
+/// of their name; [remindedAt], by id, when they were last reminded (T12).
+List<PersonBalance> balancesOf(
+  List<SplitPayment> payments, {
+  Map<String, int> ids = const {},
+  Map<int, DateTime> remindedAt = const {},
+}) {
   final byKey = <String, (String, List<PersonShare>)>{};
   final ordered = [...payments]..sort((a, b) => (b.at ?? DateTime(0)).compareTo(a.at ?? DateTime(0)));
   for (final p in ordered) {
@@ -359,7 +370,13 @@ List<PersonBalance> balancesOf(List<SplitPayment> payments) {
   ]);
   final out = [
     for (final MapEntry(:key, value: (name, list)) in byKey.entries)
-      PersonBalance(name, amounts[key] ?? 0, payments: list),
+      PersonBalance(
+        name,
+        amounts[key] ?? 0,
+        payments: list,
+        personId: ids[key],
+        remindedAt: ids[key] == null ? null : remindedAt[ids[key]],
+      ),
   ];
   out.sort((a, b) {
     final c = b.amountMinor.abs().compareTo(a.amountMinor.abs());

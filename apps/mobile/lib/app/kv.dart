@@ -10,7 +10,8 @@
 /// runs through `JobLog` (F6, `job:`), the home-screen widget's figure
 /// through `HomeWidget` (`widget:today`, from saved insights), taps on
 /// notification buttons through `NudgeActionInbox` (`nudgeAction:`, written
-/// by Kotlin's receiver).
+/// by Kotlin's receiver), when each person was last reminded through
+/// `ReminderLog` (`reminded:<person id>`, T12).
 abstract interface class KeyValueStore {
   /// Every entry whose key starts with [prefix].
   Future<Map<String, String>> read(String prefix);

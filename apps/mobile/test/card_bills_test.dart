@@ -100,6 +100,34 @@ void main() {
       expect((same.from, same.settled), (came, true));
     });
 
+    test('statement, full payment, then an "ignore if paid" reminder without a minimum: still paid (T11 re-review R1)', () {
+      final b = cardBillsOf(
+        [
+          seen('2391', 1234000, due, came, min: 62000, id: 'statement'),
+          seen('2391', 1234000, due, DateTime(2026, 12, 12, 9), id: 'reminder'),
+        ],
+        [paid('all', DateTime(2026, 12, 10), 1234000, account: 'Bank ••1111')],
+      ).single;
+      expect((b.from, b.status.state, b.settled), (came, BillState.paid, true));
+      expect(b.minimumMinor, 62000, reason: 'the statement\'s minimum is kept');
+      // A higher total is a new statement: the cycle restarts.
+      final higher = cardBillsOf(
+        [seen('2391', 1234000, due, came, id: 'a'), seen('2391', 1500000, due, DateTime(2026, 12, 12, 9), id: 'b')],
+        [paid('all', DateTime(2026, 12, 10), 1234000, account: 'Bank ••1111')],
+      ).single;
+      expect((higher.from, higher.settled), (DateTime(2026, 12, 12, 9), false));
+    });
+
+    test('reminders of bills that are gone (the model later disagreed) are taken back', () {
+      final now = DateTime(2026, 12, 14, 12);
+      final live = cardBillsOf([seen('1111', 1000, due, came)], const []);
+      expect(
+        vanishedBillTags(['bill:1111:2026-12-15', 'bill:2391:2026-12-15', 'bill:2391:2026-12-15:day', 'bill:9999:2026-11-01', 'ask:x'],
+            live, now),
+        ['bill:2391:2026-12-15'],
+      );
+    });
+
     test('a hand-marked bill stays under Upcoming until its due date; a paid one leaves (T11 review I2)', () {
       final b = cardBillsOf([seen('2391', 1000, due, came)], const [], marks: {'2391:2026-12-15': came});
       expect(upcomingBills(b, DateTime(2026, 12, 15, 20)), hasLength(1));

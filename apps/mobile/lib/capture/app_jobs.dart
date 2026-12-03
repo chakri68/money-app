@@ -8,7 +8,7 @@ import 'package:money_ingestion/money_ingestion.dart' show smsEventId;
 import 'package:money_storage/money_storage.dart';
 
 import '../app/ask_once.dart';
-import '../app/card_bills.dart' show BillPaidAnswers, settledBillTags;
+import '../app/card_bills.dart' show BillPaidAnswers, settledBillTags, vanishedBillTags;
 import '../app/home_widget.dart';
 import '../app/insights.dart' show Payment, paymentsOf;
 import '../app/jobs/entries.dart';
@@ -226,10 +226,17 @@ Future<bool> capturedLive(CaptureApi api, LedgerStore store, String txnId, {requ
 }
 
 /// Takes back the reminders of bills now settled (`settledBillTags`: a
-/// payment posted, or the user said paid). Never fails the insights job;
+/// payment posted, or the user said paid) and of bills gone since (the
+/// model later disagreed: `vanishedBillTags`). Never fails the insights job;
 /// logs nothing about the bills.
 Future<void> _clearPaidBills(MoneySnapshot s, NudgeCenter center, {required DateTime now}) async {
-  for (final tag in settledBillTags(s.cardBills, now)) {
+  var gone = const <String>[];
+  try {
+    gone = vanishedBillTags(await center.sentKeys(NudgeKind.billDue), s.cardBills, now);
+  } on Object catch (e) {
+    debugPrint('Bill reminders not read: ${e.runtimeType}');
+  }
+  for (final tag in {...settledBillTags(s.cardBills, now), ...gone}) {
     try {
       await center.cancel(NudgeKind.billDue, tag);
     } on Object catch (e) {

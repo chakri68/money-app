@@ -165,6 +165,19 @@ void main() {
     expect(upcomingOf(await source().load()), isEmpty);
   });
 
+  test('a reminder for a bill the model later disagrees with is taken back by the insights job', () async {
+    await spendOnCard();
+    await read(2, _statement, DateTime(2026, 11, 21, 10), const {});
+    await runAppJob(api, JobKind.reminders, ledger: store, clock: () => now, scheduler: jobs, nudges: nudges);
+    final shown = notifier.shown.single;
+    expect(shown.title, 'Card bill ₹12,340 due in 3 days', reason: 'provisional bills remind too');
+    // The model's answer arrives: "other". The bill is gone.
+    await read(2, _statement, DateTime(2026, 11, 21, 10), {'amount': null, 'kind': 'other'});
+    expect((await source().load()).cardBills, isEmpty);
+    await runAppJob(api, JobKind.insights, ledger: store, clock: () => now, scheduler: jobs, nudges: nudges);
+    expect(notifier.cancelled, contains(shown.id));
+  });
+
   test('a bill read while the model\'s answer is unusable: provisional, "Not checked" (T11 review M3)', () async {
     await read(2, _statement, DateTime(2026, 11, 21, 10), const {});
     final s = await source().load();

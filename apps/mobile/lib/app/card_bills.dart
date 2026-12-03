@@ -185,12 +185,13 @@ const billPaidPrefix = 'billPaid:';
 /// [payments] paid ([billStatus]) and the user's mark ([marks], by
 /// [CardBillView.key]). Newest due date first.
 ///
-/// The figures are the newest message's. Payments count from the newest
-/// statement: the newest message whose total or minimum differs from the
-/// one before it (a reminder repeating the statement's figures does not
-/// restart the cycle; one after a part payment that gives what is left
-/// does, so that payment is not counted against the smaller total again;
-/// T11 review M10), until the card's next bill came.
+/// The figures are the newest message's (its minimum, else the newest one
+/// given). Payments count from the newest statement: the newest message
+/// whose total differs from the one before it (a reminder repeating the
+/// total, with or without a minimum, does not restart the cycle; one after
+/// a part payment that gives what is left does, so that payment is not
+/// counted against the smaller total again; T11 review M10, R1), until the
+/// card's next bill came.
 List<CardBillView> cardBillsOf(
   List<BillSeen> seen,
   List<Payment> payments, {
@@ -206,7 +207,7 @@ List<CardBillView> cardBillsOf(
     var from = group.first.at;
     for (final (i, s) in group.indexed.skip(1)) {
       final before = group[i - 1];
-      if (s.totalMinor != before.totalMinor || s.minimumMinor != before.minimumMinor) from = s.at;
+      if (s.totalMinor != before.totalMinor) from = s.at;
     }
     firsts.add((group.first.card, from, group));
   }
@@ -216,7 +217,7 @@ List<CardBillView> cardBillsOf(
   for (final (i, (card, from, group)) in firsts.indexed) {
     final next = firsts.skip(i + 1).where((f) => f.$1 == card).firstOrNull;
     final newest = group.last;
-    final min = newest.minimumMinor;
+    final min = newest.minimumMinor ?? group.map((s) => s.minimumMinor).nonNulls.lastOrNull;
     final due = CardBillDue(
       card: card,
       totalMinor: newest.totalMinor,
@@ -308,6 +309,22 @@ List<String> settledBillTags(List<CardBillView> bills, DateTime now) => [
     if (b.settled)
       if (daysBetween(now, b.dueOn) case final d when d >= -7 && d <= billNoticeDays) b.tag,
 ];
+
+/// Tags of reminders shown for bills no longer in [bills] (the model later
+/// disagreed, or the message was marked "not a payment"), from the
+/// reminders' dedupe keys [sentKeys] (`bill:<card>:<due>`, `…:day`); due
+/// from a week ago on, like [settledBillTags].
+List<String> vanishedBillTags(Iterable<String> sentKeys, List<CardBillView> bills, DateTime now) {
+  final live = {for (final b in bills) b.tag};
+  final out = <String>{};
+  for (final k in sentKeys) {
+    final tag = k.endsWith(':day') ? k.substring(0, k.length - 4) : k;
+    final bill = billOfTag(tag);
+    if (bill == null || live.contains(tag)) continue;
+    if (daysBetween(now, bill.$2) >= -7) out.add(tag);
+  }
+  return [...out];
+}
 
 /// The write side: the user says a bill is paid (or takes it back), one
 /// small saved-state write (ADR-002); its reminder is taken back.

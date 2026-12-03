@@ -219,6 +219,10 @@ class NudgeCenter {
   /// When the first nudge of [kind] held for quiet hours is due, or null
   /// when none of that kind waits (a feature that posts one at a time, like
   /// ask once, waits for it).
+  /// The dedupe keys of [kind] recently shown (within its dedupe window, as
+  /// last pruned): what a feature may need to take back.
+  Future<Set<String>> sentKeys(NudgeKind kind) => _locked(() async => (await _load(kind)).$2.sent.keys.toSet());
+
   Future<DateTime?> heldUntil(NudgeKind kind) => _locked(() async {
     DateTime? first;
     for (final w in (await _load(kind)).$2.waiting) {

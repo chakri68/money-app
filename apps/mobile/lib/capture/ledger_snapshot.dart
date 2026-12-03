@@ -194,13 +194,15 @@ final _mandateWords = RegExp(
 final _mandateShaped = RegExp(r'^\s*(umn|umrn)\b|mandate|autopay|auto pay|standing instruction', caseSensitive: false);
 
 /// An upcoming item's title when it names no payee: "AutoPay" for a mandate
-/// (a UMN/UMRN counterparty, or mandate/AutoPay wording in it or in the
-/// message [text]), "Card bill" from a card issuer, else "Payment due".
+/// counterparty (a UMN/UMRN, or mandate/AutoPay wording in it), "Card bill"
+/// from a card issuer, "AutoPay" for mandate wording in the message [text],
+/// else "Payment due". The issuer comes before the text: a card bill
+/// reminder often mentions setting up AutoPay in its footer.
 String upcomingFallbackTitle(String? counterparty, {String? institutionId, String? text}) {
   if (counterparty != null && _mandateShaped.hasMatch(counterparty)) return 'AutoPay';
-  if (text != null && _mandateWords.hasMatch(text)) return 'AutoPay';
   final type = institutions.where((i) => i.id == institutionId).firstOrNull?.type;
   if (type == InstitutionType.card) return 'Card bill';
+  if (text != null && _mandateWords.hasMatch(text)) return 'AutoPay';
   return 'Payment due';
 }
 

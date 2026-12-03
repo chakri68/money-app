@@ -14,7 +14,7 @@ class CategoryBadge extends StatelessWidget {
   final double size;
 
   @override
-  Widget build(BuildContext context) => IconDisc(category.icon, color: category.color, size: size);
+  Widget build(BuildContext context) => IconDisc(category.icon, color: category.colorIn(context), size: size);
 }
 
 /// One transaction in a list. Plain: it sits on a [Surface].

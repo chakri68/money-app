@@ -227,7 +227,7 @@ class _SpendCard extends StatelessWidget {
                 child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   for (final (i, e) in byCat.entries.indexed) ...[
                     if (i > 0) const SizedBox(width: 2),
-                    Expanded(flex: math.max(1, e.value * 1000 ~/ catTotal), child: ColoredBox(color: e.key.color)),
+                    Expanded(flex: math.max(1, e.value * 1000 ~/ catTotal), child: ColoredBox(color: e.key.colorIn(context))),
                   ],
                 ]),
               ),
@@ -239,7 +239,7 @@ class _SpendCard extends StatelessWidget {
               children: [
                 for (final e in byCat.entries.take(4))
                   Row(mainAxisSize: MainAxisSize.min, children: [
-                    Container(width: 8, height: 8, decoration: BoxDecoration(color: e.key.color, shape: BoxShape.circle)),
+                    Container(width: 8, height: 8, decoration: BoxDecoration(color: e.key.colorIn(context), shape: BoxShape.circle)),
                     const SizedBox(width: 6),
                     Text(e.key.label, style: t.bodySmall?.copyWith(color: c.muted)),
                     const SizedBox(width: 4),

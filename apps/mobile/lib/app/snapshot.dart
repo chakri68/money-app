@@ -13,15 +13,22 @@ enum Category {
   shopping('Shopping', Icons.shopping_bag, CategoryColors.shopping),
   bills('Bills', Icons.receipt, CategoryColors.bills),
   subscriptions('Subscriptions', Icons.autorenew, CategoryColors.subscriptions),
-  investments('Investments', Icons.trending_up, CategoryColors.investments),
+  investments('Investments', Icons.trending_up, CategoryColors.investments, CategoryColors.investmentsDark),
   transfers('Transfers', Icons.swap_horiz, CategoryColors.transfers),
   income('Income', Icons.south_west, CategoryColors.income),
   other('Other', Icons.more_horiz, CategoryColors.other);
 
-  const Category(this.label, this.icon, this.color);
+  const Category(this.label, this.icon, this.color, [this.darkColor]);
   final String label;
   final IconData icon;
   final Color color;
+
+  /// [color] in dark mode, when it differs (contrast on its tint).
+  final Color? darkColor;
+
+  /// The colour for the current theme.
+  Color colorIn(BuildContext context) =>
+      Theme.of(context).brightness == Brightness.dark ? darkColor ?? color : color;
 }
 
 /// Where a transaction was read from. [parser]: only the basic parser read

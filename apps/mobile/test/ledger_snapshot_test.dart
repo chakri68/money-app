@@ -310,6 +310,11 @@ void main() {
     // Mandate wording in the message text, with no counterparty.
     expect(upcomingFallbackTitle(null, text: 'E-Mandate! Rs.99.00 will be deducted on 05/12/26'), 'AutoPay');
     expect(upcomingFallbackTitle(null, text: 'Rs.99.00 is due on 05/12/26'), 'Payment due');
+    // A card bill reminder that mentions AutoPay is still a card bill.
+    expect(
+      upcomingFallbackTitle(null, institutionId: 'sbicard', text: 'Bill due 05/12/26. Set up AutoPay to pay on time.'),
+      'Card bill',
+    );
   });
 
   test('review items: the ledger\'s, tracked only', () async {

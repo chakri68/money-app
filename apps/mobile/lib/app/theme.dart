@@ -200,6 +200,10 @@ abstract final class CategoryColors {
   static const bills = Color(0xFF5FA4B5);
   static const subscriptions = Color(0xFF9585C6);
   static const investments = Color(0xFF4F63C2);
+
+  /// Investments in dark mode: lighter, so its icon reaches 3:1 on its tint
+  /// (#4F63C2 is 2.8:1 there).
+  static const investmentsDark = Color(0xFF7183DA);
   static const transfers = Color(0xFF8D949C);
   static const income = Color(0xFF3DBA78);
   static const other = Color(0xFF8D949C);

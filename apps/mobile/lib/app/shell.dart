@@ -1,24 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../features/activity/activity_page.dart';
-import '../features/splits/splits_page.dart';
 import 'amount.dart';
 import 'glass.dart';
 
 /// Builds the four tab pages; [go] switches tab (e.g. Overview → Review).
 typedef ShellPages = List<Widget> Function(void Function(int tab) go);
 
-/// The device app's tabs until the ledger exists: Activity is still the
-/// capture spike screen.
-List<Widget> devicePages(void Function(int) go) => const [
-      _Placeholder('Overview', 'Spend, upcoming charges, coverage meter'),
-      ActivityPage(),
-      SplitsPage(),
-      _Placeholder('Review', 'Ambiguous matches and unknown formats'),
-    ];
-
 class AppShell extends StatefulWidget {
-  const AppShell({super.key, this.pages = devicePages, this.initialTab = 0});
+  const AppShell({super.key, required this.pages, this.initialTab = 0});
   final ShellPages pages;
   final int initialTab;
 
@@ -59,28 +48,6 @@ class _AppShellState extends State<AppShell> {
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _Placeholder extends StatelessWidget {
-  final String title;
-  final String subtitle;
-  const _Placeholder(this.title, this.subtitle);
-
-  @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context).textTheme;
-    return Padding(
-      padding: const EdgeInsets.all(24),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(title, style: t.headlineMedium),
-          const SizedBox(height: 8),
-          Text(subtitle, style: t.bodyMedium),
-        ],
       ),
     );
   }

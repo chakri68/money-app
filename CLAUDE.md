@@ -13,4 +13,4 @@ Read before changing anything:
 - Never log or commit SMS/email content. `fixtures/raw/` is git-ignored and must stay so.
 - Flutter: `$HOME/development/flutter/bin`. Material comes from `package:material_ui/material_ui.dart`.
 - UI without a phone: `flutter run -d chrome -t lib/main_preview.dart` in `apps/mobile` (sample data only). Screens take a `MoneySnapshot`; use `Glass` surfaces (`lib/app/glass.dart`).
-- Run `dart test` in each package and `flutter analyze && flutter test` in `apps/mobile` before committing.
+- Run `dart test` in each package and `flutter analyze && flutter test` in `apps/mobile`, and `flutter build web -t lib/main_preview.dart` there, before committing. The preview must never import `lib/capture/` or storage (guarded by `test/preview_imports_test.dart`).

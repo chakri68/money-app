@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'app/device_pages.dart';
 import 'app/shell.dart';
 import 'app/theme.dart';
 import 'capture/ai_read.dart';
@@ -63,7 +64,7 @@ class MoneyApp extends StatelessWidget {
       theme: buildTheme(Brightness.light),
       darkTheme: buildTheme(Brightness.dark),
       themeMode: ThemeMode.system,
-      home: const AppShell(),
+      home: const AppShell(pages: devicePages),
     );
   }
 }

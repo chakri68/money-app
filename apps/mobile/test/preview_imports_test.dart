@@ -1,0 +1,46 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+
+/// The web preview must not reach the ledger: packages/storage pulls in Drift
+/// and sqlite3 (dart:ffi), which does not compile for the web. Device-only code
+/// lives behind lib/app/device_pages.dart and lib/capture/, imported only by
+/// lib/main.dart.
+void main() {
+  test('main_preview.dart does not import storage, ffi or capture code', () {
+    final seen = <String>{};
+    final bad = <String>[];
+    final directive = RegExp(r'''^\s*(?:import|export)\s+['"]([^'"]+)['"]''', multiLine: true);
+    const forbidden = [
+      'dart:ffi',
+      'package:money_storage',
+      'package:drift',
+      'package:sqlite3',
+      'package:money_app/capture/',
+      'package:money_app/main.dart',
+    ];
+
+    void walk(File f, List<String> chain) {
+      if (!seen.add(f.path)) return;
+      for (final m in directive.allMatches(f.readAsStringSync())) {
+        final uri = m.group(1)!;
+        final here = [...chain, uri];
+        if (forbidden.any(uri.startsWith) || uri.contains('capture/') || uri.endsWith('/main.dart')) {
+          bad.add(here.join(' -> '));
+          continue;
+        }
+        File? next;
+        if (uri.startsWith('package:money_app/')) {
+          next = File('lib/${uri.substring('package:money_app/'.length)}');
+        } else if (!uri.contains(':')) {
+          next = File.fromUri(f.uri.resolve(uri));
+        }
+        if (next != null && next.existsSync()) walk(next, here);
+      }
+    }
+
+    walk(File('lib/main_preview.dart'), ['main_preview.dart']);
+    expect(seen.length, greaterThan(5), reason: 'the walk found no files');
+    expect(bad, isEmpty);
+  });
+}

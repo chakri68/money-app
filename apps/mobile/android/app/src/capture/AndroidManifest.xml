@@ -21,6 +21,48 @@
                 <action android:name="android.provider.Telephony.SMS_RECEIVED" />
             </intent-filter>
         </receiver>
+        <!-- Quick add from anywhere (T5): the widget, the tile and the
+             launcher shortcuts each open a money:// route through
+             MainActivity's one route channel (Links.viewIntent). -->
+        <activity android:name=".MainActivity" tools:node="merge">
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
+        </activity>
+        <!-- Shortcuts land here, in a task of their own (the launcher clears
+             a static shortcut's task), and are handed to MainActivity.
+             Exported like MainActivity's money:// filter: it only forwards
+             our own links. -->
+        <activity
+            android:name=".quick.ShortcutActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:taskAffinity="${applicationId}.shortcut"
+            android:theme="@android:style/Theme.NoDisplay" />
+        <receiver
+            android:name=".quick.MoneyWidget"
+            android:exported="true"
+            android:label="@string/widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/money_widget_info" />
+        </receiver>
+        <service
+            android:name=".quick.AddPaymentTile"
+            android:exported="true"
+            android:icon="@drawable/ic_quick_add"
+            android:label="@string/add_payment"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
         <service
             android:name="androidx.work.impl.foreground.SystemForegroundService"
             android:foregroundServiceType="dataSync"

@@ -27,12 +27,14 @@ enum EntryEdit { added, inReview, saved, savedLooksRecorded }
 /// the amount on a keypad first, then optionally spent or received, payee,
 /// category, when, account and a note. A quick cash expense is the amount
 /// and Save. With [editing] (a `Txn.byHand` payment) the sheet changes it.
-/// [accounts] are offered (cash first); [txns] give payee suggestions;
+/// [accounts] are offered (cash first; [account] picked when it is one of
+/// them, e.g. Cash from the widget); [txns] give payee suggestions;
 /// [payees] (payee memory) the category the user chose for a payee, else
 /// the payee's category as last shown on [txns]; the date is between [trackedFrom]
 /// (a payment before it would never be counted or shown) and now. Shows a
 /// snackbar for the outcome
-/// (Undo deletes a payment just added).
+/// (Undo deletes a payment just added). It opens on the amount: the keypad
+/// is up and no text field has focus (the quick-add surfaces rely on it).
 Future<EntryEdit?> showEntrySheet(
   BuildContext context, {
   required EntryActions actions,
@@ -42,6 +44,7 @@ Future<EntryEdit?> showEntrySheet(
   PayeeMemory? payees,
   Txn? editing,
   bool credit = false,
+  String? account,
   DateTime Function()? now,
 }) async {
   final privacy = PrivacyMode.of(context);
@@ -62,6 +65,7 @@ Future<EntryEdit?> showEntrySheet(
         payees: payees,
         editing: editing,
         credit: credit,
+        account: account,
         now: now,
       );
       return privacy == null ? sheet : PrivacyMode(notifier: privacy, child: sheet);
@@ -116,6 +120,7 @@ class EntrySheet extends StatefulWidget {
     this.payees,
     this.editing,
     this.credit = false,
+    this.account,
     this.now,
   });
   final EntryActions actions;
@@ -129,6 +134,10 @@ class EntrySheet extends StatefulWidget {
 
   /// A new payment starts as money received (ignored when [editing]).
   final bool credit;
+
+  /// The account a new payment starts on, when it is one of [accounts]
+  /// (ignored when [editing]); else the first (cash).
+  final String? account;
   final DateTime Function()? now;
 
   @override
@@ -147,8 +156,10 @@ class _EntrySheetState extends State<EntrySheet> {
   final _noteFocus = FocusNode();
   late DateTime _at = _old?.at ?? (widget.now ?? DateTime.now)();
 
-  /// Cash first; an edited entry keeps what it named.
-  late String? _account = _old == null ? widget.accounts.firstOrNull?.id : _old.entry?.accountId;
+  /// The one asked for, else cash (first); an edited entry keeps what it named.
+  late String? _account = _old != null
+      ? _old.entry?.accountId
+      : (widget.accounts.any((a) => a.id == widget.account) ? widget.account : widget.accounts.firstOrNull?.id);
 
   /// The category the user picked (null: the one the app would pick).
   late Category? _picked = _old?.category;

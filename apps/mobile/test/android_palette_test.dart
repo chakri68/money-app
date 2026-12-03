@@ -1,0 +1,54 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:money_app/app/theme.dart';
+
+/// The home-screen widget, tile and shortcut icons (Android resources, capture
+/// build) use theme.dart's tokens: one palette, kept equal by this test.
+void main() {
+  const res = 'android/app/src/capture/res';
+
+  Map<String, String> values(String file, String tag) {
+    final text = File('$res/$file').readAsStringSync();
+    return {
+      for (final m in RegExp('<$tag name="([a-z_]+)">([^<]+)</$tag>').allMatches(text)) m[1]!: m[2]!.trim(),
+    };
+  }
+
+  String hex(Color c) => '#${c.toARGB32().toRadixString(16).padLeft(8, '0').toUpperCase()}';
+
+  Map<String, Color> tokens(AppColors c) => {
+    'money_card': c.card,
+    'money_raised': c.raised,
+    'money_border': c.border,
+    'money_text': c.text,
+    'money_muted': c.muted,
+    'money_accent': c.accent,
+    'money_on_accent': c.onAccent,
+  };
+
+  for (final (file, colors) in [('values/colors.xml', AppColors.light), ('values-night/colors.xml', AppColors.dark)]) {
+    test('$file equals AppColors.${colors.brightness.name}', () {
+      expect(values(file, 'color'), {for (final e in tokens(colors).entries) e.key: hex(e.value)});
+    });
+  }
+
+  test('dimens equal Space and Radii', () {
+    expect(values('values/dimens.xml', 'dimen'), {
+      'money_space_sm': '${Space.sm.toInt()}dp',
+      'money_space_md': '${Space.md.toInt()}dp',
+      'money_space_lg': '${Space.lg.toInt()}dp',
+      'money_radius_card': '${Radii.card.toInt()}dp',
+      'money_radius_tile': '${Radii.tile.toInt()}dp',
+    });
+  });
+
+  test('the layout and drawables use those resources, never a colour literal', () {
+    for (final dir in ['layout', 'drawable']) {
+      for (final f in Directory('$res/$dir').listSync().whereType<File>()) {
+        expect(f.readAsStringSync(), isNot(contains(RegExp(r'"#[0-9A-Fa-f]{3,8}"'))), reason: f.path);
+      }
+    }
+  });
+}

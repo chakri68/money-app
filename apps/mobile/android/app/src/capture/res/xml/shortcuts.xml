@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Launcher shortcuts (T5), capture build. Each opens its money:// route
+     (QuickLinks) through ShortcutActivity, which hands it to MainActivity's
+     one route channel without clearing the running app. targetPackage is
+     the capture build's id; ShortcutsTest checks these against QuickLinks
+     and the manifest. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_quick_add"
+        android:shortcutId="add"
+        android:shortcutShortLabel="@string/add_payment">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="money://add"
+            android:targetClass="app.money.money_app.quick.ShortcutActivity"
+            android:targetPackage="app.money.money_app" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_quick_cash"
+        android:shortcutId="cash"
+        android:shortcutShortLabel="@string/add_cash">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="money://add?dir=out&amp;cash=1"
+            android:targetClass="app.money.money_app.quick.ShortcutActivity"
+            android:targetPackage="app.money.money_app" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:icon="@drawable/ic_quick_review"
+        android:shortcutId="review"
+        android:shortcutShortLabel="@string/review">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="money://review"
+            android:targetClass="app.money.money_app.quick.ShortcutActivity"
+            android:targetPackage="app.money.money_app" />
+    </shortcut>
+</shortcuts>

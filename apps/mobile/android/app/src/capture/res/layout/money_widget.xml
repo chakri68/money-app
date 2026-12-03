@@ -1,0 +1,75 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The home-screen widget (MoneyWidget): today's spend and three taps.
+     Colours and sizes are resources kept equal to theme.dart's tokens
+     (test/android_palette_test.dart); light/dark follow the system. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/money_widget_bg"
+    android:gravity="center_vertical"
+    android:orientation="vertical"
+    android:padding="@dimen/money_space_lg">
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="@string/widget_today"
+        android:textColor="@color/money_muted"
+        android:textSize="13sp" />
+
+    <TextView
+        android:id="@+id/widget_amount"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:fontFamily="sans-serif-medium"
+        android:fontFeatureSettings="tnum"
+        android:maxLines="1"
+        android:text="—"
+        android:textColor="@color/money_text"
+        android:textSize="28sp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/money_space_md"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/widget_add"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_weight="1"
+            android:background="@drawable/money_widget_add"
+            android:contentDescription="@string/add_payment"
+            android:gravity="center"
+            android:text="+"
+            android:textColor="@color/money_on_accent"
+            android:textSize="22sp" />
+
+        <TextView
+            android:id="@+id/widget_cash"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_marginStart="@dimen/money_space_sm"
+            android:layout_weight="1"
+            android:background="@drawable/money_widget_button"
+            android:gravity="center"
+            android:text="@string/widget_cash"
+            android:textColor="@color/money_text"
+            android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/widget_review"
+            android:layout_width="0dp"
+            android:layout_height="40dp"
+            android:layout_marginStart="@dimen/money_space_sm"
+            android:layout_weight="1"
+            android:background="@drawable/money_widget_button"
+            android:gravity="center"
+            android:text="@string/widget_review"
+            android:textColor="@color/money_text"
+            android:textSize="14sp" />
+    </LinearLayout>
+</LinearLayout>

@@ -25,7 +25,7 @@ class NudgeChannelsTest {
     fun aTapReachesTheRunningActivity() {
         // CLEAR_TOP + SINGLE_TOP: onNewIntent on the running MainActivity
         // even with a picker over it, never a second copy.
-        val f = Notifier.TAP_FLAGS
+        val f = app.money.money_app.Links.OPEN_FLAGS
         for (flag in listOf(
             android.content.Intent.FLAG_ACTIVITY_NEW_TASK,
             android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP,

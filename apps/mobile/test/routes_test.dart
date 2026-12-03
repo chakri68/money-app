@@ -9,6 +9,10 @@ void main() {
     test('each route has the documented link', () {
       expect(const AddRoute(direction: AddDirection.spent).toUri().toString(), 'money://add?dir=out');
       expect(const AddRoute().toUri().toString(), 'money://add');
+      expect(
+        const AddRoute(direction: AddDirection.spent, cash: true).toUri().toString(),
+        'money://add?dir=out&cash=1',
+      );
       expect(const TxnRoute('t-1').toUri().toString(), 'money://txn/t-1');
       expect(const ReviewRoute().toUri().toString(), 'money://review');
       expect(const SplitRoute('t 2').toUri().toString(), 'money://split/t%202');
@@ -21,6 +25,11 @@ void main() {
     test('parse reads them back', () {
       expect(AppRoute.parseString('money://add?dir=in'), const AddRoute(direction: AddDirection.received));
       expect(AppRoute.parseString('money://txn/abc'), const TxnRoute('abc'));
+      // The widget's and the shortcut's "Cash"; a bare flag reads the same.
+      const cash = AddRoute(direction: AddDirection.spent, cash: true);
+      expect(AppRoute.parseString('money://add?dir=out&cash=1'), cash);
+      expect(AppRoute.parseString('money://add?dir=out&cash'), cash);
+      expect(AppRoute.parseString('money://add?cash=1'), const AddRoute(cash: true));
       expect(AppRoute.parseString('money://review/m1'), const ReviewRoute(id: 'm1'));
       expect(AppRoute.parseString('money://splits'), const SplitsRoute());
       expect(
@@ -40,6 +49,7 @@ void main() {
         'money://txn/a/b',
         'money://budget/1',
         'money://add?dir=sideways',
+        'money://add?dir=out&cash=maybe',
         'money://activity?day=2026-02-31',
         'money://activity?day=yesterday',
         'money://activity?filter=Bad%20Filter',
@@ -64,7 +74,7 @@ void main() {
       const filters = ['digest', 'out', 'cat:food', 'a-b_c'];
       const sections = ['notifications', 'budgets', 'lock'];
       AppRoute route() => switch (rnd.nextInt(9)) {
-        0 => AddRoute(direction: rnd.nextBool() ? null : AddDirection.values[rnd.nextInt(2)]),
+        0 => AddRoute(direction: rnd.nextBool() ? null : AddDirection.values[rnd.nextInt(2)], cash: rnd.nextBool()),
         1 => TxnRoute(id()),
         2 => ReviewRoute(id: maybe(id)),
         3 => SplitRoute(id()),

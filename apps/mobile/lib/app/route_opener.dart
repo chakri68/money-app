@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:money_reconciliation/money_reconciliation.dart' show cashAccountId;
 
 import '../features/activity/txn_sheet.dart';
 import '../features/entry/entry_sheet.dart';
@@ -51,7 +52,7 @@ class RouteOpener {
     switch (route) {
       case SettingsRoute(:final section):
         openSettings(context, section: section);
-      case AddRoute(:final direction):
+      case AddRoute(:final direction, :final cash):
         final data = await _data();
         if (data == null || !context.mounted) return;
         await showEntrySheet(
@@ -62,6 +63,7 @@ class RouteOpener {
           txns: data.txns,
           payees: data.payees,
           credit: direction == AddDirection.received,
+          account: cash ? cashAccountId : null,
           now: now,
         );
       case TxnRoute(:final id):

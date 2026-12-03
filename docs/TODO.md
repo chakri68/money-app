@@ -62,7 +62,6 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   every raw counterparty a profile's payments showed is noted
   (`payee_raw_keys`), so a rename keeps the choice; a payee renamed *and* seen
   in a new message form at once (e.g. a new card descriptor) starts fresh.
-- **Quick entry from the home screen**: widget and quick-settings tile (spec §3).
 - **Snackbars with Undo stay until dismissed** (Flutter's default for a snackbar
   with an action): Review, Splits and sheet ones queue up; the hand-entry ones
   now go after 6 s (`persist: false`). Decide one rule for all.
@@ -136,6 +135,26 @@ Then:
 7. **Check links and notifications on the phone** (T3): a warm tap on a
    new-payment notification shows one shell on Activity (or Review); a cold
    tap; the permission dialog from Settings → Notifications; the channels.
+8. **Check quick add on the phone** (T5, capture build; none of it runs in
+   the preview):
+   - Widget: add "Spent today" from the launcher's widget list; it shows
+     today's spend (as Activity's day total) a few seconds after an SMS
+     payment or after opening the app; light and dark follow the system
+     theme (switch it with the widget on screen); "+" opens the add sheet,
+     "Cash" opens it on Spent with Cash picked, "Review" opens Review, each
+     warm (app open, also with a sheet with typed input: it stays under) and
+     cold (app swiped away); after midnight it shows "—" (not yesterday's
+     figure) as soon as the screen is on, then ₹0 or today's figure within
+     a minute; Settings → Notifications → "Today's spend on the home-screen
+     widget" off shows "••••" at once; a reboot keeps it right.
+   - Tile: add "Add payment" to quick settings; a tap collapses the shade
+     and opens the add sheet (Android 14+ and older if at hand); on a
+     locked phone it asks to unlock first.
+   - Shortcuts: long-press the launcher icon: "Add payment", "Add cash",
+     "Review" each open their screen; with the app open and text typed in a
+     sheet, the app is not restarted (ShortcutActivity hands the link on;
+     if it restarts, the launcher applied CLEAR_TASK to MainActivity).
+   - Each surface: the add sheet opens on the amount with the keypad up.
 
 ## Later
 

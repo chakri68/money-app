@@ -196,6 +196,17 @@ class _NotificationsSectionState extends State<NotificationsSection> {
           value: values.get(Prefs.lockScreenDetails),
           onChanged: (on) => _write(Prefs.lockScreenDetails, on),
         ),
+        SwitchListTile(
+          key: const ValueKey('widget-amount'),
+          contentPadding: EdgeInsets.zero,
+          title: const Text("Today's spend on the home-screen widget"),
+          subtitle: Text(
+            'Off: the widget shows only its buttons. It never shows payees.',
+            style: t.bodySmall?.copyWith(color: muted),
+          ),
+          value: values.get(Prefs.widgetShowsAmount),
+          onChanged: (on) => _write(Prefs.widgetShowsAmount, on),
+        ),
         if (widget.jobs != null) ...[
           const Divider(height: Space.xxl),
           Text('Background checks', style: t.titleSmall),

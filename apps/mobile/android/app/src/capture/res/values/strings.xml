@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_label">Spent today</string>
+    <string name="widget_description">Today\'s spend, and quick add</string>
+    <string name="widget_today">Spent today</string>
+    <string name="widget_none">Not counted yet today</string>
+    <string name="widget_hidden">Amount hidden</string>
+    <string name="widget_cash">Cash</string>
+    <string name="widget_review">Review</string>
+    <string name="add_payment">Add payment</string>
+    <string name="add_cash">Add cash</string>
+    <string name="review">Review</string>
+</resources>

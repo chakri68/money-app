@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Space and Radii (lib/app/theme.dart) for the widget; checked by
+     test/android_palette_test.dart. -->
+<resources>
+    <dimen name="money_space_sm">8dp</dimen>
+    <dimen name="money_space_md">12dp</dimen>
+    <dimen name="money_space_lg">16dp</dimen>
+    <dimen name="money_radius_card">24dp</dimen>
+    <dimen name="money_radius_tile">16dp</dimen>
+</resources>

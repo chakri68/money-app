@@ -5,15 +5,12 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import app.money.money_app.Links
-import app.money.money_app.MainActivity
 
 /** One Android notification channel: what a kind of nudge posts on. */
 data class NudgeChannel(val id: String, val name: String, val importance: Int)
@@ -82,9 +79,6 @@ data class NudgeRequest(
  * redacted lock-screen version and a tap that opens its `money://` link.
  */
 object Notifier {
-    const val TAP_FLAGS =
-        Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-
     fun cancel(context: Context, id: Int) {
         NotificationManagerCompat.from(context).cancel(id)
     }
@@ -107,13 +101,12 @@ object Notifier {
     fun post(context: Context, r: NudgeRequest) {
         if (!canNotify(context)) return
         ensureChannel(context, r.channel)
+        // The one link intent (Links.viewIntent), else the app as launched.
         val open = if (r.route != null) {
-            Intent(Intent.ACTION_VIEW, Uri.parse(r.route)).setClass(context, MainActivity::class.java)
+            Links.viewIntent(context, r.route)
         } else {
-            context.packageManager.getLaunchIntentForPackage(context.packageName)
-        // CLEAR_TOP too: with another activity over the app (a file picker),
-        // the running MainActivity still gets onNewIntent, not a second copy.
-        }?.addFlags(TAP_FLAGS)
+            context.packageManager.getLaunchIntentForPackage(context.packageName)?.addFlags(Links.OPEN_FLAGS)
+        }
         // One request code per notification, so each keeps its own link.
         val tap = open?.let {
             PendingIntent.getActivity(

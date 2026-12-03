@@ -15,7 +15,7 @@ import 'saved_insights.dart';
 
 // --- insights ---------------------------------------------------------------
 
-/// Recomputes recurrences (and, from T8 and T17, budget state and anomalies)
+/// Recomputes today's spend and recurrences (and, from T8 and T17, budget state and anomalies)
 /// from the ledger's payments. Its period is the saved shape's version, the
 /// day and a fingerprint of what it reads (payments and the settings it
 /// uses), so it reruns exactly when the ledger changed, a day passed
@@ -43,6 +43,8 @@ final class InsightsEntry extends JobEntry<SavedInsights> {
     final kept = [...recurrences.where((r) => !r.lapsed), ...recurrences.where((r) => r.lapsed)];
     final next = SavedInsights(
       computedAt: c.now,
+      // The day's spend as Activity totals it (the home-screen widget).
+      todaySpentMinor: evaluate(SpendQuery(period: Period.day(c.now)), c.payments).all.totalMinor,
       recurrences: [for (final r in kept.take(SavedInsights.maxRecurrences)) SavedRecurrence.of(r)],
     );
     return JobStep(next, nudges: [...budgetNudges(c, next), ...unusualNudges(c, next)]);

@@ -6,6 +6,7 @@ library;
 import 'package:flutter/foundation.dart';
 import 'package:money_storage/money_storage.dart';
 
+import '../app/home_widget.dart';
 import '../app/insights.dart' show Payment, paymentsOf;
 import '../app/jobs/entries.dart';
 import '../app/jobs/job_kind.dart';
@@ -29,6 +30,11 @@ Future<void> ledgerChanged(CaptureApi api) async {
     debugPrint('Insights not chained: ${e.runtimeType}');
   }
 }
+
+/// The phone's home-screen widget figure (T5) over [api]'s store; Kotlin
+/// redraws the widget (`widgetRefresh`).
+HomeWidget homeWidgetOf(CaptureApi api, {Prefs? prefs}) =>
+    HomeWidget(store: CaptureKeyValueStore(api), prefs: prefs ?? prefsOf(api), refresh: api.widgetRefresh);
 
 /// Runs the light job [kind] in a job's engine: reads saved state (the
 /// settings, the ledger's payments as the screens list them, the insights
@@ -59,6 +65,8 @@ Future<void> runAppJob(
           nudges: center,
         ).run(const InsightsEntry(), await _context(prefs, log, clock(), payments));
       });
+      // The widget's figure from what insights saved (chained update).
+      await homeWidgetOf(api, prefs: prefs).publish();
     case JobKind.digest || JobKind.reminders:
       try {
         await _withPayments(api, ledger, clock, (payments) async {
@@ -73,6 +81,7 @@ Future<void> runAppJob(
             await runner.run(const RemindersEntry(), c);
           }
         });
+        await homeWidgetOf(api, prefs: prefs).publish();
       } finally {
         // Its own next run, from the settings as they are now (the job runs
         // while scheduled, so this queues it after this run). Only its own:

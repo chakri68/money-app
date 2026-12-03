@@ -2,33 +2,41 @@ import 'package:flutter/foundation.dart';
 
 import '../insights.dart';
 
-/// What the insights job saved (F6): recurrences now, budget state (T8) and
+/// What the insights job saved (F6): today's spend (the home-screen widget,
+/// T5) and recurrences now, budget state (T8) and
 /// anomalies (T17) as their tasks add them, with when it was computed. The
 /// screens and the other jobs read this; nothing recomputes it on screen.
 /// Kept in the job's run (`job:insights`, encrypted), so it stays under the
 /// store's 20 000 characters: at most [maxRecurrences], soonest first.
 @immutable
 class SavedInsights {
-  const SavedInsights({required this.computedAt, this.recurrences = const []});
+  const SavedInsights({required this.computedAt, this.todaySpentMinor = 0, this.recurrences = const []});
 
   /// Bump when the saved shape changes: an older one reads as none, and the
   /// next insights run saves the new shape.
-  static const version = 1;
+  static const version = 2;
 
   static const maxRecurrences = 40;
 
   final DateTime computedAt;
+
+  /// Spent on [computedAt]'s local day, in paise: insights' day total, as
+  /// Activity shows it for that day. Only for that day: after midnight it is
+  /// yesterday's, so a reader checks the day first.
+  final int todaySpentMinor;
   final List<SavedRecurrence> recurrences;
 
   Map<String, Object?> toJson() => {
     'v': version,
     'at': computedAt.millisecondsSinceEpoch,
+    'today': todaySpentMinor,
     'recurrences': [for (final r in recurrences.take(maxRecurrences)) r.toJson()],
   };
 
   static SavedInsights? fromJson(Object? j) => switch (j) {
-    {'v': version, 'at': final int at, 'recurrences': final List rs} => SavedInsights(
+    {'v': version, 'at': final int at, 'today': final int today, 'recurrences': final List rs} => SavedInsights(
       computedAt: DateTime.fromMillisecondsSinceEpoch(at),
+      todaySpentMinor: today,
       recurrences: [for (final r in rs) ?SavedRecurrence.fromJson(r)],
     ),
     _ => null,

@@ -93,8 +93,12 @@ class DeviceSession {
         debugPrint('Quiet hours unreadable: ${e.runtimeType}');
       }
       prefs.addListener(_quietChanged);
+      // The home-screen widget hides or shows today's spend at once (T5).
+      prefs.addListener(_widget.publish);
     }
   }
+
+  late final _widget = homeWidgetOf(api, prefs: prefs);
 
   var _watchingQuiet = false;
   QuietHours? _quiet;
@@ -134,7 +138,10 @@ class DeviceSession {
 
   void dispose() {
     _unwatchPrefs?.call();
-    if (_watchingQuiet) prefs.removeListener(_quietChanged);
+    if (_watchingQuiet) {
+      prefs.removeListener(_quietChanged);
+      prefs.removeListener(_widget.publish);
+    }
     jobs.dispose();
     source.dispose();
   }

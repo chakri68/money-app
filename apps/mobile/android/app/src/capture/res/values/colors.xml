@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- AppColors.light (lib/app/theme.dart) for the widget, tile and shortcut
+     icons. Not edited by hand alone: test/android_palette_test.dart fails
+     when a value differs from theme.dart. Dark: values-night. -->
+<resources>
+    <color name="money_card">#FFFFFFFF</color>
+    <color name="money_raised">#FFF4F5F7</color>
+    <color name="money_border">#FFE3E5E9</color>
+    <color name="money_text">#FF111315</color>
+    <color name="money_muted">#FF656B73</color>
+    <color name="money_accent">#FF09804A</color>
+    <color name="money_on_accent">#FFFFFFFF</color>
+</resources>

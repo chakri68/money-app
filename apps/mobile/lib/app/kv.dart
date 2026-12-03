@@ -7,7 +7,8 @@
 ///
 /// Only the foundations use it directly: settings through `Prefs` (F5,
 /// `settings:`), the nudge log through `NudgeCenter` (F3, `nudge:`), job
-/// runs through `JobLog` (F6, `job:`).
+/// runs through `JobLog` (F6, `job:`), the home-screen widget's figure
+/// through `HomeWidget` (`widget:today`, from saved insights).
 abstract interface class KeyValueStore {
   /// Every entry whose key starts with [prefix].
   Future<Map<String, String>> read(String prefix);

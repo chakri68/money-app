@@ -5,7 +5,7 @@
 /// (`AppShell`) opens the tab or sheet, so features never parse links.
 ///
 /// Link forms (host = route name):
-/// - `money://add?dir=out|in`
+/// - `money://add?dir=out|in[&cash=1]` (cash: the Cash account picked)
 /// - `money://txn/<id>`
 /// - `money://review`, `money://review/<id>`
 /// - `money://split/<txnId>`
@@ -56,13 +56,7 @@ sealed class AppRoute {
     if (arg != null && arg.length > _maxId) return null;
     final q = uri.queryParameters;
     return switch (uri.host) {
-      'add' when arg == null => switch (q['dir']) {
-        null => const AddRoute(),
-        final d => switch (AddDirection.values.where((x) => x.param == d).firstOrNull) {
-          null => null,
-          final dir => AddRoute(direction: dir),
-        },
-      },
+      'add' when arg == null => _add(q),
       'txn' when arg != null => TxnRoute(arg),
       'review' => ReviewRoute(id: arg),
       'split' when arg != null => SplitRoute(arg),
@@ -85,6 +79,20 @@ sealed class AppRoute {
   static final _section = RegExp(r'^[a-z][a-z0-9-]{0,31}$');
   static final _filter = RegExp(r'^[a-z0-9:_-]{1,64}$');
   static final _day = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$');
+
+  static AppRoute? _add(Map<String, String> q) {
+    final d = q['dir'];
+    final dir = d == null ? null : AddDirection.values.where((x) => x.param == d).firstOrNull;
+    if (d != null && dir == null) return null;
+    // `cash=1`, or a bare `cash` (`money://add?dir=out&cash`).
+    final cash = switch (q['cash']) {
+      null => false,
+      '1' || '' => true,
+      _ => null,
+    };
+    if (cash == null) return null;
+    return AddRoute(direction: dir, cash: cash);
+  }
 
   static AppRoute? _activity(Map<String, String> q) {
     DateTime? day;
@@ -124,18 +132,20 @@ sealed class AppRoute {
   String toString() => toUri().toString();
 }
 
-/// The add-payment sheet, optionally set to money out or in.
+/// The add-payment sheet, optionally set to money out or in, and with the
+/// Cash account picked ([cash]: the widget's and the shortcut's "Cash").
 final class AddRoute extends AppRoute {
-  const AddRoute({this.direction});
+  const AddRoute({this.direction, this.cash = false});
   final AddDirection? direction;
+  final bool cash;
 
   @override
-  Uri _link() => AppRoute._uri('add', query: {'dir': ?direction?.param});
+  Uri _link() => AppRoute._uri('add', query: {'dir': ?direction?.param, if (cash) 'cash': '1'});
 
   @override
-  bool operator ==(Object other) => other is AddRoute && other.direction == direction;
+  bool operator ==(Object other) => other is AddRoute && other.direction == direction && other.cash == cash;
   @override
-  int get hashCode => Object.hash('add', direction);
+  int get hashCode => Object.hash('add', direction, cash);
 }
 
 /// One payment's detail sheet (the ledger's transaction id).

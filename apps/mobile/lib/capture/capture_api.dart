@@ -50,6 +50,10 @@ class CaptureApi {
   /// Removes a notification (`NudgeCenter.cancel`). Capture flavor only.
   Future<void> nudgeCancel(int id) => _ch.invokeMethod('nudgeCancel', {'id': id});
 
+  /// Redraws the home-screen widget from its saved figure (T5); a no-op
+  /// when none is placed. The core build answers UNSUPPORTED.
+  Future<void> widgetRefresh() => _ch.invokeMethod('widgetRefresh');
+
   /// The notification permission dialog (UI engine only); true when allowed after it.
   Future<bool> requestNotifications() async => await _ch.invokeMethod<bool>('requestNotifications') ?? false;
 

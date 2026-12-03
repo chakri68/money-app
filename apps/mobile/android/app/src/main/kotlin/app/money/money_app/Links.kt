@@ -1,6 +1,8 @@
 package app.money.money_app
 
+import android.content.Context
 import android.content.Intent
+import android.net.Uri
 
 /**
  * `money://` links (F4, ADR-005): what reaches the app from a notification,
@@ -12,6 +14,29 @@ object Links {
     const val CHANNEL = "money/links"
     const val SCHEME = "money"
     const val MAX_LENGTH = 512
+
+    /**
+     * Flags of every intent that opens a link from outside the app
+     * (notification, widget, tile, shortcut): CLEAR_TOP too, so with another
+     * activity over the app (a file picker) the running MainActivity still
+     * gets onNewIntent (singleTop), not a second copy.
+     */
+    const val OPEN_FLAGS =
+        Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+
+    /** The activity every link opens in (its one route channel). */
+    val TARGET: String = MainActivity::class.java.name
+
+    /**
+     * The one intent that opens [link]: an explicit VIEW to [TARGET] with
+     * [OPEN_FLAGS]. MainActivity hands it to Dart (cold: `initialLink`,
+     * warm: `open`), whose one route handler opens the screen. Every
+     * surface (notifications, the widget, the tile, shortcuts) uses this.
+     */
+    fun viewIntent(context: Context, link: String): Intent {
+        require(isAppLink(link)) { "not an app link" }
+        return Intent(Intent.ACTION_VIEW, Uri.parse(link)).setClass(context, MainActivity::class.java).addFlags(OPEN_FLAGS)
+    }
 
     /** [link] when it is one of ours: `money://…`, not overlong. */
     fun isAppLink(link: String?): Boolean =

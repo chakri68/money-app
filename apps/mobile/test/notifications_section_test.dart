@@ -59,6 +59,13 @@ void main() {
     await t.tap(find.text('Details on the lock screen'));
     await t.pumpAndSettle();
     expect(await prefs.read(Prefs.lockScreenDetails), isTrue);
+
+    // The home-screen widget's amount (T5): on by default.
+    expect(await prefs.read(Prefs.widgetShowsAmount), isTrue);
+    await t.ensureVisible(find.byKey(const ValueKey('widget-amount')));
+    await t.tap(find.byKey(const ValueKey('widget-amount')));
+    await t.pumpAndSettle();
+    expect(await prefs.read(Prefs.widgetShowsAmount), isFalse);
   });
 
   testWidgets('off: "Turn on" asks in context; a toggle turned on asks too, once', (t) async {

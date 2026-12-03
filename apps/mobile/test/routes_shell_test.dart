@@ -5,6 +5,7 @@ import 'package:money_app/app/money_source.dart';
 import 'package:money_app/app/route_opener.dart';
 import 'package:money_app/app/routes.dart';
 import 'package:money_app/app/shell.dart';
+import 'package:money_app/app/snapshot.dart' show AccountChoice;
 import 'package:money_app/app/theme.dart';
 import 'package:money_app/features/entry/entry_sheet.dart';
 import 'package:money_app/features/splits/split_editor.dart';
@@ -136,5 +137,74 @@ void main() {
     links.open(const SettingsRoute(section: 'notifications'));
     await t.pumpAndSettle();
     expect(settings, ['notifications']);
+  });
+
+  testWidgets('money://add?dir=out&cash opens the add sheet spent, on Cash, at the amount with the keypad up', (t) async {
+    phone(t);
+    final source = SampleMoneySource();
+    final money = MoneyModel(source);
+    addTearDown(() {
+      money.dispose();
+      source.dispose();
+    });
+    final opener = RouteOpener(
+      money: money,
+      details: source,
+      decisions: source,
+      splits: source,
+      entries: source,
+      payees: source,
+      openSettings: (_, {section}) {},
+      now: () => DateTime(2026, 11, 24, 21),
+    );
+    // As the widget's and the shortcut's "Cash" start the app (cold).
+    final links = StaticLinks.parse('money://add?dir=out&cash');
+    addTearDown(links.dispose);
+    await t.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: AppShell(pages: tabs, links: links, onRoute: opener.call),
+      ),
+    );
+    await t.pumpAndSettle();
+
+    expect(find.byType(EntrySheet), findsOneWidget);
+    expect(t.widget<SegmentedButton<bool>>(find.byType(SegmentedButton<bool>)).selected, {false});
+    final cash = t.widget<ChoiceChip>(find.byKey(const ValueKey('entry-account-${SampleMoneySource.sampleCash}')));
+    expect(cash.selected, isTrue);
+    // The amount has focus: the keypad is up and no text field holds focus
+    // (which would raise the system keyboard instead).
+    expect(find.byKey(const ValueKey('key-1')), findsOneWidget);
+    expect(FocusManager.instance.primaryFocus?.context?.widget, isNot(isA<EditableText>()));
+    await t.tap(find.byKey(const ValueKey('key-4')));
+    await t.tap(find.byKey(const ValueKey('key-5')));
+    await t.pump();
+    expect(find.text('₹45'), findsOneWidget);
+  });
+
+  testWidgets('the add sheet picks the account it is asked for, else the first', (t) async {
+    phone(t);
+    Future<void> open(String? account) async {
+      await t.pumpWidget(
+        MaterialApp(
+          theme: buildTheme(Brightness.dark),
+          home: Scaffold(
+            body: EntrySheet(
+              key: ValueKey(account),
+              actions: SampleMoneySource(),
+              accounts: const [AccountChoice('acct:card', 'Card'), AccountChoice('acct:cash', 'Cash')],
+              account: account,
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+    }
+
+    bool picked(String id) => t.widget<ChoiceChip>(find.byKey(ValueKey('entry-account-$id'))).selected;
+    await open('acct:cash');
+    expect(picked('acct:cash'), isTrue);
+    await open('acct:gone');
+    expect(picked('acct:card'), isTrue);
   });
 }

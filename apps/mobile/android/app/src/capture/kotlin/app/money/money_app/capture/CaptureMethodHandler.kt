@@ -147,6 +147,12 @@ class CaptureMethodHandler(
                 result.success(null)
             }
 
+            // The home-screen widget redraws from its saved figure (T5).
+            "widgetRefresh" -> {
+                app.money.money_app.quick.MoneyWidget.refresh(context)
+                result.success(null)
+            }
+
             "nudgeCancel" -> {
                 val id = (call.argument<Number>("id") ?: run {
                     result.error("BAD_ARGS", "id", null)

@@ -36,6 +36,14 @@ class _Api extends CaptureApi {
 
   @override
   Future<bool> aiUpdate(String key, String? expected, String json) => kv.update(key, expected, json);
+
+  @override
+  Future<void> aiDelete(String key) => kv.delete(key);
+
+  var widgetRefreshes = 0;
+
+  @override
+  Future<void> widgetRefresh() async => widgetRefreshes++;
 }
 
 void main() {
@@ -82,6 +90,22 @@ void main() {
     final after = (await log().insights())!;
     expect(after.computedAt, now);
     expect((after.recurrences.single.count, after.recurrences.single.nextAt), (5, DateTime(2027, 1, 15, 10)));
+  });
+
+  test("insights publishes the home-screen widget's figure (today's spend) and redraws it", () async {
+    await run(JobKind.insights);
+    expect(jsonDecode(api.kv.entries['widget:today']!), {'v': 1, 'day': '2026-12-15', 'text': '₹0'});
+    expect(api.widgetRefreshes, 1);
+
+    final o = reading(amount: 64900, at: DateTime(2026, 12, 15, 10), payee: 'Streamco');
+    await store.record(message('sms:12', o), o);
+    await run(JobKind.insights);
+    expect(jsonDecode(api.kv.entries['widget:today']!), {'v': 1, 'day': '2026-12-15', 'text': '₹649'});
+    expect(api.widgetRefreshes, 2);
+
+    // Same ledger, same day: nothing to redraw.
+    await run(JobKind.insights);
+    expect(api.widgetRefreshes, 2);
   });
 
   test('insights without a ledger (cannot open it now) keeps what was saved', () async {

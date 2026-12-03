@@ -248,6 +248,12 @@ class Prefs extends ChangeNotifier {
     return vpa;
   }
 
+  /// Forgets the owner's UPI id and name (T12).
+  Future<void> clearOwnerUpi() async {
+    await write(ownerUpiId, null);
+    await write(ownerName, null);
+  }
+
   /// Saves the schema [version] (a new install, or one from before Prefs).
   /// Later schema changes move old values here, once.
   Future<void> migrate() async {

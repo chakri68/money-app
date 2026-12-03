@@ -19,16 +19,23 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   splits are all there.
 - **Remind with a UPI pay link on the phone** (T12): Splits → a person who
   owes → Remind. The first time it asks for your UPI ID (try a wrong one,
-  then yours); check the message's amount. "Send on WhatsApp" (a person
-  with a number) opens their chat with the text typed in, nothing sent
-  until you send it; "Other apps" opens the share sheet. Check whether
-  WhatsApp makes the `upi://` link tappable; if not, consider an https
-  pay page or sending the link alone. On the friend's phone, open the link
-  in a UPI app (GPay, PhonePe, Paytm): it pays you, the amount and note
-  filled in, your name shown. Back on the Splits tab the row says
-  "Reminded today". A phone without WhatsApp falls back to the share
-  sheet. `money://splits/<id>` (adb `am start -d`) opens that person.
-  Settings → Reminders changes the UPI ID.
+  then yours); check the message's amount and the "UPI: <id> (<name>) ·
+  ₹<amount>" line. "Send on WhatsApp" (a person with a number) opens their
+  chat with the text typed in, nothing sent until you send it; "Other
+  apps" opens the share sheet; a phone without WhatsApp falls back to the
+  share sheet and says so. Record whether WhatsApp (and Google Messages)
+  make the `upi://` line tappable. On the friend's phone open the link in
+  GPay, PhonePe, Paytm and BHIM: does it pay you, is the amount kept and
+  the note shown, is there a "risky payment" warning or a cap on the
+  amount for a personal UPI ID? Also pay by typing the UPI ID line. Back on
+  the Splits tab the row says "Reminded today". `money://splits/<id>`
+  (`am start -d`) opens that person. Settings → Reminders changes or
+  removes the UPI ID.
+- **A UPI QR image with a reminder** (T12 review I2): send a QR of the same
+  `upi://pay` link as an image with the text (`ACTION_SEND` image/png with
+  `EXTRA_TEXT`, a `FileProvider` URI with a read grant), since GPay,
+  PhonePe and Paytm scan from the gallery. Needs a QR encoder (a small
+  vendored one or a dependency). No server, no link shorteners.
 - **Digest: payments the model is still reading** (T9 review M3): the
   digest counts Review as the tab does, so holds waiting for the model (a
   read waiting for the charger at 21:00) are in neither the total nor "to

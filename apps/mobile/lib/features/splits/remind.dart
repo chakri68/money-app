@@ -170,7 +170,11 @@ class _RemindSheetState extends State<RemindSheet> {
     });
     try {
       final reminder = SplitReminder.build(to: widget.person.name, what: what, payTo: payTo);
-      final (_, at) = await widget.reminders.send(reminder, person: widget.person, whatsApp: whatsApp);
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      final (via, at) = await widget.reminders.send(reminder, person: widget.person, whatsApp: whatsApp);
+      if (whatsApp && via == SharedVia.shareSheet) {
+        messenger?.showSnackBar(const SnackBar(content: Text("WhatsApp isn't installed. Pick an app to send it.")));
+      }
       if (mounted) Navigator.of(context).pop(at);
     } on ShareUnavailable {
       if (mounted) setState(() => _error = "Couldn't open an app to send it from.");
@@ -340,7 +344,15 @@ class _RemindSheetState extends State<RemindSheet> {
 /// time a reminder is sent ([firstTime]) and changed in Settings. Checked
 /// with F7's UPI id rule before anything is saved.
 class PayToForm extends StatefulWidget {
-  const PayToForm({super.key, this.initial, this.firstTime = false, required this.save, this.onSaved, this.onCancel});
+  const PayToForm({
+    super.key,
+    this.initial,
+    this.firstTime = false,
+    required this.save,
+    this.onSaved,
+    this.onCancel,
+    this.onRemove,
+  });
   final PayTo? initial;
   final bool firstTime;
 
@@ -351,6 +363,9 @@ class PayToForm extends StatefulWidget {
 
   /// Null: no Cancel (it must be given first).
   final VoidCallback? onCancel;
+
+  /// Forgets the UPI id (Settings, once one is set); null: no Remove.
+  final Future<void> Function()? onRemove;
 
   @override
   State<PayToForm> createState() => _PayToFormState();
@@ -457,6 +472,14 @@ class _PayToFormState extends State<PayToForm> {
         Row(
           mainAxisAlignment: MainAxisAlignment.end,
           children: [
+            if (widget.onRemove case final remove?)
+              TextButton(
+                key: const ValueKey('payto-remove'),
+                onPressed: _busy ? null : remove,
+                style: TextButton.styleFrom(foregroundColor: c.negative),
+                child: const Text('Remove'),
+              ),
+            const Spacer(),
             if (widget.onCancel case final cancel?)
               TextButton(onPressed: _busy ? null : cancel, child: const Text('Cancel')),
             const SizedBox(width: Space.sm),
@@ -472,7 +495,7 @@ class _PayToFormState extends State<PayToForm> {
   }
 }
 
-/// Settings → "Pay me": the owner's UPI id for reminders (T12), set or
+/// Settings → "Reminders": the owner's UPI id for reminders (T12), set or
 /// changed in a sheet.
 class PayToSettingsSection extends StatelessWidget {
   const PayToSettingsSection({super.key, required this.prefs});
@@ -546,12 +569,16 @@ class PayToSettingsSection extends StatelessWidget {
             const SizedBox(height: Space.lg),
             PayToForm(
               initial: current,
-              save: (vpa, name) async {
-                final v = await prefs.setOwnerUpi(vpa, name: name);
-                return PayTo(v, name: await prefs.read(Prefs.ownerName));
-              },
+              save: (vpa, name) => Reminders.savePayTo(prefs, vpa, name: name),
               onSaved: (_) => Navigator.of(context).pop(),
               onCancel: () => Navigator.of(context).pop(),
+              onRemove: current == null
+                  ? null
+                  : () async {
+                      final nav = Navigator.of(context);
+                      await Reminders.clearPayTo(prefs);
+                      nav.pop();
+                    },
             ),
           ],
         ),

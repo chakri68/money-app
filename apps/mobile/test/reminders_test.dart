@@ -9,7 +9,6 @@ import 'package:money_app/app/people.dart';
 import 'package:money_app/app/prefs.dart';
 import 'package:money_app/app/reminders.dart';
 import 'package:money_app/app/route_opener.dart';
-import 'package:money_app/app/routes.dart';
 import 'package:money_app/app/share.dart';
 import 'package:money_app/app/shell.dart';
 import 'package:money_app/app/snapshot.dart';
@@ -46,8 +45,9 @@ void main() {
       );
       expect(
         r.text,
-        'Hi Asha, ₹1,240 for Dinner Place. Pay here: '
-        'upi://pay?pa=me@okexample&pn=Sam&am=1240.00&tn=Dinner%20Place&cu=INR',
+        'Hi Asha, ₹1,240 for Dinner Place.\n'
+        'UPI: me@okexample (Sam) · ₹1,240\n'
+        'Tap to pay: upi://pay?pa=me@okexample&pn=Sam&am=1240.00&tn=Dinner%20Place&cu=INR',
       );
       expect(r.link.amountMinor, 124000);
     });
@@ -108,6 +108,8 @@ void main() {
       );
       expect(r.link.payeeName, 'me@okexample');
       expect(r.link.toString(), contains('pn=me@okexample'));
+      // The plain-text line names the UPI id alone.
+      expect(r.text.split('\n')[1], 'UPI: me@okexample · ₹1');
     });
   });
 
@@ -120,11 +122,40 @@ void main() {
         _payment('d05', 'Gone', const [SplitShare('Ravi', 90000)], orphaned: true),
       ]).single;
       final choices = reminderChoices(b);
-      expect(choices.first, const ReminderFor(amountMinor: 67600, about: 'Swiggy and 1 more', whole: true));
+      expect(choices.first, const ReminderFor(amountMinor: 67600, about: 'Swiggy and PVR Cinemas', whole: true));
       expect(choices.skip(1).map((c) => (c.about, c.amountMinor, c.txnId)), [
         ('Swiggy', 21600, 'd24'),
         ('PVR Cinemas', 46000, 'd17'),
       ]);
+    });
+
+    test('the owner owes them some back: only the net, described as such (never a part above it)', () {
+      final b = balancesOf([
+        _payment('d24', 'Dinner', const [SplitShare('Ravi', 100000)]),
+        _payment('d20', 'Cab', const [SplitShare('Ravi', 50000)]),
+        _payment('d18', 'Hotel', const [SplitShare('Ravi', 120000)], credit: true),
+      ]).single;
+      expect(b.amountMinor, 30000);
+      expect(reminderChoices(b), [const ReminderFor(amountMinor: 30000, about: netAbout, whole: true)]);
+      final text = SplitReminder.build(to: 'Ravi', what: reminderChoices(b).single, payTo: _me).text;
+      expect(text, startsWith('Hi Ravi, ₹300 for our splits, after what I owe you.'));
+      // A settled part the other way does not count.
+      final settled = balancesOf([
+        _payment('d24', 'Dinner', const [SplitShare('Ravi', 100000)]),
+        _payment('d20', 'Cab', const [SplitShare('Ravi', 50000)]),
+        _payment('d18', 'Hotel', const [SplitShare('Ravi', 120000, settled: true)], credit: true),
+      ]).single;
+      expect(reminderChoices(settled), hasLength(3));
+    });
+
+    test('three or more payments: two named, the rest counted', () {
+      final b = balancesOf([
+        _payment('d24', 'A', const [SplitShare('Ravi', 100)]),
+        _payment('d23', 'B', const [SplitShare('Ravi', 100)]),
+        _payment('d22', 'C', const [SplitShare('Ravi', 100)]),
+        _payment('d21', 'D', const [SplitShare('Ravi', 100)]),
+      ]).single;
+      expect(reminderChoices(b).first.about, 'A, B and 2 more');
     });
 
     test('one open part: the balance only, for that payment', () {
@@ -162,6 +193,7 @@ void main() {
     expect(remindedLabel(DateTime(2026, 11, 23, 23), now), 'Reminded yesterday');
     expect(remindedLabel(DateTime(2026, 11, 22, 19), now), 'Reminded 2 days ago');
     expect(remindedLabel(DateTime(2026, 10, 2), now), 'Reminded on 2 Oct');
+    expect(remindedLabel(DateTime(2025, 11, 30), now), 'Reminded on 30 Nov 2025');
   });
 
   group('the owner\'s UPI id (Prefs)', () {
@@ -250,6 +282,12 @@ void main() {
       await expectLater(r.send(reminder, person: ravi), throwsA(isA<ShareUnavailable>()));
       expect(await ReminderLog(kv).all(), isEmpty);
     });
+
+    test('handed over but not remembered: still sent (no retry that would send it twice)', () async {
+      final r = Reminders(prefs: Prefs(kv), log: ReminderLog(_FailingWrites()), sharer: MemoryTextSharer(), now: () => now);
+      final (via, at) = await r.send(reminder, person: ravi, whatsApp: true);
+      expect((via, at), (SharedVia.whatsApp, now));
+    });
   });
 
   group('the remind flow', () {
@@ -325,13 +363,15 @@ void main() {
       expect(await Prefs(kv).read(Prefs.ownerUpiId), 'me@okexample');
 
       // The whole balance by default; one payment's part can be chosen.
-      final whole = 'Hi Ravi, ₹676 for Swiggy and 1 more. Pay here: '
-          'upi://pay?pa=me@okexample&pn=Sam&am=676.00&tn=Swiggy%20and%201%20more&cu=INR';
+      final whole = 'Hi Ravi, ₹676 for Swiggy and PVR Cinemas.\n'
+          'UPI: me@okexample (Sam) · ₹676\n'
+          'Tap to pay: upi://pay?pa=me@okexample&pn=Sam&am=676.00&tn=Swiggy%20and%20PVR%20Cinemas&cu=INR';
       expect(find.text(whole), findsOneWidget);
       await t.tap(find.byKey(const ValueKey('remind-for-d17')));
       await t.pump();
-      final one = 'Hi Ravi, ₹460 for PVR Cinemas. Pay here: '
-          'upi://pay?pa=me@okexample&pn=Sam&am=460.00&tn=PVR%20Cinemas&cu=INR';
+      final one = 'Hi Ravi, ₹460 for PVR Cinemas.\n'
+          'UPI: me@okexample (Sam) · ₹460\n'
+          'Tap to pay: upi://pay?pa=me@okexample&pn=Sam&am=460.00&tn=PVR%20Cinemas&cu=INR';
       expect(find.text(one), findsOneWidget);
       expect(find.text('Paid to me@okexample'), findsOneWidget);
 
@@ -340,6 +380,20 @@ void main() {
       expect(sharer.shared.single, (SharedVia.whatsApp, '+919876501234', one));
       expect(find.text('Reminded today'), findsOneWidget, reason: 'the balance card says so at once');
       expect((await ReminderLog(kv).all()).values.single, now);
+    });
+
+    testWidgets('no WhatsApp on the phone: the share sheet, and it says why', (t) async {
+      phone(t);
+      sharer = MemoryTextSharer(whatsAppInstalled: false);
+      reminders = Reminders(prefs: Prefs(kv), log: ReminderLog(kv), sharer: sharer, now: () => now);
+      await Prefs(kv).setOwnerUpi('me@okexample');
+      await openSheet(t);
+      await t.tap(find.byKey(const ValueKey('remind')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('remind-whatsapp')));
+      await t.pumpAndSettle();
+      expect(sharer.shared.single.$1, SharedVia.shareSheet);
+      expect(find.text("WhatsApp isn't installed. Pick an app to send it."), findsOneWidget);
     });
 
     testWidgets('UPI id already given: straight to the message; Change edits it; Other apps shares', (t) async {
@@ -429,6 +483,15 @@ void main() {
     await t.tap(find.byKey(const ValueKey('payto-save')));
     await t.pumpAndSettle();
     expect(find.text('me@okexample · Sam'), findsOneWidget);
+
+    // Remove forgets it: the next reminder asks again.
+    await t.tap(find.byKey(const ValueKey('settings-payto')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('payto-remove')));
+    await t.pumpAndSettle();
+    expect(find.text('Not set. Asked the first time you remind someone.'), findsOneWidget);
+    expect(await prefs.read(Prefs.ownerUpiId), isNull);
+    expect(await prefs.read(Prefs.ownerName), isNull);
   });
 
   testWidgets('money://splits/<id> opens that person\'s sheet with their balance and Remind', (t) async {
@@ -469,9 +532,45 @@ void main() {
     expect(find.text('₹676.00'), findsOneWidget);
     expect(find.byKey(const ValueKey('remind')), findsOneWidget);
 
-    // An unknown person opens nothing but the tab.
-    expect(AppRoute.parseString('money://splits/999'), const SplitsRoute(personId: '999'));
   });
+
+  testWidgets('money://splits/<unknown id> opens the tab only, no sheet', (t) async {
+    final source = SampleMoneySource();
+    final money = MoneyModel(source);
+    addTearDown(money.dispose);
+    final kv = MemoryKeyValueStore();
+    final opener = RouteOpener(
+      money: money,
+      details: source,
+      decisions: source,
+      splits: source,
+      entries: source,
+      payees: source,
+      reminders: Reminders(prefs: Prefs(kv), log: ReminderLog(kv), sharer: MemoryTextSharer()),
+      openSettings: (_, {section}) {},
+    );
+    final links = StaticLinks.parse('money://splits/999');
+    addTearDown(links.dispose);
+    await t.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: AppShell(
+          pages: (_) => [for (final n in ['T0', 'T1', 'T2', 'T3']) Center(child: Text(n))],
+          links: links,
+          onRoute: opener.call,
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(find.text('T2').hitTestable(), findsOneWidget);
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.byKey(const ValueKey('person-balance')), findsNothing);
+  });
+}
+
+class _FailingWrites extends MemoryKeyValueStore {
+  @override
+  Future<void> write(String key, String json) async => throw StateError('disk full');
 }
 
 class _Broken implements TextSharer {

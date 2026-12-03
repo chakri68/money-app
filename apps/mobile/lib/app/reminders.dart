@@ -10,6 +10,7 @@ library;
 
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:money_domain/money_domain.dart' show UpiLink, formatInr;
 
 import 'kv.dart';
@@ -56,35 +57,49 @@ final class ReminderFor {
 }
 
 /// What can be asked of [balance]'s person, when they owe the owner: the
-/// whole balance first, then each open part of a payment the owner made
-/// (newest first), when there is more than one. None when they owe nothing.
+/// whole balance (insights' net) first, then each open part of a payment the
+/// owner made (newest first), when there is more than one. When the owner
+/// also owes them an open part (money received and split), only the net is
+/// offered, described as such: a single part could ask for more than they
+/// owe. None when they owe nothing.
 List<ReminderFor> reminderChoices(PersonBalance balance) {
   if (balance.amountMinor <= 0) return const [];
-  final open = [
+  bool open(PersonShare s) => !s.settled && !s.payment.orphaned && s.amountMinor > 0;
+  final theirs = [
     for (final s in balance.payments)
-      if (!s.settled && !s.payment.orphaned && !s.payment.credit && s.amountMinor > 0) s,
+      if (open(s) && !s.payment.credit) s,
   ];
-  final about = switch (open.length) {
-    0 => 'our splits',
-    1 => open.single.payment.title,
-    final n => '${open.first.payment.title} and ${n - 1} more',
+  if (balance.payments.any((s) => open(s) && s.payment.credit)) {
+    return [ReminderFor(amountMinor: balance.amountMinor, about: netAbout, whole: true)];
+  }
+  final titles = [for (final s in theirs) s.payment.title];
+  final about = switch (titles) {
+    [] => 'our splits',
+    [final a] => a,
+    [final a, final b] => '$a and $b',
+    [final a, final b, ...final rest] => '$a, $b and ${rest.length} more',
   };
   return [
     ReminderFor(amountMinor: balance.amountMinor, about: about, whole: true),
-    if (open.length > 1)
-      for (final s in open)
+    if (theirs.length > 1)
+      for (final s in theirs)
         ReminderFor(amountMinor: s.amountMinor, about: s.payment.title, txnId: s.payment.txnId, whole: false),
   ];
 }
+
+/// What a net balance is for, when the owner owes them some of it back.
+const netAbout = 'our splits, after what I owe you';
 
 /// A reminder ready to share: [text] with the pay [link] in it.
 final class SplitReminder {
   const SplitReminder._(this.text, this.link);
 
-  /// "Hi Asha, ₹1,240 for Dinner Place. Pay here: upi://pay?…": [to] by
-  /// their first name, the amount exact (paise shown only when there are
-  /// some), the link paying [payTo] exactly [what]'s amount with a note of
-  /// at most [noteMax] characters.
+  /// Three lines: "Hi Asha, ₹1,240 for Dinner Place.", "UPI: me@okexample
+  /// (Sam) · ₹1,240" (works where a link is not tappable: any UPI app pays
+  /// a typed UPI id), "Tap to pay: upi://pay?…". [to] by their first name,
+  /// the amount exact (paise shown only when there are some), the link
+  /// paying [payTo] exactly [what]'s amount with a note of at most
+  /// [noteMax] characters.
   factory SplitReminder.build({required String to, required ReminderFor what, required PayTo payTo}) {
     final link = UpiLink(
       payee: payTo.vpa,
@@ -96,7 +111,9 @@ final class SplitReminder {
     );
     final first = to.trim().split(RegExp(r'\s+')).first;
     final hi = first.isEmpty ? 'Hi' : 'Hi $first';
-    return SplitReminder._('$hi, ${rupees(what.amountMinor)} for ${what.about}. Pay here: $link', link);
+    final amount = rupees(what.amountMinor);
+    final upi = [payTo.vpa, if (payTo.name case final n?) '($n)'].join(' ');
+    return SplitReminder._('$hi, $amount for ${what.about}.\nUPI: $upi · $amount\nTap to pay: $link', link);
   }
 
   final String text;
@@ -164,15 +181,25 @@ final class Reminders {
 
   /// Saves the owner's UPI id (as typed) and name. Throws [ArgumentError]
   /// when it is not a UPI id ([Prefs.setOwnerUpi]).
-  Future<PayTo> setPayTo(String rawVpa, {String? name}) async {
+  Future<PayTo> setPayTo(String rawVpa, {String? name}) => savePayTo(prefs, rawVpa, name: name);
+
+  /// The one way the owner's UPI id is saved (the remind sheet, Settings):
+  /// [Prefs.setOwnerUpi], then what was stored.
+  static Future<PayTo> savePayTo(Prefs prefs, String rawVpa, {String? name}) async {
     final vpa = await prefs.setOwnerUpi(rawVpa, name: name);
     return PayTo(vpa, name: await prefs.read(Prefs.ownerName));
   }
 
+  /// Forgets the owner's UPI id and name (Settings → Remove): the next
+  /// reminder asks again.
+  static Future<void> clearPayTo(Prefs prefs) => prefs.clearOwnerUpi();
+
   /// Hands [reminder] to WhatsApp at [person]'s phone ([whatsApp], when
   /// they have one) or the share sheet, then remembers when [person] was
   /// reminded. Returns where it went and when. Throws [ShareUnavailable]
-  /// when nothing could be opened (nothing is remembered then).
+  /// when nothing could be opened (nothing is remembered then). Once the
+  /// text is handed over it counts as sent, even if remembering fails (a
+  /// retry would send it twice).
   Future<(SharedVia, DateTime)> send(SplitReminder reminder, {required KnownPerson? person, bool whatsApp = false}) async {
     final phone = person?.phone;
     final SharedVia via;
@@ -183,14 +210,21 @@ final class Reminders {
       via = SharedVia.shareSheet;
     }
     final at = now();
-    if (person != null) await log.mark(person.id, at);
+    if (person != null) {
+      try {
+        await log.mark(person.id, at);
+      } on Object catch (e) {
+        debugPrint('Reminder not remembered: ${e.runtimeType}');
+      }
+    }
     onSent?.call();
     return (via, at);
   }
 }
 
 /// "Reminded today", "Reminded yesterday", "Reminded 3 days ago", or
-/// "Reminded on 2 Nov" after a month; by local calendar days from [now].
+/// "Reminded on 2 Nov" after a month ("on 2 Nov 2025" in another year); by
+/// local calendar days from [now].
 String remindedLabel(DateTime at, DateTime now) {
   final a = at.toLocal();
   final n = now.toLocal();
@@ -200,7 +234,7 @@ String remindedLabel(DateTime at, DateTime now) {
     <= 0 => 'Reminded today',
     1 => 'Reminded yesterday',
     < 31 => 'Reminded $d days ago',
-    _ => 'Reminded on ${a.day} ${_months[a.month - 1]}',
+    _ => 'Reminded on ${a.day} ${_months[a.month - 1]}${a.year == n.year ? '' : ' ${a.year}'}',
   };
 }
 

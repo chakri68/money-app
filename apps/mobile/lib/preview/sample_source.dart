@@ -159,14 +159,14 @@ class SampleMoneySource extends ChangeNotifier
     ),
   };
 
-  /// [s] with the user's decisions applied: settled items leave review; "It's
-  /// a payment" adds a transaction; "Not a payment" is listed as settled.
   /// Everyone's id by name, and when each was last reminded.
   Future<(Map<String, int>, Map<int, DateTime>)> _people() async => (
     {for (final p in await _book.allPeople()) personKey(p.name): p.id},
     await ReminderLog(_reminded).all(),
   );
 
+  /// [s] with the user's decisions applied: settled items leave review; "It's
+  /// a payment" adds a transaction; "Not a payment" is listed as settled.
   MoneySnapshot _settled(MoneySnapshot s, List<MonthlyBudget> budgets, (Map<String, int>, Map<int, DateTime>) people) {
     final items = {for (final i in s.review) i.id: i};
     final paid = [

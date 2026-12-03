@@ -60,13 +60,21 @@ Then:
    - Activity: the real transaction list from the ledger (one row per payment,
      its messages underneath); job and format cards move to a settings page.
    - Mobbin pass on the designs first; screens only read saved state (ADR-002).
-2. **Check the first full AI reading run** over the tracked range (messages
+2. **Ride receipts name driver payments** (owner, 2026-12-03: Rapido/Uber rides
+   paid by UPI straight to the driver show as a personal UPI id). Email capture
+   over IMAP (Gmail app password, on the phone only, spec §3 P1) for ride
+   receipts first (Rapido, Uber, Ola): parse fare, time, payment mode; a
+   receipt is evidence, never spend on its own; it attaches to the one UPI
+   debit of the same amount within the ride's time window (single candidate,
+   else Review) and names it ("Rapido ride", transport) while the driver's id
+   stays the raw payee. Cash rides stay unmatched. Then food/shopping receipts.
+3. **Check the first full AI reading run** over the tracked range (messages
    since the Track-from date, read on the charger with the screen off):
    how many end in review, and why (the self-test has 21 cases now; re-run it
    on the phone after this branch).
-3. **Live notifications from the model**: a new SMS is notified from the instant
+4. **Live notifications from the model**: a new SMS is notified from the instant
    parse; update or delay it until the model's reading (a few seconds).
-4. **Payee quality**: HDFC writes some UPI IDs with a space instead of '@'
+5. **Payee quality**: HDFC writes some UPI IDs with a space instead of '@'
    ("me10000001 mairtel"); show them as one VPA. PayZapp wallet debits name
    the wallet as the payee.
 

@@ -10,6 +10,7 @@ import '../../capture/ai_jobs.dart';
 import '../../capture/ai_read.dart';
 import '../../capture/capture_api.dart';
 import '../../capture/formats.dart';
+import '../../capture/ledger.dart';
 import '../../capture/process_queue.dart';
 import 'ai_read_card.dart';
 import 'formats_card.dart';
@@ -28,14 +29,16 @@ class ActivityPage extends StatefulWidget {
 
 class _ActivityPageState extends State<ActivityPage> {
   CaptureStatus? _status;
-  List<(StoredEvent, SmsObservation)> _items = const [];
+  List<(StoredEvent, Observation)> _items = const [];
   List<FormatCluster> _formats = const [];
   List<RuleSummary> _rules = const [];
   bool _hasModel = false;
   ReadStats _reads = const ReadStats(0, 0);
+  String? _ledgerLine;
   int _readRefreshedAt = 0;
   String? _message;
   bool _busy = false;
+  bool _applyRequested = false;
   late final AppLifecycleListener _lifecycle;
   late final AiJobs _jobs = AiJobs(widget.api, onFinished: (kind) {
     // These jobs change stored messages: show the new state.
@@ -83,9 +86,10 @@ class _ActivityPageState extends State<ActivityPage> {
       final models = await widget.api.llmModels();
       final model = models.where((m) => m.active).firstOrNull?.name;
       final reads = readStats(events, await loadReads(widget.api), book, model);
+      final summary = await loadLedgerSummary(widget.api);
       final items = [
         for (final e in events)
-          (e, SmsObservation.fromJson(jsonDecode(e.resultJson) as Map<String, Object?>)),
+          (e, Observation.fromJson(jsonDecode(e.resultJson) as Map<String, Object?>)),
       ];
       if (!mounted) return;
       final formats = unconfirmedFormats(events, book);
@@ -96,8 +100,17 @@ class _ActivityPageState extends State<ActivityPage> {
         _rules = ruleSummaries(items, book);
         _hasModel = models.isNotEmpty;
         _reads = reads;
+        _ledgerLine = summary == null ? null : ledgerSummaryLine(summary);
       });
       await _jobs.setFormats(formats);
+      // Once per app start, the background apply job (ADR-002) recomputes
+      // readings stored before kinds and reconciles the ledger with every
+      // stored reading (catching up anything a ledger write missed); this
+      // screen only starts it.
+      if (!_applyRequested) {
+        _applyRequested = true;
+        await _jobs.requestApply();
+      }
     } on MissingPluginException {
       if (mounted) setState(() => _status = const CaptureStatus(supported: false));
     } on PlatformException catch (e) {
@@ -122,7 +135,8 @@ class _ActivityPageState extends State<ActivityPage> {
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final s = _status;
-    final parsed = _items.where((i) => i.$2.status == ObservationStatus.parsed).length;
+    // Money moved: upcoming, failed and reversed payments are not counted.
+    final parsed = _items.where((i) => i.$2.movesMoney).length;
     return RefreshIndicator(
       onRefresh: _refresh,
       child: ListView(
@@ -141,6 +155,7 @@ class _ActivityPageState extends State<ActivityPage> {
               '${s.processed} captured · $parsed parsed · ${s.pending} pending',
               style: t.bodySmall,
             ),
+            if (_ledgerLine != null) Text(_ledgerLine!, style: t.bodySmall),
             const SizedBox(height: 12),
             Wrap(spacing: 8, runSpacing: 8, children: [
               if (!s.smsGranted || !s.notificationsGranted)
@@ -200,15 +215,17 @@ class _ActivityPageState extends State<ActivityPage> {
 class _ObservationTile extends StatelessWidget {
   const _ObservationTile({required this.event, required this.obs});
   final StoredEvent event;
-  final SmsObservation obs;
+  final Observation obs;
 
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
+    // Only money that moved gets a sign; other kinds show the bare amount.
+    final moved = obs.kind == ObservationKind.transaction;
     final amount = obs.amountMinor == null
         ? '—'
-        : '${obs.direction == Direction.credit ? '+' : obs.direction == Direction.debit ? '−' : ''}'
+        : '${!moved ? '' : obs.direction == Direction.credit ? '+' : obs.direction == Direction.debit ? '−' : ''}'
             '${formatInr(obs.amountMinor!)}';
     final d = event.receivedAt;
     final when = '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')} '
@@ -221,6 +238,7 @@ class _ObservationTile extends StatelessWidget {
     final subtitle = switch (obs.status) {
       ObservationStatus.parsed => [
           when,
+          ?kindLabel(obs.kind),
           if (obs.accountLast4 != null) '••${obs.accountLast4}',
           source,
         ].join(' · '),
@@ -236,7 +254,7 @@ class _ObservationTile extends StatelessWidget {
         amount,
         style: t.titleMedium?.copyWith(
           fontFeatures: tabularFigures,
-          color: obs.status == ObservationStatus.parsed ? null : scheme.outline,
+          color: obs.movesMoney ? null : scheme.outline,
         ),
       ),
     );

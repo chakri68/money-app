@@ -12,6 +12,7 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import app.money.money_app.CaptureBridge
 import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.util.PathUtils
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.Executors
@@ -233,6 +234,12 @@ class CaptureMethodHandler(
             }
 
             "aiGet" -> background(result) { queue.aiGet(call.argument<String>("prefix") ?: "") }
+
+            // Key of the Dart-side ledger database (ADR-004). Never logged.
+            "ledgerKey" -> background(result) { KeystoreCrypto.ledgerKeyHex() }
+            // Where the ledger file lives: the app documents directory, as
+            // path_provider names it, without needing a plugin in headless engines.
+            "ledgerDirectory" -> background(result) { PathUtils.getDataDirectory(context) }
 
             else -> result.notImplemented()
         }

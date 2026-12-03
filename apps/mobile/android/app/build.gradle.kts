@@ -67,4 +67,6 @@ dependencies {
     "captureImplementation"("androidx.core:core:1.15.0")
     // On-device LLM for format proposals (ADR-001).
     "captureImplementation"("com.google.ai.edge.litertlm:litertlm-android:0.20.0")
+    // JVM unit tests for the pure capture code (SmsFilter).
+    "testCaptureImplementation"("junit:junit:4.13.2")
 }

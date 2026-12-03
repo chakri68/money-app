@@ -50,9 +50,9 @@ class _FixFormatPageState extends State<FixFormatPage> {
     return FieldChoice(FieldSpan(start, end), body.substring(start, end));
   }
 
-  void _assign(SmsField field, TextSelection sel) {
+  void _assign(Field field, TextSelection sel) {
     var ch = _snap(sel);
-    if (ch != null && field == SmsField.amount) ch = _asAmount(ch);
+    if (ch != null && field == Field.amount) ch = _asAmount(ch);
     final text = body.substring(sel.start, sel.end).trim().replaceAll('\n', ' ');
     final name = _fieldName(field);
     ScaffoldMessenger.of(context)
@@ -70,17 +70,17 @@ class _FixFormatPageState extends State<FixFormatPage> {
     if (ch == null) return;
     setState(
       () => switch (field) {
-        SmsField.amount => amount = ch,
-        SmsField.counterparty => payee = ch,
-        SmsField.account => account = ch,
-        SmsField.reference => reference = ch,
+        Field.amount => amount = ch,
+        Field.counterparty => payee = ch,
+        Field.account => account = ch,
+        Field.reference => reference = ch,
       },
     );
   }
 
   Widget _menu(BuildContext context, EditableTextState state) {
     final sel = state.textEditingValue.selection;
-    void set(SmsField f) {
+    void set(Field f) {
       _assign(f, TextSelection(baseOffset: sel.start, extentOffset: sel.end));
       state.hideToolbar();
       state.userUpdateTextEditingValue(
@@ -94,10 +94,10 @@ class _FixFormatPageState extends State<FixFormatPage> {
       buttonItems: [
         if (!sel.isCollapsed && meaning != _Meaning.notTransaction)
           for (final (f, label) in const [
-            (SmsField.amount, 'Amount'),
-            (SmsField.counterparty, 'Payee'),
-            (SmsField.account, 'Account'),
-            (SmsField.reference, 'Reference'),
+            (Field.amount, 'Amount'),
+            (Field.counterparty, 'Payee'),
+            (Field.account, 'Account'),
+            (Field.reference, 'Reference'),
           ])
             ContextMenuButtonItem(label: label, onPressed: () => set(f)),
         ...state.contextMenuButtonItems.where((i) => i.type == ContextMenuButtonType.copy),
@@ -130,7 +130,7 @@ class _FixFormatPageState extends State<FixFormatPage> {
     final rawJson = widget.proposal?.stored['raw'];
     final raw = rawJson is String ? FieldProposal.fromJson(parseModelJson(rawJson) ?? const {}) : null;
     String norm(String s) => s.trim().toLowerCase();
-    FieldChoice? pick(List<FieldChoice> l, SmsField f, String? text) {
+    FieldChoice? pick(List<FieldChoice> l, Field f, String? text) {
       final s = v?.spans[f];
       final bySpan = s == null ? null : l.where((x) => x.span == s).firstOrNull;
       if (bySpan != null || text == null) return bySpan;
@@ -139,10 +139,10 @@ class _FixFormatPageState extends State<FixFormatPage> {
     }
 
     String? rawAmount = raw?.amount?.replaceAll(RegExp(r'^\D+'), '');
-    amount = pick(c.amounts, SmsField.amount, rawAmount) ?? c.amounts.firstOrNull;
-    payee = pick(c.payees, SmsField.counterparty, raw?.counterparty);
-    account = pick(c.accounts, SmsField.account, raw?.account);
-    reference = pick(c.references, SmsField.reference, raw?.reference);
+    amount = pick(c.amounts, Field.amount, rawAmount) ?? c.amounts.firstOrNull;
+    payee = pick(c.payees, Field.counterparty, raw?.counterparty);
+    account = pick(c.accounts, Field.account, raw?.account);
+    reference = pick(c.references, Field.reference, raw?.reference);
     final dir =
         v?.observation.direction ??
         (creditEvidence.hasMatch(body) && !debitEvidence.hasMatch(body) ? Direction.credit : Direction.debit);
@@ -303,14 +303,14 @@ class _FixFormatPageState extends State<FixFormatPage> {
   }
 }
 
-String _fieldName(SmsField f) => switch (f) {
-  SmsField.amount => 'amount',
-  SmsField.counterparty => 'payee',
-  SmsField.account => 'account or card',
-  SmsField.reference => 'reference',
+String _fieldName(Field f) => switch (f) {
+  Field.amount => 'amount',
+  Field.counterparty => 'payee',
+  Field.account => 'account or card',
+  Field.reference => 'reference',
 };
 
-String _describe(SmsObservation? o) {
+String _describe(Observation? o) {
   if (o == null) return '— does not match this rule';
   if (o.status == ObservationStatus.ignored) return 'ignored';
   return [

@@ -1,4 +1,5 @@
 import 'package:flutter/services.dart';
+import 'package:money_ingestion/money_ingestion.dart';
 
 /// Typed wrapper over the "money/capture" platform channel.
 class CaptureApi {
@@ -57,6 +58,26 @@ class CaptureApi {
   Future<List<StoredEvent>> events({int limit = 5000}) async {
     final l = await _ch.invokeListMethod<Map>('events', {'limit': limit});
     return [for (final m in l ?? const <Map>[]) StoredEvent.fromMap(m)];
+  }
+
+  // --- Ledger -----------------------------------------------------------
+
+  /// The ledger database key: 32 random bytes made once on this device and
+  /// kept wrapped by the Android Keystore, as 64 lowercase hex characters.
+  /// Capture flavor only (the core build answers UNSUPPORTED).
+  Future<String> ledgerKey() async {
+    final k = await _ch.invokeMethod<String>('ledgerKey');
+    if (k == null) throw StateError('no ledger key');
+    return k;
+  }
+
+  /// Directory of the ledger file: the app documents directory (the one
+  /// path_provider names), from Kotlin so the headless engines need no plugin.
+  /// Capture flavor only.
+  Future<String> ledgerDirectory() async {
+    final d = await _ch.invokeMethod<String>('ledgerDirectory');
+    if (d == null) throw StateError('no ledger directory');
+    return d;
   }
 
   // --- Local model (LiteRT-LM) -------------------------------------------
@@ -145,10 +166,18 @@ class AiJobStatus {
   int get hashCode => Object.hashAllUnordered(jobs.values);
 }
 
+/// When the sender sent the message; rows queued before it was exposed fall
+/// back to [receivedAt].
+DateTime _sentAt(Map m) => DateTime.fromMillisecondsSinceEpoch((m['sentAt'] ?? m['receivedAt']) as int);
+
+SourceMessage _sms(int id, String sender, DateTime sentAt, DateTime receivedAt, String body) =>
+    SourceMessage.sms(eventId: id, sender: sender, sentAt: sentAt, receivedAt: receivedAt, body: body);
+
 class StoredEvent {
   final int id;
   final String source;
   final DateTime receivedAt;
+  final DateTime sentAt;
   final String sender;
   final String body;
   final String resultJson;
@@ -157,9 +186,12 @@ class StoredEvent {
       : id = m['id'] as int,
         source = m['source'] as String,
         receivedAt = DateTime.fromMillisecondsSinceEpoch(m['receivedAt'] as int),
+        sentAt = _sentAt(m),
         sender = m['sender'] as String,
         body = m['body'] as String,
         resultJson = m['result'] as String;
+
+  SourceMessage get message => _sms(id, sender, sentAt, receivedAt, body);
 }
 
 class LlmModel {
@@ -208,6 +240,7 @@ class PendingEvent {
   final int id;
   final String source;
   final DateTime receivedAt;
+  final DateTime sentAt;
   final String sender;
   final String body;
 
@@ -215,8 +248,11 @@ class PendingEvent {
       : id = m['id'] as int,
         source = m['source'] as String,
         receivedAt = DateTime.fromMillisecondsSinceEpoch(m['receivedAt'] as int),
+        sentAt = _sentAt(m),
         sender = m['sender'] as String,
         body = m['body'] as String;
+
+  SourceMessage get message => _sms(id, sender, sentAt, receivedAt, body);
 }
 
 class ProcessedEvent {

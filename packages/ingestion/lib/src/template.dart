@@ -11,6 +11,9 @@
 /// * every other run of words (payee names, merchants, places) is a wildcard.
 library;
 
+import 'institutions.dart';
+import 'region.dart';
+
 enum TokenKind { url, vpa, amount, id, word, number, space, text }
 
 /// Bumped whenever [templateSignature] changes; rules record the version they
@@ -34,31 +37,15 @@ final class Token {
   String toString() => '${kind.name}($text)';
 }
 
-const amountPrefix = r'(?:[Rr][Ss]\.?|INR|inr|₹)';
-const amountNumber = r'[0-9][0-9,]*(?:\.[0-9]{1,2})?';
+final amountPrefix = india.amountPrefix;
+final amountNumber = india.amountNumber;
 
-/// Boilerplate and meaning-bearing words of Indian bank/UPI messages.
-/// Lower-case. "A/C" is tokenized as one word.
-const smsVocabulary = <String>{
-  // direction and status: must never become wildcards
-  'sent', 'spent', 'paid', 'debited', 'deducted', 'withdrawn', 'purchase',
-  'credited', 'received', 'deposited', 'refunded', 'refund', 'reversed',
-  'reversal', 'failed', 'declined', 'will', 'be', 'to', 'from', 'by',
-  'mandate', 'emandate', 'autopay', 'sip', 'standing', 'instruction',
-  'collect', 'request', 'due', 'bill', 'payment', 'towards', 'otp',
-  // structure
-  'on', 'at', 'for', 'in', 'of', 'is', 'the', 'has', 'been', 'your', 'you',
-  'ur', 'an', 'and', 'or', 'if', 'not', 'do', 'with', 'via', 'now', 'here',
-  'ref', 'no', 'rrn', 'utr', 'id', 'umn', 'vpa', 'info', 'txn',
-  'transaction', 'avl', 'bal', 'balance', 'available', 'limit', 'amount',
-  'acct', 'account', 'ac', 'card', 'credit', 'debit', 'ending', 'upi', 'neft',
-  'imps', 'rtgs', 'atm', 'pos', 'cr', 'dr', 'rs', 'inr', 'hdfc', 'bank',
-  'hdfcbank', 'netbanking', 'net', 'banking', 'mobile', 'call', 'sms',
-  'block', 'dear', 'customer', 'alert', 'update', 'thank', 'thanks', 'team',
-  'regards', 'valid', 'share', 'min', 'total', 'statement', 'generated',
-  'date', 'dt', 'successfully', 'visit', 'click', 'mins', 'minutes', 'security', 'reasons', 'never', 'anyone',
-  'a/c', 'e-mandate', 'a', 'i',
-};
+/// Boilerplate and meaning-bearing words of bank/UPI messages: the region's
+/// plus every institution's. Lower-case.
+final Set<String> smsVocabulary = Set.unmodifiable({
+  ...india.vocabulary,
+  for (final i in institutions) ...i.vocabulary,
+});
 
 bool isVocabWord(String w) => smsVocabulary.contains(w.toLowerCase());
 

@@ -2,6 +2,8 @@
 /// reconciliation decides what (if anything) it becomes in the ledger.
 library;
 
+import 'source_message.dart';
+
 enum Direction { debit, credit }
 
 enum ObservationStatus {
@@ -16,9 +18,32 @@ enum ObservationStatus {
   ignored,
 }
 
-final class SmsObservation {
+/// What the message is. Status says whether the reading is trustworthy;
+/// only a `parsed` `transaction` is money that moved.
+enum ObservationKind {
+  /// Money moved.
+  transaction,
+
+  /// Money will move (mandate, reminder, bill due).
+  upcoming,
+
+  /// A payment that did not go through.
+  failed,
+
+  /// A payment undone (reversed, reversal).
+  reversal,
+
+  /// A balance notice.
+  balance,
+
+  /// Anything else (promo, notice).
+  other,
+}
+
+final class Observation {
   final ObservationStatus status;
   final String parser;
+  final ObservationKind kind;
   final int? amountMinor;
   final String currency;
   final Direction? direction;
@@ -30,9 +55,16 @@ final class SmsObservation {
   final String? merchantSuggestion;
   final String? reason;
 
-  const SmsObservation({
+  /// When the event happened: the message's sentAt (dates in the text are
+  /// not parsed).
+  final DateTime? occurredAt;
+  final String? institutionId;
+  final MessageSource? source;
+
+  const Observation({
     required this.status,
     required this.parser,
+    this.kind = ObservationKind.transaction,
     this.amountMinor,
     this.currency = 'INR',
     this.direction,
@@ -41,11 +73,41 @@ final class SmsObservation {
     this.counterparty,
     this.merchantSuggestion,
     this.reason,
+    this.occurredAt,
+    this.institutionId,
+    this.source,
   });
+
+  /// True only for a trustworthy reading of money that moved.
+  bool get movesMoney => status == ObservationStatus.parsed && kind == ObservationKind.transaction;
+
+  /// This reading dated and attributed from [m].
+  Observation withMessage(SourceMessage m) =>
+      withContext(occurredAt: m.sentAt, institutionId: m.institutionId, source: m.source);
+
+  /// This reading with the given message context (replaces all three).
+  Observation withContext({DateTime? occurredAt, String? institutionId, MessageSource? source}) =>
+      Observation(
+        status: status,
+        parser: parser,
+        kind: kind,
+        amountMinor: amountMinor,
+        currency: currency,
+        direction: direction,
+        accountLast4: accountLast4,
+        reference: reference,
+        counterparty: counterparty,
+        merchantSuggestion: merchantSuggestion,
+        reason: reason,
+        occurredAt: occurredAt,
+        institutionId: institutionId,
+        source: source,
+      );
 
   Map<String, Object?> toJson() => {
         'status': status.name,
         'parser': parser,
+        'kind': kind.name,
         'amountMinor': amountMinor,
         'currency': currency,
         'direction': direction?.name,
@@ -54,20 +116,50 @@ final class SmsObservation {
         'counterparty': counterparty,
         'merchantSuggestion': merchantSuggestion,
         'reason': reason,
+        'occurredAt': occurredAt?.millisecondsSinceEpoch,
+        'institutionId': institutionId,
+        'source': source?.name,
       };
 
-  factory SmsObservation.fromJson(Map<String, Object?> j) => SmsObservation(
-        status: ObservationStatus.values.byName(j['status']! as String),
-        parser: j['parser']! as String,
-        amountMinor: j['amountMinor'] as int?,
-        currency: (j['currency'] as String?) ?? 'INR',
-        direction: j['direction'] == null
-            ? null
-            : Direction.values.byName(j['direction']! as String),
-        accountLast4: j['accountLast4'] as String?,
-        reference: j['reference'] as String?,
-        counterparty: j['counterparty'] as String?,
-        merchantSuggestion: j['merchantSuggestion'] as String?,
-        reason: j['reason'] as String?,
-      );
+  factory Observation.fromJson(Map<String, Object?> j) {
+    final status = ObservationStatus.values.byName(j['status']! as String);
+    final reason = j['reason'] as String?;
+    final occurredAt = j['occurredAt'] as int?;
+    return Observation(
+      status: status,
+      parser: j['parser']! as String,
+      kind: j['kind'] is String
+          ? _byNameOr(ObservationKind.values, j['kind']! as String, ObservationKind.other)!
+          : _legacyKind(status, reason),
+      amountMinor: j['amountMinor'] as int?,
+      currency: (j['currency'] as String?) ?? 'INR',
+      direction: j['direction'] == null
+          ? null
+          : Direction.values.byName(j['direction']! as String),
+      accountLast4: j['accountLast4'] as String?,
+      reference: j['reference'] as String?,
+      counterparty: j['counterparty'] as String?,
+      merchantSuggestion: j['merchantSuggestion'] as String?,
+      reason: reason,
+      occurredAt: occurredAt == null ? null : DateTime.fromMillisecondsSinceEpoch(occurredAt),
+      institutionId: j['institutionId'] as String?,
+      source: j['source'] is String ? _byNameOr(MessageSource.values, j['source']! as String, null) : null,
+    );
+  }
+}
+
+/// [name]'s value, or [fallback] for a name this build does not know
+/// (JSON written by a newer build must still load).
+T? _byNameOr<T extends Enum>(List<T> values, String name, T? fallback) {
+  for (final v in values) {
+    if (v.name == name) return v;
+  }
+  return fallback;
+}
+
+/// Kind of a reading stored before kinds existed.
+ObservationKind _legacyKind(ObservationStatus status, String? reason) {
+  if (reason != null && reason.startsWith('not a completed transaction')) return ObservationKind.upcoming;
+  if (status == ObservationStatus.ignored) return ObservationKind.other;
+  return ObservationKind.transaction;
 }

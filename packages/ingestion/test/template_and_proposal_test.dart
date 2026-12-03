@@ -47,7 +47,7 @@ void main() {
       expect(o.counterparty, 'zomato.payu@hdfcbank');
       expect(o.merchantSuggestion, 'Zomato');
       expect(v.dropped, isEmpty);
-      expect(upiA.substring(v.spans[SmsField.amount]!.start, v.spans[SmsField.amount]!.end), '450.00');
+      expect(upiA.substring(v.spans[Field.amount]!.start, v.spans[Field.amount]!.end), '450.00');
     });
 
     test('"450" is located on the Rs.450.00 token, not elsewhere', () {
@@ -57,7 +57,7 @@ void main() {
         parserId: 'llm:test',
       );
       expect(v.observation.amountMinor, 45000);
-      expect(v.spans[SmsField.amount]!.start, 3);
+      expect(v.spans[Field.amount]!.start, 3);
     });
 
     test('hallucinated amount goes to review', () {
@@ -135,13 +135,15 @@ void main() {
       expect(v.dropped, contains('merchant_name'));
     });
 
-    test('model saying upcoming/failed only downgrades to review', () {
+    test('model alone saying failed on a completed payment goes to review', () {
       final v = validateProposal(
         upiA,
         const FieldProposal(amount: '450.00', direction: 'debit', kind: 'failed'),
         parserId: 'llm:test',
       );
       expect(v.observation.status, ObservationStatus.needsReview);
+      expect(v.observation.kind, ObservationKind.transaction);
+      expect(v.observation.reason, 'model says failed, text does not');
     });
 
     test('text saying failed/will be debited is never posted, whatever the model says', () {
@@ -155,8 +157,47 @@ void main() {
           FieldProposal(amount: amt, direction: 'debit', kind: 'transaction'),
           parserId: 'llm:test',
         );
-        expect(v.observation.status, ObservationStatus.needsReview, reason: body);
+        expect(v.observation.movesMoney, isFalse, reason: body);
+        expect(v.observation.kind,
+            body.contains('failed') ? ObservationKind.failed : ObservationKind.upcoming, reason: body);
       }
+    });
+
+    test('will-be-deducted mandate is an upcoming item', () {
+      final v = validateProposal(
+        'E-Mandate! Rs.5000.00 will be deducted on 07/03/26 For Acme Invest SIP',
+        const FieldProposal(amount: '5000.00', direction: 'debit', kind: 'transaction'),
+        parserId: 'llm:test',
+      );
+      expect(v.observation.kind, ObservationKind.upcoming);
+      expect(v.observation.status, ObservationStatus.parsed);
+      expect(v.observation.amountMinor, 500000);
+      expect(v.observation.movesMoney, isFalse);
+    });
+
+    test('a due reminder with no payment verb is upcoming; the model said transaction, so a person checks', () {
+      final v = validateProposal(
+        'Rs.5000.00 is due on 07/03/26 for Acme Invest SIP. Please keep funds ready.',
+        const FieldProposal(amount: '5000.00', direction: 'debit', kind: 'transaction'),
+        parserId: 'llm:test',
+      );
+      expect(v.observation.kind, ObservationKind.upcoming);
+      expect(v.observation.status, ObservationStatus.needsReview);
+      expect(v.observation.amountMinor, 500000);
+      expect(v.observation.reason, startsWith('not a completed transaction'));
+      expect(v.observation.movesMoney, isFalse);
+    });
+
+    test('upcoming overrule still posts a plainly completed mandate', () {
+      final v = validateProposal(
+        'UPI Mandate: Sent Rs.199.00 from HDFC Bank A/c 1111 To Acme Music 05/03/26 Ref 498765432109',
+        const FieldProposal(amount: '199.00', direction: 'debit', kind: 'upcoming'),
+        parserId: 'llm:test',
+      );
+      expect(v.observation.status, ObservationStatus.parsed);
+      expect(v.observation.kind, ObservationKind.transaction);
+      expect(v.observation.direction, Direction.debit);
+      expect(v.observation.amountMinor, 19900);
     });
 
     test('parses model JSON leniently', () {
@@ -225,7 +266,7 @@ void main() {
           id: 'bad',
           body: cardC,
           // "OMATO" starts inside the word "ZOMATO".
-          spans: {SmsField.amount: const FieldSpan(9, 12), SmsField.counterparty: FieldSpan(z + 1, z + 6)},
+          spans: {Field.amount: const FieldSpan(9, 12), Field.counterparty: FieldSpan(z + 1, z + 6)},
           direction: Direction.debit,
         ),
         throwsA(isA<RuleCompileError>()),
@@ -387,7 +428,8 @@ void main() {
         const FieldProposal(amount: '199.00', direction: 'debit'),
         parserId: 't',
       );
-      expect(v.observation.status, isNot(ObservationStatus.parsed));
+      expect(v.observation.movesMoney, isFalse);
+      expect(v.observation.kind, ObservationKind.upcoming);
     });
   });
 }

@@ -6,18 +6,36 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
 
 ## Next
 
+- **Own-account transfers and card bill payments on the ledger** (card → PayZapp
+  wallet → merchant must not count twice; a card bill payment is not spend).
+- **Review screen for ledger decisions** (`review` observations: reason and
+  candidate transactions; today they only clear themselves when evidence changes).
+- **Words and phrases for non-HDFC institutions from real messages** (the
+  registry carries vocabulary for HDFC only).
+- **Check the ledger on the phone**: first open in the headless worker,
+  "reconcile all" over the backlog, the Activity summary line.
+- **Check the first upgrade start on the phone**: the legacy-reading rewrite and
+  the ledger backfill run while the read job runs.
+- **OTP filter drops real transaction SMS** whose footer says "do not share" /
+  "never share your OTP" (Kotlin `SmsFilter` and the Dart generic `_otp`);
+  revisit for non-HDFC banks.
+- **Amounts without a Rs/INR/₹ prefix** ("debited by 20.0") are not captured;
+  Dart `amountPrefix` is case-sensitive ("Inr") while the Kotlin hint is not.
+- **`api.events()` limit 5000 caps apply and "reconcile all"**; capture rule B
+  raises message volume.
+
+Then:
+
 1. **Check the first full AI reading run** over the backlog (~690 messages):
-   how many end in review, and why (self-test is 16/16 as of 2026-12-02).
+   how many end in review, and why (the self-test has 21 cases now; re-run it
+   on the phone after this branch).
 2. **Live notifications from the model**: a new SMS is notified from the instant
    parse; update or delay it until the model's reading (a few seconds).
 3. **Payee quality**: HDFC writes some UPI IDs with a space instead of '@'
    ("me10000001 mairtel"); show them as one VPA. PayZapp wallet debits name
    the wallet as the payee.
-4. **Upcoming charges**: E-Mandate "will be deducted" reminders are held back
-   as not completed; keep them as upcoming items for the Overview instead of
-   only ignoring them.
-5. **Transfers between own accounts** (card → PayZapp wallet → merchant) must
-   not count twice once the ledger exists.
+4. **Upcoming charges on the Overview**: reminders are upcoming items in the
+   ledger now; show them on the Overview.
 
 ## Later
 
@@ -33,12 +51,24 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
 - Email capture over IMAP (P1): HDFC alerts, then merchant receipts (Zomato,
   Swiggy, Rapido, Uber, Amazon) for itemised splits.
 - Notification listener as a capture trigger (P2).
-- Ledger database and the real Activity list (P1); the current Activity page is
-  a spike screen.
+- The real Activity list on the ledger (P1); the current Activity page is a
+  spike screen with a ledger summary line.
 - Open questions: see `spec.md` §10.
 
 ## Done
 
+Branch `multi-institution` ([ADR-004](architecture/adr-004-multi-institution-ledger.md)):
+- Region pack and institution registry; HDFC literals in data, signatures unchanged (golden test) (`38bf304`, `22cad9d`, `e6aa7ff`)
+- Source-neutral message and observation with `kind`; old stored JSON still loads; legacy readings recomputed (`673730b`, `938e062`, `f076b60`)
+- Prompt with the sender, any institution, self-test beyond HDFC (`ebb9f65`)
+- Capture rule B: any business sender with an amount (`a7228d9`)
+- `packages/reconciliation`: `decide`, accounts, stable ids on re-read, property tests (`9923554`, `60b3432`)
+- `packages/storage`: Drift ledger, SQLCipher (sqlite3mc), key from the Keystore (`0174048`)
+- Wiring: queue, read and apply jobs record into the ledger; "reconcile all" in the apply job; summary on Activity; raw key, safe first open (`f01a001`)
+- Branch review fixes: rules and model kinds never post or hide against the text (`86f81f9`); prompt merchant example grounded, account may follow "ending" (`ca885ed`); docs, unmodifiable registry/vocabulary, in-memory temp store (`9b5599b`); rule readings checked against "not completed" text on every path (`bc35ff1`); reconcile-all never downgrades, re-decides reviews (`2c81ecc`, `7d938a0`)
+
+
+- Validator checks "not completed" before direction; future wording without a direction verb holds (`a504fd1`, `f5ef921`)
 - SMS capture spike: receiver → encrypted queue → headless Dart → notification (`35077af` and earlier)
 - Local model in the app; user-selectable LiteRT-LM models; self-test (`c388154`, `eefb49b`)
 - Format grouping improved: 410 → 73 formats (`c388154`)

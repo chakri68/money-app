@@ -3,9 +3,11 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:money_ingestion/money_ingestion.dart';
+import 'package:money_storage/money_storage.dart';
 
 import 'ai_read.dart';
 import 'capture_api.dart';
+import 'ledger.dart';
 
 /// Messages sharing one format signature.
 class FormatCluster {
@@ -27,15 +29,26 @@ Future<RuleBook> loadRuleBook(CaptureApi api) async {
   return book;
 }
 
-String observationJson(SmsObservation o, String body) =>
+String observationJson(Observation o, String body) =>
     jsonEncode({...o.toJson(), 'signature': templateSignature(body)});
+
+/// A reading stored before observations had a kind. Its kind is only a guess
+/// from the old reason (an old "not completed" hold may have been a completed
+/// payment), so the apply job recomputes it from the message.
+bool isLegacyReading(String resultJson) {
+  try {
+    return !(jsonDecode(resultJson) as Map<String, Object?>).containsKey('kind');
+  } on Object {
+    return true;
+  }
+}
 
 /// Formats with no confirmed rule, largest first. Messages the generic parser
 /// already ignores (OTPs, no amount) are left out.
 List<FormatCluster> unconfirmedFormats(List<StoredEvent> events, RuleBook book) {
   final groups = <String, List<StoredEvent>>{};
   for (final e in events) {
-    final o = SmsObservation.fromJson(jsonDecode(e.resultJson) as Map<String, Object?>);
+    final o = Observation.fromJson(jsonDecode(e.resultJson) as Map<String, Object?>);
     if (o.status == ObservationStatus.ignored) continue;
     if (o.parser.startsWith('rule:')) continue;
     // Read by the model and validated: nothing to confirm.
@@ -80,7 +93,7 @@ class FormatProposal {
   final FormatCheck check;
 
   /// Up to three other messages of the format, as the rule reads them.
-  final List<(StoredEvent, SmsObservation?)> preview;
+  final List<(StoredEvent, Observation?)> preview;
 
   /// What is stored in ai_store (updated by the job as checks are added).
   final Map<String, Object?> stored;
@@ -117,7 +130,7 @@ FormatProposal? proposalFrom(FormatCluster f, Map<String, Object?> j) {
       parserId: 'llm:$model');
 
   TemplateRule? rule;
-  if (v.observation.status == ObservationStatus.parsed && v.spans.containsKey(SmsField.amount)) {
+  if (v.observation.movesMoney && v.spans.containsKey(Field.amount)) {
     try {
       rule = TemplateRule.compile(
           id: formatId(f.signature), body: e.body, spans: v.spans, direction: v.observation.direction!);
@@ -141,7 +154,7 @@ FormatProposal? proposalFrom(FormatCluster f, Map<String, Object?> j) {
     }
   }
 
-  final preview = <(StoredEvent, SmsObservation?)>[
+  final preview = <(StoredEvent, Observation?)>[
     if (rule != null)
       for (final o in f.events.where((x) => x.id != e.id).take(3)) (o, rule.apply(o.body)),
   ];
@@ -238,12 +251,12 @@ Future<void> confirmFormat(CaptureApi api, FormatCluster c, FormatProposal p) as
 class RuleSummary {
   final String id;
   final RuleKind kind;
-  final List<(StoredEvent, SmsObservation)> messages;
+  final List<(StoredEvent, Observation)> messages;
   const RuleSummary(this.id, this.kind, this.messages);
 }
 
-List<RuleSummary> ruleSummaries(List<(StoredEvent, SmsObservation)> items, RuleBook book) {
-  final by = <String, List<(StoredEvent, SmsObservation)>>{
+List<RuleSummary> ruleSummaries(List<(StoredEvent, Observation)> items, RuleBook book) {
+  final by = <String, List<(StoredEvent, Observation)>>{
     for (final r in book.rules) r.id: [],
   };
   final kinds = {for (final r in book.rules) r.id: r.kind};
@@ -269,10 +282,10 @@ TemplateRule ruleFromChoices({
       id: formatId(format.signature),
       body: body,
       spans: {
-        SmsField.amount: amount.span,
-        if (account != null) SmsField.account: account.span,
-        if (reference != null) SmsField.reference: reference.span,
-        if (payee != null) SmsField.counterparty: payee.span,
+        Field.amount: amount.span,
+        if (account != null) Field.account: account.span,
+        if (reference != null) Field.reference: reference.span,
+        if (payee != null) Field.counterparty: payee.span,
       },
       direction: direction,
     );
@@ -302,7 +315,7 @@ Future<void> runFormatsJob(CaptureApi api) async {
   var done = formats.length - todo.length;
 
   Future<Map<String, Object?>> read(StoredEvent e) async {
-    final r = await api.llmPropose(smsExtractSystemPrompt, 'SMS: ${e.body}');
+    final r = await api.llmPropose(smsExtractSystemPrompt, modelInput(e.message));
     return {'eventId': e.id, 'raw': r.raw, 'ms': r.ms};
   }
 
@@ -336,8 +349,14 @@ Future<void> runFormatsJob(CaptureApi api) async {
 
 /// Brings stored messages in line with the saved rules: applies new rules and
 /// undoes removed ones. With [verifiedOnly], first saves a rule for every
-/// verified format. Idempotent; an interrupted run is finished by the next.
-Future<void> runApplyJob(CaptureApi api, {bool verifiedOnly = false}) async {
+/// verified format. Then reconciles the ledger with every stored reading
+/// ([reconcileAll]; [ledger] if given, else one opened for this run), which
+/// also records what a failed or missing ledger write left out. Idempotent;
+/// an interrupted run is finished by the next.
+Future<void> runApplyJob(CaptureApi api, {bool verifiedOnly = false, LedgerStore? ledger}) =>
+    withLedger(api, ledger, (ledger) => _apply(api, verifiedOnly, ledger));
+
+Future<void> _apply(CaptureApi api, bool verifiedOnly, LedgerStore? ledger) async {
   if (verifiedOnly) {
     final formats = unconfirmedFormats(await api.events(), await loadRuleBook(api));
     final proposals = await loadProposals(api, formats);
@@ -377,20 +396,36 @@ Future<void> runApplyJob(CaptureApi api, {bool verifiedOnly = false}) async {
   // Every stored reading is recomputed from the model's reading (if any),
   // the current rules and the current parser code; only changes are written.
   final reads = await loadReads(api);
-  final changes = <(StoredEvent, SmsObservation)>[];
+  final changes = <(StoredEvent, Observation)>[];
   for (final e in events) {
-    final next = readingFor(e.body, book, reads[e.id]);
-    if (observationJson(next, e.body) != e.resultJson) changes.add((e, next));
+    final next = readingFor(e.body, book, reads[e.id]).withMessage(e.message);
+    // Legacy readings (no kind) are always rewritten.
+    if (isLegacyReading(e.resultJson) || observationJson(next, e.body) != e.resultJson) {
+      changes.add((e, next));
+    }
   }
+  // Progress covers both passes: rewritten readings, then the ledger.
+  final total = changes.length + (ledger == null ? 0 : events.length);
   for (var i = 0; i < changes.length; i++) {
     if (i % 25 == 0) {
       if (await api.jobCancelled()) return;
-      await api.jobProgress(i, changes.length);
+      await api.jobProgress(i, total);
     }
     final (e, o) = changes[i];
     await api.complete(e.id, status: 'processed', resultJson: observationJson(o, e.body));
+    // The new reading is the current one: record it now, whatever its reader
+    // (reconcile-all only backfills and never downgrades).
+    await recordInLedger(ledger, e.message, o);
   }
-  await api.jobProgress(changes.length, changes.length);
+  if (ledger != null) {
+    await reconcileAll(ledger, await api.events(), fresh: api.events, onItem: (i, n) async {
+      if (i % 25 != 0) return false;
+      if (await api.jobCancelled()) return true;
+      await api.jobProgress(changes.length + i, total);
+      return false;
+    });
+  }
+  await api.jobProgress(total, total);
 }
 
 Future<void> runSelfTestJob(CaptureApi api) async {
@@ -457,7 +492,7 @@ Future<SelfTestReport?> runSelfTest(
   for (var i = 0; i < cases.length; i++) {
     if (cancelled != null && await cancelled()) return null;
     progress?.call(i, cases.length);
-    final r = await api.llmPropose(smsExtractSystemPrompt, 'SMS: ${cases[i].body}');
+    final r = await api.llmPropose(smsExtractSystemPrompt, modelInput(cases[i].message));
     ms.add(r.ms);
     final s = scoreOutput(cases[i], r.raw);
     counts[s.outcome] = counts[s.outcome]! + 1;

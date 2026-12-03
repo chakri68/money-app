@@ -4,6 +4,7 @@ library;
 import 'package:money_domain/money_domain.dart';
 
 import 'observation.dart';
+import 'region.dart';
 import 'proposal.dart';
 import 'template.dart';
 
@@ -32,7 +33,7 @@ final class TemplateRule {
 
   /// Null only for [RuleKind.ignore].
   final Direction? direction;
-  final Set<SmsField> fields;
+  final Set<Field> fields;
 
   /// [signatureVersion] the rule was built with. Rules from an older version
   /// are matched by their pattern alone until upgraded with [withSignatureOf].
@@ -79,10 +80,10 @@ final class TemplateRule {
   factory TemplateRule.compile({
     required String id,
     required String body,
-    required Map<SmsField, FieldSpan> spans,
+    required Map<Field, FieldSpan> spans,
     required Direction direction,
   }) {
-    if (!spans.containsKey(SmsField.amount)) {
+    if (!spans.containsKey(Field.amount)) {
       throw const RuleCompileError('amount span required');
     }
     final tokens = tokenize(body);
@@ -100,7 +101,7 @@ final class TemplateRule {
         final field = span.key;
         final s = span.value;
         // Amount inside an "Rs.123" token.
-        if (field == SmsField.amount &&
+        if (field == Field.amount &&
             t.kind == TokenKind.amount &&
             s.end == t.end &&
             s.start > t.start) {
@@ -114,7 +115,7 @@ final class TemplateRule {
           continue;
         }
         // Account digits at the end of an ID token such as "XX1234".
-        if (field == SmsField.account &&
+        if (field == Field.account &&
             t.kind == TokenKind.id &&
             s.end == t.end &&
             s.start > t.start &&
@@ -135,8 +136,8 @@ final class TemplateRule {
           throw RuleCompileError('${field.name} span misaligned');
         }
         final inner = switch (field) {
-          SmsField.amount => amountNumber,
-          SmsField.counterparty => freeRunPattern,
+          Field.amount => amountNumber,
+          Field.counterparty => freeRunPattern,
           _ => [for (var k = i; k <= j; k++) tokenPattern(tokens[k])].join(),
         };
         buf.write('(?<${field.name}>$inner)');
@@ -178,31 +179,32 @@ final class TemplateRule {
   }
 
   /// Returns null when the message is not in this rule's format.
-  SmsObservation? apply(String body) {
+  Observation? apply(String body) {
     if (!legacy && templateSignature(body) != signature) return null;
     if (kind == RuleKind.ignore) {
-      return SmsObservation(status: ObservationStatus.ignored, parser: 'rule:$id', reason: 'ignored format');
+      return Observation(
+          status: ObservationStatus.ignored, parser: 'rule:$id', kind: ObservationKind.other, reason: 'ignored format');
     }
     if (pattern.isEmpty) return null;
     final m = _re.firstMatch(body);
     if (m == null) return null;
-    String? g(SmsField f) => fields.contains(f) ? m.namedGroup(f.name) : null;
+    String? g(Field f) => fields.contains(f) ? m.namedGroup(f.name) : null;
 
     final int amount;
     try {
-      amount = Money.parse(g(SmsField.amount)!, 'INR').minor;
+      amount = Money.parse(g(Field.amount)!, india.currency).minor;
     } on FormatException {
       return null;
     }
-    final acc = g(SmsField.account);
-    return SmsObservation(
+    final acc = g(Field.account);
+    return Observation(
       status: ObservationStatus.parsed,
       parser: 'rule:$id',
       amountMinor: amount,
       direction: direction,
       accountLast4: acc == null ? null : RegExp(r'(\d{4})$').firstMatch(acc)?.group(1),
-      reference: g(SmsField.reference),
-      counterparty: g(SmsField.counterparty)?.trim(),
+      reference: g(Field.reference),
+      counterparty: g(Field.counterparty)?.trim(),
     );
   }
 
@@ -223,6 +225,6 @@ final class TemplateRule {
         kind: RuleKind.values.byName(j['kind'] as String? ?? 'transaction'),
         version: j['version'] as int? ?? 1,
         direction: j['direction'] == null ? null : Direction.values.byName(j['direction']! as String),
-        fields: {for (final f in j['fields']! as List) SmsField.values.byName(f as String)},
+        fields: {for (final f in j['fields']! as List) Field.values.byName(f as String)},
       );
 }

@@ -1,0 +1,329 @@
+/// Ledger model: accounts, transactions, the evidence linking messages to
+/// transactions, upcoming items, and [MemoryLedger], the reference
+/// implementation of "decide + apply" that persistent stores must reproduce.
+library;
+
+import 'package:money_ingestion/money_ingestion.dart';
+
+import 'decide.dart';
+
+enum AccountType { bank, card, wallet, unknown }
+
+final class Account {
+  final String id;
+  final String? institutionId;
+
+  /// Last 4 digits of the account or card.
+  final String? mask;
+  final AccountType type;
+
+  const Account({required this.id, this.institutionId, this.mask, this.type = AccountType.unknown});
+}
+
+/// Stable account id for (institution, mask). A null institution is its own
+/// key ("unknown institution").
+String accountIdFor(String? institutionId, String mask) => 'acct:${institutionId ?? '?'}:$mask';
+
+/// The account an observation names, or null when it names none.
+Account? accountOf(Observation o) {
+  final mask = o.accountLast4?.trim();
+  if (mask == null || mask.isEmpty) return null;
+  return Account(id: accountIdFor(o.institutionId, mask), institutionId: o.institutionId, mask: mask);
+}
+
+enum TxnState { posted, void_ }
+
+/// One real payment. Fields come from its most trusted live evidence.
+final class LedgerTxn {
+  final String id;
+  final int amountMinor;
+  final String currency;
+  final Direction direction;
+  final DateTime occurredAt;
+  final String? accountId;
+  final String? counterparty;
+  final String? reference;
+  final TxnState state;
+
+  /// Some live evidence is a confirmed rule or a validated model reading.
+  final bool verified;
+
+  const LedgerTxn({
+    required this.id,
+    required this.amountMinor,
+    this.currency = 'INR',
+    required this.direction,
+    required this.occurredAt,
+    this.accountId,
+    this.counterparty,
+    this.reference,
+    this.state = TxnState.posted,
+    this.verified = false,
+  });
+
+  LedgerTxn voided() => LedgerTxn(
+    id: id,
+    amountMinor: amountMinor,
+    currency: currency,
+    direction: direction,
+    occurredAt: occurredAt,
+    accountId: accountId,
+    counterparty: counterparty,
+    reference: reference,
+    state: TxnState.void_,
+    verified: false,
+  );
+}
+
+enum EvidenceBy { auto, user }
+
+/// A message's reading linked to a transaction. At most one live (not
+/// removed) evidence per message.
+final class Evidence {
+  final String messageId;
+  final MessageSource source;
+  final String txnId;
+
+  /// Who read the message: `rule:<id>`, `ai:<model>` or the generic parser.
+  final String reader;
+  final EvidenceBy createdBy;
+  final DateTime? removedAt;
+
+  /// Snapshot of the reading this evidence was decided from, stored with the
+  /// evidence (not a join to the message's current observation): txn fields
+  /// are derived from it, and a re-read by the same reader with a different
+  /// reading is detected by comparing against it.
+  final Observation observation;
+
+  const Evidence({
+    required this.messageId,
+    required this.source,
+    required this.txnId,
+    required this.reader,
+    this.createdBy = EvidenceBy.auto,
+    this.removedAt,
+    required this.observation,
+  });
+
+  bool get isLive => removedAt == null;
+
+  Evidence removed(DateTime at) => Evidence(
+    messageId: messageId,
+    source: source,
+    txnId: txnId,
+    reader: reader,
+    createdBy: createdBy,
+    removedAt: at,
+    observation: observation,
+  );
+}
+
+/// Money that will move (mandate, reminder, bill due), from a `parsed`
+/// `upcoming` reading. Never posted.
+final class UpcomingItem {
+  final String messageId;
+  final int amountMinor;
+  final DateTime? occurredAt;
+  final String? counterparty;
+  final String? institutionId;
+
+  const UpcomingItem({
+    required this.messageId,
+    required this.amountMinor,
+    this.occurredAt,
+    this.counterparty,
+    this.institutionId,
+  });
+
+  /// The item for [o], or null when [o] has no amount.
+  static UpcomingItem? of(String messageId, Observation o) {
+    final amount = o.amountMinor;
+    if (amount == null) return null;
+    return UpcomingItem(
+      messageId: messageId,
+      amountMinor: amount,
+      occurredAt: o.occurredAt,
+      counterparty: o.counterparty,
+      institutionId: o.institutionId,
+    );
+  }
+}
+
+/// What [decide] needs to read from a ledger.
+abstract interface class LedgerView {
+  /// The message's live evidence, if it is linked.
+  Evidence? liveEvidenceFor(String messageId);
+
+  LedgerTxn? txn(String id);
+
+  /// Posted txns with live evidence whose reference, normalised with
+  /// [normalizeReference], equals [reference] (already normalised).
+  Iterable<LedgerTxn> postedByReference(String reference);
+
+  /// Posted txns with this amount and direction that have live evidence
+  /// dated within [from]..[to] (inclusive). A superset is fine: [decide]
+  /// checks each candidate's evidence times itself.
+  Iterable<LedgerTxn> postedNear({
+    required int amountMinor,
+    required Direction direction,
+    required DateTime from,
+    required DateTime to,
+  });
+
+  Iterable<Evidence> liveEvidenceOf(String txnId);
+
+  Account? account(String id);
+}
+
+/// In-memory ledger: the reference behaviour of "decide + apply".
+///
+/// A persistent store reuses it as a working set: [load] the part of the
+/// ledger [decide] can read for one message, [record], then write back what
+/// changed (see `LedgerStore` in `packages/storage`).
+final class MemoryLedger implements LedgerView {
+  /// [newTxnId] names new transactions (default `txn:1`, `txn:2`, ...).
+  MemoryLedger({DateTime Function()? clock, String Function()? newTxnId})
+    : _clock = clock ?? DateTime.now,
+      _newTxnId = newTxnId;
+
+  final DateTime Function() _clock;
+  final String Function()? _newTxnId;
+  final _txns = <String, LedgerTxn>{};
+  final _evidence = <Evidence>[];
+  final _accounts = <String, Account>{};
+  final _upcoming = <String, UpcomingItem>{};
+  final _reviews = <String, Review>{};
+  var _nextTxn = 1;
+
+  /// Seeds existing state. [evidence] keeps its order: entries recorded later
+  /// replace them in place (refresh, removal) or are appended (new links).
+  void load({
+    Iterable<LedgerTxn> txns = const [],
+    Iterable<Evidence> evidence = const [],
+    Iterable<Account> accounts = const [],
+  }) {
+    for (final t in txns) {
+      _txns[t.id] = t;
+    }
+    _evidence.addAll(evidence);
+    for (final a in accounts) {
+      _accounts[a.id] = a;
+    }
+  }
+
+  /// Decides [o] (the current reading of [messageId]) and applies the decision.
+  Decision record(String messageId, Observation o, {required String reader}) {
+    final d = decide(messageId, o, this, reader: reader);
+    _upcoming.remove(messageId);
+    _reviews.remove(messageId);
+    _apply(messageId, o, reader, d);
+    return d;
+  }
+
+  void _apply(String messageId, Observation o, String reader, Decision d) {
+    switch (d) {
+      case Skip():
+        break;
+      case Upcoming():
+        final item = UpcomingItem.of(messageId, o);
+        if (item != null) _upcoming[messageId] = item;
+      case Review():
+        _reviews[messageId] = d;
+      case NewTxn():
+        final id = _newTxnId?.call() ?? 'txn:${_nextTxn++}';
+        _link(messageId, o, reader, id);
+      case Attach(:final txnId):
+        _link(messageId, o, reader, txnId);
+      case KeepAndRefresh(:final txnId):
+        final i = _evidence.indexWhere((e) => e.isLive && e.messageId == messageId);
+        final old = _evidence[i];
+        _evidence[i] = Evidence(
+          messageId: messageId,
+          source: old.source,
+          txnId: txnId,
+          reader: reader,
+          createdBy: old.createdBy,
+          observation: o,
+        );
+        _noteAccount(o);
+        _refresh(txnId);
+      case Detach(:final txnId, :final next):
+        final i = _evidence.indexWhere((e) => e.isLive && e.messageId == messageId);
+        _evidence[i] = _evidence[i].removed(_clock());
+        _refresh(txnId);
+        _apply(messageId, o, reader, next);
+    }
+  }
+
+  void _link(String messageId, Observation o, String reader, String txnId) {
+    _evidence.add(
+      Evidence(messageId: messageId, source: sourceOf(messageId, o), txnId: txnId, reader: reader, observation: o),
+    );
+    _noteAccount(o);
+    _refresh(txnId);
+  }
+
+  void _noteAccount(Observation o) {
+    final a = accountOf(o);
+    if (a != null) _accounts.putIfAbsent(a.id, () => a);
+  }
+
+  void _refresh(String txnId) {
+    final t = deriveTxn(txnId, liveEvidenceOf(txnId), previous: _txns[txnId]);
+    if (t != null) _txns[txnId] = t;
+  }
+
+  /// Posted transactions, in creation order.
+  List<LedgerTxn> get posted => [
+    for (final t in _txns.values)
+      if (t.state == TxnState.posted) t,
+  ];
+
+  /// All transactions, void ones included.
+  List<LedgerTxn> get txns => List.unmodifiable(_txns.values);
+  List<UpcomingItem> get upcoming => List.unmodifiable(_upcoming.values);
+
+  /// Messages waiting for review, by message id.
+  Map<String, Review> get reviews => Map.unmodifiable(_reviews);
+  List<Account> get accounts => List.unmodifiable(_accounts.values);
+
+  /// All evidence, removed included.
+  List<Evidence> get evidence => List.unmodifiable(_evidence);
+
+  @override
+  Evidence? liveEvidenceFor(String messageId) {
+    for (final e in _evidence) {
+      if (e.isLive && e.messageId == messageId) return e;
+    }
+    return null;
+  }
+
+  @override
+  LedgerTxn? txn(String id) => _txns[id];
+
+  @override
+  Iterable<LedgerTxn> postedByReference(String reference) =>
+      posted.where((t) => liveEvidenceOf(t.id).any((e) => normalizeReference(e.observation.reference) == reference));
+
+  @override
+  Iterable<LedgerTxn> postedNear({
+    required int amountMinor,
+    required Direction direction,
+    required DateTime from,
+    required DateTime to,
+  }) => posted.where(
+    (t) =>
+        t.amountMinor == amountMinor &&
+        t.direction == direction &&
+        liveEvidenceOf(t.id).any((e) {
+          final at = e.observation.occurredAt;
+          return at != null && !at.isBefore(from) && !at.isAfter(to);
+        }),
+  );
+
+  @override
+  Iterable<Evidence> liveEvidenceOf(String txnId) => _evidence.where((e) => e.isLive && e.txnId == txnId);
+
+  @override
+  Account? account(String id) => _accounts[id];
+}

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:money_app/capture/ai_read.dart';
 import 'package:money_app/capture/capture_api.dart';
 import 'package:money_app/capture/formats.dart';
 import 'package:money_ingestion/money_ingestion.dart';
@@ -29,6 +30,7 @@ class JobApi extends FakeCaptureApi {
   final Set<String> wrongOn;
   final store = <String, String>{};
   var proposeCalls = 0;
+  final senders = <String>[];
   final progress = <(int, int)>[];
 
   @override
@@ -57,7 +59,10 @@ class JobApi extends FakeCaptureApi {
   @override
   Future<({String raw, int ms})> llmPropose(String system, String message) async {
     proposeCalls++;
-    final body = message.substring('SMS: '.length);
+    // The model input is "Sender: <sender>\nSMS: <body>" (modelInput).
+    final input = RegExp(r'^Sender: (\S+)\nSMS: ([\s\S]*)$').firstMatch(message)!;
+    senders.add(input.group(1)!);
+    final body = input.group(2)!;
     var amount = RegExp(r'Rs\.([0-9,]+\.[0-9]{2})').firstMatch(body)!.group(1)!;
     if (wrongOn.contains(body)) amount = '1.00';
     final dir = body.contains('Received') ? 'credit' : 'debit';
@@ -84,8 +89,8 @@ class JobApi extends FakeCaptureApi {
       if (e.key.startsWith(prefix)) e.key: e.value,
   };
 
-  Future<List<SmsObservation>> observations() async => [
-    for (final e in await events()) SmsObservation.fromJson(jsonDecode(e.resultJson) as Map<String, Object?>),
+  Future<List<Observation>> observations() async => [
+    for (final e in await events()) Observation.fromJson(jsonDecode(e.resultJson) as Map<String, Object?>),
   ];
 }
 
@@ -103,7 +108,32 @@ void main() {
 
   test('self-test asset is bundled', () async {
     final s = await rootBundle.loadString('assets/llm_selftest.jsonl');
-    expect(s.trim().split('\n'), hasLength(16));
+    expect(s.trim().split('\n'), hasLength(21));
+  });
+
+  test('the model reads known institutions first, then unlabelled senders, each newest first', () {
+    StoredEvent at(int id, String sender, int minute) => StoredEvent.fromMap({
+      'id': id,
+      'source': 'sms-history',
+      'receivedAt': DateTime(2026, 12, 1, 12, minute).millisecondsSinceEpoch,
+      'sender': sender,
+      'body': upiA,
+      'result': observationJson(parseGenericSms(upiA), upiA),
+    });
+    final events = [
+      at(1, 'VK-ACMESH-P', 50),
+      at(2, 'AX-HDFCBK-S', 10),
+      at(3, 'JD-SBICRD-T', 30),
+      at(4, 'VM-UNKNWN', 20),
+      at(5, 'AX-ICICIB-S', 5),
+    ];
+    expect(toRead(events, const {}, RuleBook(), 'm').map((e) => e.id), [3, 2, 5, 1, 4]);
+  });
+
+  test('the read job gives the model each message\'s sender', () async {
+    final api = JobApi([stored(1, upiA)]);
+    await runReadJob(api);
+    expect(api.senders, ['VM-HDFCBK']);
   });
 
   test('self-test asset matches the fixture eval set', () {
@@ -111,6 +141,54 @@ void main() {
       File('assets/llm_selftest.jsonl').readAsStringSync(),
       File('../../fixtures/sms/synthetic_llm_eval.jsonl').readAsStringSync(),
     );
+  });
+
+  test('an upcoming reading never becomes a rule (and needs no direction)', () {
+    const body = 'Your HDFC Bank Card 9876 will be debited Rs.649.00 on 05-12-26 towards NETFLIX.';
+    final f = FormatCluster(templateSignature(body), [stored(1, body)]);
+    final p = proposalFrom(f, {'eventId': 1, 'model': 'g', 'raw': '{"amount": "649.00", "kind": "upcoming"}', 'ms': 1})!;
+    expect(p.validated.observation.kind, ObservationKind.upcoming);
+    expect(p.validated.observation.status, ObservationStatus.parsed);
+    expect(p.rule, isNull);
+  });
+
+  test('a legacy reading from the old future-word hold is recomputed by the apply job', () async {
+    // Completed debit; the model read it as a credit. Stored before kinds as
+    // a "not completed" hold, so it would load as upcoming.
+    const body = 'Rs.250.00 debited from A/c XX5678 for collect request from shop@ybl on 01-12-26.';
+    final legacy = StoredEvent.fromMap({
+      'id': 1,
+      'source': 'sms-history',
+      'receivedAt': 0,
+      'sender': 'VM-HDFCBK',
+      'body': body,
+      'result': jsonEncode({
+        'status': 'needsReview',
+        'parser': 'ai:m.litertlm',
+        'amountMinor': 25000,
+        'currency': 'INR',
+        'reason': 'not a completed transaction (transaction)',
+        'signature': templateSignature(body),
+      }),
+    });
+    final api = JobApi([legacy, stored(2, upiA)]);
+    expect((await api.events()).any((e) => isLegacyReading(e.resultJson)), isTrue);
+    expect(Observation.fromJson(jsonDecode(legacy.resultJson) as Map<String, Object?>).kind,
+        ObservationKind.upcoming);
+    api.store[readKey(1)] = jsonEncode(const AiRead(
+      raw: '{"amount": "250.00", "direction": "credit", "kind": "transaction"}',
+      model: 'm.litertlm',
+      prompt: '',
+      ms: 1,
+    ).toJson());
+
+    await runApplyJob(api);
+
+    final o = (await api.observations()).first;
+    expect(o.kind, ObservationKind.transaction);
+    expect(o.status, ObservationStatus.needsReview);
+    expect(o.reason, 'model direction not supported by text');
+    expect((await api.events()).any((e) => isLegacyReading(e.resultJson)), isFalse);
   });
 
   test('formatId is stable', () {
@@ -191,7 +269,7 @@ void main() {
     // Confirmed formats are listed with their messages.
     final items = [
       for (final e in await api.events())
-        (e, SmsObservation.fromJson(jsonDecode(e.resultJson) as Map<String, Object?>)),
+        (e, Observation.fromJson(jsonDecode(e.resultJson) as Map<String, Object?>)),
     ];
     final summaries = ruleSummaries(items, await loadRuleBook(api));
     expect(summaries.single.messages, hasLength(2));
@@ -224,7 +302,7 @@ void main() {
 
     final items = [
       for (final e in await api.events())
-        (e, SmsObservation.fromJson(jsonDecode(e.resultJson) as Map<String, Object?>)),
+        (e, Observation.fromJson(jsonDecode(e.resultJson) as Map<String, Object?>)),
     ];
     final r = ruleSummaries(items, await loadRuleBook(api)).single;
     expect(r.kind, RuleKind.ignore);

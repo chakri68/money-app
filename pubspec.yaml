@@ -7,4 +7,13 @@ environment:
 workspace:
   - packages/domain
   - packages/ingestion
+  - packages/reconciliation
+  - packages/storage
   - apps/mobile
+
+# The ledger database is encrypted (ADR-004): package:sqlite3 ships
+# SQLite3MultipleCiphers instead of plain SQLite, on the phone and in host tests.
+hooks:
+  user_defines:
+    sqlite3:
+      source: sqlite3mc

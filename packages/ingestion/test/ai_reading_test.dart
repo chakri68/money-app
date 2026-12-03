@@ -1,6 +1,8 @@
 import 'package:money_ingestion/money_ingestion.dart';
 import 'package:test/test.dart';
 
+import 'golden_signatures_test.dart' show golden;
+
 const sent =
     'UPI Mandate:\nSent Rs.299.00\nfrom HDFC Bank A/c 4455\nTo Streamly Media\n02/12/26\n'
     'Ref 523498761234\nNot You? Call 18002586161';
@@ -20,7 +22,7 @@ TemplateRule ruleFor(String body, {String payee = 'Streamly Media'}) {
   return TemplateRule.compile(
     id: 'r',
     body: body,
-    spans: {SmsField.amount: FieldSpan(a, a + 6), SmsField.counterparty: FieldSpan(p, p + payee.length)},
+    spans: {Field.amount: FieldSpan(a, a + 6), Field.counterparty: FieldSpan(p, p + payee.length)},
     direction: Direction.debit,
   );
 }
@@ -59,6 +61,14 @@ void main() {
     expect(o.status, ObservationStatus.parsed);
   });
 
+  test('a confirmed rule never makes the model\'s upcoming a transaction', () {
+    const later = 'Rs.299.00 will be deducted from HDFC Bank A/c 4455 for Streamly Media';
+    final o = resolveReading(later, RuleBook([ruleFor(later)]), ai: ai());
+    expect(o.status, ObservationStatus.needsReview);
+    expect(o.kind, ObservationKind.upcoming);
+    expect(o.reason, contains('disagree'));
+  });
+
   test('formats marked "not a payment" stay ignored', () {
     final book = RuleBook([TemplateRule.ignore(id: 'i', body: sent)]);
     expect(resolveReading(sent, book, ai: ai()).status, ObservationStatus.ignored);
@@ -69,12 +79,16 @@ void main() {
     expect(resolveReading(sent, RuleBook(), ai: ai(kind: 'upcoming')).status, ObservationStatus.parsed);
     // Any future or reminder wording keeps it held.
     const due = 'Sent Rs.299.00 from HDFC Bank A/c 4455 To Streamly Media. Next payment due on 02/01/27';
-    expect(resolveReading(due, RuleBook(), ai: ai(kind: 'upcoming')).status, ObservationStatus.needsReview);
+    // With payment wording too ("Sent"), a person settles it.
+    final d = resolveReading(due, RuleBook(), ai: ai(kind: 'upcoming'));
+    expect(d.status, ObservationStatus.needsReview);
+    expect(d.kind, ObservationKind.upcoming);
+    // "Will be deducted" is upcoming whatever the model says; never posted.
     const later = 'Rs.299.00 will be deducted from HDFC Bank A/c 4455 for Streamly Media';
-    expect(
-      resolveReading(later, RuleBook(), ai: ai(kind: 'transaction')).status,
-      ObservationStatus.needsReview,
-    );
+    final l = resolveReading(later, RuleBook(), ai: ai(kind: 'transaction'));
+    expect(l.kind, ObservationKind.upcoming);
+    expect(l.status, ObservationStatus.parsed);
+    expect(l.movesMoney, isFalse);
   });
 
   test('references: letter-digit codes kept, copied chains cut to the code', () {
@@ -99,5 +113,109 @@ void main() {
     );
     expect(resolveReading(neft, RuleBook(), ai: p('NORTHWIND SYSTEMS LIMITED')).reference, isNull);
     expect(resolveReading(neft, RuleBook(), ai: p('WXYZ0009876')).reference, isNull, reason: 'IFSC');
+  });
+
+  group('a confirmed rule never posts a message the text says is not completed', () {
+    // SYNTHETIC: a format confirmed from an executed e-mandate; "executed" and
+    // "registered" are both free words, so the same rule reads both.
+    const executed = 'e-mandate of Rs.199.00 towards ACME MUSIC is successfully executed';
+    const registered = 'e-mandate of Rs.199.00 towards ACME MUSIC is successfully registered';
+    TemplateRule mandateRule() {
+      final a = executed.indexOf('199.00');
+      return TemplateRule.compile(
+        id: 'm',
+        body: executed,
+        spans: {Field.amount: FieldSpan(a, a + 6)},
+        direction: Direction.debit,
+      );
+    }
+
+    test('the rule reads both messages', () {
+      expect(mandateRule().apply(registered), isNotNull);
+    });
+
+    test('no model reading: needs review as upcoming', () {
+      final o = resolveReading(registered, RuleBook([mandateRule()]));
+      expect(o.status, ObservationStatus.needsReview);
+      expect(o.kind, ObservationKind.upcoming);
+      expect(o.reason, startsWith('not a completed transaction'));
+      expect(o.movesMoney, isFalse);
+    });
+
+    test('model reading that fails validation: needs review as upcoming', () {
+      final o = resolveReading(registered, RuleBook([mandateRule()]),
+          ai: const FieldProposal(amount: '42.00', direction: 'debit', kind: 'transaction'));
+      expect(o.status, ObservationStatus.needsReview);
+      expect(o.kind, ObservationKind.upcoming);
+      expect(o.reason, startsWith('not a completed transaction'));
+    });
+
+    test('every rule reading path holds it: RuleBook.parse, match, reparseIfStale', () {
+      final book = RuleBook([mandateRule()]);
+      for (final o in [
+        book.parse(registered),
+        book.match(registered)!.$2,
+        reparseIfStale(registered, parseGenericSms(executed), book)!,
+      ]) {
+        expect(o.status, ObservationStatus.needsReview);
+        expect(o.kind, ObservationKind.upcoming);
+        expect(o.reason, startsWith('not a completed transaction'));
+        expect(o.parser, 'rule:m');
+      }
+      expect(book.parse(executed).movesMoney, isTrue);
+    });
+
+    test('ignore rules are unaffected', () {
+      final book = RuleBook([TemplateRule.ignore(id: 'i', body: executed)]);
+      expect(book.parse(registered).status, ObservationStatus.ignored);
+      expect(book.parse(registered).reason, 'ignored format');
+    });
+
+    test('the executed message itself still reads as a payment', () {
+      final o = resolveReading(executed, RuleBook([mandateRule()]));
+      expect(o.status, ObservationStatus.parsed);
+      expect(o.kind, ObservationKind.transaction);
+    });
+  });
+
+  test('golden messages under a rule built from themselves: completed ones unaffected', () {
+    var compiled = 0, stillParsed = 0;
+    for (final body in golden.keys) {
+      final amt = tokenize(body).where((t) => t.kind == TokenKind.amount).firstOrNull;
+      if (amt == null) continue;
+      final number = RegExp(amountNumber).firstMatch(amt.text);
+      if (number == null) continue;
+      final TemplateRule rule;
+      try {
+        rule = TemplateRule.compile(
+          id: 'g',
+          body: body,
+          spans: {Field.amount: FieldSpan(amt.start + number.start, amt.start + number.end)},
+          direction: creditEvidence.hasMatch(body) && !debitEvidence.hasMatch(body)
+              ? Direction.credit
+              : Direction.debit,
+        );
+      } on RuleCompileError {
+        continue;
+      }
+      compiled++;
+      final own = rule.apply(body)!;
+      final o = resolveReading(body, RuleBook([rule]));
+      final kind = textKind(body);
+      if (kind == null) {
+        // Exactly the rule's own reading, as before this fix.
+        expect(o.status, ObservationStatus.parsed, reason: body);
+        expect(o.kind, ObservationKind.transaction, reason: body);
+        expect(o.toJson(), own.toJson(), reason: body);
+        stillParsed++;
+      } else {
+        expect(o.status, ObservationStatus.needsReview, reason: body);
+        expect(o.kind, kind, reason: body);
+        // The generic parser holds the same messages back.
+        expect(parseGenericSms(body).reason, startsWith('not a completed transaction'), reason: body);
+      }
+    }
+    expect(compiled, greaterThan(60));
+    expect(stillParsed, greaterThan(50));
   });
 }

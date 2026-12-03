@@ -9,6 +9,8 @@ import 'package:money_domain/money_domain.dart';
 
 import 'direction_words.dart';
 import 'observation.dart';
+import 'region.dart';
+import 'template.dart' show amountNumber, amountPrefix;
 
 const genericParserId = 'generic-v0';
 
@@ -16,12 +18,11 @@ final _otp = RegExp(
     r'\b(otp|one[\s-]?time[\s-]?password|verification code|do not share)\b',
     caseSensitive: false);
 
-final _amount = RegExp(
-    r'(?:rs\.?|inr|₹)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)(?![0-9])',
+final _amount = RegExp('$amountPrefix\\s*($amountNumber)(?![0-9])',
     caseSensitive: false);
 
 final _malformedAmount = RegExp(
-    r'(?:rs\.?|inr|₹)\s*[0-9][0-9,]*\.[0-9]{3,}', caseSensitive: false);
+    '$amountPrefix\\s*[0-9][0-9,]*\\.[0-9]{3,}', caseSensitive: false);
 
 final _debit = debitEvidence;
 final _credit = creditEvidence;
@@ -46,20 +47,23 @@ RegExp _party(String keywords) => RegExp(
 final _payee = _party(r'\bto\b|\bat\b|\bvpa\b');
 final _payer = _party(r'\bfrom\b|\bby\b|\bvpa\b');
 
-SmsObservation parseGenericSms(String body) {
-  SmsObservation review(String reason, {int? amount, Direction? dir}) =>
-      SmsObservation(
+Observation parseGenericSms(String body) {
+  Observation review(String reason,
+          {int? amount, Direction? dir, ObservationKind kind = ObservationKind.transaction}) =>
+      Observation(
         status: ObservationStatus.needsReview,
         parser: genericParserId,
+        kind: kind,
         amountMinor: amount,
         direction: dir,
         reason: reason,
       );
 
   if (_otp.hasMatch(body)) {
-    return const SmsObservation(
+    return const Observation(
         status: ObservationStatus.ignored,
         parser: genericParserId,
+        kind: ObservationKind.other,
         reason: 'otp');
   }
 
@@ -67,14 +71,18 @@ SmsObservation parseGenericSms(String body) {
 
   final amounts = _amount.allMatches(body).toList();
   if (amounts.isEmpty) {
-    return const SmsObservation(
+    return const Observation(
         status: ObservationStatus.ignored,
         parser: genericParserId,
+        kind: ObservationKind.other,
         reason: 'no amount');
   }
 
-  if (notPostedEvidence.hasMatch(body)) {
-    return review('not a completed transaction');
+  // Provisional reading: the kind comes from the text, but only a validated
+  // model reading takes a not-completed message out of review.
+  final notPosted = textKind(body);
+  if (notPosted != null) {
+    return review('not a completed transaction', kind: notPosted);
   }
 
   final isDebit = _debit.hasMatch(body);
@@ -85,7 +93,7 @@ SmsObservation parseGenericSms(String body) {
 
   int amount;
   try {
-    amount = Money.parse(amounts.first.group(1)!, 'INR').minor;
+    amount = Money.parse(amounts.first.group(1)!, india.currency).minor;
   } on FormatException {
     return review('amount not parseable', dir: dir);
   }
@@ -99,7 +107,7 @@ SmsObservation parseGenericSms(String body) {
   }
   if (dir == null) return review('direction unclear', amount: amount);
 
-  return SmsObservation(
+  return Observation(
     status: ObservationStatus.parsed,
     parser: genericParserId,
     amountMinor: amount,

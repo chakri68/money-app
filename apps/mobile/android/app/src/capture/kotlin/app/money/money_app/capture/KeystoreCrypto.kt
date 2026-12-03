@@ -27,6 +27,9 @@ import java.security.SecureRandom
  * ([CaptureQueue.migrateToDataKey]).
  *
  * HMAC-SHA256 dedupe hashes stay on a Keystore key (one call per SMS).
+ *
+ * The ledger database key ([ledgerKeyHex]) uses the same envelope: 32 random
+ * bytes made once, stored only wrapped by the Keystore key.
  */
 object KeystoreCrypto {
     private const val AES_ALIAS = "money.capture.queue.aes.v1"
@@ -34,11 +37,13 @@ object KeystoreCrypto {
     private const val PROVIDER = "AndroidKeyStore"
     private const val PREFS = "money.crypto"
     private const val WRAPPED_KEY = "data_key_v2"
+    private const val WRAPPED_LEDGER_KEY = "ledger_key_v1"
     private const val V2: Byte = 2
     private val random = SecureRandom()
 
     @Volatile private var appContext: Context? = null
     @Volatile private var dataKey: SecretKey? = null
+    @Volatile private var ledgerKey: String? = null
 
     fun init(context: Context) {
         if (appContext == null) appContext = context.applicationContext
@@ -48,26 +53,45 @@ object KeystoreCrypto {
     @Synchronized
     private fun dataKey(): SecretKey {
         dataKey?.let { return it }
+        val key = SecretKeySpec(wrappedSecret(WRAPPED_KEY), "AES")
+        dataKey = key
+        return key
+    }
+
+    /**
+     * The ledger database key (SQLCipher, opened in Dart) as 64 lowercase hex
+     * characters: 32 random bytes made once, stored wrapped; once per process.
+     */
+    @Synchronized
+    fun ledgerKeyHex(): String {
+        ledgerKey?.let { return it }
+        val hex = wrappedSecret(WRAPPED_LEDGER_KEY).joinToString("") { "%02x".format(it) }
+        ledgerKey = hex
+        return hex
+    }
+
+    /**
+     * 32 random bytes stored under [pref] wrapped (AES-GCM) by the Keystore
+     * key: unwrapped if present, else made and stored.
+     */
+    private fun wrappedSecret(pref: String): ByteArray {
         val ctx = appContext ?: throw IllegalStateException("crypto not initialised")
         val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val stored = prefs.getString(WRAPPED_KEY, null)
-        val key = if (stored != null) {
+        val stored = prefs.getString(pref, null)
+        if (stored != null) {
             val (iv, ct) = stored.split(":").map { Base64.decode(it, Base64.NO_WRAP) }
             val c = Cipher.getInstance("AES/GCM/NoPadding")
             c.init(Cipher.DECRYPT_MODE, aesKey(), GCMParameterSpec(128, iv))
-            SecretKeySpec(c.doFinal(ct), "AES")
-        } else {
-            val raw = ByteArray(32).also { random.nextBytes(it) }
-            val c = Cipher.getInstance("AES/GCM/NoPadding")
-            c.init(Cipher.ENCRYPT_MODE, aesKey())
-            val wrapped = Base64.encodeToString(c.iv, Base64.NO_WRAP) + ":" +
-                Base64.encodeToString(c.doFinal(raw), Base64.NO_WRAP)
-            // commit(), not apply(): the key must be on disk before any row uses it.
-            check(prefs.edit().putString(WRAPPED_KEY, wrapped).commit()) { "could not store data key" }
-            SecretKeySpec(raw, "AES")
+            return c.doFinal(ct)
         }
-        dataKey = key
-        return key
+        val raw = ByteArray(32).also { random.nextBytes(it) }
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.ENCRYPT_MODE, aesKey())
+        val wrapped = Base64.encodeToString(c.iv, Base64.NO_WRAP) + ":" +
+            Base64.encodeToString(c.doFinal(raw), Base64.NO_WRAP)
+        // commit(), not apply(): the key must be on disk before anything uses it.
+        check(prefs.edit().putString(pref, wrapped).commit()) { "could not store $pref" }
+        return raw
     }
 
     fun isV2(iv: ByteArray) = iv.size == 13 && iv[0] == V2

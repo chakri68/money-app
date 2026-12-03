@@ -5,6 +5,7 @@ import 'package:money_ingestion/money_ingestion.dart';
 import '../../capture/ai_jobs.dart';
 import '../../capture/capture_api.dart';
 import '../../capture/formats.dart';
+import '../../capture/process_queue.dart' show kindLabel;
 import 'bulk_ignore_sheet.dart';
 import 'fix_format_page.dart';
 
@@ -143,8 +144,11 @@ class _FormatsCardState extends State<FormatsCard> {
 
 }
 
-String _describe(SmsObservation o) => [
-      '${o.direction == Direction.credit ? '+' : '−'}${formatInr(o.amountMinor!)}',
+String _describe(Observation o) => [
+      if (kindLabel(o.kind) case final k?)
+        '$k ${formatInr(o.amountMinor!)}'
+      else
+        '${o.direction == Direction.credit ? '+' : '−'}${formatInr(o.amountMinor!)}',
       if (o.counterparty != null) o.counterparty!,
       if (o.accountLast4 != null) '••${o.accountLast4}',
       if (o.reference != null) 'ref ${o.reference}',

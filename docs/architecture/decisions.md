@@ -11,7 +11,8 @@ the bottom of the right section, with the date.
 | Personal tool; APK published on GitHub for anyone who wants it | Not a commercial app; no Play Store dependency |
 | Android only at first | SMS access and background capture are Android-only |
 | Goal order: automatic capture and accuracy, then weighted splitting (GST/fees), then the receipts vault | User's stated priorities |
-| Accounts in scope: HDFC savings (Acme debit), HDFC Acme credit cards (RuPay and Visa), UPI via GPay (mostly) and Paytm | GPay doesn't notify outgoing payments, so bank SMS and email are the reliable sources |
+| Accounts in scope: HDFC savings (Acme debit), HDFC Acme credit cards (RuPay and Visa), UPI via GPay (mostly) and Paytm (the owner's accounts, the first corpus; widened 2026-12-02, see below) | GPay doesn't notify outgoing payments, so bank SMS and email are the reliable sources |
+| **The product is for any bank, card or wallet, India first; HDFC is the first corpus, not the scope** ([ADR-004](adr-004-multi-institution-ledger.md), 2026-12-02) | The product is for anyone; the owner's accounts only decide what is tested first |
 
 ## Distribution
 
@@ -35,7 +36,8 @@ the bottom of the right section, with the date.
 | Kotlin `SmsReceiver` writes raw SMS to an encrypted SQLite queue; Dart parses later | Capture must work without a Flutter engine and never lose a message |
 | Per-row AES-GCM, keys in Android Keystore; HMAC dedupe hash | SMS are sensitive; the hash can't be brute-forced from the DB file |
 | Queue rows are marked, never deleted, by processing | Safe replay and re-parsing |
-| Only HDFC senders are captured; OTPs are rejected first | Scope and privacy |
+| ~~Only HDFC senders are captured; OTPs are rejected first~~ (superseded 2026-12-02) | |
+| **Capture rule B: keep any business-sender SMS (DLT header or alphanumeric, not a phone number) with an amount; OTPs rejected first** ([ADR-004](adr-004-multi-institution-ledger.md), 2026-12-02) | Banks not in any list are still captured; the model and review sort out promotions |
 | Envelope encryption: one random data key, wrapped by the Keystore key, unwrapped once per process (2026-12-01) | Per-row Keystore calls made reads 40x slower; the DB file is still useless without the device Keystore |
 | Notifications are private on the lock screen, only for live SMS under 10 min old, and >3 collapse into one | No storms from history imports |
 
@@ -47,20 +49,31 @@ the bottom of the right section, with the date.
 | **The model reads every money message; code validates each reading; confirmed formats are a cross-check** ([ADR-003](adr-003-ai-first-reading.md), 2026-12-01) | User's call: the AI does the heavy lifting. Cost is small and local |
 | The prompt has explicit rules and worked examples (synthetic); readings record the prompt hash so prompt changes re-read messages (2026-12-01) | The "mandate = upcoming" prompt wording caused 47 misses |
 | Messages are grouped by format signature: bank vocabulary stays literal; names, amounts, numbers, VPAs and mixed IDs are wildcards | One confirmation covers a whole format (689 SMS became 73 formats); direction words can never be wildcarded |
-| Validation: spans must be verbatim, the amount must be one of the message's amounts, direction needs a verb, and "will be debited/failed/reversed" downgrades to review | Never post a wrong or non-posted transaction |
+| Validation: spans must be verbatim, the amount must be one of the message's amounts, direction needs a verb, and "will be debited/failed/reversed" makes it a non-transaction kind | Never post a wrong or non-posted transaction |
 | Default model: Gemma 4 E2B via LiteRT-LM on GPU | 8/8 correct, 0 unsafe, ~6.5 s/message (ADR-001) |
 | The model is user-selectable: any `.litertlm` imported through the file picker | Users can use the models they have; Edge Gallery's files can't be read across apps |
 | A self-test (12 synthetic cases) can be run against any model | Lets users judge a model before trusting it |
 | Bulk confirm only for **verified** formats: the rule from the first reading must match the model's independent reading of a second message (2026-12-01) | Lets hundreds of messages be confirmed at once without blind trust |
 | Model agreement is not proof: code also checks each field's context (an account number must follow "A/c", "Card x", "*"…) and a field the model gave that fails validation counts as disagreement | The model can repeat the same mistake on both messages |
-| Direction, "not completed" wording and account context live in code shared by the generic parser and the validator (`direction_words.dart`) | The two can never disagree; the model's "kind" can only downgrade |
+| Direction, "not completed" wording and account context live in code shared by the generic parser and the validator (`direction_words.dart`) | The two can never disagree; the model's "kind" can only make a message a non-transaction |
 | Exception (2026-12-02): the model's "upcoming" is overruled when the text has a past-tense money verb and no future/reminder/setup wording at all | Gemma E2B flips "UPI Mandate: Sent" between transaction and upcoming run to run; the text is unambiguous |
 | References may be letter-digit codes (NEFT "HSBCN…"), never an IFSC or a name; a copied "IFSC-NAME-…-CODE" chain is cut to its last code | NEFT references were always dropped by the digits-only check |
 | Every rule can be undone; the apply job re-parses its messages the ordinary way | Bulk actions must be reversible |
 | "Not a payment" is a rule kind (`ignore`), confirmed and undone like any rule; bulk ignore is offered only for formats with no money-movement wording, as a checklist | Promotions and notices leave the list without a separate mechanism |
 | User corrections pick fields from spans actually in the message (no free typing) | A corrected rule can never invent data |
+| **Bank knowledge is data: an institution registry (sender ids, vocabulary, phrases) in `packages/ingestion`; only HDFC carries vocabulary and phrases for now** ([ADR-004](adr-004-multi-institution-ledger.md), 2026-12-02) | A bank name or phrase added blindly could re-group real HDFC messages, break confirmed rules or flip a direction |
+| **India specifics (currency, amount prefixes, reference and IFSC shapes, base vocabulary and phrases) live in one region pack** ([ADR-004](adr-004-multi-institution-ledger.md), 2026-12-02) | No scattered literals; other regions can come later |
+| Existing signatures must not change in this refactor; `signatureVersion` stays 4, checked by a golden test (2026-12-02) | Confirmed rules keep matching |
 | Signatures are versioned; rules from an older version match by pattern until the apply job re-keys them from a message they parsed. Saved AI readings are found by message id as well as format id | Improving grouping must not break confirmed rules or throw away model work |
 | A hyphen never joins tokens (except "e-mandate"); names joined by hyphens still group as one name (signature v4, 2026-12-01) | Users select fields in the message and selections snap to tokens, so "LIMITED-NAME" and "PQR-HSBCN…" must split |
+| **Observation has a `kind` (transaction, upcoming, failed, reversal, balance, other); only `parsed` + `transaction` posts** ([ADR-004](adr-004-multi-institution-ledger.md), 2026-12-02) | Status says if the reading is trusted, kind says what the message is; upcoming items leave review |
+| Kind rules (2026-12-02): text "not completed" wording sets failed / reversal / else upcoming, and with a verified amount the reading is `parsed`; the model's failed/reversal/upcoming/balance/other sets the kind too, but if the text has a money-moved verb and no "not completed" wording it stays in review (a person settles it); balance/other otherwise → `ignored`. A confirmed rule disagreeing on kind sends the reading to review | The model alone must not hide a real payment; the text alone is enough to keep one out of the ledger |
+| Broad future words ("due", "request", "collect"…) make a message `upcoming` only when it has no payment verb at all (shared `textKind`, validator and generic parser), and from that weak signal alone it stays in review unless the model also says upcoming (verb lists are narrow: "processed"); with a payment verb and an unbacked model direction it stays a `transaction` in review, reason "model direction not supported by text" (2026-12-02) | A reminder must not sit in review as a transaction a user could confirm as spend; a "collect request" phrase must not turn a real debit into an upcoming item |
+| Stored readings from before kinds: reason "not a completed transaction…" → upcoming, `ignored` → other, else transaction. The apply job starts on every app start, from the Activity screen and when Kotlin attaches the engine; it rewrites legacy readings from the message and then runs "reconcile all". Running twice per start is harmless and heals a race with the rewrite pass (2026-12-02, corrected 2026-12-03) | Old held mandates never post; an old hold that was really a payment is corrected |
+| The model's `failed`/`reversal` stands only when the text has failed/declined or reversed/reversal wording (`notPostedKind`); otherwise the reading is a `transaction` in review, reason "model says <kind>, text does not". `balance`/`other` from the model are still `ignored` unless the text has payment wording (2026-12-03, [ADR-004](adr-004-multi-institution-ledger.md)) | The model alone must not hide a real payment, even one whose verb ("charged") is not in the direction lists |
+| A confirmed rule's reading is never posted when the text says the message is not completed (`textKind`): it goes to review with the text's kind, reason "not a completed transaction…". Checked once, in `RuleBook.match`, so the live queue job, the apply job and `reparseIfStale` all get it; `ignore` rules are unaffected (2026-12-03, [ADR-004](adr-004-multi-institution-ledger.md)) | Free words are wildcards, so one confirmed format can cover "successfully executed" and "successfully registered" |
+| **The prompt input includes the sender; prompt changes land in one commit** ([ADR-004](adr-004-multi-institution-ledger.md), 2026-12-02) | A prompt change re-reads every money message (~75 min) |
+| **Model reads known institutions first, newest first, then unlabelled senders; no cap, no pre-model filter** ([ADR-004](adr-004-multi-institution-ledger.md), 2026-12-02) | A filter could hide a real payment |
 
 ## App architecture ([ADR-002](adr-002-background-work.md))
 
@@ -73,6 +86,24 @@ the bottom of the right section, with the date.
 | Two job lanes: `model` (read, formats, selftest) and `rules` (apply, applyVerified); they run independently | Applying or undoing rules never waits minutes for the model |
 | The apply job reconciles stored readings with current rules **and** current parser code, and runs on every app start | Parser fixes and interrupted confirms/undos repair themselves |
 | Never log message content | Privacy; logs are readable over adb |
+
+## Ledger and reconciliation ([ADR-004](adr-004-multi-institution-ledger.md))
+
+| Decision | Why |
+|---|---|
+| Journal, observation, ledger: transactions are linked to the observations that evidence them (2026-12-02) | A payment described by several messages is counted once |
+| Match by reference first; otherwise same amount, direction, compatible account, within a window (sms/email 30 min, any/statement 3 days) and no evidence from the same source kind yet; one candidate attaches, several go to review (2026-12-02) | Two SMS with the same amount are two payments unless references match |
+| Transaction ids stay stable when a reading changes; a transaction with no live evidence becomes `void`, never deleted (2026-12-02) | The model's reading replaces the parser's without creating a duplicate |
+| The generic parser's provisional reading posts; a transaction is `verified` when a confirmed rule or validated model reading backs it (2026-12-02) | The app works with no model (spec §8) |
+| `review` decisions are stored on the observation and re-decided on every reconcile run; no resolution UI yet (2026-12-02) | They clear themselves when evidence changes |
+| Ledger is a Dart-side Drift database encrypted with SQLCipher, key wrapped by the Keystore; matching in pure-Dart `packages/reconciliation`, storage in `packages/storage` (2026-12-02) | Headless jobs already run Dart; matching needs queries |
+| Ledger encryption: `package:sqlite3` hook with `source: sqlite3mc` (SQLite3MultipleCiphers) in SQLCipher 4 format; refuses to open without cipher support; key = 32 random bytes wrapped by the Keystore, over `ledgerKey`, passed as a raw key (`PRAGMA key = "x'<hex>'"`); the key is required, no plaintext path in production code (2026-12-03, ADR-004) | Drift's current recommendation; `sqlcipher_flutter_libs` is end-of-life; no OpenSSL to bundle; a raw key skips PBKDF2 on every open; a forgotten key fails instead of writing an unencrypted file |
+| Storage reuses `MemoryLedger` as a per-message working set: load what `decide` can read, record, write back the diff, in one database transaction that writes first (2026-12-03) | One implementation of "apply"; the write lock is taken before reading |
+| `LedgerStore.record(m, o)` applies the message context itself (`o.withMessage(m)`, idempotent) (2026-12-03) | Callers cannot lose the time, institution or source |
+| First open of the ledger file retries (`LedgerStore.openReady`) and the schema is created with `IF NOT EXISTS` (2026-12-03) | The UI and the headless worker may open a fresh file at the same moment; both races (busy, two salts) were reproduced in a test |
+| Jobs write the queue row first, then the ledger; a ledger failure is logged (no content) and never fails the job. Each job run opens the ledger once and closes it; the core build (no `ledgerKey`) skips the ledger (2026-12-03) | Capture is never lost to the ledger; "reconcile all" catches up |
+| "Reconcile all" runs at the end of the apply job, which the Activity screen starts once per app start. It is a backfill and repair pass that never rolls a reading back: when a message's stored reading differs from the ledger's (or the ledger lacks it), the stored readings are fetched again (once per 25 messages) and the fresh reading is recorded only if it still differs, whatever its reader; a message the ledger holds in review is re-recorded with its own stored reading so the review is re-decided; anything else is a read only. Every job that changes a queue row's reading records it itself right after `complete` (2026-12-03) | Backfills messages captured before the ledger and repairs failed writes; the read job runs at the same time in another lane, so an older snapshot (even an older model reading) must not replace a newer one; a review links no evidence, so nothing else re-decides it |
+| The ledger's directory comes from Kotlin (`ledgerDirectory`), not path_provider (2026-12-03) | The headless engines need no plugin to find the file |
 
 ## UI
 

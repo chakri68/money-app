@@ -10,16 +10,18 @@ import 'package:money_domain/money_domain.dart';
 import 'direction_words.dart';
 import 'generic_sms_parser.dart';
 import 'observation.dart';
+import 'region.dart';
 import 'template.dart';
 
-enum SmsField { amount, account, reference, counterparty }
+enum Field { amount, account, reference, counterparty }
 
 /// Raw proposal as returned by a model: strings copied from the message.
 final class FieldProposal {
   final String? amount;
   final String? direction; // "debit" | "credit"
 
-  /// Model's message type. Only ever used to *downgrade* to review.
+  /// Model's message type. Can only make a message a non-transaction
+  /// (see [validateProposal]); never makes one a transaction.
   final String? kind;
   final String? account;
   final String? reference;
@@ -72,8 +74,8 @@ final class FieldSpan {
 }
 
 final class ValidatedProposal {
-  final SmsObservation observation;
-  final Map<SmsField, FieldSpan> spans;
+  final Observation observation;
+  final Map<Field, FieldSpan> spans;
   final List<String> dropped; // fields rejected by validation, for diagnostics
   const ValidatedProposal(this.observation, this.spans, this.dropped);
 }
@@ -93,20 +95,11 @@ bool accountInContext(String body, FieldSpan span) {
 
 final _debitWords = debitEvidence;
 final _creditWords = creditEvidence;
-// Not completed transactions: future debits, failures, reversals.
-final _notPostedWords = notPostedEvidence;
-const _notPostedKinds = {'upcoming', 'failed', 'reversal', 'balance', 'other'};
-
 /// Any hint that money has not moved yet; keeps the model's "upcoming".
-final _futureWords = RegExp(
-  r'\b(?:will|shall|due|dues|scheduled|upcoming|reminder|set ?up|registered|created|modified|'
-  r'mandate set|pending|request(?:ed)?|collect)\b',
-  caseSensitive: false,
-);
+final _futureWords = futureEvidence;
 
-/// A reference code: digits, or letters and digits (NEFT/IMPS "HSBCN1234…").
-/// Never a bank branch IFSC ("ABCD0123456").
-final _referenceShape = RegExp(r'^(?![A-Za-z]{4}0[A-Za-z0-9]{6}$)(?=[A-Za-z]*[0-9])[A-Za-z0-9]{6,24}$');
+/// A reference code (see [Region.referenceShape]).
+final _referenceShape = india.referenceShape;
 
 String _alnum(String s) => s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
 
@@ -119,7 +112,7 @@ ValidatedProposal validateProposal(
   FieldProposal p, {
   required String parserId,
 }) {
-  final spans = <SmsField, FieldSpan>{};
+  final spans = <Field, FieldSpan>{};
   final dropped = <String>[];
 
   FieldSpan? locate(String? text) {
@@ -128,10 +121,12 @@ ValidatedProposal validateProposal(
     return i < 0 ? null : FieldSpan(i, i + text.length);
   }
 
-  SmsObservation review(String reason, {int? amount, Direction? dir}) =>
-      SmsObservation(
+  Observation review(String reason,
+          {int? amount, Direction? dir, ObservationKind kind = ObservationKind.transaction}) =>
+      Observation(
         status: ObservationStatus.needsReview,
         parser: parserId,
+        kind: kind,
         amountMinor: amount,
         direction: dir,
         reason: reason,
@@ -141,8 +136,51 @@ ValidatedProposal validateProposal(
   final generic = parseGenericSms(body);
   if (generic.status == ObservationStatus.ignored && generic.reason == 'otp') {
     return ValidatedProposal(
-        const SmsObservation(
-            status: ObservationStatus.ignored, parser: genericParserId, reason: 'otp'),
+        const Observation(
+            status: ObservationStatus.ignored,
+            parser: genericParserId,
+            kind: ObservationKind.other,
+            reason: 'otp'),
+        const {},
+        dropped);
+  }
+
+  // Kind. Text "not completed" wording sets it (failed, reversal, else
+  // upcoming); so does the model's non-transaction kind. Neither can make a
+  // non-transaction a transaction. The model saying "upcoming" is overruled
+  // only when the text is plainly a completed payment: no future, reminder
+  // or setup wording anywhere (small models wobble on "mandate").
+  // Future wording with no payment verb at all ("is due") is upcoming too,
+  // unless the model calls it balance/other (both are non-transactions).
+  final strongKind = notPostedKind(body);
+  final weakKind = strongKind ?? textKind(body);
+  final modelKind = switch (p.kind) {
+    'failed' => ObservationKind.failed,
+    'reversal' => ObservationKind.reversal,
+    'upcoming' when _futureWords.hasMatch(body) => ObservationKind.upcoming,
+    'balance' => ObservationKind.balance,
+    'other' => ObservationKind.other,
+    _ => null,
+  };
+  // The model's failed/reversal stands only when the text has failed/declined
+  // or reversed/reversal wording; on its own it would hide a real payment, so
+  // the text's kind stays and a person settles it.
+  final modelNotPosted = modelKind == ObservationKind.failed || modelKind == ObservationKind.reversal;
+  final textNotPosted = strongKind == ObservationKind.failed || strongKind == ObservationKind.reversal;
+  final modelDisputed = modelNotPosted && !textNotPosted;
+  final kind = modelNotPosted
+      ? (textNotPosted ? modelKind! : weakKind ?? ObservationKind.transaction)
+      : strongKind ?? modelKind ?? weakKind ?? ObservationKind.transaction;
+  // Only the model says "not a payment" while the text has payment wording:
+  // a person settles it (never ignored, never taken out of review).
+  final modelOnly = !modelDisputed &&
+      weakKind == null &&
+      modelKind != null &&
+      (_debitWords.hasMatch(body) || _creditWords.hasMatch(body));
+  if ((kind == ObservationKind.balance || kind == ObservationKind.other) && !modelOnly) {
+    return ValidatedProposal(
+        Observation(
+            status: ObservationStatus.ignored, parser: parserId, kind: kind, reason: 'model: ${kind.name}'),
         const {},
         dropped);
   }
@@ -154,12 +192,12 @@ ValidatedProposal validateProposal(
     // Prefer the occurrence inside an "Rs.<n>" token, so a matching digit
     // run elsewhere (a reference, a date) is never mistaken for the amount.
     FieldSpan? span;
-    final wanted = Money.parse(rawAmount, 'INR').minor;
+    final wanted = Money.parse(rawAmount, india.currency).minor;
     for (final t in tokenize(body)) {
       if (t.kind != TokenKind.amount) continue;
       final num = t.text.replaceFirst(_leadingPrefix, '');
       if (!_amountShape.hasMatch(num)) continue;
-      if (Money.parse(num, 'INR').minor == wanted) {
+      if (Money.parse(num, india.currency).minor == wanted) {
         span = FieldSpan(t.end - num.length, t.end);
         break;
       }
@@ -167,10 +205,10 @@ ValidatedProposal validateProposal(
     span ??= locate(rawAmount);
     if (span != null) {
       try {
-        final v = Money.parse(rawAmount, 'INR').minor;
+        final v = Money.parse(rawAmount, india.currency).minor;
         if (v > 0) {
           amount = v;
-          spans[SmsField.amount] = span;
+          spans[Field.amount] = span;
         }
       } on FormatException {
         // fall through to dropped
@@ -179,42 +217,57 @@ ValidatedProposal validateProposal(
   }
   if (amount == null) {
     dropped.add('amount');
-    return ValidatedProposal(review('model amount not verifiable'), spans, dropped);
+    return ValidatedProposal(review('model amount not verifiable', kind: kind), spans, dropped);
   }
 
   // Direction: must be backed by a keyword in the message.
   Direction? dir;
   if (p.direction == 'debit' && _debitWords.hasMatch(body)) dir = Direction.debit;
   if (p.direction == 'credit' && _creditWords.hasMatch(body)) dir = Direction.credit;
-  if (dir == null) {
-    dropped.add('direction');
-    return ValidatedProposal(
-        review('model direction not supported by text', amount: amount), spans, dropped);
-  }
 
   // Cross-check with the amounts actually written in the message.
   final allAmounts = RegExp('$amountPrefix\\s*($amountNumber)(?![0-9])')
       .allMatches(body)
-      .map((m) => Money.parse(m.group(1)!, 'INR').minor)
+      .map((m) => Money.parse(m.group(1)!, india.currency).minor)
       .toSet();
   if (allAmounts.isNotEmpty && !allAmounts.contains(amount)) {
     return ValidatedProposal(
-        review('model amount disagrees with text', amount: amount, dir: dir),
+        review('model amount disagrees with text', amount: amount, dir: dir, kind: kind),
         spans,
         dropped);
   }
 
-  // Never post something that is not a completed transaction. Either the
-  // text or the model saying so is enough; neither can upgrade.
-  // The model saying "upcoming" is overruled only when the text is plainly a
-  // completed payment: a past-tense verb (checked above) and no future,
-  // reminder or setup wording anywhere. Small models wobble on "mandate".
-  final modelHolds = _notPostedKinds.contains(p.kind) && !(p.kind == 'upcoming' && !_futureWords.hasMatch(body));
-  if (_notPostedWords.hasMatch(body) || modelHolds) {
+  if (modelDisputed) {
     return ValidatedProposal(
-        review('not a completed transaction (${p.kind ?? 'text'})', amount: amount, dir: dir),
+        review('model says ${p.kind}, text does not', amount: amount, dir: dir, kind: kind), spans, dropped);
+  }
+
+  // Upcoming only from the weak signal (future words, no payment verb) while
+  // the model says transaction: verb lists are narrow ("processed"), so a
+  // person checks instead of it silently leaving review.
+  if (kind == ObservationKind.upcoming && strongKind == null && modelKind == null) {
+    return ValidatedProposal(
+        review('not a completed transaction (upcoming)', amount: amount, dir: dir, kind: kind),
         spans,
         dropped);
+  }
+
+  if (modelOnly) {
+    return ValidatedProposal(
+        review('model says ${p.kind}, text reads as a payment', amount: amount, dir: dir, kind: kind),
+        spans,
+        dropped);
+  }
+
+  // A transaction needs a backed direction. A non-transaction keeps one only
+  // if backed; its verified amount is enough to leave review (it is never
+  // posted). A message with a payment verb is a transaction unless "not
+  // completed" wording or the model says otherwise, so an unbacked model
+  // direction there is a direction problem, not an upcoming item.
+  if (kind == ObservationKind.transaction && dir == null) {
+    dropped.add('direction');
+    return ValidatedProposal(
+        review('model direction not supported by text', amount: amount), spans, dropped);
   }
 
   // Optional fields: kept only if verbatim and well-formed.
@@ -223,7 +276,7 @@ ValidatedProposal validateProposal(
   final accDigits = p.account == null ? null : RegExp(r'(\d{4})$').firstMatch(p.account!);
   if (accSpan != null && accDigits != null && accountInContext(body, accSpan)) {
     account = accDigits.group(1);
-    spans[SmsField.account] = accSpan;
+    spans[Field.account] = accSpan;
   } else if (p.account != null) {
     dropped.add('account');
   }
@@ -238,7 +291,7 @@ ValidatedProposal validateProposal(
   final refSpan = locate(refText);
   if (refSpan != null && _referenceShape.hasMatch(refText!)) {
     reference = refText;
-    spans[SmsField.reference] = refSpan;
+    spans[Field.reference] = refSpan;
   } else if (p.reference != null) {
     dropped.add('reference');
   }
@@ -247,7 +300,7 @@ ValidatedProposal validateProposal(
   final cpSpan = locate(p.counterparty);
   if (cpSpan != null && p.counterparty!.length <= 80) {
     counterparty = p.counterparty;
-    spans[SmsField.counterparty] = cpSpan;
+    spans[Field.counterparty] = cpSpan;
   } else if (p.counterparty != null) {
     dropped.add('counterparty');
   }
@@ -264,11 +317,13 @@ ValidatedProposal validateProposal(
   if (name != null && merchant == null) dropped.add('merchant_name');
 
   return ValidatedProposal(
-    SmsObservation(
+    Observation(
       status: ObservationStatus.parsed,
       parser: parserId,
+      kind: kind,
       amountMinor: amount,
       direction: dir,
+      reason: kind == ObservationKind.transaction ? null : 'not a completed transaction (${kind.name})',
       accountLast4: account,
       reference: reference,
       counterparty: counterparty,

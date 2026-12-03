@@ -81,7 +81,7 @@ void main() {
 
     test('re-parses messages whose generic reading is out of date', () {
       const upcoming = 'E-Mandate!\nRs.6000.00 will be deducted on 01/12/26, 00:00:00\nFor X mandate';
-      const old = SmsObservation(
+      const old = Observation(
           status: ObservationStatus.parsed,
           parser: 'generic-v0',
           amountMinor: 600000,

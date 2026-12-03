@@ -91,7 +91,7 @@ void main() {
       await t.pumpAndSettle();
       expect(find.byType(BudgetSheet), findsOneWidget);
       expect(find.text('₹0'), findsOneWidget, reason: 'never filled in by itself');
-      expect(find.textContaining("October's spend"), findsOneWidget);
+      expect(find.textContaining('based on October'), findsOneWidget);
       expect(find.byKey(const ValueKey('key-.')), findsNothing, reason: 'whole rupees');
       await t.tap(find.byKey(const ValueKey('budget-hint')));
       await t.pump();
@@ -115,7 +115,7 @@ void main() {
         ),
       );
       expect(find.text('No monthly budget'), findsNothing);
-      expect(find.text('₹8,935'), findsOneWidget);
+      expect(find.text('₹8,936'), findsOneWidget);
       await t.tap(find.byKey(const ValueKey('budget-cat-groceries')));
       await t.pumpAndSettle();
       expect(find.text('Groceries budget'), findsOneWidget);

@@ -828,7 +828,7 @@ class LedgerMoneySource extends ChangeNotifier
     );
     if (nudges case final center?) await askAnswered(center, payee, taps: taps);
     await _paymentsChanged();
-    return () => _payeeWrite((store) => store.undoPayeeCategory(change));
+    return () => _payeeWrite((store) => store.undoPayeeCategory(change), chain: true);
   }
 
   @override
@@ -837,7 +837,7 @@ class LedgerMoneySource extends ChangeNotifier
 
   @override
   Future<void> rename(PayeeRef payee, String? name) =>
-      _payeeWrite((store) => store.setPayeeDisplayName(payeeKeyOf(payee), name));
+      _payeeWrite((store) => store.setPayeeDisplayName(payeeKeyOf(payee), name), chain: true);
 
   @override
   Future<void> markAsked(PayeeRef payee) => _payeeWrite((store) => store.markPayeeAsked(payeeKeyOf(payee)));
@@ -854,11 +854,18 @@ class LedgerMoneySource extends ChangeNotifier
     if (center != null && payee != null && i.category != null) await askAnswered(center, payee, taps: taps);
   }
 
-  Future<void> _payeeWrite(Future<void> Function(LedgerStore) write) async {
+  /// One payee-memory write, then the screens reload. With [chain] (a
+  /// category undone moves spend between category budgets; a new display
+  /// name changes the payments insights sees) the insights job runs soon
+  /// too; the other writes (asked, usual amount, "this is fine") change no
+  /// figure, and `markAsked` runs inside the insights job itself.
+  Future<void> _payeeWrite(Future<void> Function(LedgerStore) write, {bool chain = false}) async {
     await _read(write);
-    // A category undone moves spend between categories (budgets, T8);
-    // an insights run with nothing changed is a no-op.
-    await _paymentsChanged();
+    if (chain) {
+      await _paymentsChanged();
+    } else {
+      changed();
+    }
   }
 
   static int _entryId(String messageId) => manualEntryId(messageId) ?? (throw ArgumentError.value(messageId));

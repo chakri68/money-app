@@ -329,11 +329,11 @@ void main() {
     test('80% posts once, with no amount in the title, a tap to the budget page, and the month in its key', () async {
       final r = await rig();
       final mem = r.notifier as MemoryNudgeNotifier;
-      expect(await shown(r, noon, [spend('a', DateTime(2026, 12, 1), 800000)]), ['budget:2026-12:total:80']);
+      expect(await shown(r, noon, [spend('a', DateTime(2026, 12, 1), 800000)]), ['budget:2026-12:total:1000000:80']);
       final n = mem.shown.single;
       expect(n.title, '80% of your monthly budget used');
       expect(n.title, isNot(contains('₹')));
-      expect(n.body, '₹2,000 left of ₹10,000 for 29 days.');
+      expect(n.body, '₹2,000 left of ₹10,000 this month.', reason: 'no days: a held one would go stale');
       expect(n.route, 'money://budget');
       expect(n.lockScreen, NudgeKind.budget.lockScreen);
       expect(n.showDetails, isFalse, reason: 'amounts stay off the lock screen');
@@ -350,7 +350,7 @@ void main() {
     test('80% and 100% crossed at once: only 100% posts', () async {
       final r = await rig();
       final keys = await shown(r, noon, [spend('a', DateTime(2026, 12, 1), 1050000)]);
-      expect(keys, ['budget:2026-12:total:100']);
+      expect(keys, ['budget:2026-12:total:1000000:100']);
       final n = (r.notifier as MemoryNudgeNotifier).shown.single;
       expect(n.title, 'Monthly budget used up');
       expect(n.body, '₹500 over ₹10,000 this month.');
@@ -359,21 +359,21 @@ void main() {
     test('a category budget alerts on its own, keyed by category', () async {
       final r = await rig();
       final keys = await shown(r, noon, [spend('f', DateTime(2026, 12, 2), 170000, category: 'food')]);
-      expect(keys, ['budget:2026-12:cat:food:80']);
+      expect(keys, ['budget:2026-12:cat:food:200000:80']);
       expect((r.notifier as MemoryNudgeNotifier).shown.single.title, '80% of your Food budget used');
     });
 
     test('a new month starts again: the same threshold alerts again', () async {
       final r = await rig();
-      expect(await shown(r, noon, [spend('a', DateTime(2026, 12, 1), 900000)]), ['budget:2026-12:total:80']);
+      expect(await shown(r, noon, [spend('a', DateTime(2026, 12, 1), 900000)]), ['budget:2026-12:total:1000000:80']);
       final jan = [spend('a', DateTime(2026, 12, 1), 900000), spend('j', DateTime(2027, 1, 2), 850000)];
       expect(await shown(r, DateTime(2027, 1, 1, 12), jan.take(1).toList()), isEmpty, reason: 'nothing spent yet');
-      expect(await shown(r, DateTime(2027, 1, 2, 12), jan), ['budget:2027-01:total:80']);
+      expect(await shown(r, DateTime(2027, 1, 2, 12), jan), ['budget:2027-01:total:1000000:80']);
     });
 
     test('thresholds come from Prefs', () async {
       final r = await rig(thresholds: [50]);
-      expect(await shown(r, noon, [spend('a', DateTime(2026, 12, 1), 500000)]), ['budget:2026-12:total:50']);
+      expect(await shown(r, noon, [spend('a', DateTime(2026, 12, 1), 500000)]), ['budget:2026-12:total:1000000:50']);
     });
 
     test('quiet hours hold it (not dropped)', () async {
@@ -382,7 +382,55 @@ void main() {
         const InsightsEntry(),
         await r.at(DateTime(2026, 12, 3, 23), payments: [spend('a', DateTime(2026, 12, 1), 800000)]),
       ))!;
-      expect(run.outcomes, {'budget:2026-12:total:80': NudgeOutcome.deferred});
+      expect(run.outcomes, {'budget:2026-12:total:1000000:80': NudgeOutcome.deferred});
+    });
+
+    test('never backwards: after 100%, spend moved out of a category budget posts no 80%', () async {
+      final r = await rig();
+      final mem = r.notifier as MemoryNudgeNotifier;
+      final food = [
+        spend('f1', DateTime(2026, 12, 1), 150000, category: 'food'),
+        spend('f2', DateTime(2026, 12, 2), 60000, category: 'food'),
+      ];
+      expect(await shown(r, noon, food), ['budget:2026-12:cat:food:200000:100']);
+      // f2 recategorised: food is at 75%, then back over 80% with a new payment.
+      final moved = [food[0], spend('f2', DateTime(2026, 12, 2), 60000)];
+      expect(await shown(r, noon.add(const Duration(hours: 1)), moved), isEmpty);
+      final more = [...moved, spend('f3', DateTime(2026, 12, 3), 20000, category: 'food')];
+      final run = (await r.runner().run(const InsightsEntry(), await r.at(noon.add(const Duration(hours: 2)), payments: more)))!;
+      expect(run.outcomes['budget:2026-12:cat:food:200000:80'], NudgeOutcome.duplicate);
+      expect(mem.shown.single.title, 'Food budget used up', reason: 'the 100% one stays on screen');
+    });
+
+    test('a raised limit re-arms: 80% of the new limit alerts, then never 80% again for it', () async {
+      final r = await rig();
+      final ps = [spend('a', DateTime(2026, 12, 1), 1050000)];
+      expect(await shown(r, noon, ps), ['budget:2026-12:total:1000000:100']);
+      await r.prefs.setBudget(null, 1200000);
+      expect(await shown(r, noon.add(const Duration(hours: 1)), ps), ['budget:2026-12:total:1200000:80']);
+      final mem = r.notifier as MemoryNudgeNotifier;
+      expect(mem.shown.last.title, '80% of your monthly budget used');
+      expect(mem.shown.last.body, '₹1,500 left of ₹12,000 this month.');
+      final more = [...ps, spend('b', DateTime(2026, 12, 3), 200000)];
+      expect(await shown(r, noon.add(const Duration(hours: 2)), more), ['budget:2026-12:total:1200000:100']);
+    });
+
+    test('80% held in quiet hours, then 100% held too: the flush shows only 100%', () async {
+      final r = await rig();
+      final night = DateTime(2026, 12, 3, 23);
+      await r.runner().run(const InsightsEntry(), await r.at(night, payments: [spend('a', DateTime(2026, 12, 1), 850000)]));
+      await r.runner().run(
+        const InsightsEntry(),
+        await r.at(night.add(const Duration(minutes: 30)), payments: [
+          spend('a', DateTime(2026, 12, 1), 850000),
+          spend('b', DateTime(2026, 12, 3, 23), 200000),
+        ]),
+      );
+      final mem = r.notifier as MemoryNudgeNotifier;
+      expect(mem.shown, isEmpty);
+      r.clock = DateTime(2026, 12, 4, 8, 5);
+      expect(await r.center().flush(), 1);
+      expect(mem.shown.single.title, 'Monthly budget used up');
     });
 
     test('stateless after a cut: a death between the save and the post still posts on resume', () async {

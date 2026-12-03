@@ -44,6 +44,21 @@ final class BudgetState {
   /// The highest threshold reached, or null.
   int? get highestCrossed => crossed.isEmpty ? null : crossed.last;
 
+  /// This state as whole-rupee figures for display: the limit and spend
+  /// floored to the rupee (as compact amounts show them), so what is left
+  /// (limit − spent shown), the pace per day (left shown ÷ days left,
+  /// floored) and what is over (spent shown − limit) are derived from the
+  /// figures on screen and add up exactly. Thresholds, [crossed] and the
+  /// pace marker stay the exact state's.
+  BudgetState get shown => BudgetState(
+    period: period,
+    limitMinor: limitMinor ~/ 100 * 100,
+    spentMinor: spentMinor ~/ 100 * 100,
+    daysLeft: daysLeft,
+    onPaceMinor: onPaceMinor,
+    crossed: crossed,
+  );
+
   /// What may be spent per remaining day (floored) to stay within the
   /// limit; 0 when nothing is left or no day remains.
   int get perDayMinor => leftMinor > 0 && daysLeft > 0 ? leftMinor ~/ daysLeft : 0;

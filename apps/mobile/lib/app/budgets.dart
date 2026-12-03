@@ -53,6 +53,8 @@ Category? categoryOfBudget(MonthlyBudget budget) => switch (budget.category) {
 /// The snapshot's budgets with where each stands this month (insights over
 /// the Overview's own figures, so they agree to the paise): the total
 /// first, then categories.
+/// Their `crossed` uses the default thresholds (80, 100): on screen they
+/// only colour a budget amber ("near"); the alerts use `Prefs.alertThresholds`.
 List<BudgetLine> budgetLinesOf(MoneySnapshot data) =>
     data.budgets.isEmpty ? const [] : monthlyBudgets(data.figures, data.budgets, now: data.asOf);
 
@@ -106,29 +108,38 @@ String budgetName(MonthlyBudget budget) => switch (categoryOfBudget(budget)) {
   null => 'monthly budget',
 };
 
-/// The alert for [line] at [now]: the highest threshold reached this month
-/// (one nudge when 80% and 100% are reached at once), or null below the
-/// first. Keyed `budget:<yyyy-mm>:<budget id>:<threshold>`, so it shows
-/// once a month per budget and threshold (NudgeCenter's dedupe; the
-/// kind's window is longer than a month). The title names no amount and
-/// the lock screen shows only "Budget update"; the body has the figures.
-/// A tap opens the Budgets page.
-Nudge? budgetNudge(BudgetLine line, {required DateTime now}) {
+/// The alert for [line] at [now]: the highest of [thresholds] reached
+/// this month (one nudge when 80% and 100% are reached at once), or null
+/// below the first. Keyed `budget:<yyyy-mm>:<budget id>:<limit>:<threshold>`:
+/// once a month per budget, limit and threshold (NudgeCenter's dedupe; the
+/// kind's window is longer than a month), and a changed limit re-arms its
+/// alerts. Never backwards: it is covered by ([Nudge.coveredBy]) every higher
+/// threshold's key for the same month, budget and limit, so after 100% an
+/// 80% never follows (spend moved out of a category, a payment deleted).
+/// The title names no amount and the lock screen shows only "Budget
+/// update"; the body has whole-rupee figures ([BudgetState.shown]) and no
+/// days left (a nudge held overnight would be a day off). A tap opens the
+/// Budgets page.
+Nudge? budgetNudge(BudgetLine line, {required DateTime now, List<int> thresholds = const [80, 100]}) {
   final s = line.state;
   final t = s.highestCrossed;
   if (t == null) return null;
   final b = line.budget;
+  final shown = s.shown;
   final name = budgetName(b);
   final month = '${s.period.start.year}-${s.period.start.month.toString().padLeft(2, '0')}';
-  final days = s.daysLeft == 1 ? '1 day' : '${s.daysLeft} days';
+  String key(int threshold) => 'budget:$month:${b.id}:${b.limitMinor}:$threshold';
   return Nudge(
     kind: NudgeKind.budget,
     title: t >= 100 ? '${_capital(name)} used up' : '$t% of your $name used',
-    body: s.over
-        ? '${rupees(-s.leftMinor)} over ${rupees(b.limitMinor)} this month.'
-        : '${rupees(s.leftMinor)} left of ${rupees(b.limitMinor)}'
-              '${s.daysLeft > 0 ? ' for $days' : ''}.',
-    dedupeKey: 'budget:$month:${b.id}:$t',
+    body: shown.over
+        ? '${rupees(-shown.leftMinor)} over ${rupees(shown.limitMinor)} this month.'
+        : '${rupees(shown.leftMinor)} left of ${rupees(shown.limitMinor)} this month.',
+    dedupeKey: key(t),
+    coveredBy: [
+      for (final h in thresholds)
+        if (h > t) key(h),
+    ],
     // One notification per budget: 100% replaces 80% on screen.
     tag: 'budget:$month:${b.id}',
     route: const BudgetRoute(),

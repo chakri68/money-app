@@ -97,7 +97,7 @@ enum NudgeOutcome {
   /// Its kind is turned off in Settings.
   off,
 
-  /// The same dedupe key was shown (or is waiting) within its window.
+  /// The same dedupe key, or one in `Nudge.coveredBy`, was shown (or is waiting) within its window.
   duplicate,
 
   /// Quiet hours: it waits until they end ([NudgeCenter.flush]).
@@ -118,7 +118,7 @@ enum NudgeOutcome {
 /// [post] it; the center decides:
 ///
 /// 1. its kind's toggle (`Prefs.nudgeOn`) is on;
-/// 2. its dedupe key was not shown, nor is waiting, within the kind's window;
+/// 2. its dedupe key (and every key in `Nudge.coveredBy`) was not shown, nor is waiting, within the kind's window;
 /// 3. the kind's rate limit;
 /// 4. permission: a [post] from the UI engine ([interactive]) shows the
 ///    system dialog the first time a nudge would show (asked in context,
@@ -244,8 +244,11 @@ class NudgeCenter {
         log.waiting.removeWhere(due.contains);
         return (due, due.isNotEmpty);
       });
+      final dueKeys = {for (final w in due) w.nudge.dedupeKey};
       for (final w in due) {
         if (now.difference(w.nudge.createdAt) > kind.staleAfter) continue;
+        // Made moot by another one shown now (held 80% and 100%: only 100%).
+        if (w.nudge.coveredBy.any(dueKeys.contains)) continue;
         try {
           // Never asks: a flush runs at app start and in jobs.
           if (await _post(w.nudge, mayAsk: false) == NudgeOutcome.shown) shown++;
@@ -384,11 +387,14 @@ class NudgeCenter {
   /// Why [n] cannot show given [log] at [now] (a duplicate, over the rate
   /// limit), or null.
   NudgeOutcome? _check(Nudge n, _Log log, DateTime now) {
-    final sentAt = log.sent[n.dedupeKey];
-    if ((sentAt != null && now.difference(sentAt) < n.kind.dedupeFor) ||
-        log.waiting.any((w) => w.nudge.dedupeKey == n.dedupeKey)) {
-      return NudgeOutcome.duplicate;
+    bool seen(String key) {
+      final sentAt = log.sent[key];
+      return (sentAt != null && now.difference(sentAt) < n.kind.dedupeFor) ||
+          log.waiting.any((w) => w.nudge.dedupeKey == key);
     }
+
+    // Its own key, or one that makes it moot (`Nudge.coveredBy`).
+    if (seen(n.dedupeKey) || n.coveredBy.any(seen)) return NudgeOutcome.duplicate;
     if (log.shown.length >= n.kind.rateLimit) return NudgeOutcome.rateLimited;
     return null;
   }

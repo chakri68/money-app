@@ -61,7 +61,7 @@ class BudgetBar extends StatelessWidget {
                     bottom: 0,
                     child: Container(
                       width: 2,
-                      decoration: BoxDecoration(color: c.text, borderRadius: BorderRadius.circular(1)),
+                      decoration: BoxDecoration(color: c.text, borderRadius: BorderRadius.circular(Radii.pill)),
                     ),
                   ),
               ],
@@ -74,7 +74,7 @@ class BudgetBar extends StatelessWidget {
 }
 
 /// "₹X left · ₹Y/day for N days", or "₹Z over" in the muted red (insights'
-/// figures; amounts blur in privacy mode).
+/// whole-rupee figures, [BudgetState.shown]; amounts blur in privacy mode).
 class BudgetSummary extends StatelessWidget {
   const BudgetSummary(this.state, {super.key, this.style});
   final BudgetState state;
@@ -84,7 +84,8 @@ class BudgetSummary extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = AppColors.of(context);
     final base = style ?? Theme.of(context).textTheme.bodyMedium!;
-    final s = state;
+    // Whole-rupee figures that add up with the spend shown above (insights).
+    final s = state.shown;
     InlineSpan amount(int minor, {Color? color}) => WidgetSpan(
       alignment: PlaceholderAlignment.baseline,
       baseline: TextBaseline.alphabetic,
@@ -121,9 +122,9 @@ class SpentOfLimit extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Amount(state.spentMinor, compact: true, style: base.copyWith(fontWeight: FontWeight.w600)),
+        Amount(state.shown.spentMinor, compact: true, style: base.copyWith(fontWeight: FontWeight.w600)),
         Text(' of ', style: muted),
-        Amount(state.limitMinor, compact: true, style: muted),
+        Amount(state.shown.limitMinor, compact: true, style: muted),
       ],
     );
   }

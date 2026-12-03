@@ -235,12 +235,20 @@ Then:
    - A payment that takes a budget past 80% gives one "Budget update" on the
      lock screen ("80% of your monthly budget used" unlocked), held in quiet
      hours; past 100%: "Monthly budget used up" replaces it; never twice in a
-     month; the tap opens the Budgets page (warm and cold). "Budget alerts"
+     month for one limit, never 80% after 100% (move a payment out of a
+     category budget to try), and a raised limit alerts again at its own
+     80%; the tap opens the Budgets page (warm and cold). "Budget alerts"
      off in Settings stops them.
    - Changing a payment's category moves it between category budgets
      without a restart.
 
 ## Later
+
+- **Budget on your share** (owner decision, with T13 auto-settle): budgets
+  count full amounts like "Spent this month"; maybe show "₹X of this is owed
+  to you" on the Budgets page (insights `Measure.ownShare`), or budget your
+  share only. Also **refund netting**: a refund is income today and never
+  lowers a budget; net it once refunds are matched to their purchases.
 
 - **Read failures**: a message the model always fails on is skipped only for
   that run, so three such messages next to each other can still stall the

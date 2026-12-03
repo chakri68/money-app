@@ -137,7 +137,7 @@ void main() {
         var opened = 0;
         await show(t, OverviewPage(data: sampleSnapshot(), onBudget: () => opened++));
         expect(find.byKey(const ValueKey('overview-budget')), findsNothing);
-        expect(find.text('Budgets'), findsNothing);
+        expect(find.byKey(const ValueKey('overview-budget-cat:food')), findsNothing);
         await t.tap(find.byKey(const ValueKey('overview-set-budget')));
         expect(opened, 1);
       });
@@ -150,7 +150,7 @@ void main() {
         );
         expect(find.byKey(const ValueKey('overview-set-budget')), findsNothing);
         // ₹32,000 − ₹23,064.50 = ₹8,935.50 left; ÷ 7 days = ₹1,276.50.
-        expect(find.text('₹8,935'), findsOneWidget);
+        expect(find.text('₹8,936'), findsOneWidget, reason: '₹32,000 − ₹23,064 as shown');
         expect(find.text('₹1,276'), findsOneWidget);
         expect(find.textContaining('/day for 7 days', findRichText: true), findsOneWidget);
         expect(find.text('₹32,000'), findsOneWidget);
@@ -182,7 +182,6 @@ void main() {
           200,
           scrollable: find.byType(Scrollable).first,
         );
-        expect(find.text('Budgets'), findsOneWidget);
         expect(find.byKey(const ValueKey('overview-budget')), findsNothing, reason: 'no total budget');
         expect(find.byKey(const ValueKey('overview-budget-cat:food')), findsOneWidget);
         final groceries = find.byKey(const ValueKey('overview-budget-cat:groceries'));

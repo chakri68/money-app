@@ -65,7 +65,7 @@ class AppColors extends ThemeExtension<AppColors> {
   /// darker than [accent] in light mode so it stays AA there.
   final Color onAccentSoft;
 
-  /// "Over by", spend up: a muted red.
+  /// Over a budget, a negative net, spend up: a muted red.
   final Color negative;
   final Color negativeSoft;
 
@@ -211,6 +211,8 @@ abstract final class CategoryColors {
 
 /// Spacing steps (logical px).
 abstract final class Space {
+  /// A hairline step: a label tight over its figure.
+  static const xxs = 2.0;
   static const xs = 4.0;
   static const sm = 8.0;
   static const md = 12.0;

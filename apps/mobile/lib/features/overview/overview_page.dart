@@ -151,6 +151,24 @@ class OverviewPage extends StatelessWidget {
         header,
         const SizedBox(height: Space.md),
         _SpendCard(data: data, budget: totalBudgetOf(budgets), onBudget: onBudget),
+        if (categoryBudgets.isNotEmpty) ...[
+          const SizedBox(height: Space.md),
+          Surface(
+            padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.xs),
+            child: RowGroup(
+              indent: 44,
+              children: [
+                for (final l in categoryBudgets)
+                  CategoryBudgetRow(
+                    l,
+                    key: ValueKey('overview-budget-${l.budget.id}'),
+                    badge: CategoryBadge(categoryOfBudget(l.budget)!, size: 32),
+                    onTap: onBudget,
+                  ),
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: Space.md),
         Row(children: [
           Expanded(
@@ -163,7 +181,7 @@ class OverviewPage extends StatelessWidget {
             ),
           ),
           const SizedBox(width: Space.md),
-          Expanded(child: _NetTile(netMinor: data.figures.leftMinor)),
+          Expanded(child: _NetTile(netMinor: data.figures.leftShownMinor)),
         ]),
         if (data.review.where(toCheck).isNotEmpty) ...[
           const SizedBox(height: Space.md),
@@ -205,27 +223,6 @@ class OverviewPage extends StatelessWidget {
               ],
             ),
           ),
-        if (categoryBudgets.isNotEmpty) ...[
-          SectionTitle(
-            'Budgets',
-            action: onBudget == null ? null : TextButton(onPressed: onBudget, child: const Text('Edit')),
-          ),
-          Surface(
-            padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.xs),
-            child: RowGroup(
-              indent: 44,
-              children: [
-                for (final l in categoryBudgets)
-                  CategoryBudgetRow(
-                    l,
-                    key: ValueKey('overview-budget-${l.budget.id}'),
-                    badge: CategoryBadge(categoryOfBudget(l.budget)!, size: 32),
-                    onTap: onBudget,
-                  ),
-              ],
-            ),
-          ),
-        ],
         SectionTitle(
           'Recent',
           action: TextButton(onPressed: onSeeAll, child: const Text('See all')),
@@ -434,7 +431,7 @@ class _StatTile extends StatelessWidget {
         IconDisc(icon, color: color, size: 32),
         const SizedBox(height: Space.md),
         Text(label, style: labelStyle(context)),
-        const SizedBox(height: 2),
+        const SizedBox(height: Space.xxs),
         FittedBox(
           fit: BoxFit.scaleDown,
           alignment: Alignment.centerLeft,
@@ -450,7 +447,8 @@ class _StatTile extends StatelessWidget {
   }
 }
 
-/// Income minus spend this month, signed ("+₹X" in the accent, "−₹X" in
+/// Income minus spend this month (whole rupees as shown, so it adds up
+/// with the figures beside it), signed ("+₹X" in the accent, "−₹X" in
 /// the muted red). Named "Net this month" so it never reads like a
 /// budget's "left" or "over" (decisions.md, T8).
 class _NetTile extends StatelessWidget {
@@ -469,7 +467,7 @@ class _NetTile extends StatelessWidget {
         IconDisc(up ? Icons.savings_outlined : Icons.trending_down, color: color, size: 32),
         const SizedBox(height: Space.md),
         Text('Net this month', style: labelStyle(context)),
-        const SizedBox(height: 2),
+        const SizedBox(height: Space.xxs),
         FittedBox(
           fit: BoxFit.scaleDown,
           alignment: Alignment.centerLeft,

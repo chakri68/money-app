@@ -110,7 +110,9 @@ void main() {
     addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
     await t.pumpWidget(const PreviewApp());
     await t.pumpAndSettle();
-    expect(find.text('Upcoming', skipOffstage: false), findsOneWidget);
+    // Below the budgets, past the first screen: built once scrolled to.
+    await t.scrollUntilVisible(find.text('Upcoming'), 300, scrollable: find.byType(Scrollable).first);
+    expect(find.text('Upcoming'), findsOneWidget);
     expect(t.takeException(), isNull);
     // Sized from content: a fixed gap under the date, not a stretched one.
     await t.ensureVisible(find.text('Video streaming', skipOffstage: false));

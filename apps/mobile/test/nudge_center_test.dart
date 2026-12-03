@@ -117,6 +117,34 @@ void main() {
     expect(await r.center.post(r.nudge('k', kind: NudgeKind.renewal)), NudgeOutcome.shown);
   });
 
+  test('coveredBy: a nudge made moot by a key shown or waiting is a duplicate; it survives being held', () async {
+    final r = Rig();
+    Nudge low(DateTime at) => Nudge(
+      kind: NudgeKind.budget,
+      title: 'Synthetic 80%',
+      body: 'Synthetic',
+      dedupeKey: 'b:80',
+      coveredBy: const ['b:100'],
+      createdAt: at,
+    );
+    expect(Nudge.fromJson(low(r.now).toJson())!.coveredBy, ['b:100'], reason: 'kept while it waits');
+    expect(await r.center.post(r.nudge('b:100')), NudgeOutcome.shown);
+    expect(await r.center.post(low(r.now)), NudgeOutcome.duplicate);
+    expect(await r.other().post(low(r.now)), NudgeOutcome.duplicate, reason: 'across engines');
+    r.now = r.now.add(NudgeKind.budget.dedupeFor);
+    expect(await r.center.post(low(r.now)), NudgeOutcome.shown, reason: 'past the window');
+
+    // Waiting for quiet hours covers too.
+    final q = Rig(at: DateTime(2026, 12, 3, 23));
+    expect(await q.center.post(q.nudge('c:100')), NudgeOutcome.deferred);
+    expect(
+      await q.center.post(
+        Nudge(kind: NudgeKind.budget, title: 'x', body: 'y', dedupeKey: 'c:80', coveredBy: const ['c:100'], createdAt: q.now),
+      ),
+      NudgeOutcome.duplicate,
+    );
+  });
+
   test('calls run one at a time: two posts of one key at once show it once', () async {
     final r = Rig();
     final both = await Future.wait([r.center.post(r.nudge('same')), r.center.post(r.nudge('same'))]);

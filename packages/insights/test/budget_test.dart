@@ -191,4 +191,41 @@ void main() {
       expect(suggestedBudget(jan, now: DateTime(2027, 1, 3)), 150000);
     });
   });
+
+  group('shown (whole rupees)', () {
+    test('left is the limit less the spend as shown', () {
+      final b = budgetState(period: dec, limitMinor: 3200000, spentMinor: 2310450, now: DateTime(2026, 12, 24, 21));
+      expect(b.leftMinor, 889550);
+      final s = b.shown;
+      expect((s.spentMinor, s.leftMinor, s.perDayMinor), (2310400, 889600, 889600 ~/ 8));
+      expect(s.crossed, b.crossed);
+    });
+
+    test('over is the spend as shown less the limit', () {
+      final s = budgetState(period: dec, limitMinor: 2200000, spentMinor: 2306450, now: DateTime(2026, 12, 24)).shown;
+      expect((s.over, -s.leftMinor), (true, 106400));
+    });
+
+    test('property: shown spent + shown left = shown limit; spent shown is the floored rupee', () {
+      final rnd = Random(8);
+      for (var i = 0; i < 2000; i++) {
+        final limit = (1 + rnd.nextInt(100000)) * 100 + (rnd.nextBool() ? rnd.nextInt(100) : 0);
+        final spent = rnd.nextInt(limit * 2);
+        final s = budgetState(period: dec, limitMinor: limit, spentMinor: spent, now: DateTime(2026, 12, 1 + rnd.nextInt(31))).shown;
+        expect(s.spentMinor + s.leftMinor, s.limitMinor);
+        expect(s.spentMinor, spent ~/ 100 * 100);
+        expect(s.spentMinor % 100 + s.leftMinor % 100, 0);
+        expect(s.perDayMinor * s.daysLeft, lessThanOrEqualTo(max(s.leftMinor, 0)));
+      }
+    });
+
+    test('net shown: income shown less spend shown', () {
+      final m = monthToDate([
+        pay('i', DateTime(2026, 12, 1), 18500000, flow: MoneyFlow.income, category: 'income'),
+        pay('s', DateTime(2026, 12, 2), 2310450),
+      ], now: DateTime(2026, 12, 3));
+      expect(m.leftMinor, 16189550);
+      expect(m.leftShownMinor, 18500000 - 2310400);
+    });
+  });
 }

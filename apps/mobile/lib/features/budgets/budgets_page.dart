@@ -67,7 +67,8 @@ class BudgetsView extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.fromLTRB(Space.xs, Space.lg, Space.xs, 0),
           child: Text(
-            'Budgets start again on the 1st. You get a notification at 80% and when one runs out.',
+            'Budgets start again on the 1st. With budget alerts on (Settings, Notifications), you hear when one '
+            'nears its limit and when it runs out.',
             style: t.bodyMedium?.copyWith(color: c.muted),
           ),
         ),
@@ -308,7 +309,7 @@ class _BudgetSheetState extends State<BudgetSheet> {
                     Amount(hint, compact: true),
                     Flexible(
                       child: Text(
-                        widget.lastMonth == null ? ' · last month' : " · ${monthName(widget.lastMonth!)}'s spend",
+                        widget.lastMonth == null ? ' · last month' : ' · based on ${monthName(widget.lastMonth!)}',
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
@@ -375,7 +376,7 @@ class BudgetsSettingsSection extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text('Monthly budgets', style: t.titleSmall),
-                          const SizedBox(height: 2),
+                          const SizedBox(height: Space.xxs),
                           Text(
                             line.isEmpty ? 'None set' : line,
                             style: t.bodySmall?.copyWith(color: c.muted),

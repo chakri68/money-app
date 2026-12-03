@@ -208,7 +208,9 @@ class Nudge {
     this.priority = NudgePriority.normal,
     String? tag,
     List<NudgeAction> actions = const [],
-  }) : title = _cut(title, maxTitle),
+    List<String> coveredBy = const [],
+  }) : coveredBy = List.unmodifiable(coveredBy),
+       title = _cut(title, maxTitle),
        body = _cut(body, maxBody),
        tag = _cut(tag ?? dedupeKey, maxTag),
        actions = List.unmodifiable(actions.take(NudgeAction.maxActions));
@@ -234,6 +236,11 @@ class Nudge {
   /// it new (e.g. `budget:total:2026-12:80`). Stored encrypted.
   final String dedupeKey;
 
+  /// Dedupe keys of nudges that make this one moot: if any of them was
+  /// shown within [NudgeKind.dedupeFor] or is waiting for quiet hours to
+  /// end, this one is a duplicate (a budget's 80% after its 100%).
+  final List<String> coveredBy;
+
   /// Nudges with the same tag replace each other on screen (e.g. one
   /// "5 new transactions" summary). Defaults to [dedupeKey].
   final String tag;
@@ -254,6 +261,7 @@ class Nudge {
     'priority': priority.name,
     'at': createdAt.millisecondsSinceEpoch,
     if (actions.isNotEmpty) 'actions': [for (final a in actions) a.toJson()],
+    if (coveredBy.isNotEmpty) 'coveredBy': coveredBy,
   };
 
   /// Null when [j] is not a nudge this build knows.
@@ -277,6 +285,11 @@ class Nudge {
       actions: [
         if (j['actions'] case final List list)
           for (final a in list) ?NudgeAction.fromJson(a),
+      ],
+      coveredBy: [
+        if (j['coveredBy'] case final List list)
+          for (final k in list)
+            if (k is String) k,
       ],
     );
   }

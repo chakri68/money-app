@@ -25,7 +25,8 @@ Future<void> backgroundMain() async {
 }
 
 /// Entry point for the headless engine of the native AiJobWorker: long
-/// local-model jobs that must outlive the UI. [args] is the job kind.
+/// local-model jobs that must outlive the UI. [args] is the job kind, then
+/// its mode (see AiJobWorker).
 @pragma('vm:entry-point')
 Future<void> aiJobMain(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -33,7 +34,8 @@ Future<void> aiJobMain(List<String> args) async {
   try {
     switch (args.firstOrNull) {
       case 'read':
-        await runReadJob(api);
+        // args[1]: the run's mode from AiJobWorker ("now" = Read now).
+        await runReadJob(api, now: args.elementAtOrNull(1) == 'now');
       case 'formats':
         await runFormatsJob(api);
       case 'selftest':

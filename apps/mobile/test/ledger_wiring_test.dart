@@ -15,6 +15,9 @@ import 'package:money_storage/money_storage.dart';
 
 import 'formats_test.dart' show JobApi, upiA;
 
+/// A track-from date before every message.
+final everything = DateTime.fromMillisecondsSinceEpoch(0);
+
 const upcomingBody = 'Your HDFC Bank Card 9876 will be debited Rs.649.00 on 05-12-26 towards NETFLIX.';
 
 /// Fake native side: messages arrive in the pending queue; once completed
@@ -170,7 +173,7 @@ void main() {
     expect(read.verified, isTrue);
     expect(read.reference, '612345678901');
 
-    expect(await reconcileAll(ledger, older, fresh: api.events), 0);
+    expect(await reconcileAll(ledger, older, from: everything, fresh: api.events), 0);
     final txn = (await ledger.posted()).single;
     expect(txn.id, read.id);
     expect(txn.verified, isTrue);
@@ -186,7 +189,7 @@ void main() {
     await runReadJob(api, ledger: ledger);
     final before = await stateOf(ledger);
     final updated = [for (final id in ['sms:1', 'sms:2']) (await ledger.observation(id))!.updatedAt];
-    expect(await reconcileAll(ledger, await api.events(), fresh: api.events), 0);
+    expect(await reconcileAll(ledger, await api.events(), from: everything, fresh: api.events), 0);
     expect(await stateOf(ledger), before);
     expect([for (final id in ['sms:1', 'sms:2']) (await ledger.observation(id))!.updatedAt], updated);
   });
@@ -201,7 +204,7 @@ void main() {
     final j = jsonDecode(current.resultJson) as Map<String, Object?>..remove('reference');
     final older = [StoredEvent.fromMap({...api.inbox.single, 'result': jsonEncode(j)})];
 
-    expect(await reconcileAll(ledger, older, fresh: api.events), 0);
+    expect(await reconcileAll(ledger, older, from: everything, fresh: api.events), 0);
     expect((await ledger.posted()).single.reference, '612345678901');
   });
 
@@ -215,7 +218,7 @@ void main() {
     final generic = parseGenericSms(e.body).withMessage(e.message);
     await api.complete(1, status: 'processed', resultJson: observationJson(generic, e.body));
 
-    expect(await reconcileAll(ledger, await api.events(), fresh: api.events), 1);
+    expect(await reconcileAll(ledger, await api.events(), from: everything, fresh: api.events), 1);
     expect((await ledger.observation('sms:1'))!.reader, genericParserId);
   });
 
@@ -245,7 +248,7 @@ void main() {
     await store(1, read(100));
     expect((await ledger.observation('sms:2'))!.decision, 'review', reason: 'nothing re-decided it yet');
 
-    expect(await reconcileAll(ledger, await api.events(), fresh: api.events), 1);
+    expect(await reconcileAll(ledger, await api.events(), from: everything, fresh: api.events), 1);
     final two = (await ledger.observation('sms:2'))!;
     expect(two.decision, 'attach');
     expect(two.txnId, (await ledger.observation('sms:1'))!.txnId);

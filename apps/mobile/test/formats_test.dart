@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:money_app/capture/ai_read.dart';
 import 'package:money_app/capture/capture_api.dart';
 import 'package:money_app/capture/formats.dart';
+import 'package:money_app/capture/track_from.dart';
 import 'package:money_ingestion/money_ingestion.dart';
 
 import 'process_queue_test.dart' show FakeCaptureApi;
@@ -39,7 +40,7 @@ class JobApi extends FakeCaptureApi {
       StoredEvent.fromMap({
         'id': e.id,
         'source': e.source,
-        'receivedAt': 0,
+        'receivedAt': e.receivedAt.millisecondsSinceEpoch,
         'sender': e.sender,
         'body': e.body,
         'result': completed[e.id] ?? e.resultJson,
@@ -56,9 +57,13 @@ class JobApi extends FakeCaptureApi {
     LlmModel.fromMap({'name': 'm.litertlm', 'bytes': 1, 'active': true, 'loaded': true}),
   ];
 
+  /// Bodies the fake model fails on (throws), every time.
+  Set<String> failOn = {};
+
   @override
   Future<({String raw, int ms})> llmPropose(String system, String message) async {
     proposeCalls++;
+    if (failOn.any(message.endsWith)) throw StateError('model failed');
     // The model input is "Sender: <sender>\nSMS: <body>" (modelInput).
     final input = RegExp(r'^Sender: (\S+)\nSMS: ([\s\S]*)$').firstMatch(message)!;
     senders.add(input.group(1)!);
@@ -75,18 +80,46 @@ class JobApi extends FakeCaptureApi {
   @override
   Future<void> jobProgress(int done, int total) async => progress.add((done, total));
 
+  /// The phone's state as the job sees it, asked before each backlog message
+  /// (by default: in use, on battery, the worst case for a backlog).
+  DeviceState Function() device = () => const DeviceState(screenOn: true, charging: false);
+  var deviceChecks = 0;
+  var defers = 0;
+
   @override
-  Future<void> aiPut(String key, String json) async => store[key] = json;
+  Future<DeviceState> deviceState() async {
+    deviceChecks++;
+    return device();
+  }
+
+  @override
+  Future<void> jobDefer() async => defers++;
+
+  /// Called after each reading is saved.
+  void Function()? onRead;
+
+  @override
+  Future<void> aiPut(String key, String json) async {
+    store[key] = json;
+    if (key.startsWith('read:')) onRead?.call();
+  }
 
   @override
   Future<void> aiDelete(String key) async {
     store.remove(key);
   }
 
+  /// The "track from" setting the jobs see while none is saved in [store]:
+  /// by default every message counts (these tests date messages at the
+  /// epoch). Null: no setting, as on a fresh install.
+  String? defaultTrackFrom = trackFromJson(DateTime.fromMillisecondsSinceEpoch(0));
+
   @override
   Future<Map<String, String>> aiGet(String prefix) async => {
     for (final e in store.entries)
       if (e.key.startsWith(prefix)) e.key: e.value,
+    if (trackFromKey.startsWith(prefix) && !store.containsKey(trackFromKey) && defaultTrackFrom != null)
+      trackFromKey: defaultTrackFrom!,
   };
 
   Future<List<Observation>> observations() async => [
@@ -127,7 +160,7 @@ void main() {
       at(4, 'VM-UNKNWN', 20),
       at(5, 'AX-ICICIB-S', 5),
     ];
-    expect(toRead(events, const {}, RuleBook(), 'm').map((e) => e.id), [3, 2, 5, 1, 4]);
+    expect(toRead(events, const {}, RuleBook(), 'm', from: DateTime.fromMillisecondsSinceEpoch(0)).map((e) => e.id), [3, 2, 5, 1, 4]);
   });
 
   test('the read job gives the model each message\'s sender', () async {

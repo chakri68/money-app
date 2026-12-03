@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:money_domain/money_domain.dart';
 import 'package:money_ingestion/money_ingestion.dart';
 import 'package:money_storage/money_storage.dart';
@@ -5,6 +6,7 @@ import 'package:money_storage/money_storage.dart';
 import 'capture_api.dart';
 import 'formats.dart';
 import 'ledger.dart';
+import 'track_from.dart';
 
 /// Drains the native capture queue through the Dart parser.
 ///
@@ -27,6 +29,18 @@ Future<int> _process(CaptureApi api, bool notify, DateTime Function() now, Ledge
   final fresh = <(PendingEvent, Observation)>[];
   var count = 0;
   final book = await loadRuleBook(api);
+  // Messages before the track-from date are completed as usual but not
+  // recorded. If the date cannot be read, nothing is recorded this run
+  // (reconcile-all catches up); capture itself never depends on it.
+  DateTime? from;
+  if (ledger != null) {
+    try {
+      from = await loadTrackFrom(api, now: now);
+    } on Object catch (e) {
+      debugPrint('MoneyLedger track-from failed: ${e.runtimeType}');
+      ledger = null;
+    }
+  }
 
   while (true) {
     final batch = await api.pending(limit: 50);
@@ -34,7 +48,7 @@ Future<int> _process(CaptureApi api, bool notify, DateTime Function() now, Ledge
     for (final e in batch) {
       final obs = book.parse(e.body).withMessage(e.message);
       await api.complete(e.id, status: 'processed', resultJson: observationJson(obs, e.body));
-      await recordInLedger(ledger, e.message, obs);
+      if (from != null && isTracked(e.message, from)) await recordInLedger(ledger, e.message, obs);
       count++;
       // History imports must not produce a notification storm.
       if (e.source == 'sms-live' &&

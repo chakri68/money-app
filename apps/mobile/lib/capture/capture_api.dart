@@ -15,9 +15,11 @@ class CaptureApi {
   Future<bool> requestPermissions() async =>
       await _ch.invokeMethod<bool>('requestPermissions') ?? false;
 
-  Future<HistoryImport> importHistory({required int days}) async {
-    final m = await _ch
-        .invokeMapMethod<String, Object?>('importHistory', {'days': days});
+  /// Queues inbox SMS received at or after [since] (Kotlin bounds it to its
+  /// maximum history). See `importTracked`.
+  Future<HistoryImport> importHistory({required DateTime since}) async {
+    final m = await _ch.invokeMapMethod<String, Object?>(
+        'importHistory', {'since': since.millisecondsSinceEpoch});
     return HistoryImport(
       scanned: m?['scanned'] as int? ?? 0,
       candidates: m?['candidates'] as int? ?? 0,
@@ -102,9 +104,11 @@ class CaptureApi {
 
   // --- Local-model jobs (survive the UI; see AiJobWorker) ---------------
 
-  /// Returns false when a job is already queued or running.
-  Future<bool> aiJobStart(String kind) async =>
-      await _ch.invokeMethod<bool>('aiJobStart', {'kind': kind}) ?? false;
+  /// Returns false when a job is already queued or running (a read waiting
+  /// for charging and screen off gives way). [now]: "Read now", a read that
+  /// ignores the backlog rules for this run.
+  Future<bool> aiJobStart(String kind, {bool now = false}) async =>
+      await _ch.invokeMethod<bool>('aiJobStart', {'kind': kind, 'now': now}) ?? false;
 
   Future<void> aiJobCancel(String kind) => _ch.invokeMethod('aiJobCancel', {'kind': kind});
 
@@ -118,6 +122,16 @@ class CaptureApi {
   /// Inside a job only: true once the user or the system stopped the job.
   Future<bool> jobCancelled() async => await _ch.invokeMethod<bool>('jobCancelled') ?? false;
 
+  /// Whether the screen is on and the phone is on a charger, right now.
+  Future<DeviceState> deviceState() async {
+    final m = await _ch.invokeMapMethod<String, Object?>('deviceState');
+    return DeviceState(screenOn: m?['screenOn'] as bool? ?? true, charging: m?['charging'] as bool? ?? false);
+  }
+
+  /// Inside a read job only: when this run ends, queue the read again to wait
+  /// for charging and screen off (see AiJobWorker).
+  Future<void> jobDefer() => _ch.invokeMethod('jobDefer');
+
   Future<void> aiPut(String key, String json) => _ch.invokeMethod('aiPut', {'key': key, 'json': json});
 
   Future<void> aiDelete(String key) => _ch.invokeMethod('aiDelete', {'key': key});
@@ -126,19 +140,35 @@ class CaptureApi {
       await _ch.invokeMapMethod<String, String>('aiGet', {'prefix': prefix}) ?? const {};
 }
 
-/// Progress of one background job.
+/// The phone's state, as a backlog read sees it.
+class DeviceState {
+  const DeviceState({required this.screenOn, required this.charging});
+  final bool screenOn;
+  final bool charging;
+
+  /// A backlog read runs only while charging with the screen off.
+  bool get allowsBacklog => charging && !screenOn;
+}
+
+/// Progress of one background job. [waiting]: a backlog read queued until
+/// the phone is charging with the screen off.
 class JobProgress {
   final String kind;
   final int done;
   final int total;
-  const JobProgress(this.kind, this.done, this.total);
+  final bool waiting;
+  const JobProgress(this.kind, this.done, this.total, {this.waiting = false});
 
   @override
   bool operator ==(Object other) =>
-      other is JobProgress && other.kind == kind && other.done == done && other.total == total;
+      other is JobProgress &&
+      other.kind == kind &&
+      other.done == done &&
+      other.total == total &&
+      other.waiting == waiting;
 
   @override
-  int get hashCode => Object.hash(kind, done, total);
+  int get hashCode => Object.hash(kind, done, total, waiting);
 }
 
 /// Running or queued background jobs, by kind.
@@ -149,11 +179,21 @@ class AiJobStatus {
   AiJobStatus.fromList(List<Map> l)
       : jobs = {
           for (final m in l)
-            m['kind'] as String: JobProgress(m['kind'] as String, m['done'] as int? ?? 0, m['total'] as int? ?? 0),
+            m['kind'] as String: JobProgress(
+              m['kind'] as String,
+              m['done'] as int? ?? 0,
+              m['total'] as int? ?? 0,
+              waiting: m['waiting'] as bool? ?? false,
+            ),
         };
 
   bool get any => jobs.isNotEmpty;
+
+  /// Queued or running, waiting included.
   bool running(String kind) => jobs.containsKey(kind);
+
+  /// Queued until the phone is charging with the screen off.
+  bool waiting(String kind) => jobs[kind]?.waiting ?? false;
   JobProgress? operator [](String kind) => jobs[kind];
 
   @override

@@ -31,7 +31,7 @@ void main() {
     await runReadJob(api);
     expect(api.proposeCalls, 3);
     expect(unconfirmedFormats(await api.events(), await loadRuleBook(api)), isEmpty);
-    expect(readStats(await api.events(), await loadReads(api), await loadRuleBook(api), model).left, 0);
+    expect(readStats(await api.events(), await loadReads(api), await loadRuleBook(api), model, from: DateTime.fromMillisecondsSinceEpoch(0)).left, 0);
   });
 
   test('the reading job resumes where it stopped', () async {

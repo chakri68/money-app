@@ -14,6 +14,12 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   registry carries vocabulary for HDFC only).
 - **Check the ledger on the phone**: first open in the headless worker,
   "reconcile all" over the backlog, the Activity summary line.
+- **Check track-from on the phone**: the summary drops the 90-day backfill to this
+  month; moving the date earlier imports and records the range.
+- **Check polite reads on the phone**: an import leaves the read waiting with the
+  screen on; it starts on the charger with the screen off (within ~10 min, or at
+  once while the app process lives), stops when the screen comes on, and a new
+  SMS is still read at once; Read now works.
 - **Check the first upgrade start on the phone**: the legacy-reading rewrite and
   the ledger backfill run while the read job runs.
 - **OTP filter drops real transaction SMS** whose footer says "do not share" /
@@ -26,23 +32,33 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
 
 Then:
 
-1. **Check the first full AI reading run** over the backlog (~690 messages):
+1. **The real UI on the phone, on the ledger** (the glass designs exist in the
+   web preview with sample data; the phone still shows placeholder screens):
+   - First run: SMS permission, import history, model import, in one guided flow.
+   - Overview: spend this month, upcoming charges, coverage meter, from the ledger.
+   - Activity: the real transaction list from the ledger (one row per payment,
+     its messages underneath); job and format cards move to a settings page.
+   - Review: the ledger's review items with a way to settle them (attach,
+     new payment, not a payment); nothing can be settled today.
+   - Transaction detail sheet; settings.
+   - Mobbin pass on the designs first; screens only read saved state (ADR-002).
+2. **Check the first full AI reading run** over the tracked range (messages
+   since the Track-from date, read on the charger with the screen off):
    how many end in review, and why (the self-test has 21 cases now; re-run it
    on the phone after this branch).
-2. **Live notifications from the model**: a new SMS is notified from the instant
+3. **Live notifications from the model**: a new SMS is notified from the instant
    parse; update or delay it until the model's reading (a few seconds).
-3. **Payee quality**: HDFC writes some UPI IDs with a space instead of '@'
+4. **Payee quality**: HDFC writes some UPI IDs with a space instead of '@'
    ("me10000001 mairtel"); show them as one VPA. PayZapp wallet debits name
    the wallet as the payee.
-4. **Upcoming charges on the Overview**: reminders are upcoming items in the
-   ledger now; show them on the Overview.
 
 ## Later
 
-- **UI look**: glass theme and Overview / Activity / Review / Splits designs
-  exist in the web preview with sample data. Remaining: wire them to the
-  ledger on device (the device app still shows the spike Activity screen),
-  Mobbin pass on the designs, transaction detail sheet, settings.
+- **Read failures**: a message the model always fails on is skipped only for
+  that run, so three such messages next to each other can still stall the
+  backlog; save a per-message failure marker (per model and prompt) and plan
+  those last. Show the last read error on the AI reading card (a broken model
+  is invisible today).
 
 - Measure SMS-to-notification latency in a release build (debug: ~26 s).
 - Find out why the "worker ran" log line from `ProcessQueueWorker` never appears.
@@ -51,11 +67,15 @@ Then:
 - Email capture over IMAP (P1): HDFC alerts, then merchant receipts (Zomato,
   Swiggy, Rapido, Uber, Amazon) for itemised splits.
 - Notification listener as a capture trigger (P2).
-- The real Activity list on the ledger (P1); the current Activity page is a
-  spike screen with a ledger summary line.
 - Open questions: see `spec.md` §10.
 
 ## Done
+
+Branch `track-from`:
+- Track from a date: import, read, record and count only from it; default start of this month, saved once; Activity row with three choices (`baddd09`); formats card and decisions follow the date (`571d0ce`)
+- Polite long reads: a backlog (> 5 to read) waits for charging and screen off, pauses between messages, stops when the screen comes on and resumes later; live reads at once; Read now on the AI reading card (`2dafc63`)
+- Polite reads review fixes: charging = plugged and a 2-min minimum re-queue delay (no loop under Adaptive Charging), live SMS first during a backlog (re-plan every 10), model closed after model jobs, Read now says when busy (`0f2a86d`)
+- Backlog reads survive a failing message (skipped for the run; 3 in a row end it); fresh live SMS re-planned after each read; moving Track-from earlier starts a read (`7bbe492`)
 
 Branch `multi-institution` ([ADR-004](architecture/adr-004-multi-institution-ledger.md)):
 - Region pack and institution registry; HDFC literals in data, signatures unchanged (golden test) (`38bf304`, `22cad9d`, `e6aa7ff`)

@@ -1,0 +1,118 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:money_app/capture/ai_read.dart';
+import 'package:money_app/capture/capture_api.dart';
+import 'package:money_app/capture/formats.dart';
+import 'package:money_ingestion/money_ingestion.dart';
+
+import 'formats_test.dart' show JobApi, stored, upiA;
+
+/// Polite long reads: a backlog (more than [backlogThreshold] messages to
+/// read) runs only while charging with the screen off, pausing between
+/// messages; a live read (a few new messages) runs at once; "Read now"
+/// overrides the rules for one run.
+
+const idle = DeviceState(screenOn: false, charging: true);
+const inUse = DeviceState(screenOn: true, charging: false);
+
+List<StoredEvent> backlog(int n, {int from = 1}) => [for (var i = from; i < from + n; i++) stored(i, upiA)];
+
+void main() {
+  final now = DateTime(2026, 12, 3, 12);
+  late List<Duration> pauses;
+  Future<void> pause(Duration d) async => pauses.add(d);
+  setUp(() => pauses = []);
+
+  Future<void> run(JobApi api, {bool readNow = false}) =>
+      runReadJob(api, now: readNow, pause: pause, clock: () => now);
+
+  test('more than the threshold to read is a backlog; Read now never is', () {
+    expect(readPace(1), ReadPace.live);
+    expect(readPace(backlogThreshold), ReadPace.live);
+    expect(readPace(backlogThreshold + 1), ReadPace.backlog);
+    expect(readPace(500, now: true), ReadPace.live);
+  });
+
+  test('only a backlog needs charging with the screen off', () {
+    expect(idle.allowsBacklog, isTrue);
+    expect(const DeviceState(screenOn: true, charging: true).allowsBacklog, isFalse);
+    expect(const DeviceState(screenOn: false, charging: false).allowsBacklog, isFalse);
+  });
+
+  test('a live read runs at once, in use and on battery, without pauses', () async {
+    final api = JobApi(backlog(backlogThreshold));
+    await run(api);
+    expect(api.proposeCalls, backlogThreshold);
+    expect(pauses, isEmpty);
+    expect(api.defers, 0);
+  });
+
+  test('a backlog waits while the phone is in use: nothing read, the job re-queues itself', () async {
+    final api = JobApi(backlog(backlogThreshold + 1));
+    await run(api);
+    expect(api.proposeCalls, 0);
+    expect(api.defers, 1);
+  });
+
+  test('a backlog on battery with the screen off still waits', () async {
+    final api = JobApi(backlog(8))..device = () => const DeviceState(screenOn: false, charging: false);
+    await run(api);
+    expect(api.proposeCalls, 0);
+    expect(api.defers, 1);
+  });
+
+  test('a backlog reads everything while charging with the screen off, pausing after each message', () async {
+    final api = JobApi(backlog(8))..device = () => idle;
+    await run(api);
+    expect(api.proposeCalls, 8);
+    expect(pauses, List.filled(8, backlogPause));
+    expect(api.defers, 0);
+    expect(api.deviceChecks, greaterThanOrEqualTo(8), reason: 'checked before every message');
+  });
+
+  test('the screen coming on stops a backlog between messages; the next run resumes it', () async {
+    final events = backlog(8);
+    final api = JobApi(events);
+    var calls = 0;
+    api.device = () => ++calls <= 3 ? idle : inUse;
+    await run(api);
+    expect(api.proposeCalls, 3);
+    expect(api.defers, 1);
+
+    final again = JobApi(events)
+      ..store.addAll(api.store)
+      ..device = () => idle;
+    await run(again);
+    expect(again.proposeCalls, 5, reason: 'only what was not read yet');
+    expect(again.defers, 0);
+  });
+
+  test('Read now reads a backlog at once, in use, without pauses', () async {
+    final api = JobApi(backlog(8));
+    await run(api, readNow: true);
+    expect(api.proposeCalls, 8);
+    expect(pauses, isEmpty);
+    expect(api.defers, 0);
+    expect(api.deviceChecks, 0);
+  });
+
+  test('a new live SMS is read at once even while a backlog waits', () async {
+    StoredEvent live(int id, DateTime at) => StoredEvent.fromMap({
+          'id': id,
+          'source': 'sms-live',
+          'receivedAt': at.millisecondsSinceEpoch,
+          'sender': 'VM-HDFCBK',
+          'body': upiA,
+          'result': observationJson(parseGenericSms(upiA), upiA),
+        });
+    final api = JobApi([
+      ...backlog(8),
+      live(100, now.subtract(const Duration(minutes: 2))),
+      live(101, now.subtract(liveWindow + const Duration(minutes: 1))),
+    ]);
+    await run(api);
+    expect(api.proposeCalls, 1, reason: 'only the fresh live capture');
+    expect(api.store.keys.where((k) => k.startsWith('read:')), [readKey(100)]);
+    expect(api.defers, 1);
+    expect(pauses, isEmpty);
+  });
+}

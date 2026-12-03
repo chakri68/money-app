@@ -103,18 +103,60 @@ ReadStats readStats(
   return ReadStats(read, money.length);
 }
 
+/// More messages to read than this is a *backlog*: it reads only while the
+/// phone is charging with the screen off. Up to this many (a few new
+/// messages) is a *live* read, which runs at once.
+const backlogThreshold = 5;
+
+/// Rest between messages in a backlog, so the phone does not heat up and
+/// throttle.
+const backlogPause = Duration(milliseconds: 1500);
+
+/// A message captured live this recently is read at once even while a
+/// backlog waits (at most [backlogThreshold] of them per run).
+const liveWindow = Duration(hours: 1);
+
+enum ReadPace { live, backlog }
+
+/// How to read [toRead] messages; [now] is "Read now", which is never a
+/// backlog.
+ReadPace readPace(int toRead, {bool now = false}) =>
+    !now && toRead > backlogThreshold ? ReadPace.backlog : ReadPace.live;
+
+Future<void> _sleep(Duration d) => Future<void>.delayed(d);
+
 /// Background job: the model reads every money message from the track-from
 /// date on not yet read with the active model and prompt (in [toRead] order), saving each reading and the
 /// resulting observation as it goes, then recording it in the ledger
 /// ([ledger] if given, else one opened for this run). Picks up messages that
 /// arrive meanwhile.
-Future<void> runReadJob(CaptureApi api, {LedgerStore? ledger}) async {
+///
+/// A backlog ([readPace]) reads only while [DeviceState.allowsBacklog],
+/// checked before every message, with [backlogPause] after each. When the
+/// phone is in use or off the charger it reads only fresh live captures
+/// ([liveWindow]), then asks to be queued again ([CaptureApi.jobDefer]) and
+/// ends; saved readings make the next run resume. [now] ("Read now") skips
+/// these rules.
+Future<void> runReadJob(
+  CaptureApi api, {
+  LedgerStore? ledger,
+  bool now = false,
+  Future<void> Function(Duration) pause = _sleep,
+  DateTime Function() clock = DateTime.now,
+}) async {
   final model = await activeModelName(api);
   if (model == null) return;
-  await withLedger(api, ledger, (ledger) => _read(api, model, ledger));
+  await withLedger(api, ledger, (ledger) => _read(api, model, ledger, now: now, pause: pause, clock: clock));
 }
 
-Future<void> _read(CaptureApi api, String model, LedgerStore? ledger) async {
+Future<void> _read(
+  CaptureApi api,
+  String model,
+  LedgerStore? ledger, {
+  required bool now,
+  required Future<void> Function(Duration) pause,
+  required DateTime Function() clock,
+}) async {
   while (true) {
     final events = await api.events();
     final reads = await loadReads(api);
@@ -125,8 +167,9 @@ Future<void> _read(CaptureApi api, String model, LedgerStore? ledger) async {
     if (todo.isEmpty) break;
     final total = readStats(events, reads, book, model, from: from).total;
     var done = total - todo.length;
-    for (final e in todo) {
-      if (await api.jobCancelled()) return;
+    final backlog = readPace(todo.length, now: now) == ReadPace.backlog;
+
+    Future<void> readOne(StoredEvent e) async {
       await api.jobProgress(done, total);
       final r = await api.llmPropose(smsExtractSystemPrompt, modelInput(e.message));
       final read = AiRead(raw: r.raw, model: model, prompt: promptVersion, ms: r.ms);
@@ -135,6 +178,27 @@ Future<void> _read(CaptureApi api, String model, LedgerStore? ledger) async {
       await api.complete(e.id, status: 'processed', resultJson: observationJson(o, e.body));
       await recordInLedger(ledger, e.message, o);
       done++;
+    }
+
+    for (var i = 0; i < todo.length; i++) {
+      if (await api.jobCancelled()) return;
+      // In use or off the charger (now, or since the last message): read only
+      // fresh live captures, then wait again.
+      if (backlog && !(await api.deviceState()).allowsBacklog) {
+        final since = clock().subtract(liveWindow);
+        final fresh = todo
+            .skip(i)
+            .where((e) => e.source == 'sms-live' && e.receivedAt.isAfter(since))
+            .take(backlogThreshold);
+        for (final e in fresh) {
+          if (await api.jobCancelled()) return;
+          await readOne(e);
+        }
+        await api.jobDefer();
+        return;
+      }
+      await readOne(todo[i]);
+      if (backlog) await pause(backlogPause);
     }
   }
   final events = await api.events();

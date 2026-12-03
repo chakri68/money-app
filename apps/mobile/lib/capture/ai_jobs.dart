@@ -25,9 +25,15 @@ class AiJobs extends ChangeNotifier {
   Timer? _timer;
   bool _disposed = false;
 
-  /// A model job (formats, selftest) is running: model files must not change.
-  bool get modelBusy => status.running('read') || status.running('formats') || status.running('selftest');
+  /// A model job (read, formats, selftest) is running: model files must not
+  /// change. A read waiting for charging and screen off is not busy: other
+  /// model jobs go first and the read is queued again after them (Kotlin).
+  bool get modelBusy =>
+      (status.running('read') && !status.waiting('read')) ||
+      status.running('formats') ||
+      status.running('selftest');
   bool runningKind(String kind) => status.running(kind);
+  bool waitingKind(String kind) => status.waiting(kind);
   JobProgress? progress(String kind) => status[kind];
 
   Future<void> setFormats(List<FormatCluster> formats) async {
@@ -51,11 +57,12 @@ class AiJobs extends ChangeNotifier {
     _watch();
   }
 
-  /// Returns false when a job of the same lane is already running.
-  Future<bool> start(String kind) async {
+  /// Returns false when a job of the same lane is already running. [now]:
+  /// "Read now", a read that ignores the backlog rules for this run.
+  Future<bool> start(String kind, {bool now = false}) async {
     var started = false;
     try {
-      started = await api.aiJobStart(kind);
+      started = await api.aiJobStart(kind, now: now);
     } on PlatformException catch (e) {
       error = e.message ?? e.code;
     }
@@ -91,7 +98,9 @@ class AiJobs extends ChangeNotifier {
       return;
     }
     if (_disposed || next == status) return;
-    final ended = status.jobs.keys.where((k) => !next.running(k)).toList();
+    // A read that stopped to wait for charging is done for now, too.
+    final ended =
+        status.jobs.keys.where((k) => !next.running(k) || (next.waiting(k) && !status.waiting(k))).toList();
     final progressed = next.jobs.entries.any((e) => status[e.key]?.done != e.value.done);
     status = next;
     if (!next.any) {

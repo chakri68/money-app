@@ -40,7 +40,7 @@ class JobApi extends FakeCaptureApi {
       StoredEvent.fromMap({
         'id': e.id,
         'source': e.source,
-        'receivedAt': 0,
+        'receivedAt': e.receivedAt.millisecondsSinceEpoch,
         'sender': e.sender,
         'body': e.body,
         'result': completed[e.id] ?? e.resultJson,
@@ -75,6 +75,21 @@ class JobApi extends FakeCaptureApi {
 
   @override
   Future<void> jobProgress(int done, int total) async => progress.add((done, total));
+
+  /// The phone's state as the job sees it, asked before each backlog message
+  /// (by default: in use, on battery, the worst case for a backlog).
+  DeviceState Function() device = () => const DeviceState(screenOn: true, charging: false);
+  var deviceChecks = 0;
+  var defers = 0;
+
+  @override
+  Future<DeviceState> deviceState() async {
+    deviceChecks++;
+    return device();
+  }
+
+  @override
+  Future<void> jobDefer() async => defers++;
 
   @override
   Future<void> aiPut(String key, String json) async => store[key] = json;

@@ -24,11 +24,16 @@ class AiReadCard extends StatelessWidget {
   Widget _build(BuildContext context, Widget? _) {
     final t = Theme.of(context).textTheme;
     final p = jobs.progress('read');
+    final waiting = p?.waiting ?? false;
     final read = p != null && p.total > 0 ? p.done : stats.read;
     final total = p != null && p.total > 0 ? p.total : stats.total;
     final left = total - read;
     // ~8 s per message on a Pixel 8 GPU.
     final minutes = (left * 8 / 60).ceil();
+    final readNow = TextButton(
+      onPressed: jobs.modelBusy ? null : () => jobs.start('read', now: true),
+      child: const Text('Read now'),
+    );
     return Card.outlined(
       margin: EdgeInsets.zero,
       child: Padding(
@@ -46,26 +51,58 @@ class AiReadCard extends StatelessWidget {
             ),
             if (p != null) ...[
               const SizedBox(height: 8),
-              LinearProgressIndicator(value: total == 0 ? null : read / total),
+              LinearProgressIndicator(value: total == 0 ? (waiting ? 0 : null) : read / total),
             ],
             if (hasModel && (p != null || left > 0)) ...[
               const SizedBox(height: 8),
-              p != null
-                  ? FilledButton.tonalIcon(
+              if (waiting)
+                Wrap(
+                  spacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    FilledButton.tonalIcon(
                       icon: const Icon(Icons.stop),
-                      label: Text(
-                        p.total == 0 ? 'Loading model… (stop)' : 'Reading — about $minutes min left (stop)',
-                      ),
+                      label: const Text('Stop'),
                       onPressed: () => jobs.cancel('read'),
-                    )
-                  : FilledButton.icon(
+                    ),
+                    readNow,
+                  ],
+                )
+              else if (p != null)
+                FilledButton.tonalIcon(
+                  icon: const Icon(Icons.stop),
+                  label: Text(
+                    p.total == 0 ? 'Loading model… (stop)' : 'Reading — about $minutes min left (stop)',
+                  ),
+                  onPressed: () => jobs.cancel('read'),
+                )
+              else
+                Wrap(
+                  spacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    FilledButton.icon(
                       icon: const Icon(Icons.auto_awesome),
-                      label: Text('Read $left messages (about $minutes min)'),
+                      label: Text(
+                        left > backlogThreshold
+                            ? 'Read $left messages while charging'
+                            : 'Read $left messages (about $minutes min)',
+                      ),
                       onPressed: jobs.modelBusy ? null : () => jobs.start('read'),
                     ),
+                    if (left > backlogThreshold) readNow,
+                  ],
+                ),
               Padding(
                 padding: const EdgeInsets.only(top: 4),
-                child: Text('Runs in the background; you can leave the app.', style: t.bodySmall),
+                child: Text(
+                  waiting
+                      ? 'Waits for charging and screen off (about $minutes min of reading).'
+                      : left > backlogThreshold && p == null
+                      ? 'A long read waits for charging and screen off; Read now starts it at once.'
+                      : 'Runs in the background; you can leave the app.',
+                  style: t.bodySmall,
+                ),
               ),
             ],
           ],

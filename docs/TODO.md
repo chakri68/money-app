@@ -16,6 +16,10 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   "reconcile all" over the backlog, the Activity summary line.
 - **Check track-from on the phone**: the summary drops the 90-day backfill to this
   month; moving the date earlier imports and records the range.
+- **Check polite reads on the phone**: an import leaves the read waiting with the
+  screen on; it starts on the charger with the screen off (within ~10 min, or at
+  once while the app process lives), stops when the screen comes on, and a new
+  SMS is still read at once; Read now works.
 - **Check the first upgrade start on the phone**: the legacy-reading rewrite and
   the ledger backfill run while the read job runs.
 - **OTP filter drops real transaction SMS** whose footer says "do not share" /
@@ -61,7 +65,8 @@ Then:
 ## Done
 
 Branch `track-from`:
-- Track from a date: import, read, record and count only from it; default start of this month, saved once; Activity row with three choices (`baddd09`)
+- Track from a date: import, read, record and count only from it; default start of this month, saved once; Activity row with three choices (`baddd09`); formats card and decisions follow the date (`571d0ce`)
+- Polite long reads: a backlog (> 5 to read) waits for charging and screen off, pauses between messages, stops when the screen comes on and resumes later; live reads at once; Read now on the AI reading card (this branch, commit "Backlog model reads wait for charging and screen off")
 
 Branch `multi-institution` ([ADR-004](architecture/adr-004-multi-institution-ledger.md)):
 - Region pack and institution registry; HDFC literals in data, signatures unchanged (golden test) (`38bf304`, `22cad9d`, `e6aa7ff`)

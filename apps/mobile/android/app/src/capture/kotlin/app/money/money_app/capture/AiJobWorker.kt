@@ -3,17 +3,23 @@ package app.money.money_app.capture
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import androidx.work.Constraints
 import androidx.work.Data
 import androidx.work.ExistingWorkPolicy
 import androidx.work.ForegroundInfo
+import androidx.work.OneTimeWorkRequest
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
@@ -32,12 +38,31 @@ import java.util.concurrent.TimeUnit
  * job with a progress notification; WorkManager holds a wake lock meanwhile.
  *
  * The work itself is Dart (`aiJobMain`) in a headless engine, as for SMS.
+ *
+ * Polite long reads: a read runs in a *mode* (passed to Dart). "auto" (the
+ * triggers: app start, after the queue worker, the Read button) has no
+ * constraints; Dart reads a few messages at once, but a backlog only while
+ * charging with the screen off, and otherwise calls `jobDefer`. The read is
+ * then queued again as "backlog": it requires charging, and when the screen is
+ * on it starts after [BACKLOG_RECHECK_MINUTES]; a screen-off receiver (while
+ * the process lives) starts it at once. "now" (Read now) ignores the rules.
  */
 class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
 
     companion object {
         private const val CHANNEL = "ai_jobs"
         private const val KIND = "kind"
+        private const val MODE = "mode"
+
+        const val MODE_AUTO = "auto"
+        const val MODE_NOW = "now"
+        const val MODE_BACKLOG = "backlog"
+
+        /** A backlog read waiting while the screen is on looks again this often. */
+        const val BACKLOG_RECHECK_MINUTES = 10L
+
+        /** Tag of a read waiting for charging and screen off. */
+        const val WAITING_TAG = "mode:backlog"
 
         /**
          * Job kind -> lane. Lanes run independently: applying rules (no model)
@@ -58,20 +83,102 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
         /** lane -> (done, total) as last reported by Dart. */
         private val progress = java.util.concurrent.ConcurrentHashMap<String, IntArray>()
 
-        /** Starts a job unless its lane is busy. Blocking: call off the main thread. */
-        fun start(context: Context, kind: String): Boolean {
+        /**
+         * The work request for [kind] in [mode]. Only a backlog read waits:
+         * it requires charging, and starts after [delayMinutes].
+         */
+        fun request(kind: String, mode: String = MODE_AUTO, delayMinutes: Long = 0): OneTimeWorkRequest {
+            val b = OneTimeWorkRequestBuilder<AiJobWorker>()
+                .setInputData(Data.Builder().putString(KIND, kind).putString(MODE, mode).build())
+                .addTag("kind:$kind")
+            if (kind == "read" && mode == MODE_BACKLOG) {
+                b.setConstraints(Constraints.Builder().setRequiresCharging(true).build())
+                    .addTag(WAITING_TAG)
+                if (delayMinutes > 0) b.setInitialDelay(delayMinutes, TimeUnit.MINUTES)
+            }
+            return b.build()
+        }
+
+        /**
+         * Starts a job unless its lane is busy. A read waiting for charging and
+         * screen off gives way: a read replaces it (it reads new messages at
+         * once, or everything with [now], and waits again if it must); another
+         * model job runs first and the read waits again after it.
+         * Blocking: call off the main thread.
+         */
+        fun start(context: Context, kind: String, now: Boolean = false): Boolean {
             val lane = LANES[kind] ?: throw IllegalArgumentException("unknown job")
-            if (activeKind(context, lane) != null) return false
+            val wm = WorkManager.getInstance(context)
+            val mode = if (kind == "read" && now) MODE_NOW else MODE_AUTO
+            val active = active(context, lane)
+            if (active != null && !active.waiting) return false
             progress.remove(lane)
-            WorkManager.getInstance(context).enqueueUniqueWork(
-                unique(lane),
-                ExistingWorkPolicy.KEEP,
-                OneTimeWorkRequestBuilder<AiJobWorker>()
-                    .setInputData(Data.Builder().putString(KIND, kind).build())
-                    .addTag("kind:$kind")
-                    .build(),
-            )
+            if (active == null) {
+                wm.enqueueUniqueWork(unique(lane), ExistingWorkPolicy.KEEP, request(kind, mode))
+            } else {
+                wm.enqueueUniqueWork(unique(lane), ExistingWorkPolicy.REPLACE, request(kind, mode))
+                if (kind != "read") {
+                    wm.enqueueUniqueWork(
+                        unique(lane), ExistingWorkPolicy.APPEND_OR_REPLACE, request("read", MODE_BACKLOG),
+                    )
+                }
+            }
             return true
+        }
+
+        /**
+         * Queues the read again, after the running one, to wait for charging
+         * and screen off; with the screen on it looks again after
+         * [BACKLOG_RECHECK_MINUTES] (or at screen off, see [watchScreenOff]).
+         */
+        private fun waitAgain(context: Context) {
+            val delay = if (screenOn(context)) BACKLOG_RECHECK_MINUTES else 0L
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                unique("model"),
+                ExistingWorkPolicy.APPEND_OR_REPLACE,
+                request("read", MODE_BACKLOG, delay),
+            )
+            watchScreenOff(context)
+        }
+
+        @Volatile private var screenWatch: BroadcastReceiver? = null
+
+        /**
+         * While this process lives, the screen going off starts a waiting read
+         * without its recheck delay (it still needs charging).
+         */
+        @Synchronized
+        private fun watchScreenOff(context: Context) {
+            if (screenWatch != null) return
+            val app = context.applicationContext
+            val r = object : BroadcastReceiver() {
+                override fun onReceive(c: Context, i: Intent) {
+                    Thread { runCatching { wakeWaitingRead(app) } }.start()
+                }
+            }
+            ContextCompat.registerReceiver(
+                app, r, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED,
+            )
+            screenWatch = r
+        }
+
+        private fun wakeWaitingRead(context: Context) {
+            val infos = WorkManager.getInstance(context).getWorkInfosForUniqueWork(unique("model")).get()
+            if (infos.any { it.state == WorkInfo.State.RUNNING }) return
+            if (infos.none { it.waiting }) return
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                unique("model"), ExistingWorkPolicy.REPLACE, request("read", MODE_BACKLOG),
+            )
+        }
+
+        fun screenOn(context: Context): Boolean =
+            context.getSystemService(android.os.PowerManager::class.java)?.isInteractive ?: true
+
+        /** On a charger, as WorkManager's charging constraint sees it. */
+        fun charging(context: Context): Boolean {
+            val i = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return false
+            val status = i.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+            return status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL
         }
 
         fun cancel(context: Context, kind: String) {
@@ -79,17 +186,22 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
             WorkManager.getInstance(context).cancelUniqueWork(unique(lane))
         }
 
-        private fun activeKind(context: Context, lane: String): String? =
+        private fun active(context: Context, lane: String): WorkInfo? =
             WorkManager.getInstance(context).getWorkInfosForUniqueWork(unique(lane)).get()
                 .firstOrNull { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.RUNNING }
-                ?.tags?.firstOrNull { it.startsWith("kind:") }?.removePrefix("kind:")
 
-        /** Running/queued jobs: [{kind, done, total}]. */
+        private val WorkInfo.kind get() = tags.firstOrNull { it.startsWith("kind:") }?.removePrefix("kind:")
+
+        /** A read queued to wait for charging and screen off. */
+        private val WorkInfo.waiting get() = state == WorkInfo.State.ENQUEUED && WAITING_TAG in tags
+
+        /** Running/queued jobs: [{kind, done, total, waiting}]. */
         fun status(context: Context): List<Map<String, Any?>> =
             LANES.values.toSet().mapNotNull { lane ->
-                val kind = activeKind(context, lane) ?: return@mapNotNull null
+                val w = active(context, lane) ?: return@mapNotNull null
+                val kind = w.kind ?: return@mapNotNull null
                 val p = progress[lane] ?: intArrayOf(0, 0)
-                mapOf("kind" to kind, "done" to p[0], "total" to p[1])
+                mapOf("kind" to kind, "done" to p[0], "total" to p[1], "waiting" to w.waiting)
             }
     }
 
@@ -97,7 +209,14 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
 
     override fun doWork(): Result {
         val kind = inputData.getString(KIND)?.takeIf { it in KINDS } ?: return Result.failure()
+        val mode = inputData.getString(MODE) ?: MODE_AUTO
         this.kind = kind
+        // A waiting read that came due with the screen on waits again, cheaply:
+        // no engine, no model.
+        if (mode == MODE_BACKLOG && screenOn(applicationContext)) {
+            waitAgain(applicationContext)
+            return Result.success()
+        }
         progress[lane] = intArrayOf(0, 0)
         try {
             setForegroundAsync(foregroundInfo(0, 0)).get()
@@ -123,7 +242,7 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
                 ).attach(e.dartExecutor.binaryMessenger)
                 e.dartExecutor.executeDartEntrypoint(
                     DartExecutor.DartEntrypoint(loader.findAppBundlePath(), "aiJobMain"),
-                    listOf(kind),
+                    listOf(kind, mode),
                 )
             } catch (ex: Exception) {
                 Log.e("MoneyLlm", "job engine failed: ${ex.javaClass.simpleName}")
@@ -134,12 +253,20 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
         // Dart polls isStopped between items, so a cancel ends within one item.
         val finished = done.await(6, TimeUnit.HOURS)
         main.post { engine?.destroy(); engine = null }
-        Log.i("MoneyLlm", "job $kind finished=$finished stopped=$isStopped")
+        Log.i("MoneyLlm", "job $kind finished=$finished stopped=$isStopped deferred=$deferred")
+        if (finished && deferred && !isStopped) runCatching { waitAgain(applicationContext) }
         return if (finished) Result.success() else Result.retry()
     }
 
     private var kind = "formats"
     private val lane get() = LANES.getValue(kind)
+
+    @Volatile private var deferred = false
+
+    /** Called from Dart: a backlog read stopped to wait for charging and screen off. */
+    fun defer() {
+        deferred = true
+    }
 
     /** Called from Dart through the channel. */
     fun reportProgress(done: Int, total: Int) {

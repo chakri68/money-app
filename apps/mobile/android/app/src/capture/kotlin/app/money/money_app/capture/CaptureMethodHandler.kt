@@ -205,7 +205,11 @@ class CaptureMethodHandler(
             }
 
             "aiJobStart" -> background(result) {
-                AiJobWorker.start(context, call.argument<String>("kind") ?: throw IllegalArgumentException("kind"))
+                AiJobWorker.start(
+                    context,
+                    call.argument<String>("kind") ?: throw IllegalArgumentException("kind"),
+                    now = call.argument<Boolean>("now") ?: false,
+                )
             }
 
             "aiJobCancel" -> background(result) {
@@ -222,6 +226,15 @@ class CaptureMethodHandler(
             }
 
             "jobCancelled" -> result.success(job?.isStopped ?: false)
+
+            "jobDefer" -> {
+                job?.defer()
+                result.success(null)
+            }
+
+            "deviceState" -> result.success(
+                mapOf("screenOn" to AiJobWorker.screenOn(context), "charging" to AiJobWorker.charging(context)),
+            )
 
             "aiPut" -> background(result) {
                 queue.aiPut(

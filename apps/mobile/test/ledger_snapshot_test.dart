@@ -4,12 +4,12 @@ import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:money_app/app/prefs.dart';
 import 'package:money_app/app/money_source.dart';
 import 'package:money_app/app/snapshot.dart';
 import 'package:money_app/app/txn_detail.dart';
 import 'package:money_app/capture/capture_api.dart';
 import 'package:money_app/capture/ledger_snapshot.dart';
-import 'package:money_app/capture/track_from.dart';
 import 'package:money_ingestion/money_ingestion.dart';
 import 'package:money_storage/money_storage.dart';
 
@@ -380,7 +380,7 @@ void main() {
 
   group('LedgerMoneySource', () {
     test('reads the saved track-from date and the given ledger', () async {
-      final api = _Api(supported: true)..kv[trackFromKey] = trackFromJson(DateTime(2026, 12, 4));
+      final api = _Api(supported: true)..kv[Prefs.trackFrom.key] = Prefs.trackFrom.encode(DateTime(2026, 12, 4))!;
       final source = LedgerMoneySource(api, now: () => now, ledger: store);
       final s = await source.load();
       expect(s.spentMinor, 23400 + 100);

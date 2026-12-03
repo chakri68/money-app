@@ -1,0 +1,252 @@
+/// Routes (F4, ADR-005): the only way to open a screen from outside the app
+/// (notification, widget, quick-settings tile, launcher shortcut, share). One
+/// sealed [AppRoute] with a `money://` link for each; [AppRoute.parse] and
+/// [AppRoute.toUri] round-trip. Pure Dart: the shell's one handler
+/// (`AppShell`) opens the tab or sheet, so features never parse links.
+///
+/// Link forms (host = route name):
+/// - `money://add?dir=out|in`
+/// - `money://txn/<id>`
+/// - `money://review`, `money://review/<id>`
+/// - `money://split/<txnId>`
+/// - `money://splits`, `money://splits/<personId>`
+/// - `money://budget`, `money://ask`
+/// - `money://activity?day=YYYY-MM-DD&filter=<filter>`
+/// - `money://settings`, `money://settings/<section>`
+///
+/// Anything else (another scheme, an unknown host, extra path segments, an
+/// empty or overlong id, a bad day) parses to null and is ignored. Unknown
+/// query parameters are ignored, so older builds open newer links.
+library;
+
+const appScheme = 'money';
+
+/// Longest id or name a link may carry.
+const _maxId = 128;
+
+/// Which way an added payment goes.
+enum AddDirection {
+  spent('out'),
+  received('in');
+
+  const AddDirection(this.param);
+  final String param;
+}
+
+sealed class AppRoute {
+  const AppRoute();
+
+  /// The route a link names, or null when it names none.
+  static AppRoute? parse(Uri uri) {
+    try {
+      return _parse(uri);
+    } on FormatException {
+      // Bad percent-encoding in a segment or the query.
+      return null;
+    } on ArgumentError {
+      return null;
+    }
+  }
+
+  static AppRoute? _parse(Uri uri) {
+    if (uri.scheme != appScheme) return null;
+    final segs = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+    if (segs.length > 1) return null;
+    final arg = segs.firstOrNull;
+    if (arg != null && arg.length > _maxId) return null;
+    final q = uri.queryParameters;
+    return switch (uri.host) {
+      'add' when arg == null => switch (q['dir']) {
+        null => const AddRoute(),
+        final d => switch (AddDirection.values.where((x) => x.param == d).firstOrNull) {
+          null => null,
+          final dir => AddRoute(direction: dir),
+        },
+      },
+      'txn' when arg != null => TxnRoute(arg),
+      'review' => ReviewRoute(id: arg),
+      'split' when arg != null => SplitRoute(arg),
+      'splits' => SplitsRoute(personId: arg),
+      'budget' when arg == null => const BudgetRoute(),
+      'ask' when arg == null => const AskRoute(),
+      'activity' when arg == null => _activity(q),
+      'settings' => arg == null || _section.hasMatch(arg) ? SettingsRoute(section: arg) : null,
+      _ => null,
+    };
+  }
+
+  /// [parse] of a link's text; null when it is not a link.
+  static AppRoute? parseString(String link) {
+    if (link.length > 512) return null;
+    final uri = Uri.tryParse(link);
+    return uri == null ? null : parse(uri);
+  }
+
+  static final _section = RegExp(r'^[a-z][a-z0-9-]{0,31}$');
+  static final _filter = RegExp(r'^[a-z0-9:_-]{1,64}$');
+  static final _day = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$');
+
+  static AppRoute? _activity(Map<String, String> q) {
+    DateTime? day;
+    final d = q['day'];
+    if (d != null) {
+      final m = _day.firstMatch(d);
+      if (m == null) return null;
+      final (y, mo, da) = (int.parse(m[1]!), int.parse(m[2]!), int.parse(m[3]!));
+      day = DateTime(y, mo, da);
+      // 2026-02-31 is not a day.
+      if (day.year != y || day.month != mo || day.day != da) return null;
+    }
+    final f = q['filter'];
+    if (f != null && !_filter.hasMatch(f)) return null;
+    return ActivityRoute(day: day, filter: f);
+  }
+
+  /// This route's link.
+  Uri toUri();
+
+  static Uri _uri(String host, {String? arg, Map<String, String>? query}) => Uri(
+    scheme: appScheme,
+    host: host,
+    pathSegments: arg == null ? null : [arg],
+    queryParameters: query == null || query.isEmpty ? null : query,
+  );
+
+  @override
+  String toString() => toUri().toString();
+}
+
+/// The add-payment sheet, optionally set to money out or in.
+final class AddRoute extends AppRoute {
+  const AddRoute({this.direction});
+  final AddDirection? direction;
+
+  @override
+  Uri toUri() => AppRoute._uri('add', query: {'dir': ?direction?.param});
+
+  @override
+  bool operator ==(Object other) => other is AddRoute && other.direction == direction;
+  @override
+  int get hashCode => Object.hash('add', direction);
+}
+
+/// One payment's detail sheet (the ledger's transaction id).
+final class TxnRoute extends AppRoute {
+  const TxnRoute(this.id);
+  final String id;
+
+  @override
+  Uri toUri() => AppRoute._uri('txn', arg: id);
+
+  @override
+  bool operator ==(Object other) => other is TxnRoute && other.id == id;
+  @override
+  int get hashCode => Object.hash('txn', id);
+}
+
+/// The Review tab, optionally at one message (the ledger's message id).
+final class ReviewRoute extends AppRoute {
+  const ReviewRoute({this.id});
+  final String? id;
+
+  @override
+  Uri toUri() => AppRoute._uri('review', arg: id);
+
+  @override
+  bool operator ==(Object other) => other is ReviewRoute && other.id == id;
+  @override
+  int get hashCode => Object.hash('review', id);
+}
+
+/// The split editor on one payment.
+final class SplitRoute extends AppRoute {
+  const SplitRoute(this.txnId);
+  final String txnId;
+
+  @override
+  Uri toUri() => AppRoute._uri('split', arg: txnId);
+
+  @override
+  bool operator ==(Object other) => other is SplitRoute && other.txnId == txnId;
+  @override
+  int get hashCode => Object.hash('split', txnId);
+}
+
+/// The Splits tab, optionally at one person.
+final class SplitsRoute extends AppRoute {
+  const SplitsRoute({this.personId});
+  final String? personId;
+
+  @override
+  Uri toUri() => AppRoute._uri('splits', arg: personId);
+
+  @override
+  bool operator ==(Object other) => other is SplitsRoute && other.personId == personId;
+  @override
+  int get hashCode => Object.hash('splits', personId);
+}
+
+/// Where the month's budget stands (the Overview until T8 adds its screen).
+final class BudgetRoute extends AppRoute {
+  const BudgetRoute();
+
+  @override
+  Uri toUri() => AppRoute._uri('budget');
+
+  @override
+  bool operator ==(Object other) => other is BudgetRoute;
+  @override
+  int get hashCode => 'budget'.hashCode;
+}
+
+/// Ask a question (the Overview until T18 adds its screen).
+final class AskRoute extends AppRoute {
+  const AskRoute();
+
+  @override
+  Uri toUri() => AppRoute._uri('ask');
+
+  @override
+  bool operator ==(Object other) => other is AskRoute;
+  @override
+  int get hashCode => 'ask'.hashCode;
+}
+
+/// The Activity tab, optionally at one local [day] and a [filter] (T9).
+final class ActivityRoute extends AppRoute {
+  ActivityRoute({DateTime? day, this.filter}) : day = day == null ? null : DateTime(day.year, day.month, day.day);
+  final DateTime? day;
+  final String? filter;
+
+  static String _two(int n) => n.toString().padLeft(2, '0');
+
+  @override
+  Uri toUri() => AppRoute._uri(
+    'activity',
+    query: {
+      if (day != null) 'day': '${day!.year.toString().padLeft(4, '0')}-${_two(day!.month)}-${_two(day!.day)}',
+      'filter': ?filter,
+    },
+  );
+
+  @override
+  bool operator ==(Object other) => other is ActivityRoute && other.day == day && other.filter == filter;
+  @override
+  int get hashCode => Object.hash('activity', day, filter);
+}
+
+/// Settings, optionally scrolled to one [section] (e.g. `notifications`).
+final class SettingsRoute extends AppRoute {
+  const SettingsRoute({this.section});
+  final String? section;
+
+  static const notifications = 'notifications';
+
+  @override
+  Uri toUri() => AppRoute._uri('settings', arg: section);
+
+  @override
+  bool operator ==(Object other) => other is SettingsRoute && other.section == section;
+  @override
+  int get hashCode => Object.hash('settings', section);
+}

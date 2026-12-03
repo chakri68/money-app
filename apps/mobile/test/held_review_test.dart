@@ -2,6 +2,7 @@
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:money_app/app/prefs.dart';
 import 'package:money_app/app/surfaces.dart';
 import 'package:money_app/app/review_actions.dart';
 import 'package:money_app/app/snapshot.dart';
@@ -9,7 +10,6 @@ import 'package:money_app/app/theme.dart';
 import 'package:money_app/app/txn_detail.dart';
 import 'package:money_app/capture/capture_api.dart';
 import 'package:money_app/capture/ledger_snapshot.dart';
-import 'package:money_app/capture/track_from.dart';
 import 'package:money_app/features/activity/txn_sheet.dart';
 import 'package:money_app/features/review/review_page.dart';
 import 'package:money_ingestion/money_ingestion.dart';
@@ -21,7 +21,7 @@ import 'review_settle_test.dart' show reviewLedger;
 class _Api extends CaptureApi {
   _Api({this.model = false});
   final bool model;
-  final kv = <String, String>{trackFromKey: trackFromJson(DateTime(2026, 12))};
+  final kv = <String, String>{Prefs.trackFrom.key: Prefs.trackFrom.encode(DateTime(2026, 12))!};
   final asked = <List<int>>[];
 
   @override

@@ -2,8 +2,13 @@ import 'dart:ui' show PointerDeviceKind;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'app/kv.dart';
+import 'app/links.dart';
 import 'app/money_source.dart';
 import 'app/money_view.dart';
+import 'app/nudges/nudge_center.dart';
+import 'app/prefs.dart';
+import 'app/route_opener.dart';
 import 'app/shell.dart';
 import 'app/theme.dart';
 import 'features/activity/transactions_page.dart';
@@ -54,6 +59,24 @@ class _PreviewAppState extends State<PreviewApp> {
     widget.state ?? SampleState.values.asNameMap()[Uri.base.queryParameters['state']] ?? SampleState.data,
   );
   late final _money = MoneyModel(_source);
+
+  // Settings and notifications in memory: nothing is stored or shown.
+  final _kv = MemoryKeyValueStore();
+  late final _prefs = Prefs(_kv);
+  late final _nudges = NudgeCenter(prefs: _prefs, store: _kv, notifier: MemoryNudgeNotifier(), interactive: true);
+
+  // ?link=money://… opens as if the app were started by that link.
+  final _links = StaticLinks.parse(Uri.base.queryParameters['link']);
+  late final _opener = RouteOpener(
+    money: _money,
+    details: _source,
+    decisions: _source,
+    splits: _source,
+    entries: _source,
+    payees: _source,
+    openSettings: _openSettings,
+    now: () => _sampleNow,
+  );
   late var _firstRun = widget.firstRun ?? Uri.base.queryParameters['state'] == 'firstrun';
   final _nav = GlobalKey<NavigatorState>();
 
@@ -129,11 +152,16 @@ class _PreviewAppState extends State<PreviewApp> {
     _money.dispose();
     _source.dispose();
     _mode.dispose();
+    _links.dispose();
+    _prefs.dispose();
     super.dispose();
   }
 
-  void _openSettings(BuildContext context) =>
-      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => SampleSettingsPage(themeMode: _mode)));
+  void _openSettings(BuildContext context, {String? section}) => Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => SampleSettingsPage(themeMode: _mode, prefs: _prefs, nudges: _nudges, section: section),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -178,6 +206,8 @@ class _PreviewAppState extends State<PreviewApp> {
           ? FirstRunPage(actions: SampleSetup(), onDone: () => setState(() => _firstRun = false))
           : AppShell(
               initialTab: int.tryParse(Uri.base.queryParameters['tab'] ?? '') ?? 0,
+              links: _links,
+              onRoute: _opener.call,
               pages: (go) => [
                 Builder(
                   builder: (context) => MoneyView(

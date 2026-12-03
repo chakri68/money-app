@@ -2,10 +2,10 @@
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:money_app/app/prefs.dart';
 import 'package:money_app/app/snapshot.dart';
 import 'package:money_app/capture/capture_api.dart';
 import 'package:money_app/capture/ledger_snapshot.dart';
-import 'package:money_app/capture/track_from.dart';
 import 'package:money_domain/money_domain.dart' show InvalidSplit, splitEqually;
 import 'package:money_ingestion/money_ingestion.dart';
 import 'package:money_reconciliation/money_reconciliation.dart';
@@ -14,7 +14,7 @@ import 'package:money_storage/money_storage.dart';
 import 'ledger_snapshot_test.dart' show message, now, reading;
 
 class _Api extends CaptureApi {
-  final kv = <String, String>{trackFromKey: trackFromJson(DateTime(2026, 12))};
+  final kv = <String, String>{Prefs.trackFrom.key: Prefs.trackFrom.encode(DateTime(2026, 12))!};
 
   @override
   Future<List<QueuedMessage>> messages(List<int> ids) async => const [];

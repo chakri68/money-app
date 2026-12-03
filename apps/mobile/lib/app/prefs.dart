@@ -1,0 +1,308 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+
+import 'kv.dart';
+import 'nudges/nudge.dart';
+
+/// Prefs (F5, ADR-005): the app's settings, typed, with defaults, in one
+/// schema. Stored in the shared encrypted key-value store under `settings:`,
+/// one key per setting (so the UI and a headless job writing different
+/// settings never overwrite each other), so the job engines read what the
+/// screens wrote. Nothing else reads or writes `settings:` keys.
+///
+/// Each setting is a [Pref]: its key, its default and how it is stored. A
+/// value that is missing or unreadable reads as the default. Track-from and
+/// the setup flag keep the exact keys and JSON they had before Prefs
+/// (`{"at": millis}`, `{"done": bool}`), so existing installs read the same.
+///
+/// [version] is the schema's version, saved by [migrate]; a later schema
+/// that changes how a setting is stored moves the old values there.
+class Prefs extends ChangeNotifier {
+  Prefs(this._store);
+  final KeyValueStore _store;
+
+  static const prefix = 'settings:';
+  static const version = 1;
+
+  // --- The schema -------------------------------------------------------
+
+  /// Messages before this local midnight are kept but not read or counted.
+  /// Null until one is chosen (or the first load saves this month's start).
+  static final trackFrom = Pref<DateTime?>(
+    'trackFrom',
+    null,
+    (v) => v == null ? null : {'at': v.millisecondsSinceEpoch},
+    (j) => switch (j) {
+      {'at': final int at} => DateTime.fromMillisecondsSinceEpoch(at),
+      _ => null,
+    },
+  );
+
+  /// First-run setup: null on a new install (not decided yet), false while
+  /// it is open, true once done. An unreadable value counts as done.
+  static final setupDone = Pref<bool?>(
+    'setup',
+    null,
+    (v) => v == null ? null : {'done': v},
+    (j) => j is Map ? j['done'] == true : true,
+    unreadable: true,
+  );
+
+  /// Whether a nudge of this kind may show at all.
+  static Pref<bool> nudgeOn(NudgeKind kind) => _nudgeOn[kind]!;
+  static final _nudgeOn = {for (final k in NudgeKind.values) k: Pref.flag('nudge.${k.name}', true)};
+
+  /// Show the real title and text on the lock screen (else the kind's
+  /// redacted line).
+  static final lockScreenDetails = Pref.flag('nudges.lockScreenDetails', false);
+
+  /// The notification permission was asked for once (it is asked in
+  /// context, never at start, and not again after a refusal).
+  static final notificationsAsked = Pref.flag('nudges.asked', false);
+
+  static final quietHours = Pref<QuietHours>(
+    'quietHours',
+    const QuietHours(),
+    (v) => {'on': v.on, 'start': v.startMinute, 'end': v.endMinute},
+    (j) => switch (j) {
+      {'on': final bool on, 'start': final int s, 'end': final int e} when _minute(s) && _minute(e) => QuietHours(
+        on: on,
+        startMinute: s,
+        endMinute: e,
+      ),
+      _ => const QuietHours(),
+    },
+  );
+
+  /// When the spending summary comes (T9).
+  static final digest = Pref<DigestSchedule>(
+    'digest',
+    const DigestSchedule(),
+    (v) => {'cadence': v.cadence.name, 'at': v.minute, 'weekday': v.weekday},
+    (j) => switch (j) {
+      {'cadence': final String c, 'at': final int at, 'weekday': final int wd}
+          when _minute(at) && wd >= DateTime.monday && wd <= DateTime.sunday =>
+        DigestSchedule(cadence: DigestCadence.values.asNameMap()[c] ?? DigestCadence.daily, minute: at, weekday: wd),
+      _ => const DigestSchedule(),
+    },
+  );
+
+  /// Monthly budgets (T8): none until the user sets one.
+  static final budgets = Pref<List<BudgetPref>>(
+    'budgets',
+    const [],
+    (v) => {'v': [for (final b in v) b.toJson()]},
+    (j) => switch (j) {
+      {'v': final List l} => [for (final b in l) ?BudgetPref.fromJson(b)],
+      _ => const [],
+    },
+  );
+
+  /// Budget alert thresholds in whole percents, ascending (T8).
+  static final alertThresholds = Pref<List<int>>(
+    'alertThresholds',
+    const [80, 100],
+    (v) => {'v': v},
+    (j) => switch (j) {
+      {'v': final List l} when l.isNotEmpty && l.every((t) => t is int && t > 0 && t <= 1000) => [
+        for (final t in l) t as int,
+      ]..sort(),
+      _ => const [80, 100],
+    },
+  );
+
+  /// App lock (T15): off by default.
+  static final lock = Pref<LockPref>(
+    'lock',
+    const LockPref(),
+    (v) => {'on': v.on, 'timeoutSeconds': v.timeout.inSeconds},
+    (j) => switch (j) {
+      {'on': final bool on, 'timeoutSeconds': final int s} when s >= 0 => LockPref(on: on, timeout: Duration(seconds: s)),
+      _ => const LockPref(),
+    },
+  );
+
+  /// Privacy mode (amounts hidden) remembered across starts (T15).
+  static final privacyMode = Pref.flag('privacyMode', false);
+
+  static final _version = Pref<int>('version', 0, (v) => {'v': v}, (j) => switch (j) {
+    {'v': final int v} => v,
+    _ => 0,
+  });
+
+  static bool _minute(int m) => m >= 0 && m < 24 * 60;
+
+  // --- Reading and writing ----------------------------------------------
+
+  Future<T> read<T>(Pref<T> pref) async {
+    final key = pref.key;
+    return pref.decode((await _store.read(key))[key]);
+  }
+
+  /// Every setting in one read (what Settings shows).
+  Future<PrefValues> readAll() async => PrefValues(await _store.read(prefix));
+
+  Future<void> write<T>(Pref<T> pref, T value) async {
+    final json = pref.encode(value);
+    if (json == null) {
+      await _store.delete(pref.key);
+    } else {
+      await _store.write(pref.key, json);
+    }
+    notifyListeners();
+  }
+
+  /// Saves the schema [version] (a new install, or one from before Prefs).
+  /// Later schema changes move old values here, once.
+  Future<void> migrate() async {
+    final saved = await read(_version);
+    if (saved < version) await write(_version, version);
+  }
+}
+
+/// One setting: its key under `settings:`, its default, and its JSON.
+class Pref<T> {
+  Pref(String name, this.defaultValue, this._toJson, this._fromJson, {this._unreadable})
+    : key = '${Prefs.prefix}$name';
+
+  /// An on/off setting stored as `{"v": bool}`.
+  static Pref<bool> flag(String name, bool defaultValue) =>
+      Pref<bool>(name, defaultValue, (v) => {'v': v}, (j) => switch (j) {
+        {'v': final bool v} => v,
+        _ => defaultValue,
+      });
+
+  final String key;
+  final T defaultValue;
+  final Object? Function(T) _toJson;
+  final T Function(Object? json) _fromJson;
+  final T? _unreadable;
+
+  /// The stored text, or null to store nothing (the value is "unset").
+  String? encode(T value) {
+    final j = _toJson(value);
+    return j == null ? null : jsonEncode(j);
+  }
+
+  /// The value [stored] holds; the default when nothing is stored, and when
+  /// it cannot be read (or [unreadable], for settings where that matters).
+  T decode(String? stored) {
+    if (stored == null) return defaultValue;
+    try {
+      return _fromJson(jsonDecode(stored));
+    } on Object {
+      return _unreadable ?? defaultValue;
+    }
+  }
+}
+
+/// Every stored setting, read at once.
+class PrefValues {
+  const PrefValues(this._stored);
+  final Map<String, String> _stored;
+
+  T get<T>(Pref<T> pref) => pref.decode(_stored[pref.key]);
+
+  /// Whether anything is stored for [pref] (set, as opposed to defaulted).
+  bool has(Pref<Object?> pref) => _stored.containsKey(pref.key);
+}
+
+/// Hours when nudges wait (or, low priority, are dropped): from
+/// [startMinute] to [endMinute] (minutes after local midnight), across
+/// midnight when the start is later. Default 22:30–08:00.
+@immutable
+class QuietHours {
+  const QuietHours({this.on = true, this.startMinute = 22 * 60 + 30, this.endMinute = 8 * 60});
+  final bool on;
+  final int startMinute;
+  final int endMinute;
+
+  /// Whether [at] (local) falls in quiet hours.
+  bool contains(DateTime at) {
+    if (!on || startMinute == endMinute) return false;
+    final m = at.toLocal().hour * 60 + at.toLocal().minute;
+    return startMinute < endMinute ? m >= startMinute && m < endMinute : m >= startMinute || m < endMinute;
+  }
+
+  /// When the quiet hours containing [at] end (local); [at] when it is not in them.
+  DateTime endAfter(DateTime at) {
+    if (!contains(at)) return at;
+    final l = at.toLocal();
+    final m = l.hour * 60 + l.minute;
+    // Ends today, unless the end is earlier in the day than now (it is tomorrow's).
+    final day = m < endMinute ? DateTime(l.year, l.month, l.day) : DateTime(l.year, l.month, l.day + 1);
+    return DateTime(day.year, day.month, day.day, endMinute ~/ 60, endMinute % 60);
+  }
+
+  QuietHours copyWith({bool? on, int? startMinute, int? endMinute}) => QuietHours(
+    on: on ?? this.on,
+    startMinute: startMinute ?? this.startMinute,
+    endMinute: endMinute ?? this.endMinute,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is QuietHours && other.on == on && other.startMinute == startMinute && other.endMinute == endMinute;
+  @override
+  int get hashCode => Object.hash(on, startMinute, endMinute);
+}
+
+enum DigestCadence { daily, weekly }
+
+/// When the spending summary comes: [minute] after local midnight, every day
+/// or on [weekday] (1 Monday … 7 Sunday). Default daily at 21:00.
+@immutable
+class DigestSchedule {
+  const DigestSchedule({this.cadence = DigestCadence.daily, this.minute = 21 * 60, this.weekday = DateTime.sunday});
+  final DigestCadence cadence;
+  final int minute;
+  final int weekday;
+
+  @override
+  bool operator ==(Object other) =>
+      other is DigestSchedule && other.cadence == cadence && other.minute == minute && other.weekday == weekday;
+  @override
+  int get hashCode => Object.hash(cadence, minute, weekday);
+}
+
+/// A monthly budget: [limitMinor] paise for one [category] key, or the
+/// month's total spend when it is null.
+@immutable
+class BudgetPref {
+  const BudgetPref({this.category, required this.limitMinor});
+  final String? category;
+  final int limitMinor;
+
+  Map<String, Object?> toJson() => {'category': category, 'limit': limitMinor};
+
+  static BudgetPref? fromJson(Object? j) => switch (j) {
+    {'limit': final int limit} when limit > 0 => BudgetPref(
+      category: switch ((j as Map)['category']) {
+        final String c => c,
+        _ => null,
+      },
+      limitMinor: limit,
+    ),
+    _ => null,
+  };
+
+  @override
+  bool operator ==(Object other) => other is BudgetPref && other.category == category && other.limitMinor == limitMinor;
+  @override
+  int get hashCode => Object.hash(category, limitMinor);
+}
+
+/// App lock (T15): [on], and how long the app may be in the background
+/// before it locks again. Default off, one minute.
+@immutable
+class LockPref {
+  const LockPref({this.on = false, this.timeout = const Duration(minutes: 1)});
+  final bool on;
+  final Duration timeout;
+
+  @override
+  bool operator ==(Object other) => other is LockPref && other.on == on && other.timeout == timeout;
+  @override
+  int get hashCode => Object.hash(on, timeout);
+}

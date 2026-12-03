@@ -36,6 +36,7 @@ class CaptureMethodHandler(
         private val io = Executors.newSingleThreadExecutor()
         private val llmIo = Executors.newSingleThreadExecutor()
         const val PICK_MODEL_REQUEST = 4202
+        const val NOTIFY_REQUEST = 4203
         private const val MAX_LIMIT = 5000
         private const val MAX_MESSAGES = 100
         private const val MAX_HISTORY_DAYS = 730L
@@ -132,15 +133,52 @@ class CaptureMethodHandler(
 
             "processed" -> background(result) { queue.processed(call.limit()) }
 
-            "notify" -> {
-                val title = call.argument<String>("title")?.take(80)
-                val text = call.argument<String>("text")?.take(200)
-                val id = call.argument<Int>("id") ?: 1
-                if (title == null || text == null) {
-                    result.error("BAD_ARGS", "title/text", null)
+            // The only way to a notification: NudgeCenter (Dart) decides, this posts.
+            "nudgePost" -> {
+                val args = call.arguments as? Map<*, *>
+                val request = try {
+                    if (args == null) throw IllegalArgumentException("args")
+                    NudgeRequest.from(args)
+                } catch (e: IllegalArgumentException) {
+                    result.error("BAD_ARGS", e.message, null)
                     return
                 }
-                Notifier.show(context, id, title, text)
+                Notifier.post(context, request)
+                result.success(null)
+            }
+
+            // Asked in context (a Settings toggle, a nudge from a screen), never at start.
+            "requestNotifications" -> {
+                val act = activity
+                if (act == null) {
+                    result.error("NO_ACTIVITY", "UI only", null)
+                    return
+                }
+                if (Build.VERSION.SDK_INT < 33 || granted(Manifest.permission.POST_NOTIFICATIONS)) {
+                    result.success(Notifier.canNotify(context))
+                    return
+                }
+                CaptureBridge.pendingNotifyResult?.success(false)
+                CaptureBridge.pendingNotifyResult = result
+                act.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFY_REQUEST)
+            }
+
+            "openNotificationSettings" -> {
+                val act = activity
+                if (act == null) {
+                    result.error("NO_ACTIVITY", "UI only", null)
+                    return
+                }
+                val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+                } else {
+                    android.content.Intent(
+                        android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        android.net.Uri.fromParts("package", context.packageName, null),
+                    )
+                }
+                act.startActivity(intent)
                 result.success(null)
             }
 

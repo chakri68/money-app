@@ -4,6 +4,7 @@ import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:money_app/app/prefs.dart';
 import 'package:money_app/app/device_pages.dart';
 import 'package:money_app/app/theme.dart';
 import 'package:money_app/capture/capture_api.dart';
@@ -86,19 +87,19 @@ void main() {
     test('a new install sees the flow, marked started so a restart shows it again', () async {
       final api = _Api();
       expect(await loadSetupState(api), SetupState.show);
-      expect(api.kv[setupKey], '{"done":false}');
+      expect(api.kv[Prefs.setupDone.key], '{"done":false}');
       // A message arrived and a job saved Track-from meanwhile: still unfinished.
-      api.kv[trackFromKey] = trackFromJson(DateTime(2026, 12));
+      api.kv[Prefs.trackFrom.key] = Prefs.trackFrom.encode(DateTime(2026, 12))!;
       expect(await loadSetupState(api), SetupState.show);
     });
 
     test('an existing install (Track-from saved, or stored messages) is marked done silently', () async {
-      final saved = _Api()..kv[trackFromKey] = trackFromJson(DateTime(2026, 12));
+      final saved = _Api()..kv[Prefs.trackFrom.key] = Prefs.trackFrom.encode(DateTime(2026, 12))!;
       expect(await loadSetupState(saved), SetupState.done);
-      expect(saved.kv[setupKey], '{"done":true}');
+      expect(saved.kv[Prefs.setupDone.key], '{"done":true}');
       final messages = _Api(stored: 3);
       expect(await loadSetupState(messages), SetupState.done);
-      expect(messages.kv[setupKey], '{"done":true}');
+      expect(messages.kv[Prefs.setupDone.key], '{"done":true}');
     });
 
     test('no capture (core), or the setting unreadable: no flow, the app opens', () async {
@@ -155,7 +156,7 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.text('Continue'));
     await t.pumpAndSettle();
-    expect(api.kv[trackFromKey], trackFromJson(threeMonths));
+    expect(api.kv[Prefs.trackFrom.key], Prefs.trackFrom.encode(threeMonths)!);
 
     // Import: from the chosen date; the count shows.
     expect(find.text('Import the bank messages already on this phone since ${dayLabel(threeMonths)}.'), findsOneWidget);
@@ -181,10 +182,10 @@ void main() {
       find.text('The model reads your messages on the charger; some may wait on Review until then.'),
       findsOneWidget,
     );
-    expect(api.kv[setupKey], '{"done":false}', reason: 'only Start finishes setup');
+    expect(api.kv[Prefs.setupDone.key], '{"done":false}', reason: 'only Start finishes setup');
     await t.tap(find.text('Start'));
     await settleLoads(t, until: find.text('No payments yet'));
-    expect(api.kv[setupKey], '{"done":true}');
+    expect(api.kv[Prefs.setupDone.key], '{"done":true}');
     expect(find.byType(FirstRunPage), findsNothing);
     expect(api.calls.where((c) => c == 'start apply'), hasLength(1), reason: 'the session starts after setup');
 
@@ -210,7 +211,7 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.text('Skip'));
     await t.pumpAndSettle();
-    expect(api.kv.containsKey(trackFromKey), isFalse);
+    expect(api.kv.containsKey(Prefs.trackFrom.key), isFalse);
     expect(find.textContaining('SMS access is off, so there is nothing to import'), findsOneWidget);
     expect(find.text('Import'), findsNothing);
     await t.tap(find.text('Continue'));
@@ -236,7 +237,7 @@ void main() {
     await settleLoads(t, until: find.text('No payments yet'));
     expect(api.calls, isNot(contains('importHistory')));
     expect(api.calls, isNot(contains('llmImport')));
-    expect(api.kv[setupKey], '{"done":true}');
+    expect(api.kv[Prefs.setupDone.key], '{"done":true}');
     expect(find.byType(FirstRunPage), findsNothing);
   });
 
@@ -245,8 +246,8 @@ void main() {
     final threeMonths = DateTime(today.year, today.month - 2);
     final api = _Api()
       ..granted = true
-      ..kv[setupKey] = '{"done":false}'
-      ..kv[trackFromKey] = trackFromJson(threeMonths);
+      ..kv[Prefs.setupDone.key] = '{"done":false}'
+      ..kv[Prefs.trackFrom.key] = Prefs.trackFrom.encode(threeMonths)!;
     final (s, _) = await session(t, api);
     await open(t, s);
     expect(find.byType(FirstRunPage), findsOneWidget);
@@ -281,7 +282,7 @@ void main() {
     await open(t, s);
     expect(find.byType(FirstRunPage), findsNothing);
     expect(find.text('No payments yet'), findsOneWidget);
-    expect(api.kv[setupKey], '{"done":true}');
+    expect(api.kv[Prefs.setupDone.key], '{"done":true}');
   });
 
   testWidgets('the preview shows the flow with sample actions, then the app', (t) async {
@@ -312,7 +313,7 @@ class _Failing extends _Api {
 class _FailingDone extends _Api {
   @override
   Future<void> aiPut(String key, String json) async {
-    if (key == setupKey && json.contains('true')) throw PlatformException(code: 'BROKEN');
+    if (key == Prefs.setupDone.key && json.contains('true')) throw PlatformException(code: 'BROKEN');
     return super.aiPut(key, json);
   }
 }

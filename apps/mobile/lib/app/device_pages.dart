@@ -8,8 +8,10 @@ import '../features/review/review_page.dart';
 import '../features/settings/settings_page.dart';
 import '../features/setup/first_run_page.dart';
 import '../features/splits/splits_page.dart';
+import 'links.dart';
 import 'money_source.dart';
 import 'money_view.dart';
+import 'route_opener.dart';
 import 'setup_actions.dart';
 import 'shell.dart';
 
@@ -24,13 +26,16 @@ import 'shell.dart';
 /// ([loadSetupState]). The session (catch-up, apply job, ledger loads)
 /// starts once setup is done.
 class DeviceShell extends StatefulWidget {
-  const DeviceShell({super.key, this.session, this.setup});
+  const DeviceShell({super.key, this.session, this.setup, this.links});
 
   /// The session to use (tests); else one is made for the app.
   final DeviceSession? session;
 
   /// The setup flow's actions (tests); else the phone's ([DeviceSetup]).
   final SetupActions? setup;
+
+  /// `money://` links (tests); else the phone's ([PlatformLinks]).
+  final LinkSource? links;
 
   @override
   State<DeviceShell> createState() => _DeviceShellState();
@@ -40,6 +45,17 @@ class _DeviceShellState extends State<DeviceShell> {
   late final DeviceSession _session = widget.session ?? DeviceSession();
   late final SetupActions _setupActions = widget.setup ?? DeviceSetup(_session.api);
   late final AppLifecycleListener _lifecycle;
+  PlatformLinks? _platformLinks;
+  late final LinkSource _links = widget.links ?? (_platformLinks = PlatformLinks());
+  late final _opener = RouteOpener(
+    money: _money,
+    details: _session.source,
+    decisions: _session.source,
+    splits: _session.source,
+    entries: _session.source,
+    payees: _session.source,
+    openSettings: _openSettings,
+  );
 
   /// Made when the tabs first show (after setup), so nothing loads before.
   MoneyModel? _model;
@@ -64,6 +80,12 @@ class _DeviceShellState extends State<DeviceShell> {
   }
 
   Future<void> _start() async {
+    try {
+      await _session.prefs.migrate();
+    } on Object catch (e) {
+      // No platform side (tests, core): settings read as defaults.
+      debugPrint('Settings not migrated: ${e.runtimeType}');
+    }
     final s = await loadSetupState(_session.api);
     if (!mounted) return;
     setState(() => _setup = s);
@@ -78,13 +100,15 @@ class _DeviceShellState extends State<DeviceShell> {
   @override
   void dispose() {
     _lifecycle.dispose();
+    _platformLinks?.dispose();
     _model?.dispose();
     if (widget.session == null) _session.dispose();
     super.dispose();
   }
 
-  void _openSettings(BuildContext context) =>
-      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => SettingsPage(session: _session)));
+  void _openSettings(BuildContext context, {String? section}) => Navigator.of(
+    context,
+  ).push(MaterialPageRoute<void>(builder: (_) => SettingsPage(session: _session, section: section)));
 
   @override
   Widget build(BuildContext context) => switch (_setup) {
@@ -94,6 +118,8 @@ class _DeviceShellState extends State<DeviceShell> {
   };
 
   Widget _tabs() => AppShell(
+    links: _links,
+    onRoute: _opener.call,
     pages: (go) => [
       Builder(
         builder: (context) => MoneyView(

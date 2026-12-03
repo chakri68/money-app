@@ -3,10 +3,10 @@ import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter/services.dart' show MissingPluginException;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:money_app/app/prefs.dart';
 import 'package:money_app/app/snapshot.dart';
 import 'package:money_app/capture/capture_api.dart';
 import 'package:money_app/capture/ledger_snapshot.dart';
-import 'package:money_app/capture/track_from.dart';
 import 'package:money_ingestion/money_ingestion.dart';
 import 'package:money_reconciliation/money_reconciliation.dart';
 import 'package:money_storage/money_storage.dart';
@@ -14,7 +14,7 @@ import 'package:money_storage/money_storage.dart';
 import 'ledger_snapshot_test.dart' show message, now, reading;
 
 class _Api extends CaptureApi {
-  final kv = <String, String>{trackFromKey: trackFromJson(DateTime(2026, 12))};
+  final kv = <String, String>{Prefs.trackFrom.key: Prefs.trackFrom.encode(DateTime(2026, 12))!};
 
   @override
   Future<List<QueuedMessage>> messages(List<int> ids) async => const [];
@@ -180,7 +180,7 @@ void main() {
     expect(s.spentMinor, 30000 * 2 + 100);
     // Tracked only.
     final later = LedgerMoneySource(
-      _Api()..kv[trackFromKey] = trackFromJson(DateTime(2026, 12, 11)),
+      _Api()..kv[Prefs.trackFrom.key] = Prefs.trackFrom.encode(DateTime(2026, 12, 11))!,
       now: () => now,
       ledger: store,
     );

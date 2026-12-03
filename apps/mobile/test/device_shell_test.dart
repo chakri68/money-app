@@ -3,13 +3,13 @@ import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:money_app/app/prefs.dart';
 import 'package:money_app/app/device_pages.dart';
 import 'package:money_app/app/surfaces.dart';
 import 'package:money_app/app/theme.dart';
 import 'package:money_app/capture/capture_api.dart';
 import 'package:money_app/capture/ledger_snapshot.dart';
 import 'package:money_app/capture/session.dart';
-import 'package:money_app/capture/track_from.dart';
 import 'package:money_app/features/activity/txn_sheet.dart';
 import 'package:money_reconciliation/money_reconciliation.dart' show NotPayment;
 import 'package:money_storage/money_storage.dart';
@@ -19,7 +19,7 @@ import 'review_settle_test.dart' show reviewLedger;
 
 /// The native side of a capture build with nothing pending and no jobs.
 class _Api extends CaptureApi {
-  final kv = <String, String>{trackFromKey: trackFromJson(DateTime(2026, 12))};
+  final kv = <String, String>{Prefs.trackFrom.key: Prefs.trackFrom.encode(DateTime(2026, 12))!};
   final started = <String>[];
 
   @override

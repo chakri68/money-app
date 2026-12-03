@@ -1,0 +1,135 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:money_app/app/links.dart';
+import 'package:money_app/app/money_source.dart';
+import 'package:money_app/app/route_opener.dart';
+import 'package:money_app/app/routes.dart';
+import 'package:money_app/app/shell.dart';
+import 'package:money_app/app/theme.dart';
+import 'package:money_app/features/entry/entry_sheet.dart';
+import 'package:money_app/features/splits/split_editor.dart';
+import 'package:money_app/preview/sample_source.dart';
+
+void main() {
+  void phone(WidgetTester t) {
+    t.view.physicalSize = const Size(412 * 2, 915 * 2);
+    t.view.devicePixelRatio = 2;
+    addTearDown(t.view.reset);
+  }
+
+  List<Widget> tabs(void Function(int) go) => [for (final n in ['T0', 'T1', 'T2', 'T3']) Center(child: Text(n))];
+
+  bool showing(String tab) => find.text(tab).hitTestable().evaluate().isNotEmpty;
+
+  testWidgets('the launching link and later ones switch tab and reach the opener; the gate can stop them', (t) async {
+    phone(t);
+    final links = StaticLinks(const ReviewRoute(id: 'm1'));
+    addTearDown(links.dispose);
+    final opened = <AppRoute>[];
+    var allow = true;
+    await t.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: AppShell(
+          pages: tabs,
+          links: links,
+          gate: (_) async => allow,
+          onRoute: (context, r) async => opened.add(r),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(showing('T3'), isTrue, reason: 'cold start: money://review/m1');
+    expect(opened, [const ReviewRoute(id: 'm1')]);
+
+    links.open(const SplitsRoute());
+    await t.pumpAndSettle();
+    expect(showing('T2'), isTrue);
+
+    // Settings opens over the current tab.
+    links.open(const SettingsRoute(section: 'notifications'));
+    await t.pumpAndSettle();
+    expect(showing('T2'), isTrue);
+    expect(opened.last, const SettingsRoute(section: 'notifications'));
+
+    // Locked (T15): nothing happens.
+    allow = false;
+    links.open(const BudgetRoute());
+    await t.pumpAndSettle();
+    expect(showing('T2'), isTrue);
+    expect(opened, hasLength(3));
+  });
+
+  testWidgets('an unknown link opens nothing', (t) async {
+    phone(t);
+    final links = StaticLinks.parse('money://nowhere/at/all');
+    addTearDown(links.dispose);
+    var opened = 0;
+    await t.pumpWidget(
+      MaterialApp(
+        home: AppShell(pages: tabs, links: links, initialTab: 1, onRoute: (_, _) async => opened++),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(showing('T1'), isTrue);
+    expect(opened, 0);
+  });
+
+  testWidgets('the opener shows the add sheet, a payment and its split editor; a missing payment is ignored', (
+    t,
+  ) async {
+    phone(t);
+    final source = SampleMoneySource();
+    final money = MoneyModel(source);
+    addTearDown(() {
+      money.dispose();
+      source.dispose();
+    });
+    final settings = <String?>[];
+    final opener = RouteOpener(
+      money: money,
+      details: source,
+      decisions: source,
+      splits: source,
+      entries: source,
+      payees: source,
+      openSettings: (_, {section}) => settings.add(section),
+      now: () => DateTime(2026, 11, 24, 21),
+    );
+    final links = StaticLinks();
+    addTearDown(links.dispose);
+    await t.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: AppShell(pages: tabs, links: links, onRoute: opener.call),
+      ),
+    );
+    await t.pumpAndSettle();
+
+    links.open(const AddRoute(direction: AddDirection.received));
+    await t.pumpAndSettle();
+    expect(find.byType(EntrySheet), findsOneWidget);
+    final received = t.widget<SegmentedButton<bool>>(find.byType(SegmentedButton<bool>));
+    expect(received.selected, {true});
+
+    // A new link closes the sheet first.
+    links.open(const TxnRoute('sample-1'));
+    await t.pumpAndSettle();
+    expect(find.byType(EntrySheet), findsNothing);
+    expect(showing('T1'), isFalse, reason: 'covered by the sheet');
+    expect(find.text('Swiggy'), findsWidgets);
+
+    links.open(const SplitRoute('sample-1'));
+    await t.pumpAndSettle();
+    expect(find.byType(SplitEditor), findsOneWidget);
+
+    links.open(const TxnRoute('no-such-payment'));
+    await t.pumpAndSettle();
+    expect(find.byType(SplitEditor), findsNothing);
+    expect(showing('T1'), isTrue);
+
+    links.open(const SettingsRoute(section: 'notifications'));
+    await t.pumpAndSettle();
+    expect(settings, ['notifications']);
+  });
+}

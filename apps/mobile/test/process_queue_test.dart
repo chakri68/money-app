@@ -1,6 +1,11 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:money_app/app/kv.dart';
+import 'package:money_app/app/nudges/nudge.dart';
+import 'package:money_app/app/nudges/nudge_center.dart';
+import 'package:money_app/app/prefs.dart';
+import 'package:money_app/app/routes.dart';
 import 'package:money_app/capture/capture_api.dart';
 import 'package:money_app/capture/process_queue.dart';
 import 'package:money_ingestion/money_ingestion.dart';
@@ -9,7 +14,6 @@ class FakeCaptureApi implements CaptureApi {
   FakeCaptureApi(this.rows);
   final List<Map<String, Object>> rows;
   final completed = <int, String>{};
-  final notifications = <String>[];
   final savedRules = <String, String>{};
 
   @override
@@ -32,10 +36,6 @@ class FakeCaptureApi implements CaptureApi {
       completed[id] = resultJson;
 
   @override
-  Future<void> notify({required int id, required String title, required String text}) async =>
-      notifications.add('$title | $text');
-
-  @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
 
@@ -48,6 +48,13 @@ Map<String, Object> row(int id, String source, DateTime at, String body, {DateTi
       'sentAt': ?sentAt?.millisecondsSinceEpoch,
     };
 
+/// A center that shows everything (quiet hours never apply to new payments).
+(NudgeCenter, MemoryNudgeNotifier) center(DateTime now) {
+  final notifier = MemoryNudgeNotifier();
+  final kv = MemoryKeyValueStore();
+  return (NudgeCenter(prefs: Prefs(kv), store: kv, notifier: notifier, now: () => now), notifier);
+}
+
 void main() {
   final now = DateTime(2026, 12, 1, 12);
 
@@ -57,11 +64,18 @@ void main() {
       row(2, 'sms-history', now.subtract(const Duration(days: 3)), 'Rs 99 debited from a/c 1234'),
       row(3, 'sms-live', now.subtract(const Duration(hours: 2)), 'Rs 10 debited from a/c 1234'),
     ]);
-    final n = await processPendingQueue(api, notify: true, now: () => now);
+    final (nudges, shown) = center(now);
+    final n = await processPendingQueue(api, nudges: nudges, now: () => now);
     expect(n, 3);
     expect(api.completed.keys, unorderedEquals([1, 2, 3]));
-    expect(api.notifications, hasLength(1));
-    expect(api.notifications.single, startsWith('₹250.00 spent'));
+    expect(shown.shown, hasLength(1));
+    final s = shown.shown.single;
+    expect(s.title, startsWith('₹250.00 spent'));
+    expect(s.kind, NudgeKind.newPayment);
+    // The lock screen shows the line it always did, with no amount.
+    expect(s.lockScreen, 'New transaction recorded');
+    expect(s.showDetails, isFalse);
+    expect(AppRoute.parseString(s.route!), isA<ActivityRoute>());
     expect(jsonDecode(api.completed[1]!)['amountMinor'], 25000);
   });
 
@@ -69,8 +83,9 @@ void main() {
     final api = FakeCaptureApi([
       for (var i = 1; i <= 5; i++) row(i, 'sms-live', now, 'Rs $i debited from a/c 1234'),
     ]);
-    await processPendingQueue(api, notify: true, now: () => now);
-    expect(api.notifications, ['5 new transactions | Open Money to review']);
+    final (nudges, shown) = center(now);
+    await processPendingQueue(api, nudges: nudges, now: () => now);
+    expect([for (final s in shown.shown) '${s.title} | ${s.body}'], ['5 new transactions | Open Money to review']);
   });
 
   test('pending rows carry sentAt (receivedAt for legacy rows) and a source message', () {

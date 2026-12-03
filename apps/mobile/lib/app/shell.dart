@@ -1,6 +1,10 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'amount.dart';
+import 'links.dart';
+import 'routes.dart';
 import 'surfaces.dart';
 
 /// Builds the four tab pages; [go] switches tab (e.g. Overview → Review).
@@ -13,10 +17,35 @@ const _tabs = [
   (Icons.inbox_outlined, Icons.inbox, 'Review'),
 ];
 
+/// Opens what a route names over its tab (a sheet, Settings); see
+/// `RouteOpener`. [context] is below the shell's privacy mode.
+typedef RouteOpen = Future<void> Function(BuildContext context, AppRoute route);
+
+/// Whether a route may open now. The hook for the app lock (T15): a locked
+/// app unlocks first, or the link is dropped.
+typedef RouteGate = Future<bool> Function(AppRoute route);
+
+/// The tab a route opens on; null keeps the current one (Settings and the
+/// add sheet open over whatever is showing).
+int? tabOf(AppRoute route) => switch (route) {
+  BudgetRoute() || AskRoute() => 0,
+  TxnRoute() || SplitRoute() || ActivityRoute() => 1,
+  SplitsRoute() => 2,
+  ReviewRoute() => 3,
+  AddRoute() || SettingsRoute() => null,
+};
+
 class AppShell extends StatefulWidget {
-  const AppShell({super.key, required this.pages, this.initialTab = 0});
+  const AppShell({super.key, required this.pages, this.initialTab = 0, this.links, this.onRoute, this.gate});
   final ShellPages pages;
   final int initialTab;
+
+  /// `money://` links (F4): the one handler for every route is here. It
+  /// closes what is open over the tabs, switches tab ([tabOf]) and calls
+  /// [onRoute] for the rest. Unknown links never reach it.
+  final LinkSource? links;
+  final RouteOpen? onRoute;
+  final RouteGate? gate;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -30,10 +59,42 @@ class _AppShellState extends State<AppShell> {
   /// How far each tab's list is scrolled (the top bar frosts past its top).
   final _offset = <int, double>{};
 
+  /// Below the privacy mode: sheets opened for a route keep amounts hidden.
+  final _body = GlobalKey();
+  StreamSubscription<AppRoute>? _links;
+
+  @override
+  void initState() {
+    super.initState();
+    final links = widget.links;
+    if (links != null) {
+      _links = links.routes.listen(open);
+      // The launching link, once the tabs are on screen.
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        final first = await links.initial();
+        if (first != null) await open(first);
+      });
+    }
+  }
+
   @override
   void dispose() {
+    _links?.cancel();
     _privacy.dispose();
     super.dispose();
+  }
+
+  /// Opens [route]: the gate first (app lock), then the tab, then
+  /// [AppShell.onRoute] for a sheet or page.
+  Future<void> open(AppRoute route) async {
+    final gate = widget.gate;
+    if (gate != null && !await gate(route)) return;
+    final context = _body.currentContext;
+    if (!mounted || context == null || !context.mounted) return;
+    Navigator.of(context).popUntil((r) => r.isFirst);
+    final tab = tabOf(route);
+    if (tab != null && tab != _index) setState(() => _index = tab);
+    await widget.onRoute?.call(context, route);
   }
 
   bool _onScroll(ScrollNotification n) {
@@ -53,6 +114,7 @@ class _AppShellState extends State<AppShell> {
     return PrivacyMode(
       notifier: _privacy,
       child: Scaffold(
+        key: _body,
         // Content scrolls under the floating tab bar and the top bar; pages
         // pad themselves clear of both (pagePadding).
         extendBody: true,

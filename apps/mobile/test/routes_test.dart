@@ -1,0 +1,102 @@
+import 'dart:math';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:money_app/app/routes.dart';
+import 'package:money_app/app/shell.dart' show tabOf;
+
+void main() {
+  group('links', () {
+    test('each route has the documented link', () {
+      expect(const AddRoute(direction: AddDirection.spent).toUri().toString(), 'money://add?dir=out');
+      expect(const AddRoute().toUri().toString(), 'money://add');
+      expect(const TxnRoute('t-1').toUri().toString(), 'money://txn/t-1');
+      expect(const ReviewRoute().toUri().toString(), 'money://review');
+      expect(const SplitRoute('t 2').toUri().toString(), 'money://split/t%202');
+      expect(const BudgetRoute().toUri().toString(), 'money://budget');
+      expect(const AskRoute().toUri().toString(), 'money://ask');
+      expect(ActivityRoute(day: DateTime(2026, 12, 3, 21)).toUri().toString(), 'money://activity?day=2026-12-03');
+      expect(const SettingsRoute(section: 'notifications').toUri().toString(), 'money://settings/notifications');
+    });
+
+    test('parse reads them back', () {
+      expect(AppRoute.parseString('money://add?dir=in'), const AddRoute(direction: AddDirection.received));
+      expect(AppRoute.parseString('money://txn/abc'), const TxnRoute('abc'));
+      expect(AppRoute.parseString('money://review/m1'), const ReviewRoute(id: 'm1'));
+      expect(AppRoute.parseString('money://splits'), const SplitsRoute());
+      expect(
+        AppRoute.parseString('money://activity?day=2026-02-28&filter=digest'),
+        ActivityRoute(day: DateTime(2026, 2, 28), filter: 'digest'),
+      );
+      // Unknown query parameters are ignored (newer links, older build).
+      expect(AppRoute.parseString('money://budget?from=widget'), const BudgetRoute());
+    });
+
+    test('unknown or malformed links are ignored', () {
+      for (final bad in [
+        'https://example.com/txn/1',
+        'money://',
+        'money://nowhere',
+        'money://txn',
+        'money://txn/a/b',
+        'money://budget/1',
+        'money://add?dir=sideways',
+        'money://activity?day=2026-02-31',
+        'money://activity?day=yesterday',
+        'money://activity?filter=Bad%20Filter',
+        'money://settings/Not_A_Section',
+        'money://txn/${'x' * 129}',
+        'not a link at all',
+        ':::',
+        'money://${'a' * 600}',
+      ]) {
+        expect(AppRoute.parseString(bad), isNull, reason: bad);
+      }
+    });
+
+    test('round trip: parse(toUri(r)) == r for random routes, and parsing never throws', () {
+      final rnd = Random(3);
+      const chars = 'abcXYZ019-_.~ /?#&=%:@!é₹';
+      String id() => String.fromCharCodes(
+        List.generate(1 + rnd.nextInt(40), (_) => chars.codeUnitAt(rnd.nextInt(chars.length))),
+      ).replaceAll(RegExp(r'^\s+|\s+$'), 'x');
+      String? maybe(String Function() f) => rnd.nextBool() ? f() : null;
+      DateTime day() => DateTime(1990 + rnd.nextInt(80), 1 + rnd.nextInt(12), 1 + rnd.nextInt(31));
+      const filters = ['digest', 'out', 'cat:food', 'a-b_c'];
+      const sections = ['notifications', 'budgets', 'lock'];
+      AppRoute route() => switch (rnd.nextInt(9)) {
+        0 => AddRoute(direction: rnd.nextBool() ? null : AddDirection.values[rnd.nextInt(2)]),
+        1 => TxnRoute(id()),
+        2 => ReviewRoute(id: maybe(id)),
+        3 => SplitRoute(id()),
+        4 => SplitsRoute(personId: maybe(id)),
+        5 => const BudgetRoute(),
+        6 => const AskRoute(),
+        7 => ActivityRoute(
+          day: rnd.nextBool() ? day() : null,
+          filter: rnd.nextBool() ? filters[rnd.nextInt(filters.length)] : null,
+        ),
+        _ => SettingsRoute(section: rnd.nextBool() ? sections[rnd.nextInt(sections.length)] : null),
+      };
+      for (var i = 0; i < 3000; i++) {
+        final r = route();
+        expect(AppRoute.parse(r.toUri()), r, reason: '$r');
+        expect(AppRoute.parseString(r.toUri().toString()), r, reason: '$r');
+      }
+      // Fuzz: any text either parses to a route or to null.
+      for (var i = 0; i < 3000; i++) {
+        final s = 'money://${id()}${rnd.nextBool() ? '/${id()}' : ''}${rnd.nextBool() ? '?${id()}' : ''}';
+        expect(() => AppRoute.parseString(s), returnsNormally, reason: s);
+      }
+    });
+
+    test('every route opens on a tab, or over the current one', () {
+      expect(tabOf(const BudgetRoute()), 0);
+      expect(tabOf(const TxnRoute('a')), 1);
+      expect(tabOf(ActivityRoute()), 1);
+      expect(tabOf(const SplitsRoute()), 2);
+      expect(tabOf(const ReviewRoute()), 3);
+      expect(tabOf(const AddRoute()), isNull);
+      expect(tabOf(const SettingsRoute()), isNull);
+    });
+  });
+}

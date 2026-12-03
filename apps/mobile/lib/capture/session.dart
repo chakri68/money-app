@@ -1,8 +1,11 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../app/nudges/nudge_center.dart';
+import '../app/prefs.dart';
 import 'ai_jobs.dart';
 import 'capture_api.dart';
+import 'capture_kv.dart';
 import 'ledger_snapshot.dart';
 import 'process_queue.dart';
 
@@ -19,6 +22,11 @@ class DeviceSession {
 
   final CaptureApi api;
   final LedgerMoneySource source;
+
+  /// Settings (F5) and notifications (F3) for the UI engine; this one may
+  /// ask for the notification permission, in context.
+  late final Prefs prefs = prefsOf(api);
+  late final NudgeCenter nudges = nudgesOf(api, prefs: prefs, interactive: true);
   late final AiJobs jobs = AiJobs(api, onFinished: jobFinished)..addListener(_onJobs);
 
   /// The app is in the foreground. Job-driven refreshes are skipped while it
@@ -43,6 +51,8 @@ class DeviceSession {
           _applyRequested = true;
           await jobs.requestApply();
         }
+        // Nudges held for quiet hours that have ended.
+        await nudges.flush();
       }
     } on MissingPluginException {
       // No platform side (tests): nothing to catch up.

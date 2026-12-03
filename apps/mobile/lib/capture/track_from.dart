@@ -1,31 +1,18 @@
-import 'dart:convert';
-
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:money_ingestion/money_ingestion.dart';
 
+import '../app/prefs.dart';
 import 'capture_api.dart';
+import 'capture_kv.dart';
 
 /// "Track from": one date (local midnight) from which messages are imported,
 /// read by the model, recorded in the ledger and counted. Messages before it
 /// are kept in the capture queue (and their ledger rows, if any, stay) but
-/// are ignored. Stored in the capture queue's encrypted key-value store, so
-/// the UI and the headless job engines read the same value.
-
-const trackFromKey = 'settings:trackFrom';
+/// are ignored. One setting, `Prefs.trackFrom` (F5), so the UI and the
+/// headless job engines read the same value.
 
 /// How far back history can be imported (Kotlin's MAX_HISTORY_DAYS).
 const maxHistoryImport = Duration(days: 730);
-
-String trackFromJson(DateTime at) => jsonEncode({'at': at.millisecondsSinceEpoch});
-
-DateTime? _parse(String json) {
-  try {
-    final at = (jsonDecode(json) as Map<String, Object?>)['at'];
-    return at is int ? DateTime.fromMillisecondsSinceEpoch(at) : null;
-  } on Object {
-    return null;
-  }
-}
 
 enum TrackFromChoice {
   thisMonth('Start of this month'),
@@ -49,19 +36,16 @@ TrackFromChoice? choiceOf(DateTime at, DateTime now) =>
     TrackFromChoice.values.where((c) => trackFromFor(c, now) == at).firstOrNull;
 
 /// The saved date, or null when none is (saves nothing).
-Future<DateTime?> savedTrackFrom(CaptureApi api) async {
-  final saved = (await api.aiGet(trackFromKey))[trackFromKey];
-  return saved == null ? null : _parse(saved);
-}
+Future<DateTime?> savedTrackFrom(CaptureApi api) => prefsOf(api).read(Prefs.trackFrom);
 
 /// The saved date. When none is saved, the start of the current month, which
 /// is saved then, so the date never moves on to next month by itself.
 Future<DateTime> loadTrackFrom(CaptureApi api, {DateTime Function() now = DateTime.now}) async {
-  final saved = (await api.aiGet(trackFromKey))[trackFromKey];
-  final at = saved == null ? null : _parse(saved);
+  final prefs = prefsOf(api);
+  final at = await prefs.read(Prefs.trackFrom);
   if (at != null) return at;
   final d = trackFromFor(TrackFromChoice.thisMonth, now());
-  await api.aiPut(trackFromKey, trackFromJson(d));
+  await prefs.write(Prefs.trackFrom, d);
   return d;
 }
 
@@ -94,7 +78,7 @@ Future<({bool earlier, HistoryImport? imported})> changeTrackFrom(
 }) async {
   final day = DateTime(to.year, to.month, to.day);
   final before = await loadTrackFrom(api, now: now);
-  await api.aiPut(trackFromKey, trackFromJson(day));
+  await prefsOf(api).write(Prefs.trackFrom, day);
   if (!day.isBefore(before)) return (earlier: false, imported: null);
   // Saved first, so the queue worker records what the import adds.
   final imported = (await api.capabilities()).smsGranted ? await api.importHistory(since: _bounded(day, now())) : null;

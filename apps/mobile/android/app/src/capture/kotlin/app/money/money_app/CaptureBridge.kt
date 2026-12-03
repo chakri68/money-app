@@ -14,6 +14,7 @@ import io.flutter.plugin.common.MethodChannel
 object CaptureBridge {
     var pendingPermissionResult: MethodChannel.Result? = null
     var pendingImportResult: MethodChannel.Result? = null
+    var pendingNotifyResult: MethodChannel.Result? = null
 
     fun attach(activity: Activity, messenger: BinaryMessenger) {
         CaptureMethodHandler(activity.applicationContext, activity).attach(messenger)
@@ -29,6 +30,12 @@ object CaptureBridge {
     }
 
     fun onPermissionsResult(requestCode: Int, grantResults: IntArray) {
+        if (requestCode == CaptureMethodHandler.NOTIFY_REQUEST) {
+            val r = pendingNotifyResult ?: return
+            pendingNotifyResult = null
+            r.success(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+            return
+        }
         if (requestCode != CaptureMethodHandler.PERMISSION_REQUEST) return
         val r = pendingPermissionResult ?: return
         pendingPermissionResult = null

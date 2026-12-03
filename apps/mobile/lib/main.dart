@@ -5,6 +5,7 @@ import 'app/device_pages.dart';
 import 'app/theme.dart';
 import 'capture/ai_read.dart';
 import 'capture/capture_api.dart';
+import 'capture/capture_kv.dart';
 import 'capture/formats.dart';
 import 'capture/process_queue.dart';
 
@@ -19,7 +20,14 @@ Future<void> backgroundMain() async {
   WidgetsFlutterBinding.ensureInitialized();
   const api = CaptureApi();
   try {
-    await processPendingQueue(api, notify: true);
+    final nudges = nudgesOf(api);
+    await processPendingQueue(api, nudges: nudges);
+    // Nudges held for quiet hours that have ended show now.
+    try {
+      await nudges.flush();
+    } on Object catch (e) {
+      debugPrint('Nudge flush failed: ${e.runtimeType}');
+    }
   } finally {
     await api.backgroundDone();
   }

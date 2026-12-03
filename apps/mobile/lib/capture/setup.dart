@@ -1,19 +1,16 @@
-import 'dart:convert';
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../app/prefs.dart';
 import '../app/setup_actions.dart';
 import 'capture_api.dart';
+import 'capture_kv.dart';
 import 'track_from.dart';
 import 'track_from.dart' as track show savedTrackFrom;
 
 /// First-run setup on the phone (device only). Whether it is done is one
-/// setting, `settings:setup` ({"done": bool}), in the capture queue's
-/// encrypted key-value store, next to Track-from. Decided from saved state
-/// that never needs the ledger to open.
-
-const setupKey = 'settings:setup';
+/// setting, `Prefs.setupDone` (F5), next to Track-from. Decided from saved
+/// state that never needs the ledger to open.
 
 enum SetupState {
   /// Show the flow: a new install, or one that left it unfinished.
@@ -26,8 +23,6 @@ enum SetupState {
   /// side, or the setting cannot be read. The app opens as before.
   notNeeded,
 }
-
-String _setupJson(bool done) => jsonEncode({'done': done});
 
 /// Whether to show first-run setup, saved before it returns:
 /// - a saved setting decides (started but not finished → show again);
@@ -43,26 +38,18 @@ Future<SetupState> loadSetupState(CaptureApi api) async {
   try {
     final status = await api.capabilities();
     if (!status.supported) return SetupState.notNeeded;
-    final saved = await api.aiGet('settings:');
-    final flag = saved[setupKey];
-    if (flag != null) return _done(flag) ? SetupState.done : SetupState.show;
-    final existing = saved.containsKey(trackFromKey) || status.processed > 0 || status.pending > 0;
-    await api.aiPut(setupKey, _setupJson(existing));
+    final prefs = prefsOf(api);
+    final saved = await prefs.readAll();
+    final flag = saved.get(Prefs.setupDone);
+    if (flag != null) return flag ? SetupState.done : SetupState.show;
+    final existing = saved.has(Prefs.trackFrom) || status.processed > 0 || status.pending > 0;
+    await prefs.write(Prefs.setupDone, existing);
     return existing ? SetupState.done : SetupState.show;
   } on MissingPluginException {
     return SetupState.notNeeded;
   } on Object catch (e) {
     debugPrint('Setup state unknown: ${e.runtimeType}');
     return SetupState.notNeeded;
-  }
-}
-
-bool _done(String json) {
-  try {
-    return (jsonDecode(json) as Map<String, Object?>)['done'] == true;
-  } on Object {
-    // Unreadable: do not ask again.
-    return true;
   }
 }
 
@@ -96,7 +83,7 @@ class DeviceSetup implements SetupActions {
 
   @override
   Future<void> saveTrackFrom(int index) =>
-      api.aiPut(trackFromKey, trackFromJson(trackFromFor(TrackFromChoice.values[index], now())));
+      prefsOf(api).write(Prefs.trackFrom, trackFromFor(TrackFromChoice.values[index], now()));
 
   @override
   Future<SetupImport> importMessages() async {
@@ -123,5 +110,5 @@ class DeviceSetup implements SetupActions {
   Future<bool> hasModel() async => (await api.llmModels()).any((m) => m.active);
 
   @override
-  Future<void> finish() => api.aiPut(setupKey, _setupJson(true));
+  Future<void> finish() => prefsOf(api).write(Prefs.setupDone, true);
 }

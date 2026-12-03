@@ -3,6 +3,9 @@ import 'package:money_domain/money_domain.dart';
 import 'package:money_ingestion/money_ingestion.dart';
 import 'package:money_storage/money_storage.dart';
 
+import '../app/nudges/nudge.dart';
+import '../app/nudges/nudge_center.dart';
+import '../app/routes.dart';
 import 'capture_api.dart';
 import 'formats.dart';
 import 'ledger.dart';
@@ -15,17 +18,18 @@ import 'track_from.dart';
 /// loses capture: the apply job's reconcile-all pass records it later.
 /// [ledger] is used if given (the caller closes it); otherwise one is opened
 /// for this run, or recording is skipped where there is none (core build).
+/// With [nudges] (the queue worker's engine), fresh live payments are posted
+/// as [NudgeKind.newPayment] nudges.
 Future<int> processPendingQueue(
   CaptureApi api, {
-  bool notify = false,
+  NudgeCenter? nudges,
   DateTime Function() now = DateTime.now,
   LedgerStore? ledger,
 }) =>
-    withLedger(api, ledger, (ledger) => _process(api, notify, now, ledger));
+    withLedger(api, ledger, (ledger) => _process(api, nudges, now, ledger));
 
-Future<int> _process(CaptureApi api, bool notify, DateTime Function() now, LedgerStore? ledger) async {
+Future<int> _process(CaptureApi api, NudgeCenter? nudges, DateTime Function() now, LedgerStore? ledger) async {
   const notifyWindow = Duration(minutes: 10);
-  const maxIndividualNotifications = 3;
   final fresh = <(PendingEvent, Observation)>[];
   var count = 0;
   final book = await loadRuleBook(api);
@@ -59,19 +63,48 @@ Future<int> _process(CaptureApi api, bool notify, DateTime Function() now, Ledge
     }
   }
 
-  if (notify && fresh.isNotEmpty) {
-    if (fresh.length > maxIndividualNotifications) {
-      await api.notify(
-          id: 0,
-          title: '${fresh.length} new transactions',
-          text: 'Open Money to review');
-    } else {
-      for (final (e, o) in fresh) {
-        await api.notify(id: e.id, title: notificationTitle(o), text: notificationText(o));
+  if (nudges != null && fresh.isNotEmpty) {
+    try {
+      for (final n in newPaymentNudges(fresh, now())) {
+        await nudges.post(n);
       }
+    } on Object catch (e) {
+      // Capture never depends on a notification. No content in logs.
+      debugPrint('MoneyCapture nudge failed: ${e.runtimeType}');
     }
   }
   return count;
+}
+
+/// The nudges for fresh live payments: one each, or one summary when there
+/// are more than three (no storms).
+List<Nudge> newPaymentNudges(List<(PendingEvent, Observation)> fresh, DateTime now) {
+  const maxIndividual = 3;
+  if (fresh.length > maxIndividual) {
+    return [
+      Nudge(
+        kind: NudgeKind.newPayment,
+        title: '${fresh.length} new transactions',
+        body: 'Open Money to review',
+        route: ActivityRoute(),
+        dedupeKey: 'sms:batch:${fresh.first.$1.id}-${fresh.last.$1.id}',
+        // Each summary replaces the last one on screen.
+        tag: 'sms:summary',
+        createdAt: now,
+      ),
+    ];
+  }
+  return [
+    for (final (e, o) in fresh)
+      Nudge(
+        kind: NudgeKind.newPayment,
+        title: notificationTitle(o),
+        body: notificationText(o),
+        route: o.status == ObservationStatus.needsReview ? const ReviewRoute() : ActivityRoute(),
+        dedupeKey: 'sms:${e.id}',
+        createdAt: now,
+      ),
+  ];
 }
 
 String notificationTitle(Observation o) {

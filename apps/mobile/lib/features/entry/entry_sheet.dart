@@ -40,6 +40,7 @@ Future<EntryEdit?> showEntrySheet(
   List<Txn> txns = const [],
   PayeeMemory? payees,
   Txn? editing,
+  bool credit = false,
   DateTime Function()? now,
 }) async {
   final privacy = PrivacyMode.of(context);
@@ -57,6 +58,7 @@ Future<EntryEdit?> showEntrySheet(
         txns: txns,
         payees: payees,
         editing: editing,
+        credit: credit,
         now: now,
       );
       return privacy == null ? sheet : PrivacyMode(notifier: privacy, child: sheet);
@@ -110,6 +112,7 @@ class EntrySheet extends StatefulWidget {
     this.txns = const [],
     this.payees,
     this.editing,
+    this.credit = false,
     this.now,
   });
   final EntryActions actions;
@@ -120,6 +123,9 @@ class EntrySheet extends StatefulWidget {
   /// Payee memory (null: nothing chosen).
   final PayeeMemory? payees;
   final Txn? editing;
+
+  /// A new payment starts as money received (ignored when [editing]).
+  final bool credit;
   final DateTime Function()? now;
 
   @override
@@ -131,7 +137,7 @@ class _EntrySheetState extends State<EntrySheet> {
 
   /// The amount as typed on the keypad ("1250", "12.5").
   late String _typed = _old == null ? '' : _digitsOf(_old.amountMinor);
-  late bool _credit = _old?.credit ?? false;
+  late bool _credit = _old?.credit ?? widget.credit;
   late final _payee = TextEditingController(text: _old?.entry?.payee ?? '');
   late final _note = TextEditingController(text: _old?.entry?.note ?? '');
   final _payeeFocus = FocusNode();

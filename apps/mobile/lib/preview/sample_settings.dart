@@ -1,14 +1,25 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../app/nudges/notifications_section.dart';
+import '../app/nudges/nudge_center.dart';
+import '../app/prefs.dart';
+import '../app/routes.dart';
 import '../app/settings_frame.dart';
 
 /// The Settings page with made-up state, from the capture-free pieces (the
 /// device page, `lib/features/settings/`, reaches capture and the ledger).
 class SampleSettingsPage extends StatefulWidget {
-  const SampleSettingsPage({super.key, this.themeMode});
+  const SampleSettingsPage({super.key, this.themeMode, required this.prefs, required this.nudges, this.section});
 
   /// The preview's theme, switched here at phone width (preview only).
   final ValueNotifier<ThemeMode>? themeMode;
+
+  /// In-memory settings and a sample notifier (nothing is shown).
+  final Prefs prefs;
+  final NudgeCenter nudges;
+
+  /// Scrolled to this section on open.
+  final String? section;
 
   @override
   State<SampleSettingsPage> createState() => _SampleSettingsPageState();
@@ -16,6 +27,18 @@ class SampleSettingsPage extends StatefulWidget {
 
 class _SampleSettingsPageState extends State<SampleSettingsPage> {
   var _choice = 0;
+  final _notifications = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.section == SettingsRoute.notifications) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final c = _notifications.currentContext;
+        if (c != null) Scrollable.ensureVisible(c);
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -58,6 +81,7 @@ class _SampleSettingsPageState extends State<SampleSettingsPage> {
             ),
           ],
         ),
+        NotificationsSection(key: _notifications, prefs: widget.prefs, nudges: widget.nudges),
         SettingsSection(
           'Reading',
           children: [

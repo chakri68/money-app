@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:money_app/app/prefs.dart';
 import 'package:money_app/capture/ai_read.dart';
 import 'package:money_app/capture/capture_api.dart';
 import 'package:money_app/capture/formats.dart';
@@ -62,14 +63,14 @@ void main() {
 
   TrackApi api({DateTime? from}) {
     final a = TrackApi();
-    if (from != null) a.store[trackFromKey] = trackFromJson(from);
+    if (from != null) a.store[Prefs.trackFrom.key] = Prefs.trackFrom.encode(from)!;
     return a;
   }
 
   test('unset, it is the start of this month, saved by the first reader so it never drifts', () async {
     final a = api()..defaultTrackFrom = null;
     expect(await loadTrackFrom(a, now: () => now), dec1);
-    expect(a.store[trackFromKey], isNotNull, reason: 'persisted');
+    expect(a.store[Prefs.trackFrom.key], isNotNull, reason: 'persisted');
     // Next month, the UI or a headless job still sees the same date.
     expect(await loadTrackFrom(a, now: () => DateTime(2027, 1, 5)), dec1);
   });
@@ -87,7 +88,7 @@ void main() {
     final a = api(from: dec1);
     await importTracked(a, now: () => now);
     expect(a.sinces, [dec1]);
-    a.store[trackFromKey] = trackFromJson(DateTime(2020));
+    a.store[Prefs.trackFrom.key] = Prefs.trackFrom.encode(DateTime(2020))!;
     await importTracked(a, now: () => now);
     expect(a.sinces.last, now.subtract(maxHistoryImport));
   });
@@ -131,11 +132,11 @@ void main() {
       ..arrive(1, upiA, old)
       ..arrive(2, upiB, recent);
     // Recorded before there was a track-from date (e.g. a 90-day backfill).
-    a.store[trackFromKey] = trackFromJson(DateTime(2026, 9));
+    a.store[Prefs.trackFrom.key] = Prefs.trackFrom.encode(DateTime(2026, 9))!;
     await processPendingQueue(a, now: () => now, ledger: ledger);
     expect((await loadLedgerSummary(a, ledger: ledger))!.posted, 2);
 
-    a.store[trackFromKey] = trackFromJson(dec1);
+    a.store[Prefs.trackFrom.key] = Prefs.trackFrom.encode(dec1)!;
     final s = (await loadLedgerSummary(a, ledger: ledger))!;
     expect(s.posted, 1);
     expect(s.linkedMessages, 1);
@@ -202,7 +203,7 @@ void moreTests() {
 
   test('the formats card lists only formats seen from the track-from date', () async {
     final a = TrackApi()
-      ..store[trackFromKey] = trackFromJson(dec1)
+      ..store[Prefs.trackFrom.key] = Prefs.trackFrom.encode(dec1)!
       ..arrive(1, upiA, DateTime(2026, 11, 20, 9))
       ..arrive(2, smallDebit, DateTime(2026, 12, 2, 9));
     await processPendingQueue(a, now: () => now);

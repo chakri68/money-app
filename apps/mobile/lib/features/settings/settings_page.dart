@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:money_domain/money_domain.dart';
 import 'package:money_ingestion/money_ingestion.dart';
 
+import '../../app/nudges/notifications_section.dart';
+import '../../app/routes.dart';
 import '../../app/surfaces.dart';
 import '../../app/settings_frame.dart';
 import '../../app/theme.dart';
@@ -21,15 +23,19 @@ import 'formats_card.dart';
 import 'model_card.dart';
 import 'rules_card.dart';
 
-/// Settings (device only; opened from the Overview gear): capture status,
-/// SMS permission and import, the Track-from date, the local model, AI
-/// reading, formats to confirm, confirmed formats and the latest readings.
+/// Settings (device only; opened from the Overview gear or a
+/// `money://settings` link): capture status, SMS permission and import, the
+/// Track-from date, notifications, the local model, AI reading, formats to
+/// confirm, confirmed formats and the latest readings.
 /// The former Activity spike screen, regrouped. Reads saved state and starts
 /// or stops jobs only (ADR-002); the session ([DeviceSession]) owns the jobs
 /// and starts the apply job once per app start.
 class SettingsPage extends StatefulWidget {
-  const SettingsPage({super.key, required this.session});
+  const SettingsPage({super.key, required this.session, this.section});
   final DeviceSession session;
+
+  /// Scrolled to this section on open (`SettingsRoute.notifications`).
+  final String? section;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -46,6 +52,7 @@ class _SettingsPageState extends State<SettingsPage> {
   DateTime? _trackFrom;
   String? _message;
   bool _busy = false;
+  final _notifications = GlobalKey();
 
   CaptureApi get _api => widget.session.api;
   AiJobs get _jobs => widget.session.jobs;
@@ -56,6 +63,12 @@ class _SettingsPageState extends State<SettingsPage> {
     // Jobs finishing, read progress and the app coming back all show here.
     widget.session.source.addListener(_onChanged);
     _refresh();
+    if (widget.section == SettingsRoute.notifications) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final c = _notifications.currentContext;
+        if (c != null) Scrollable.ensureVisible(c, duration: const Duration(milliseconds: 300));
+      });
+    }
   }
 
   @override
@@ -166,7 +179,8 @@ class _SettingsPageState extends State<SettingsPage> {
             if (_ledgerLine != null) Text(_ledgerLine!, style: t.bodySmall),
             const SizedBox(height: 12),
             Wrap(spacing: 8, runSpacing: 8, children: [
-              if (!s.smsGranted || !s.notificationsGranted)
+              // Notifications have their own section (asked in context there).
+              if (!s.smsGranted)
                 FilledButton(
                   onPressed: _busy
                       ? null
@@ -205,6 +219,7 @@ class _SettingsPageState extends State<SettingsPage> {
             Text(_message!, style: t.bodySmall),
           ],
         ]),
+        NotificationsSection(key: _notifications, prefs: widget.session.prefs, nudges: widget.session.nudges),
         if (s != null && s.supported) ...[
           const SectionTitle('Reading'),
           ModelCard(api: _api, jobs: _jobs, onChanged: _refresh),

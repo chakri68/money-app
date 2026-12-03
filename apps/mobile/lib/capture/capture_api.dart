@@ -42,8 +42,16 @@ class CaptureApi {
     return [for (final m in l ?? const <Map>[]) ProcessedEvent.fromMap(m)];
   }
 
-  Future<void> notify({required int id, required String title, required String text}) =>
-      _ch.invokeMethod('notify', {'id': id, 'title': title, 'text': text});
+  // --- Notifications (only through NudgeCenter, via CaptureNotifier) -----
+
+  /// Shows one notification (`ShownNudge.toMap`). Capture flavor only.
+  Future<void> nudgePost(Map<String, Object?> nudge) => _ch.invokeMethod('nudgePost', nudge);
+
+  /// The notification permission dialog (UI engine only); true when allowed after it.
+  Future<bool> requestNotifications() async => await _ch.invokeMethod<bool>('requestNotifications') ?? false;
+
+  /// Opens the app's notification settings (UI engine only).
+  Future<void> openNotificationSettings() => _ch.invokeMethod('openNotificationSettings');
 
   Future<void> backgroundDone() => _ch.invokeMethod('backgroundDone');
 

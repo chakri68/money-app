@@ -1,0 +1,64 @@
+import 'package:flutter/services.dart';
+
+import '../app/kv.dart';
+import '../app/nudges/nudge_center.dart';
+import '../app/prefs.dart';
+import 'capture_api.dart';
+
+/// The capture queue's encrypted key-value store (`aiGet`/`aiPut`), shared by
+/// the UI and the headless job engines (device only).
+class CaptureKeyValueStore implements KeyValueStore {
+  const CaptureKeyValueStore(this.api);
+  final CaptureApi api;
+
+  @override
+  Future<Map<String, String>> read(String prefix) => api.aiGet(prefix);
+
+  @override
+  Future<void> write(String key, String json) => api.aiPut(key, json);
+
+  @override
+  Future<void> delete(String key) => api.aiDelete(key);
+}
+
+/// The phone's settings (F5) over [api]'s store.
+Prefs prefsOf(CaptureApi api) => Prefs(CaptureKeyValueStore(api));
+
+/// The phone's [NudgeCenter] (F3): the UI engine's is [interactive] (it may
+/// ask for the permission); a headless job's is not.
+NudgeCenter nudgesOf(CaptureApi api, {Prefs? prefs, bool interactive = false}) => NudgeCenter(
+  prefs: prefs ?? prefsOf(api),
+  store: CaptureKeyValueStore(api),
+  notifier: CaptureNotifier(api),
+  interactive: interactive,
+);
+
+/// Kotlin's `Notifier` over the capture channel. The core build answers
+/// UNSUPPORTED: it has no notifications.
+class CaptureNotifier implements NudgeNotifier {
+  const CaptureNotifier(this.api);
+  final CaptureApi api;
+
+  @override
+  Future<NotifyPermission> permission() async {
+    try {
+      final s = await api.capabilities();
+      if (!s.supported) return NotifyPermission.unsupported;
+      return s.notificationsGranted ? NotifyPermission.granted : NotifyPermission.denied;
+    } on MissingPluginException {
+      return NotifyPermission.unsupported;
+    }
+  }
+
+  @override
+  Future<NotifyPermission> request() async {
+    await api.requestNotifications();
+    return permission();
+  }
+
+  @override
+  Future<void> openSystemSettings() => api.openNotificationSettings();
+
+  @override
+  Future<void> show(ShownNudge n) => api.nudgePost(n.toMap());
+}

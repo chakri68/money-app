@@ -7,54 +7,132 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import app.money.money_app.Links
+import app.money.money_app.MainActivity
 
+/** One Android notification channel: what a kind of nudge posts on. */
+data class NudgeChannel(val id: String, val name: String, val importance: Int)
+
+/**
+ * A channel per nudge kind (Dart `NudgeKind`, same names). New payments keep
+ * the "transactions" channel they always used, so its system settings stay.
+ */
+object NudgeChannels {
+    private val byKind = linkedMapOf(
+        "newPayment" to NudgeChannel("transactions", "Transactions", NotificationManagerCompat.IMPORTANCE_DEFAULT),
+        "askCategory" to NudgeChannel("ask", "Questions about payments", NotificationManagerCompat.IMPORTANCE_DEFAULT),
+        "budget" to NudgeChannel("budget", "Budget alerts", NotificationManagerCompat.IMPORTANCE_DEFAULT),
+        "digest" to NudgeChannel("digest", "Spending summary", NotificationManagerCompat.IMPORTANCE_LOW),
+        "renewal" to NudgeChannel("renewals", "Renewals", NotificationManagerCompat.IMPORTANCE_DEFAULT),
+        "billDue" to NudgeChannel("bills", "Card bills", NotificationManagerCompat.IMPORTANCE_HIGH),
+        "unusual" to NudgeChannel("unusual", "Unusual charges", NotificationManagerCompat.IMPORTANCE_HIGH),
+        "settled" to NudgeChannel("splits", "Splits settled", NotificationManagerCompat.IMPORTANCE_DEFAULT),
+        "backup" to NudgeChannel("backup", "Backup reminders", NotificationManagerCompat.IMPORTANCE_LOW),
+    )
+
+    val kinds: Set<String> get() = byKind.keys
+
+    fun forKind(kind: String): NudgeChannel? = byKind[kind]
+}
+
+/**
+ * One notification as `NudgeCenter` decided it (Dart `ShownNudge.toMap`),
+ * validated: a known kind, bounded text, a link only when it is one of ours.
+ */
+data class NudgeRequest(
+    val id: Int,
+    val channel: NudgeChannel,
+    val title: String,
+    val body: String,
+    val lockScreen: String,
+    val showDetails: Boolean,
+    val high: Boolean,
+    val route: String?,
+) {
+    companion object {
+        fun from(args: Map<*, *>): NudgeRequest {
+            val kind = args["kind"] as? String ?: throw IllegalArgumentException("kind")
+            val channel = NudgeChannels.forKind(kind) ?: throw IllegalArgumentException("unknown kind")
+            val title = (args["title"] as? String)?.take(80) ?: throw IllegalArgumentException("title")
+            val body = (args["body"] as? String)?.take(200) ?: throw IllegalArgumentException("body")
+            val lockScreen = (args["lockScreen"] as? String)?.take(80) ?: throw IllegalArgumentException("lockScreen")
+            val id = (args["id"] as? Number)?.toInt() ?: throw IllegalArgumentException("id")
+            return NudgeRequest(
+                id = id,
+                channel = channel,
+                title = title,
+                body = body,
+                lockScreen = lockScreen,
+                showDetails = args["showDetails"] == true,
+                high = args["priority"] == "high",
+                route = (args["route"] as? String)?.takeIf(Links::isAppLink),
+            )
+        }
+    }
+}
+
+/**
+ * The only place that posts notifications (F3). Dart's `NudgeCenter`
+ * decides what to show; this posts it on its kind's channel, with the
+ * redacted lock-screen version and a tap that opens its `money://` link.
+ */
 object Notifier {
-    private const val CHANNEL = "transactions"
-
-    private fun ensureChannel(context: Context) {
+    private fun ensureChannel(context: Context, c: NudgeChannel) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = context.getSystemService(NotificationManager::class.java)
-            if (nm.getNotificationChannel(CHANNEL) == null) {
-                nm.createNotificationChannel(
-                    NotificationChannel(CHANNEL, "Transactions", NotificationManager.IMPORTANCE_DEFAULT),
-                )
+            if (nm.getNotificationChannel(c.id) == null) {
+                nm.createNotificationChannel(NotificationChannel(c.id, c.name, c.importance))
             }
         }
     }
 
     fun canNotify(context: Context): Boolean =
-        Build.VERSION.SDK_INT < 33 ||
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
-            PackageManager.PERMISSION_GRANTED
+        NotificationManagerCompat.from(context).areNotificationsEnabled() &&
+            (Build.VERSION.SDK_INT < 33 ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED)
 
-    fun show(context: Context, id: Int, title: String, text: String) {
+    fun post(context: Context, r: NudgeRequest) {
         if (!canNotify(context)) return
-        ensureChannel(context)
-        val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)
-            ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        val tap = launch?.let {
-            PendingIntent.getActivity(context, 0, it, PendingIntent.FLAG_IMMUTABLE)
+        ensureChannel(context, r.channel)
+        val open = if (r.route != null) {
+            Intent(Intent.ACTION_VIEW, Uri.parse(r.route)).setClass(context, MainActivity::class.java)
+        } else {
+            context.packageManager.getLaunchIntentForPackage(context.packageName)
+        }?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        // One request code per notification, so each keeps its own link.
+        val tap = open?.let {
+            PendingIntent.getActivity(
+                context,
+                r.id,
+                it,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
         }
-        // Lock screen shows only this redacted version.
-        val public = NotificationCompat.Builder(context, CHANNEL)
+        // The lock screen shows only this, unless the user chose details.
+        val public = NotificationCompat.Builder(context, r.channel.id)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("New transaction recorded")
+            .setContentTitle(r.lockScreen)
             .build()
-        val n = NotificationCompat.Builder(context, CHANNEL)
+        val n = NotificationCompat.Builder(context, r.channel.id)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle(title)
-            .setContentText(text)
-            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setContentTitle(r.title)
+            .setContentText(r.body)
+            .setVisibility(
+                if (r.showDetails) NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_PRIVATE,
+            )
             .setPublicVersion(public)
+            .setPriority(if (r.high) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
             .setContentIntent(tap)
             .setAutoCancel(true)
             .build()
         try {
-            NotificationManagerCompat.from(context).notify(id, n)
+            NotificationManagerCompat.from(context).notify(r.id, n)
         } catch (_: SecurityException) {
         }
     }

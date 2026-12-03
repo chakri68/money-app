@@ -1,0 +1,71 @@
+package app.money.money_app.capture
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+
+/** Nudge kinds map to channels; requests from Dart are validated. */
+class NudgeChannelsTest {
+
+    @Test
+    fun everyDartKindHasItsOwnChannel() {
+        // Dart NudgeKind.values, by name.
+        val dart = listOf(
+            "newPayment", "askCategory", "budget", "digest", "renewal", "billDue", "unusual", "settled", "backup",
+        )
+        assertEquals(dart.toSet(), NudgeChannels.kinds)
+        val ids = dart.map { NudgeChannels.forKind(it)!!.id }
+        assertEquals("one channel per kind", ids.size, ids.toSet().size)
+    }
+
+    @Test
+    fun newPaymentsKeepTheirOldChannel() {
+        assertEquals("transactions", NudgeChannels.forKind("newPayment")!!.id)
+    }
+
+    private fun args(vararg extra: Pair<String, Any?>) = mapOf(
+        "id" to 7,
+        "kind" to "budget",
+        "title" to "Synthetic title",
+        "body" to "Synthetic body",
+        "lockScreen" to "Budget update",
+        "showDetails" to false,
+        "priority" to "normal",
+        "route" to "money://budget",
+    ) + extra
+
+    @Test
+    fun aValidRequestKeepsItsLinkAndRedaction() {
+        val r = NudgeRequest.from(args())
+        assertEquals(7, r.id)
+        assertEquals("budget", r.channel.id)
+        assertEquals("money://budget", r.route)
+        assertEquals("Budget update", r.lockScreen)
+        assertFalse(r.showDetails)
+        assertFalse(r.high)
+    }
+
+    @Test
+    fun foreignLinksAreDroppedAndTextBounded() {
+        assertNull(NudgeRequest.from(args("route" to "https://example.com")).route)
+        assertNull(NudgeRequest.from(args("route" to null)).route)
+        val long = NudgeRequest.from(args("title" to "x".repeat(500), "body" to "y".repeat(500)))
+        assertEquals(80, long.title.length)
+        assertEquals(200, long.body.length)
+        assertTrue(NudgeRequest.from(args("priority" to "high")).high)
+    }
+
+    @Test
+    fun unknownKindsAndMissingTextAreRefused() {
+        for (bad in listOf(args("kind" to "spam"), args("title" to null), args("id" to null))) {
+            try {
+                NudgeRequest.from(bad)
+                fail("accepted $bad")
+            } catch (_: IllegalArgumentException) {
+            }
+        }
+    }
+}

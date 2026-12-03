@@ -148,7 +148,7 @@ Then:
 ## Done
 
 Branch `everyday` ([ADR-005](architecture/adr-005-shared-foundations.md)):
-- T1 Insights (F1): `packages/insights`, pure Dart: `Period` (local midnight, like for like), `SpendQuery`/`evaluate` (totals, daily, by category, top payees, filters by category/payee/account/person), `monthToDate`, budget state (left, pace, thresholds), recurrences, anomaly reasons, digests, settlement; property tests. Overview figures switched to it (golden test against the old code); ADR-005 (`HASH`)
+- T1 Insights (F1): `packages/insights`, pure Dart: `Period` (local midnight, like for like), `SpendQuery`/`evaluate` (totals, daily, by category, top payees, filters by category/payee/account/person), `monthToDate`, budget state (left, pace, thresholds), recurrences, anomaly reasons, digests, settlement; property tests. Overview figures switched to it (golden test against the old code); ADR-005 (`cd17565`)
 
 Branch `real-ui`:
 - Web preview builds again: device tabs moved to `lib/app/device_pages.dart` (only `lib/main.dart` imports it); `AppShell` takes its pages; `test/preview_imports_test.dart` guards the preview's import graph (`32c79ef`)

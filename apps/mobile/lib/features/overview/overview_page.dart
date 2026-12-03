@@ -328,7 +328,7 @@ class _DeltaChip extends StatelessWidget {
     final t = Theme.of(context).textTheme;
     final c = AppColors.of(context);
     final up = pct > 0;
-    final (color, fill) = up ? (c.negative, c.negativeSoft) : (c.accent, c.accentSoft);
+    final (color, fill) = up ? (c.onNegativeSoft, c.negativeSoft) : (c.onAccentSoft, c.accentSoft);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: ShapeDecoration(color: fill, shape: const StadiumBorder()),

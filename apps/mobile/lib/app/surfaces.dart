@@ -206,12 +206,12 @@ class FrostedNavBar extends StatelessWidget {
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Icon(i == index ? selected : icon, size: 22, color: i == index ? c.accent : c.muted),
+                                Icon(i == index ? selected : icon, size: 22, color: i == index ? c.onAccentSoft : c.muted),
                                 const SizedBox(height: 2),
                                 Text(
                                   label,
                                   style: t.labelSmall?.copyWith(
-                                    color: i == index ? c.accent : c.muted,
+                                    color: i == index ? c.onAccentSoft : c.muted,
                                     fontWeight: i == index ? FontWeight.w700 : FontWeight.w500,
                                   ),
                                 ),

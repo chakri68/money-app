@@ -125,7 +125,11 @@ class _TransactionsPageState extends State<TransactionsPage> {
                       Padding(
                         padding: const EdgeInsets.only(right: Space.sm),
                         child: ChoiceChip(
-                          label: Text(label),
+                          // Colour comes from the chip theme (by state); weight here.
+                          label: Text(
+                            label,
+                            style: TextStyle(fontWeight: _filter == f ? FontWeight.w600 : FontWeight.w500),
+                          ),
                           selected: _filter == f,
                           onSelected: (_) => setState(() => _filter = f),
                         ),

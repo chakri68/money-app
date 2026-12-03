@@ -116,7 +116,7 @@ class TrackFromRow extends StatelessWidget {
           children: [
             for (final (i, label) in choices.indexed)
               ChoiceChip(
-                label: Text(label),
+                label: Text(label, style: TextStyle(fontWeight: i == selected ? FontWeight.w600 : FontWeight.w500)),
                 selected: i == selected,
                 // The chosen one stays enabled (so it looks chosen) but does nothing.
                 onSelected: enabled

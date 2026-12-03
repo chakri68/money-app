@@ -47,6 +47,24 @@ void main() {
       expect(checkRule(ruleFromA(), b, held), RuleCheck.disagrees);
     });
 
+    test('a dropped display-only field (name, category) does not count against the rule', () {
+      final m = read(
+          b,
+          const FieldProposal(
+              amount: '99.50',
+              direction: 'debit',
+              account: '7709',
+              reference: '698765432109',
+              counterparty: 'Zomato Ltd',
+              merchantName: 'Swiggy',
+              category: 'entertainment'));
+      expect(m.dropped, unorderedEquals(['merchant_name', 'category']));
+      expect(checkRule(ruleFromA(), b, m), RuleCheck.agrees);
+      // An evidence field that fails validation still does.
+      final badRef = read(b, const FieldProposal(amount: '99.50', direction: 'debit', reference: '111111111111'));
+      expect(checkRule(ruleFromA(), b, badRef), RuleCheck.disagrees);
+    });
+
     test('fields the model left out do not count against the rule', () {
       final partial = read(b, const FieldProposal(amount: '99.50', direction: 'debit'));
       expect(checkRule(ruleFromA(), b, partial), RuleCheck.agrees);

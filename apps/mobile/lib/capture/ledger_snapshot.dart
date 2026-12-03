@@ -43,6 +43,7 @@ Future<MoneySnapshot> snapshotFromLedger(
   required DateTime trackFrom,
   required DateTime now,
   bool modelInstalled = false,
+  Future<Map<String, String>> Function(List<String> messageIds)? textsOf,
 }) async {
   final month = DateTime(now.year, now.month);
   final lastMonth = DateTime(now.year, now.month - 1);
@@ -90,13 +91,26 @@ Future<MoneySnapshot> snapshotFromLedger(
   final upcomingFrom = _later(trackFrom, today.subtract(upcomingWindow));
   final upcomingItems = await ledger.upcoming(since: upcomingFrom);
   final upcomingMerchants = await ledger.merchantSuggestions(upcomingItems.map((u) => u.messageId));
+  String? named(UpcomingItem u) => displayPayee(u.counterparty, merchant: upcomingMerchants[u.messageId]);
+  // The message text of the unnamed ones (a few at most), for "AutoPay".
+  final unnamed = [
+    for (final u in upcomingItems)
+      if (named(u) == null) u.messageId,
+  ];
+  var texts = const <String, String>{};
+  if (textsOf != null && unnamed.isNotEmpty) {
+    try {
+      texts = await textsOf(unnamed);
+    } on Object catch (e) {
+      debugPrint('Upcoming texts failed: ${e.runtimeType}');
+    }
+  }
   final upcoming = [
     for (final u in upcomingItems)
       UpcomingCharge(
         // A mandate reminder often names only its UMN: never shown as a name.
         title:
-            displayPayee(u.counterparty, merchant: upcomingMerchants[u.messageId]) ??
-            upcomingFallbackTitle(u.counterparty, institutionId: u.institutionId),
+            named(u) ?? upcomingFallbackTitle(u.counterparty, institutionId: u.institutionId, text: texts[u.messageId]),
         amountMinor: u.amountMinor,
         noticed: u.occurredAt?.toLocal() ?? now,
         via: institutionName(u.institutionId) ?? 'Reminder',
@@ -172,13 +186,19 @@ DateTime sameTimeLastMonth(DateTime now) {
 
 DateTime _later(DateTime a, DateTime b) => a.isAfter(b) ? a : b;
 
+final _mandateWords = RegExp(
+  r'\b(e-?mandate|mandate|autopay|auto pay|standing instruction|umrn|umn)\b',
+  caseSensitive: false,
+);
+
 final _mandateShaped = RegExp(r'^\s*(umn|umrn)\b|mandate|autopay|auto pay|standing instruction', caseSensitive: false);
 
 /// An upcoming item's title when it names no payee: "AutoPay" for a mandate
-/// (a UMN/UMRN counterparty, or mandate/AutoPay wording in it), "Card bill"
-/// from a card issuer, else "Payment due".
-String upcomingFallbackTitle(String? counterparty, {String? institutionId}) {
+/// (a UMN/UMRN counterparty, or mandate/AutoPay wording in it or in the
+/// message [text]), "Card bill" from a card issuer, else "Payment due".
+String upcomingFallbackTitle(String? counterparty, {String? institutionId, String? text}) {
   if (counterparty != null && _mandateShaped.hasMatch(counterparty)) return 'AutoPay';
+  if (text != null && _mandateWords.hasMatch(text)) return 'AutoPay';
   final type = institutions.where((i) => i.id == institutionId).firstOrNull?.type;
   if (type == InstitutionType.card) return 'Card bill';
   return 'Payment due';
@@ -370,7 +390,25 @@ class LedgerMoneySource extends ChangeNotifier implements MoneySource, TxnDetail
     if (!status.supported) throw coreBuild;
     final trackFrom = await loadTrackFrom(api, now: now);
     final model = await modelInstalled(api);
-    return _read((store) => snapshotFromLedger(store, trackFrom: trackFrom, now: now(), modelInstalled: model));
+    return _read(
+      (store) => snapshotFromLedger(store, trackFrom: trackFrom, now: now(), modelInstalled: model, textsOf: _texts),
+    );
+  }
+
+  /// The stored text of [messageIds] (SMS only; saved state, never logged).
+  Future<Map<String, String>> _texts(List<String> messageIds) async {
+    final ids = <int, String>{};
+    for (final m in messageIds) {
+      final id = smsEventId(m);
+      if (id != null) ids[id] = m;
+    }
+    if (ids.isEmpty) return const {};
+    final out = <String, String>{};
+    for (final q in await api.messages(ids.keys.toList())) {
+      final m = ids[q.id];
+      if (m != null) out[m] = q.body;
+    }
+    return out;
   }
 
   /// The messages linked to transaction [txnId]: the ledger's live evidence,

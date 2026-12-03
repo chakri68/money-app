@@ -101,6 +101,10 @@ Observation? reparseIfStale(String body, Observation current, RuleBook book) {
   return next;
 }
 
+/// Model fields shown on screen only: a dropped one never blocks a format
+/// check (they are not evidence).
+const displayOnlyFields = {'merchant_name', 'category'};
+
 /// Outcome of checking a rule against the model's independent reading of a
 /// second message in the same format.
 enum RuleCheck {
@@ -113,13 +117,14 @@ enum RuleCheck {
 
 /// Compares [rule] applied to [body] with the model's validated reading of the
 /// same message. Amount and direction must match exactly; other fields must
-/// match whenever the model gave them. A field the model gave that failed
-/// validation (not in the text) also counts as disagreement.
+/// match whenever the model gave them. An evidence field the model gave that
+/// failed validation (not in the text) also counts as disagreement; the
+/// display-only fields ([displayOnlyFields]) never do.
 RuleCheck checkRule(TemplateRule rule, String body, ValidatedProposal model) {
   final r = rule.apply(body);
   final m = model.observation;
   if (r == null || m.status != ObservationStatus.parsed || m.kind != r.kind) return RuleCheck.disagrees;
-  if (model.dropped.isNotEmpty) return RuleCheck.disagrees;
+  if (model.dropped.any((f) => !displayOnlyFields.contains(f))) return RuleCheck.disagrees;
   if (r.amountMinor != m.amountMinor || r.direction != m.direction) return RuleCheck.disagrees;
   bool same(String? a, String? b) =>
       b == null || (a != null && a.trim().toLowerCase() == b.trim().toLowerCase());

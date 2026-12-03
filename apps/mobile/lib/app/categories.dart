@@ -54,8 +54,9 @@ const List<(String, Category)> categoryKeywords = [
   ('h&m', Category.shopping),
   ('hnm', Category.shopping),
   ('pantaloons', Category.shopping),
-  ('lifestyle', Category.shopping),
-  ('trends', Category.shopping),
+  // Whole-word "lifestyle" and "trends" are too common alone.
+  ('lifestyle stores', Category.shopping),
+  ('reliance trends', Category.shopping),
   ('uniqlo', Category.shopping),
   // "Max" alone is too common a word.
   ('max fashion', Category.shopping),
@@ -79,9 +80,9 @@ final _table = [for (final (k, c) in categoryKeywords) (_words(k), c)];
 /// Shortest keyword (letters, spaces removed) matched as a UPI id prefix.
 const vpaPrefixMin = 4;
 
-/// Keywords matched as whole words only, never as a UPI id prefix (a name
-/// starts with them: "claudelle@okaxis").
-const vpaPrefixExcluded = {'claude'};
+/// Keywords that are also given names: never matched inside a UPI id
+/// ("claudelle@okaxis", "zara.khan@okaxis"), only as words outside one.
+const vpaPrefixExcluded = {'claude', 'zara'};
 
 final _vpa = RegExp(r'([a-z0-9._-]+)@');
 
@@ -101,10 +102,12 @@ Category categoryOf(String? payee, {required bool credit, String? suggested}) {
   if (model != null && model != Category.other && model != Category.income) return model;
   if (payee == null) return Category.other;
   final words = _words(payee);
+  // Words outside UPI ids, for keywords that are also given names.
+  final plain = _words(payee.toLowerCase().replaceAll(RegExp(r'[a-z0-9._/-]+@[a-z0-9.]+'), ' '));
   final locals = _vpaLocals(payee);
   for (final (keyword, category) in _table) {
-    if (_containsRun(words, keyword)) return category;
     final joined = keyword.join();
+    if (_containsRun(vpaPrefixExcluded.contains(joined) ? plain : words, keyword)) return category;
     if (joined.length >= vpaPrefixMin &&
         !vpaPrefixExcluded.contains(joined) &&
         locals.any((l) => l.startsWith(joined))) {

@@ -265,7 +265,30 @@ void main() {
       ),
     );
     await rec('sms:6', reading(amount: 600, at: DateTime(2026, 12, 13, 10), kind: ObservationKind.upcoming));
-    final s = await snapshotFromLedger(store, trackFrom: DateTime(2026, 12), now: now);
+    // A mandate id of 32 hex characters (mostly letters): still never a name.
+    await rec(
+      'sms:7',
+      reading(
+        amount: 700,
+        at: DateTime(2026, 12, 14, 9),
+        kind: ObservationKind.upcoming,
+        payee: 'UMN 0123456789abcdef0123456789abcdef',
+      ),
+    );
+    // No counterparty, but the message says it is a mandate.
+    await rec('sms:8', reading(amount: 800, at: DateTime(2026, 12, 14, 10), kind: ObservationKind.upcoming));
+    final asked = <String>[];
+    final s = await snapshotFromLedger(
+      store,
+      trackFrom: DateTime(2026, 12),
+      now: now,
+      textsOf: (ids) async {
+        asked.addAll(ids);
+        return {'sms:8': 'E-Mandate! Rs.8.00 will be deducted on 16/12/26'};
+      },
+    );
+    // Only the unnamed ones are looked up.
+    expect(asked, unorderedEquals(['sms:5', 'sms:6', 'sms:7', 'sms:8']));
     Txn txn(int amount) => s.txns.firstWhere((t) => t.amountMinor == amount);
     expect(txn(234000).title, 'Trendwear');
     expect(txn(234000).category, Category.shopping);
@@ -275,7 +298,7 @@ void main() {
     expect(txn(300).category, Category.food);
     expect(txn(400).title, 'Acmestore');
     expect(txn(400).category, Category.other);
-    expect([for (final u in s.upcoming) u.title], ['Payment due', 'AutoPay']);
+    expect([for (final u in s.upcoming) u.title], ['AutoPay', 'AutoPay', 'Payment due', 'AutoPay']);
   });
 
   test('upcoming items with no name: AutoPay for a mandate, Card bill from a card issuer, else Payment due', () {
@@ -284,6 +307,9 @@ void main() {
     expect(upcomingFallbackTitle(null, institutionId: 'sbicard'), 'Card bill');
     expect(upcomingFallbackTitle(null, institutionId: 'hdfc'), 'Payment due');
     expect(upcomingFallbackTitle(null), 'Payment due');
+    // Mandate wording in the message text, with no counterparty.
+    expect(upcomingFallbackTitle(null, text: 'E-Mandate! Rs.99.00 will be deducted on 05/12/26'), 'AutoPay');
+    expect(upcomingFallbackTitle(null, text: 'Rs.99.00 is due on 05/12/26'), 'Payment due');
   });
 
   test('review items: the ledger\'s, tracked only', () async {

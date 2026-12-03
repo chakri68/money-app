@@ -21,8 +21,10 @@ class AppColors extends ThemeExtension<AppColors> {
     required this.accent,
     required this.onAccent,
     required this.accentSoft,
+    required this.onAccentSoft,
     required this.negative,
     required this.negativeSoft,
+    required this.onNegativeSoft,
     required this.attention,
     required this.chart,
     required this.chrome,
@@ -59,9 +61,16 @@ class AppColors extends ThemeExtension<AppColors> {
   /// The accent as a tint behind an icon or a selected pill.
   final Color accentSoft;
 
+  /// Small text and icons on [accentSoft] (the selected tab, a "down" chip):
+  /// darker than [accent] in light mode so it stays AA there.
+  final Color onAccentSoft;
+
   /// "Over by", spend up: a muted red.
   final Color negative;
   final Color negativeSoft;
+
+  /// Small text on [negativeSoft].
+  final Color onNegativeSoft;
 
   /// Things to check (amber).
   final Color attention;
@@ -90,8 +99,10 @@ class AppColors extends ThemeExtension<AppColors> {
     accent: Color(0xFF2BD47D),
     onAccent: Color(0xFF03150B),
     accentSoft: Color(0x262BD47D),
+    onAccentSoft: Color(0xFF2BD47D),
     negative: Color(0xFFE57B72),
     negativeSoft: Color(0x24E57B72),
+    onNegativeSoft: Color(0xFFE57B72),
     attention: Color(0xFFE3AE57),
     chart: Color(0xFF41464D),
     chrome: Color(0xD91A1C20),
@@ -111,8 +122,10 @@ class AppColors extends ThemeExtension<AppColors> {
     accent: Color(0xFF09804A),
     onAccent: Color(0xFFFFFFFF),
     accentSoft: Color(0x1F09804A),
+    onAccentSoft: Color(0xFF066B3D),
     negative: Color(0xFFC4473D),
     negativeSoft: Color(0x1FC4473D),
+    onNegativeSoft: Color(0xFFA3352C),
     attention: Color(0xFFB7791F),
     chart: Color(0xFFD9DCE1),
     chrome: Color(0xE0FFFFFF),
@@ -162,8 +175,10 @@ class AppColors extends ThemeExtension<AppColors> {
       accent: l(accent, other.accent),
       onAccent: l(onAccent, other.onAccent),
       accentSoft: l(accentSoft, other.accentSoft),
+      onAccentSoft: l(onAccentSoft, other.onAccentSoft),
       negative: l(negative, other.negative),
       negativeSoft: l(negativeSoft, other.negativeSoft),
+      onNegativeSoft: l(onNegativeSoft, other.onNegativeSoft),
       attention: l(attention, other.attention),
       chart: l(chart, other.chart),
       chrome: l(chrome, other.chrome),
@@ -177,13 +192,14 @@ class AppColors extends ThemeExtension<AppColors> {
 /// category dots, bar segments and icon tints only.
 abstract final class CategoryColors {
   static const food = Color(0xFFD9975B);
-  // Olive and plum: away from the emerald accent and income.
+  // Olive groceries and indigo investments: away from the emerald accent,
+  // income and the purples (investments is ΔE ≥ 25 from every other one).
   static const groceries = Color(0xFF9AA64F);
   static const transport = Color(0xFF6E95C9);
   static const shopping = Color(0xFFC57F9E);
   static const bills = Color(0xFF5FA4B5);
   static const subscriptions = Color(0xFF9585C6);
-  static const investments = Color(0xFFB07AC0);
+  static const investments = Color(0xFF4F63C2);
   static const transfers = Color(0xFF8D949C);
   static const income = Color(0xFF3DBA78);
   static const other = Color(0xFF8D949C);

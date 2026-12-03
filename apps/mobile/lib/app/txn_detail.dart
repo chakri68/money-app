@@ -113,10 +113,12 @@ String? accountFromMessages(List<LinkedMessage> messages) {
         ? 'credit card'
         : _debitCard.hasMatch(body)
         ? 'debit card'
-        : _card.hasMatch(body)
-        ? 'card'
+        // "A/c" before a bare "card": an account message may say "block
+        // your card" in its footer.
         : _bankAccount.hasMatch(body)
         ? 'account'
+        : _card.hasMatch(body)
+        ? 'card'
         : null;
     if (kind == null) continue;
     final name = m.institution;

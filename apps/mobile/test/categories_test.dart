@@ -78,13 +78,13 @@ void main() {
 
   test('clothes, home and electronics stores are shopping', () {
     for (final p in [
-      'westside.40961234@hdfcbank',
+      'westside.12345678@okbank',
       'WESTSIDE',
       'ZARA INDIA',
       'H&M',
       'hnm.payu@icici',
       'PANTALOONS',
-      'Lifestyle International',
+      'LIFESTYLE STORES',
       'RELIANCE TRENDS',
       'UNIQLO',
       'MAX FASHION',
@@ -97,6 +97,10 @@ void main() {
       expect(debit(p), Category.shopping, reason: p);
     }
     expect(debit('MAX HOSPITAL'), Category.other, reason: '"max" alone is not a store');
+    // A person named Zara, generic words: not shopping.
+    expect(debit('zara.khan@okaxis'), Category.other);
+    expect(debit('Healthy Lifestyle Clinic'), Category.other);
+    expect(debit('Market Trends Weekly'), Category.other);
   });
 
   test('"claude" is a whole word only, never a UPI id prefix', () {

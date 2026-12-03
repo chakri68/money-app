@@ -17,7 +17,7 @@ void main() {
     expect(displayPayee('zepto-marketplace@ybl'), 'Zepto');
     expect(displayPayee('zomato.payu@hdfcbank'), 'Zomato');
     expect(displayPayee('acmeshop.stores@axisbank'), 'Acmeshop');
-    // A store id after the brand (the shape of a real ₹2,340 store payment).
+    // A store id after the brand (a store payment shape, made up).
     expect(displayPayee('trendwear.40961234@hdfcbank'), 'Trendwear');
     expect(displayPayee('trendwear_4096@okaxis'), 'Trendwear');
     expect(displayPayee('acmefood21@hdfcbank'), 'Acmefood');
@@ -73,5 +73,26 @@ void main() {
     expect(displayPayee('ACMEPAY 9876543210'), 'Acmepay');
     expect(displayPayee(null), isNull);
     expect(displayPayee('  '), isNull);
+  });
+
+  test('a mandate id is never a name, whatever its digit share', () {
+    // "UMN <32 hex>": mostly letters, still an id.
+    expect(displayPayee('UMN 0123456789abcdef0123456789abcdef'), isNull);
+    expect(displayPayee('UMRN abcdef0123456789abcdef'), isNull);
+    expect(displayPayee('0123456789abcdef0123456789abcdef'), isNull);
+    // A model "name" copied from the id is rejected too.
+    expect(displayPayee('UMN 0123456789abcdef0123456789abcdef', merchant: '0123456789ab1038ecab'), isNull);
+  });
+
+  test('a gateway-first merchant id stays masked, not named after the gateway', () {
+    expect(displayPayee('gpay-11234567890@okbizaxis'), 'UPI ••7890');
+    expect(displayPayee('bharatpe.90012345678@fbpe'), 'UPI ••5678');
+    expect(displayPayee('pos.1234567@icici'), 'UPI ••4567');
+    expect(displayPayee('mab.012345678900018@axisbank'), 'UPI ••0018');
+  });
+
+  test("the model's short names are kept", () {
+    expect(displayPayee('hnm.payu@icici', merchant: 'H&M'), 'H&M');
+    expect(displayPayee('onemg.rzp@icici', merchant: '1mg'), '1mg');
   });
 }

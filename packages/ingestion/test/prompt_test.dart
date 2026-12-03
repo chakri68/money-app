@@ -110,6 +110,9 @@ void main() {
   test('merchant_name is asked for every business, from UPI ids and card descriptors', () {
     final rules = smsExtractSystemPrompt.split('\nExamples:\n')[0];
     expect(rules, isNot(contains('when unsure')));
+    // "Copy exactly" covers the money fields only; the display fields are inferred.
+    expect(rules, isNot(contains('Copy every value')));
+    expect(rules, contains('merchant_name and category are your own short judgement'));
     final ex = promptExamples().map((e) => jsonDecode(e.$3) as Map<String, Object?>).toList();
     // A store-id UPI id and a card descriptor, each named.
     expect(ex.any((j) => '${j['counterparty']}'.contains(RegExp(r'\.\d{6,}@')) && j['merchant_name'] != null), isTrue);

@@ -163,6 +163,7 @@ void main() {
     expect(accountFromMessages([sms('Rs.20 spent on your Test Bank Credit Card at SHOP')]), 'Test Bank credit card');
     expect(accountFromMessages([sms('Rs.20 debited via Debit Card at SHOP')]), 'Test Bank debit card');
     expect(accountFromMessages([sms('Rs.20 debited from your A/c for SHOP')]), 'Test Bank account');
+    expect(accountFromMessages([sms('Rs.20 debited from A/c for SHOP. Not you? Block your card')]), 'Test Bank account');
     expect(accountFromMessages([sms('Rs.20 debited from your account', institution: null)]), 'Bank account');
     expect(accountFromMessages([sms('Rs.20 spent on credit card', institution: null)]), 'Credit card');
     // Gone or silent messages: nothing to say.

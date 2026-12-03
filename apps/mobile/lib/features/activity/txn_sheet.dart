@@ -129,12 +129,20 @@ class _TxnSheetState extends State<TxnSheet> {
 
   /// Where a category picked here is remembered: payee memory for its payee,
   /// else the payment alone; null when neither can be written.
-  Future<void> Function(Category?)? get _remember {
-    final payee = widget.txn.payeeRef;
+  /// Remembers a category and completes with its Undo.
+  Future<Undo> Function(Category?)? get _remember {
+    final txn = widget.txn;
+    final payee = txn.payeeRef;
     final payees = widget.payees;
-    if (payee != null) return payees == null ? null : (c) => payees.chooseCategory(payee, c);
-    final (entries, id) = (widget.entries, widget.txn.id);
-    return entries == null || id == null ? null : (c) => entries.choosePaymentCategory(id, c);
+    // Chosen on this payment: its own earlier choice goes (the newer shows).
+    if (payee != null) return payees == null ? null : (c) => payees.chooseCategory(payee, c, on: txn);
+    final (entries, id) = (widget.entries, txn.id);
+    if (entries == null || id == null) return null;
+    final before = _chosen ? _category : null;
+    return (c) async {
+      await entries.choosePaymentCategory(id, c);
+      return () => entries.choosePaymentCategory(id, before);
+    };
   }
 
   /// Picks a category for the payment (remembered for its payee); Undo puts
@@ -146,9 +154,9 @@ class _TxnSheetState extends State<TxnSheet> {
     final picked = await showCategoryPicker(context, widget.txn.copyWith(category: _category, categoryChosen: _chosen));
     if (picked == null || !mounted) return;
     final (category,) = picked;
-    final before = _chosen ? _category : null;
+    final Undo undo;
     try {
-      await remember(category);
+      undo = await remember(category);
     } on Object catch (e) {
       debugPrint('Category change failed: ${e.runtimeType}');
       messenger?.showSnackBar(const SnackBar(content: Text("Couldn't change the category. Try again.")));
@@ -173,7 +181,7 @@ class _TxnSheetState extends State<TxnSheet> {
           label: 'Undo',
           onPressed: () async {
             try {
-              await remember(before);
+              await undo();
             } on Object catch (e) {
               debugPrint('Category undo failed: ${e.runtimeType}');
             }

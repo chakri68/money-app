@@ -310,7 +310,8 @@ void main() {
     expect(a.txnId, isNotNull);
     expect(await store.categoryChoices(), {b.entry.messageId: 'bills'});
     final p = (await store.payeeProfile(const PayeeKey(Direction.debit, 'x')))!;
-    expect((p.category, p.rawKey, p.categoryAt), ('food', 'x', fixedClock));
+    expect((p.category, p.categoryAt), ('food', fixedClock));
+    expect(p.rawKeys, {'x'});
   });
 
   test('an edit that now looks like a recorded payment says so', () async {
@@ -346,7 +347,7 @@ void main() {
       await s.saveSplit(id, method: SplitMethod.equal, yourMinor: 500, shares: const [ShareInput('Asha', 500)]);
       await s.close();
       final raw = sqlite3.open(path);
-      for (final t in ['manual_entries', 'category_choices', 'payee_profiles']) {
+      for (final t in ['manual_entries', 'category_choices', 'payee_profiles', 'payee_raw_keys']) {
         raw.execute('DROP TABLE $t');
       }
       raw.execute('PRAGMA user_version = 3');
@@ -411,7 +412,7 @@ void main() {
       await s.record(message('sms:1', o), o);
       await s.close();
       final raw = sqlite3.open(path);
-      for (final t in ['manual_entries', 'category_choices', 'payee_profiles']) {
+      for (final t in ['manual_entries', 'category_choices', 'payee_profiles', 'payee_raw_keys']) {
         raw.execute('DROP TABLE $t');
       }
       raw.execute('PRAGMA user_version = 3');

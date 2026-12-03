@@ -57,6 +57,7 @@ class Txn {
     this.merchant,
     this.entry,
     this.named = true,
+    this._payeeRef,
     this.categoryChosen = false,
   });
 
@@ -95,10 +96,14 @@ class Txn {
   /// [title] names its payee (false: a fallback such as "Payment").
   final bool named;
 
+  final PayeeRef? _payeeRef;
+
   /// Its payee in its direction, where payee memory keeps what the user
   /// chose for them (`payee_memory.dart`); null when it has none (a category
-  /// is then chosen for this payment alone, by its id).
-  PayeeRef? get payeeRef => named ? PayeeRef.named(title, credit: credit, raw: payee) : null;
+  /// is then chosen for this payment alone, by its id). Set by the loader
+  /// from the derived name, so a title shown otherwise (a name the user gave)
+  /// never re-keys it; sample data without one derives it from [title].
+  PayeeRef? get payeeRef => _payeeRef ?? (named ? PayeeRef.named(title, credit: credit, raw: payee) : null);
 
   /// [category] is the user's choice (not the model's or the keyword table's).
   final bool categoryChosen;
@@ -123,6 +128,7 @@ class Txn {
     merchant: merchant,
     entry: entry,
     named: named,
+    payeeRef: _payeeRef,
     categoryChosen: categoryChosen ?? this.categoryChosen,
   );
 

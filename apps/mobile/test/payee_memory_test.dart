@@ -29,6 +29,7 @@ void main() {
 
     test("an entered payee is keyed as its posted payment's title will be", () {
       expect(PayeeRef.entered('blinkit.rzp@okaxis', credit: false)?.key, 'blinkit');
+      expect(PayeeRef.entered('Zomato Ltd', credit: false)?.key, 'zomato');
       expect(PayeeRef.entered(null, credit: false), isNull);
     });
 

@@ -242,6 +242,7 @@ void main() {
         'manual_entries',
         'category_choices',
         'payee_profiles',
+        'payee_raw_keys',
       ]) {
         raw.execute('DROP TABLE $t');
       }

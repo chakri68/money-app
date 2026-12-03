@@ -209,7 +209,8 @@ class _EntrySheetState extends State<EntrySheet> {
   /// keyword table's.
   Category get _auto {
     if (_credit) return Category.income;
-    final payee = PayeeRef.named(_payee.text, credit: _credit);
+    // Keyed as the entry will be saved (`displayPayee` of what is typed).
+    final payee = PayeeRef.entered(_payee.text, credit: _credit);
     if (payee != null) {
       if (widget.payees?.of(payee).category case final chosen?) return chosen;
       for (final t in widget.txns) {

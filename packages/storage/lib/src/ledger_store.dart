@@ -809,7 +809,8 @@ final class LedgerStore {
     entry = _manual(await (_db.select(_db.manualEntries)..where((m) => m.id.equals(entryId))).getSingle());
     if (input?.category case final category?) {
       if (input!.categoryPayee case final payee?) {
-        await _payeeUpdate(payee, _categoryChange(category));
+        // The newer choice, for the payee, shows: this payment's own goes.
+        await _setPayeeCategory(payee, category, [messageId, ?txnId == null ? null : txnCategoryKey(txnId)]);
       } else {
         await _choose(messageId, category);
       }
@@ -947,29 +948,90 @@ final class LedgerStore {
   // --- Payee memory (foundation F2): what the user chose per payee ---------
 
   /// The profile of [payee]: the one stored under its name key, else one in
-  /// its direction stored with its raw key (the display name changed; the
-  /// most recently updated wins). Null when the user chose nothing for it.
-  Future<PayeeProfile?> payeeProfile(PayeeKey payee) async => (await payeeProfiles([payee]))[payee];
+  /// its direction seen with its raw key (the display name changed; the most
+  /// recently updated wins, ties by key). Null when the user chose nothing.
+  Future<PayeeRecord?> payeeProfile(PayeeKey payee) async => (await payeeProfiles([payee]))[payee];
 
-  /// [payeeProfile] for each of [payees] (one read), only those found; with
-  /// no [payees], every stored profile under its own key.
-  Future<Map<PayeeKey, PayeeProfile>> payeeProfiles([Iterable<PayeeKey>? payees]) async {
-    final rows = await _db.select(_db.payeeProfiles).get();
-    if (payees == null) {
-      return {
-        for (final r in rows) PayeeKey(Direction.values.byName(r.direction), r.payeeKey, raw: r.rawKey): _payee(r),
-      };
+  /// [payeeProfile] for each of [payees] (one read), only those found.
+  Future<Map<PayeeKey, PayeeRecord>> payeeProfiles(Iterable<PayeeKey> payees) async {
+    final all = await allPayeeProfiles();
+    return {
+      for (final p in payees)
+        if (_find(all, p) case final r?) p: r,
+    };
+  }
+
+  /// Every stored profile, by direction then key.
+  Future<List<PayeeRecord>> allPayeeProfiles() async {
+    final raws = <(String, String), Set<String>>{};
+    for (final r in await _db.select(_db.payeeRawKeys).get()) {
+      (raws[(r.direction, r.payeeKey)] ??= {}).add(r.rawKey);
     }
-    final out = <PayeeKey, PayeeProfile>{};
+    final rows = await (_db.select(
+      _db.payeeProfiles,
+    )..orderBy([(r) => OrderingTerm.asc(r.direction), (r) => OrderingTerm.asc(r.payeeKey)])).get();
+    return [for (final r in rows) _payee(r, raws[(r.direction, r.payeeKey)] ?? const {})];
+  }
+
+  /// Notes the raw keys of [payees] on the profiles stored under their names
+  /// (a profile moved from schema 4 has none; one seen in a new message form
+  /// gains it), so a later change of display name still finds them. Writes
+  /// only what is missing (none: no write); one database transaction.
+  Future<void> notePayeeRawKeys(Iterable<PayeeKey> payees) async {
+    final missing = <PayeeKey>{};
+    final all = await allPayeeProfiles();
+    final byName = {for (final p in all) (p.direction, p.key): p};
     for (final p in payees) {
-      if (_find(rows, p) case final r?) out[p] = _payee(r);
+      final raw = p.raw;
+      final found = byName[(p.direction, p.name)];
+      if (raw != null && found != null && !found.rawKeys.contains(raw)) missing.add(p);
     }
-    return out;
+    if (missing.isEmpty) return;
+    await _db.transaction(() async {
+      await _writeLock();
+      final now = _clock().millisecondsSinceEpoch;
+      for (final p in missing) {
+        await _addRaw(p, now);
+      }
+    });
   }
 
   /// The user's category for every payment with [payee] in its direction
-  /// (`Category.name`); null forgets it.
-  Future<void> setPayeeCategory(PayeeKey payee, String? category) => _payeeWrite(payee, _categoryChange(category));
+  /// (`Category.name`); null forgets it. Chosen on a payment, [payments] are
+  /// that payment's own choice keys (`txn:<id>`, a hand entry's message id):
+  /// they are cleared in the same transaction, so the newer choice shows.
+  /// Returns what [undoPayeeCategory] needs.
+  Future<PayeeCategoryChange> setPayeeCategory(
+    PayeeKey payee,
+    String? category, {
+    Iterable<String> payments = const [],
+  }) => _db.transaction(() async {
+    await _writeLock();
+    return _setPayeeCategory(payee, category, payments);
+  });
+
+  /// Undoes [change]: the payee's category as it was, and the payment
+  /// choices it cleared, in one transaction.
+  Future<void> undoPayeeCategory(PayeeCategoryChange change) => _db.transaction(() async {
+    await _writeLock();
+    await _payeeUpdate(change.payee, _categoryChange(change.before));
+    for (final MapEntry(:key, value: c) in change.payments.entries) {
+      await _choose(key, c);
+    }
+  });
+
+  Future<PayeeCategoryChange> _setPayeeCategory(PayeeKey payee, String? category, Iterable<String> payments) async {
+    final before = _find(await allPayeeProfiles(), payee)?.category;
+    final cleared = <String, String>{};
+    for (final key in payments.toSet()) {
+      final row = await (_db.select(_db.categoryChoices)..where((r) => r.key.equals(key))).getSingleOrNull();
+      if (row == null) continue;
+      cleared[key] = row.category;
+      await _choose(key, null);
+    }
+    await _payeeUpdate(payee, _categoryChange(category));
+    return PayeeCategoryChange(payee, before, cleared);
+  }
 
   static PayeeProfilesCompanion Function(int now) _categoryChange(String? category) =>
       (now) => PayeeProfilesCompanion(category: Value(category), categoryAt: Value(category == null ? null : now));
@@ -1007,12 +1069,7 @@ final class LedgerStore {
     },
   );
 
-  /// One write to [payee]'s profile, in one database transaction: the row
-  /// under its name key, else a new one. A new row starts from the profile
-  /// found by its raw key, if any (the display name changed: the choices
-  /// carry over), which stays as it was: another payee may still show that
-  /// way (a raw counterparty is not always one payee). The raw key is updated
-  /// when [payee] has one.
+  /// One write to [payee]'s profile, in one database transaction.
   Future<void> _payeeWrite(
     PayeeKey payee,
     PayeeProfilesCompanion Function(int now) change, {
@@ -1022,7 +1079,12 @@ final class LedgerStore {
     await _payeeUpdate(payee, change, fine: fine);
   });
 
-  /// [_payeeWrite] inside the caller's database transaction.
+  /// [_payeeWrite] inside the caller's database transaction: the row under
+  /// [payee]'s name key, else a new one. A new row starts from the profile
+  /// found by its raw key, if any (the display name changed: the choices
+  /// carry over), which stays as it was: another payee may still show that
+  /// way (a raw counterparty is not always one payee). [payee]'s raw key is
+  /// added to the row's.
   Future<void> _payeeUpdate(
     PayeeKey payee,
     PayeeProfilesCompanion Function(int now) change, {
@@ -1030,30 +1092,49 @@ final class LedgerStore {
   }) async {
     final now = _clock().millisecondsSinceEpoch;
     final direction = payee.direction.name;
-    final rows = await (_db.select(_db.payeeProfiles)..where((r) => r.direction.equals(direction))).get();
-    final found = _find(rows, payee);
+    final found = _find(await allPayeeProfiles(), payee);
     var c = change(now).copyWith(updatedAt: Value(now));
-    if (payee.raw case final raw?) c = c.copyWith(rawKey: Value(raw));
     if (fine != null) {
-      final m = fine(found == null ? const {} : _fineOf(found.fine));
+      final m = fine(found?.fine ?? const {});
       c = c.copyWith(
         fine: Value(m.isEmpty ? null : jsonEncode({for (final e in m.entries) e.key: e.value.millisecondsSinceEpoch})),
       );
     }
-    if (found == null || found.payeeKey != payee.name) {
+    if (found == null || found.key != payee.name) {
       final seed = found == null
           ? const PayeeProfilesCompanion()
-          : found.toCompanion(false).copyWith(rawKey: Value(found.rawKey));
+          : (await (_db.select(
+              _db.payeeProfiles,
+            )..where((r) => r.direction.equals(direction) & r.payeeKey.equals(found.key))).getSingle()).toCompanion(
+              false,
+            );
       await _db
           .into(_db.payeeProfiles)
           .insert(
             _merge(seed, c).copyWith(direction: Value(direction), payeeKey: Value(payee.name), createdAt: Value(now)),
           );
-      return;
+    } else {
+      await (_db.update(
+        _db.payeeProfiles,
+      )..where((r) => r.direction.equals(direction) & r.payeeKey.equals(payee.name))).write(c);
     }
-    await (_db.update(
-      _db.payeeProfiles,
-    )..where((r) => r.direction.equals(direction) & r.payeeKey.equals(found.payeeKey))).write(c);
+    await _addRaw(payee, now);
+  }
+
+  Future<void> _addRaw(PayeeKey payee, int now) async {
+    final raw = payee.raw;
+    if (raw == null) return;
+    await _db
+        .into(_db.payeeRawKeys)
+        .insert(
+          PayeeRawKeysCompanion.insert(
+            direction: payee.direction.name,
+            payeeKey: payee.name,
+            rawKey: raw,
+            addedAt: now,
+          ),
+          mode: InsertMode.insertOrIgnore,
+        );
   }
 
   /// [base] with the values present in [over].
@@ -1062,7 +1143,6 @@ final class LedgerStore {
     return PayeeProfilesCompanion(
       direction: pick(base.direction, over.direction),
       payeeKey: pick(base.payeeKey, over.payeeKey),
-      rawKey: pick(base.rawKey, over.rawKey),
       category: pick(base.category, over.category),
       categoryAt: pick(base.categoryAt, over.categoryAt),
       usualMinor: pick(base.usualMinor, over.usualMinor),
@@ -1074,18 +1154,17 @@ final class LedgerStore {
     );
   }
 
-  /// The row of [payee] among [rows]: by name key, else by raw key (newest
-  /// first, ties by key) when no row has the name key.
-  static PayeeProfileRow? _find(List<PayeeProfileRow> rows, PayeeKey payee) {
-    final direction = payee.direction.name;
-    PayeeProfileRow? byRaw;
-    for (final r in rows) {
-      if (r.direction != direction) continue;
-      if (r.payeeKey == payee.name) return r;
-      if (payee.raw != null && r.rawKey == payee.raw) {
+  /// The profile of [payee] among [all]: by name key, else by one of its
+  /// raw keys (newest first, ties by key) when no profile has the name key.
+  static PayeeRecord? _find(List<PayeeRecord> all, PayeeKey payee) {
+    PayeeRecord? byRaw;
+    for (final r in all) {
+      if (r.direction != payee.direction) continue;
+      if (r.key == payee.name) return r;
+      if (payee.raw != null && r.rawKeys.contains(payee.raw)) {
         if (byRaw == null ||
-            r.updatedAt > byRaw.updatedAt ||
-            (r.updatedAt == byRaw.updatedAt && r.payeeKey.compareTo(byRaw.payeeKey) < 0)) {
+            r.updatedAt.isAfter(byRaw.updatedAt) ||
+            (r.updatedAt == byRaw.updatedAt && r.key.compareTo(byRaw.key) < 0)) {
           byRaw = r;
         }
       }
@@ -1311,10 +1390,10 @@ Evidence _evidence(EvidenceRow r) => Evidence(
 /// app's.
 String txnCategoryKey(String txnId) => 'txn:$txnId';
 
-PayeeProfile _payee(PayeeProfileRow r) => PayeeProfile(
+PayeeRecord _payee(PayeeProfileRow r, Set<String> rawKeys) => PayeeRecord(
   direction: Direction.values.byName(r.direction),
   key: r.payeeKey,
-  rawKey: r.rawKey,
+  rawKeys: rawKeys,
   category: r.category,
   categoryAt: _time(r.categoryAt),
   usualMinor: r.usualMinor,

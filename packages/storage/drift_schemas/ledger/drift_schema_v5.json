@@ -1058,16 +1058,6 @@
             "dsl_features": []
           },
           {
-            "name": "raw_key",
-            "getter_name": "rawKey",
-            "moor_type": "string",
-            "nullable": true,
-            "customConstraints": null,
-            "default_dart": null,
-            "default_client_dart": null,
-            "dsl_features": []
-          },
-          {
             "name": "category",
             "getter_name": "category",
             "moor_type": "string",
@@ -1159,6 +1149,65 @@
     },
     {
       "id": 12,
+      "references": [],
+      "type": "table",
+      "data": {
+        "name": "payee_raw_keys",
+        "was_declared_in_moor": false,
+        "columns": [
+          {
+            "name": "direction",
+            "getter_name": "direction",
+            "moor_type": "string",
+            "nullable": false,
+            "customConstraints": null,
+            "default_dart": null,
+            "default_client_dart": null,
+            "dsl_features": []
+          },
+          {
+            "name": "payee_key",
+            "getter_name": "payeeKey",
+            "moor_type": "string",
+            "nullable": false,
+            "customConstraints": null,
+            "default_dart": null,
+            "default_client_dart": null,
+            "dsl_features": []
+          },
+          {
+            "name": "raw_key",
+            "getter_name": "rawKey",
+            "moor_type": "string",
+            "nullable": false,
+            "customConstraints": null,
+            "default_dart": null,
+            "default_client_dart": null,
+            "dsl_features": []
+          },
+          {
+            "name": "added_at",
+            "getter_name": "addedAt",
+            "moor_type": "int",
+            "nullable": false,
+            "customConstraints": null,
+            "default_dart": null,
+            "default_client_dart": null,
+            "dsl_features": []
+          }
+        ],
+        "is_virtual": false,
+        "without_rowid": false,
+        "constraints": [],
+        "explicit_pk": [
+          "direction",
+          "payee_key",
+          "raw_key"
+        ]
+      }
+    },
+    {
+      "id": 13,
       "references": [
         3
       ],
@@ -1177,7 +1226,7 @@
       }
     },
     {
-      "id": 13,
+      "id": 14,
       "references": [
         3
       ],
@@ -1196,7 +1245,7 @@
       }
     },
     {
-      "id": 14,
+      "id": 15,
       "references": [
         3
       ],
@@ -1215,7 +1264,7 @@
       }
     },
     {
-      "id": 15,
+      "id": 16,
       "references": [
         3
       ],
@@ -1234,7 +1283,7 @@
       }
     },
     {
-      "id": 16,
+      "id": 17,
       "references": [
         8
       ],
@@ -1358,7 +1407,16 @@
       "sql": [
         {
           "dialect": "sqlite",
-          "sql": "CREATE TABLE IF NOT EXISTS \"payee_profiles\" (\"direction\" TEXT NOT NULL, \"payee_key\" TEXT NOT NULL, \"raw_key\" TEXT NULL, \"category\" TEXT NULL, \"category_at\" INTEGER NULL, \"usual_minor\" INTEGER NULL, \"display_name\" TEXT NULL, \"asked_category_at\" INTEGER NULL, \"fine\" TEXT NULL, \"created_at\" INTEGER NOT NULL, \"updated_at\" INTEGER NOT NULL, PRIMARY KEY (\"direction\", \"payee_key\"));"
+          "sql": "CREATE TABLE IF NOT EXISTS \"payee_profiles\" (\"direction\" TEXT NOT NULL, \"payee_key\" TEXT NOT NULL, \"category\" TEXT NULL, \"category_at\" INTEGER NULL, \"usual_minor\" INTEGER NULL, \"display_name\" TEXT NULL, \"asked_category_at\" INTEGER NULL, \"fine\" TEXT NULL, \"created_at\" INTEGER NOT NULL, \"updated_at\" INTEGER NOT NULL, PRIMARY KEY (\"direction\", \"payee_key\"));"
+        }
+      ]
+    },
+    {
+      "name": "payee_raw_keys",
+      "sql": [
+        {
+          "dialect": "sqlite",
+          "sql": "CREATE TABLE IF NOT EXISTS \"payee_raw_keys\" (\"direction\" TEXT NOT NULL, \"payee_key\" TEXT NOT NULL, \"raw_key\" TEXT NOT NULL, \"added_at\" INTEGER NOT NULL, PRIMARY KEY (\"direction\", \"payee_key\", \"raw_key\"));"
         }
       ]
     },

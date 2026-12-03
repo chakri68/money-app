@@ -58,11 +58,10 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
 - **Undo a merge of two messages**: "Not the same payment" exists for a hand
   entry merged with a message; two messages the app merged by window still
   cannot be taken apart from the app.
-- **Payee memory keeps one raw counterparty per payee**: a profile is found by
-  its display name, else by the raw counterparty last written with it
-  (decisions.md, Shared foundations). A payee shown under a new name whose
-  message form (raw counterparty) was never written with a choice still loses
-  it; profiles migrated from schema 4 have no raw key until the next change.
+- **Payee memory finds a renamed payee only by a message form it has seen**:
+  every raw counterparty a profile's payments showed is noted
+  (`payee_raw_keys`), so a rename keeps the choice; a payee renamed *and* seen
+  in a new message form at once (e.g. a new card descriptor) starts fresh.
 - **Quick entry from the home screen**: widget and quick-settings tile (spec §3).
 - **Snackbars with Undo stay until dismissed** (Flutter's default for a snackbar
   with an action): Review, Splits and sheet ones queue up; the hand-entry ones
@@ -152,10 +151,10 @@ Then:
 Branch `everyday` ([ADR-005](architecture/adr-005-shared-foundations.md)):
 - T1 Insights (F1): `packages/insights`, pure Dart: `Period` (local midnight, like for like), `SpendQuery`/`evaluate` (totals, daily, by category, top payees, filters by category/payee/account/person), `monthToDate`, budget state (left, pace, thresholds), recurrences, anomaly reasons, digests, settlement; property tests. Overview figures switched to it (golden test against the old code); ADR-005 (`cd17565`)
 - T1 review fixes: UTC-safe times (`Payment`, `Period`; zone test under Santiago/Chatham/UTC); `SpendQuery` measures, group-by, exclusions, amount bounds, quarter/year periods, leap-safe `previous()`, value equality and `describe()`; recurrences banded by amount, price changes kept (`currentMinor`, `previousMinor`), lapsed, fortnightly/quarterly, spread/mandate/other-payment facts; `MoneyFlow.transfer`, `paidBy`; split balances in insights (`balancesOf`, `netBalances`); Overview left/percentage/category bar, Activity day totals and the preview's additions from insights; anomaly magnitudes; digest of a running period (`9045946`)
+  - Known money sums outside insights (ADR-005 exceptions): the split editor's check of typed parts against the payment (input validation); the preview's hand-made sample daily curve (`lib/preview/sample_snapshot.dart`).
 - T1 re-review fixes: a price change is found across other payments to the same payee; `Measure.net` needs both flows (asserted); `SpendQuery.weekStart` (`dcb3197`)
 - T1 recurrence fix: a one-off payment never passes for a price change of a series (`cb5c529`)
 - T2 Payee memory (F2): `payee_profiles` (schema 5) keyed by (direction, display-name key) with the raw counterparty key as a fallback: category, a confirmed usual amount, a display-name override, "asked about category", "this is fine" reasons; first/last seen, count and the median come from insights (`payeeFacts`). Drift step 4 → 5 copies Task 9's payee category keys (both directions for direction-less ones; old rows kept, no longer read), idempotent, tested on a real v4 file, cut short and with two engines. `lib/app/payee_memory.dart` (`PayeeRef`, `PayeeMemory.of/profiles`, `PayeeActions`, `shownCategory`) is the only app path: category change, the add sheet's category, Overview/Activity/search categories (`d239275`)
-  - Known money sums outside insights (ADR-005 exceptions): the split editor's check of typed parts against the payment (input validation); the preview's hand-made sample daily curve (`lib/preview/sample_snapshot.dart`).
 
 Branch `real-ui`:
 - Web preview builds again: device tabs moved to `lib/app/device_pages.dart` (only `lib/main.dart` imports it); `AppShell` takes its pages; `test/preview_imports_test.dart` guards the preview's import graph (`32c79ef`)

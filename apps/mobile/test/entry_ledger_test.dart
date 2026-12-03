@@ -189,6 +189,45 @@ void main() {
     expect(s.txns.firstWhere((t) => t.amountMinor == 9900).category, Category.food);
   });
 
+  test('a choice moved from schema 4 (no raw key) survives a model rename after one load', () async {
+    final o = reading(amount: 9900, at: DateTime(2026, 12, 10, 12), payee: 'acmefoods.4471@okbank');
+    await rec('sms:7', o);
+    var s = await source.load();
+    final ref = s.txns.firstWhere((t) => t.amountMinor == 9900).payeeRef!;
+    // As the 4 → 5 step leaves it: under the name, no raw key.
+    await store.setPayeeCategory(PayeeKey(Direction.debit, ref.key), 'shopping');
+    s = await source.load(); // notes the raw key, once
+    expect((await store.payeeProfile(PayeeKey(Direction.debit, ref.key)))!.rawKeys, {ref.raw});
+    await rec('sms:7', Observation.fromJson({...o.toJson(), 'merchantSuggestion': 'Acme Foods'}));
+    s = await source.load();
+    final t = s.txns.firstWhere((t) => t.amountMinor == 9900);
+    expect(t.title, 'Acme Foods');
+    expect((t.category, t.categoryChosen), (Category.shopping, true));
+  });
+
+  test("an entry made without a payee, then given one with a category: the payee's shows", () async {
+    final saved = await source.addEntry(cash(2000, category: Category.bills));
+    expect((await source.load()).txns.firstWhere((t) => t.amountMinor == 2000).category, Category.bills);
+    await source.editEntry(saved.entryId, cash(2000, payee: 'Corner Store', category: Category.groceries));
+    final t = (await source.load()).txns.firstWhere((t) => t.amountMinor == 2000);
+    expect((t.title, t.category, t.categoryChosen), ('Corner Store', Category.groceries, true));
+  });
+
+  test("a payee choice made on a payment replaces that payment's own; Undo puts both back", () async {
+    var s = await source.load();
+    final swiggy = s.txns.firstWhere((t) => t.title == 'Swiggy');
+    await source.choosePaymentCategory(swiggy.id!, Category.bills);
+    s = await source.load();
+    expect(s.txns.firstWhere((t) => t.id == swiggy.id).category, Category.bills);
+    final undo = await source.chooseCategory(swiggy.payeeRef!, Category.groceries, on: swiggy);
+    s = await source.load();
+    expect(s.txns.where((t) => t.title == 'Swiggy').map((t) => t.category).toSet(), {Category.groceries});
+    await undo();
+    s = await source.load();
+    expect(s.txns.firstWhere((t) => t.id == swiggy.id).category, Category.bills);
+    expect(s.txns.firstWhere((t) => t.title == 'Swiggy' && t.id != swiggy.id).category, Category.food);
+  });
+
   test('a payee category is kept per direction: a refund from Swiggy is not Swiggy spend', () async {
     await rec(
       'sms:9',

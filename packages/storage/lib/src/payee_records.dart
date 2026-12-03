@@ -10,7 +10,7 @@ import 'package:money_ingestion/money_ingestion.dart' show Direction;
 /// display-name key (the app normalises it), [raw] the raw counterparty's key
 /// of the payment it was seen on, if any. A profile is found by [name], else
 /// (the display name changed, e.g. a cleanup rule or the model renamed it) by
-/// [raw]. Equal by all three.
+/// one of the raw keys it was seen with. Equal by all three.
 final class PayeeKey {
   const PayeeKey(this.direction, this.name, {this.raw});
   final Direction direction;
@@ -27,11 +27,11 @@ final class PayeeKey {
 
 /// What the user chose or confirmed about one payee in one direction. Every
 /// field is optional: a cleared choice is null (the row stays).
-final class PayeeProfile {
-  const PayeeProfile({
+final class PayeeRecord {
+  const PayeeRecord({
     required this.direction,
     required this.key,
-    this.rawKey,
+    this.rawKeys = const {},
     this.category,
     this.categoryAt,
     this.usualMinor,
@@ -47,8 +47,8 @@ final class PayeeProfile {
   /// The display-name key it is stored under.
   final String key;
 
-  /// The raw counterparty key last given with a write, if any.
-  final String? rawKey;
+  /// The raw counterparty keys it was seen with (every message form).
+  final Set<String> rawKeys;
 
   /// The category the user chose for every payment with this payee in this
   /// direction (`Category.name`), and when.
@@ -71,4 +71,17 @@ final class PayeeProfile {
   final Map<String, DateTime> fine;
   final DateTime createdAt;
   final DateTime updatedAt;
+}
+
+/// What [LedgerStore.setPayeeCategory] changed, to undo it
+/// ([LedgerStore.undoPayeeCategory]).
+final class PayeeCategoryChange {
+  const PayeeCategoryChange(this.payee, this.before, this.payments);
+  final PayeeKey payee;
+
+  /// The payee's category before (as found, raw match included).
+  final String? before;
+
+  /// The single-payment choices it cleared, by key, with their category.
+  final Map<String, String> payments;
 }

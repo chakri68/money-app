@@ -1065,14 +1065,6 @@ class PayeeProfiles extends Table with TableInfo {
     requiredDuringInsert: true,
     $customConstraints: 'NOT NULL',
   );
-  late final GeneratedColumn<String> rawKey = GeneratedColumn<String>(
-    'raw_key',
-    aliasedName,
-    true,
-    type: DriftSqlType.string,
-    requiredDuringInsert: false,
-    $customConstraints: 'NULL',
-  );
   late final GeneratedColumn<String> category = GeneratedColumn<String>(
     'category',
     aliasedName,
@@ -1141,7 +1133,6 @@ class PayeeProfiles extends Table with TableInfo {
   List<GeneratedColumn> get $columns => [
     direction,
     payeeKey,
-    rawKey,
     category,
     categoryAt,
     usualMinor,
@@ -1176,6 +1167,70 @@ class PayeeProfiles extends Table with TableInfo {
   bool get dontWriteConstraints => true;
 }
 
+class PayeeRawKeys extends Table with TableInfo {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  PayeeRawKeys(this.attachedDatabase, [this._alias]);
+  late final GeneratedColumn<String> direction = GeneratedColumn<String>(
+    'direction',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL',
+  );
+  late final GeneratedColumn<String> payeeKey = GeneratedColumn<String>(
+    'payee_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL',
+  );
+  late final GeneratedColumn<String> rawKey = GeneratedColumn<String>(
+    'raw_key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL',
+  );
+  late final GeneratedColumn<int> addedAt = GeneratedColumn<int>(
+    'added_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL',
+  );
+  @override
+  List<GeneratedColumn> get $columns => [direction, payeeKey, rawKey, addedAt];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'payee_raw_keys';
+  @override
+  Set<GeneratedColumn> get $primaryKey => {direction, payeeKey, rawKey};
+  @override
+  Never map(Map<String, dynamic> data, {String? tablePrefix}) {
+    throw UnsupportedError('TableInfo.map in schema verification code');
+  }
+
+  @override
+  PayeeRawKeys createAlias(String alias) {
+    return PayeeRawKeys(attachedDatabase, alias);
+  }
+
+  @override
+  List<String> get customConstraints => const [
+    'PRIMARY KEY(direction, payee_key, raw_key)',
+  ];
+  @override
+  bool get dontWriteConstraints => true;
+}
+
 class DatabaseAtV5 extends GeneratedDatabase {
   DatabaseAtV5(QueryExecutor e) : super(e);
   late final Observations observations = Observations(this);
@@ -1190,6 +1245,7 @@ class DatabaseAtV5 extends GeneratedDatabase {
   late final ManualEntries manualEntries = ManualEntries(this);
   late final CategoryChoices categoryChoices = CategoryChoices(this);
   late final PayeeProfiles payeeProfiles = PayeeProfiles(this);
+  late final PayeeRawKeys payeeRawKeys = PayeeRawKeys(this);
   late final Index evidenceMessage = Index(
     'evidence_message',
     'CREATE INDEX evidence_message ON evidence (message_id)',
@@ -1227,6 +1283,7 @@ class DatabaseAtV5 extends GeneratedDatabase {
     manualEntries,
     categoryChoices,
     payeeProfiles,
+    payeeRawKeys,
     evidenceMessage,
     evidenceTxn,
     evidenceReference,

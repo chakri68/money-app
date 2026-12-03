@@ -38,7 +38,7 @@ screens only via F4, settings only via F5. Each feature gets a preview sample.
 **Phase 1: Less typing**
 - T5 Quick add from anywhere: home-screen widget (amount keypad deep link + today's spend), quick-settings tile ("Add payment"), launcher shortcuts ("Add cash", "Review"). All via F4.
 - T6 Smart defaults: the add sheet suggests payee chips (recent/frequent), the usual amount and category from payee memory.
-- T7 Ask once: a new payee landing in "Other" → one Nudge ("Swiggy Instamart → Groceries?") with category actions; remembered in payee memory; batched (max one per hour), never for people.
+- T7 Ask once: a new payee landing in "Other" → one Nudge ("Swiggy Instamart → Groceries?") with category actions; remembered in payee memory; batched (max one per hour), never for people. Note (T2 review): a renamed payee has `count == 0` in its facts (facts are keyed by display name) while its choices are still found by raw key: "new payee" must also mean no stored profile; use `markAsked`/`askedCategoryAt` so it asks once.
 
 **Phase 2: Where you stand**
 - T8 Budgets: monthly total and optional per-category budgets (Prefs); Overview "₹X left · ₹Y/day"; alert at 80% and 100% once per month per budget (Nudge).
@@ -55,7 +55,7 @@ screens only via F4, settings only via F5. Each feature gets a preview sample.
 **Phase 4: Trust**
 - T15 App lock and privacy tile: biometric/device credential on open and after N minutes in background; privacy mode toggle as a quick-settings tile; recents screenshot blocked when locked.
 - T16 Encrypted backup and restore: versioned export (ledger, blobs, prefs) with a passphrase; optional Google Drive appdata upload (user signs in themselves); restore on a fresh install; a backup reminder Nudge if none in 30 days. A background job (ADR-002).
-- T17 Unusual charge alerts: anomaly scores from insights after each apply → Nudge for high scores (new merchant over a threshold, far above usual, odd hour); thresholds in Prefs; "This is fine" teaches payee memory.
+- T17 Unusual charge alerts: anomaly scores from insights after each apply → Nudge for high scores (new merchant over a threshold, far above usual, odd hour); thresholds in Prefs; "This is fine" teaches payee memory. Notes (T2 review): a payee with a stored profile is not "new" even when its facts show `count == 0` (renamed); `setPayeeFine` stores only when, so for `farAboveUsual` also store the amount accepted (the `fine` JSON can carry it) or any later amount would pass.
 
 **Phase 5: Recall**
 - T18 Ask: plain-language questions → the local model outputs a JSON `QuerySpec` only (period, filters, measure), validated by code against the schema and the ledger's known payees/categories; insights computes the answer; the model never produces numbers (ADR-003 spirit). Shows the query it ran ("Swiggy, Nov 2026, spent") and the matching payments.

@@ -31,7 +31,7 @@ void main() {
     test('nothing chosen: no profile', () async {
       expect(await store.payeeProfile(shop), isNull);
       expect(await store.payeeProfiles([shop]), isEmpty);
-      expect(await store.payeeProfiles(), isEmpty);
+      expect(await store.allPayeeProfiles(), isEmpty);
     });
 
     test('each typed write sets its field and keeps the others', () async {
@@ -46,7 +46,7 @@ void main() {
       final p = (await store.payeeProfile(shop))!;
       expect(p.direction, Direction.debit);
       expect(p.key, 'corner shop');
-      expect(p.rawKey, 'cornershop.123@okbank');
+      expect(p.rawKeys, {'cornershop.123@okbank'});
       expect(p.category, 'groceries');
       expect(p.categoryAt, fixedClock);
       expect(p.usualMinor, 25000);
@@ -84,11 +84,11 @@ void main() {
       );
 
       await store.setPayeeUsualAmount(renamed, 9900);
-      final all = await store.payeeProfiles();
-      final now = all[const PayeeKey(Direction.debit, 'corner store', raw: 'cornershop.123@okbank')]!;
+      final all = {for (final p in await store.allPayeeProfiles()) p.key: p};
+      final now = all['corner store']!;
       expect((now.category, now.categoryAt, now.usualMinor), ('groceries', fixedClock, 9900));
       // The old one stays: another payee may still show under that name.
-      final old = all[const PayeeKey(Direction.debit, 'corner shop', raw: 'cornershop.123@okbank')]!;
+      final old = all['corner shop']!;
       expect((old.category, old.usualMinor), ('groceries', null));
       expect(all, hasLength(2));
     });
@@ -99,6 +99,72 @@ void main() {
       await store.setPayeeCategory(const PayeeKey(Direction.debit, 'b', raw: 'r'), 'bills');
       expect((await store.payeeProfile(const PayeeKey(Direction.debit, 'a', raw: 'r')))!.category, 'food');
       expect((await store.payeeProfile(const PayeeKey(Direction.debit, 'c', raw: 'r')))!.category, 'bills');
+    });
+
+    test('a profile keeps every raw key it was seen with: each message form finds it after a rename', () async {
+      await store.setPayeeCategory(shop, 'groceries');
+      await store.notePayeeRawKeys([
+        const PayeeKey(Direction.debit, 'corner shop', raw: 'pyu*cornershop blr'),
+        const PayeeKey(Direction.debit, 'corner shop', raw: 'cornershop.123@okbank'), // known: no write
+        const PayeeKey(Direction.debit, 'nobody', raw: 'x'), // no profile: nothing
+      ]);
+      expect((await store.payeeProfile(shop))!.rawKeys, {'cornershop.123@okbank', 'pyu*cornershop blr'});
+      expect(await store.allPayeeProfiles(), hasLength(1));
+      for (final raw in ['cornershop.123@okbank', 'pyu*cornershop blr']) {
+        expect((await store.payeeProfile(PayeeKey(Direction.debit, 'corner store', raw: raw)))!.category, 'groceries');
+      }
+    });
+
+    test('a profile moved from schema 4 (no raw key) gains its raw keys once, then is found after a rename', () async {
+      await store.setPayeeCategory(const PayeeKey(Direction.debit, 'acme'), 'shopping');
+      expect((await store.payeeProfile(const PayeeKey(Direction.debit, 'acme')))!.rawKeys, isEmpty);
+      const seen = PayeeKey(Direction.debit, 'acme', raw: 'acme.4471@okbank');
+      final before = (await store.payeeProfile(seen))!.updatedAt;
+      now = now.add(const Duration(hours: 1));
+      await store.notePayeeRawKeys([seen]);
+      await store.notePayeeRawKeys([seen]);
+      final p = (await store.payeeProfile(seen))!;
+      expect(p.rawKeys, {'acme.4471@okbank'});
+      expect(p.updatedAt, before, reason: 'no choice changed');
+      expect(
+        (await store.payeeProfile(const PayeeKey(Direction.debit, 'acme foods', raw: 'acme.4471@okbank')))!.category,
+        'shopping',
+      );
+    });
+
+    test("a payee choice made on a payment clears that payment's own choice; undo puts both back", () async {
+      await store.chooseCategory('txn:txn:7', 'bills');
+      await store.chooseCategory('manual:2', 'food');
+      await store.chooseCategory('txn:txn:8', 'travel');
+      await store.setPayeeCategory(shop, 'shopping');
+      final change = await store.setPayeeCategory(shop, 'groceries', payments: ['txn:txn:7', 'manual:2', 'txn:txn:9']);
+      expect(await store.categoryChoices(), {'txn:txn:8': 'travel'});
+      expect((await store.payeeProfile(shop))!.category, 'groceries');
+      expect(change.before, 'shopping');
+      expect(change.payments, {'txn:txn:7': 'bills', 'manual:2': 'food'});
+      await store.undoPayeeCategory(change);
+      expect(await store.categoryChoices(), {'txn:txn:7': 'bills', 'manual:2': 'food', 'txn:txn:8': 'travel'});
+      expect((await store.payeeProfile(shop))!.category, 'shopping');
+    });
+
+    test('an entry edited to have a payee and a category: the payee choice replaces its own', () async {
+      final saved = await store.addManual(
+        ManualInput(amountMinor: 100, direction: Direction.debit, occurredAt: t0, category: 'bills'),
+      );
+      expect(await store.categoryChoices(), {saved.entry.messageId: 'bills'});
+      await store.editManual(
+        saved.entry.id,
+        ManualInput(
+          amountMinor: 100,
+          direction: Direction.debit,
+          occurredAt: t0,
+          payee: 'Corner Store',
+          category: 'groceries',
+          categoryPayee: const PayeeKey(Direction.debit, 'corner store', raw: 'corner store'),
+        ),
+      );
+      expect(await store.categoryChoices(), isEmpty);
+      expect((await store.payeeProfile(const PayeeKey(Direction.debit, 'corner store')))!.category, 'groceries');
     });
 
     test('a usual amount must be above zero', () async {
@@ -131,6 +197,7 @@ void main() {
       await s.close();
       final raw = sqlite3.open(path);
       raw.execute('DROP TABLE payee_profiles');
+      raw.execute('DROP TABLE payee_raw_keys');
       raw.execute('PRAGMA user_version = 4');
       final rows = {
         'payee:debit:corner shop': ('groceries', 1),
@@ -210,14 +277,14 @@ void main() {
     }
 
     Future<void> expectMoved(LedgerStore s, {bool written = false}) async {
-      final all = await s.payeeProfiles();
-      String? cat(Direction d, String k) => all[PayeeKey(d, k)]?.category;
+      final all = {for (final p in await s.allPayeeProfiles()) (p.direction, p.key): p};
+      String? cat(Direction d, String k) => all[(d, k)]?.category;
       expect(all, hasLength(4));
       expect(cat(Direction.debit, 'corner shop'), 'groceries');
       expect(cat(Direction.credit, 'corner shop'), 'transfers');
       expect(cat(Direction.debit, 'swiggy'), 'groceries');
       expect(cat(Direction.credit, 'swiggy'), 'food');
-      final p = all[const PayeeKey(Direction.debit, 'corner shop')]!;
+      final p = all[(Direction.debit, 'corner shop')]!;
       expect((p.categoryAt, p.createdAt), (_ms(1), _ms(1)));
       if (!written) expect(p.updatedAt, _ms(1));
       // Per-payment choices stay where they were; payee rows are no longer read.
@@ -248,7 +315,7 @@ void main() {
         await v4File();
         final raw = sqlite3.open(path);
         raw.execute(
-          'CREATE TABLE payee_profiles (direction TEXT NOT NULL, payee_key TEXT NOT NULL, raw_key TEXT NULL, '
+          'CREATE TABLE payee_profiles (direction TEXT NOT NULL, payee_key TEXT NOT NULL, '
           'category TEXT NULL, category_at INTEGER NULL, usual_minor INTEGER NULL, display_name TEXT NULL, '
           'asked_category_at INTEGER NULL, fine TEXT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, '
           'PRIMARY KEY (direction, payee_key))',
@@ -284,7 +351,7 @@ void main() {
         final stores = await Future.wait([LedgerStore.openReady(connect), LedgerStore.openReady(connect)]);
         await Future.wait([
           stores[0].setPayeeUsualAmount(const PayeeKey(Direction.debit, 'corner shop'), 100),
-          stores[1].payeeProfiles(),
+          stores[1].allPayeeProfiles(),
         ]);
         await expectMoved(stores[1], written: true);
         expect((await stores[1].payeeProfile(const PayeeKey(Direction.debit, 'corner shop')))!.usualMinor, 100);

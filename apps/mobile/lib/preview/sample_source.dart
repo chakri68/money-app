@@ -179,6 +179,7 @@ class SampleMoneySource extends ChangeNotifier
       verified: false,
       entry: TxnEntry(id: id, payee: i.payee, accountId: i.accountId, note: i.note),
       named: name != null,
+      payeeRef: PayeeRef.entered(i.payee, credit: i.credit),
     );
   }
 
@@ -212,6 +213,7 @@ class SampleMoneySource extends ChangeNotifier
     if (category == null) return;
     final t = _entryTxn(id, input);
     if (t.payeeRef case final payee?) {
+      _paymentChoices.remove(t.id);
       _update(payee, (c) => _with(c, category: () => category));
     } else {
       _paymentChoices[t.id!] = category;
@@ -248,8 +250,16 @@ class SampleMoneySource extends ChangeNotifier
   // renamed payee by its raw counterparty).
 
   @override
-  Future<void> chooseCategory(PayeeRef payee, Category? category) async =>
-      _update(payee, (c) => _with(c, category: () => category));
+  Future<Undo> chooseCategory(PayeeRef payee, Category? category, {Txn? on}) async {
+    final before = _payees[payee]?.category;
+    final id = on?.id;
+    final own = id == null ? null : _paymentChoices.remove(id);
+    _update(payee, (c) => _with(c, category: () => category));
+    return () async {
+      if (id != null && own != null) _paymentChoices[id] = own;
+      _update(payee, (c) => _with(c, category: () => before));
+    };
+  }
 
   @override
   Future<void> setUsualAmount(PayeeRef payee, int? amountMinor) async {

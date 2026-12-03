@@ -177,7 +177,7 @@ void main() {
       await s.settle('sms:2', const NotPayment());
       await s.close();
       final raw = sqlite3.open(path);
-      for (final t in ['split_shares', 'splits', 'people', 'manual_entries', 'category_choices', 'payee_profiles']) {
+      for (final t in ['split_shares', 'splits', 'people', 'manual_entries', 'category_choices', 'payee_profiles', 'payee_raw_keys']) {
         raw.execute('DROP TABLE $t');
       }
       raw.execute('PRAGMA user_version = 2');
@@ -212,7 +212,7 @@ void main() {
       final id = await post(s, 'sms:1', reading(amount: 1000));
       await s.close();
       final raw = sqlite3.open(path);
-      for (final t in ['split_shares', 'splits', 'manual_entries', 'category_choices', 'payee_profiles']) {
+      for (final t in ['split_shares', 'splits', 'manual_entries', 'category_choices', 'payee_profiles', 'payee_raw_keys']) {
         raw.execute('DROP TABLE $t');
       }
       raw.execute("INSERT INTO people (name, name_key, created_at) VALUES ('Asha', 'asha', 1)");
@@ -240,7 +240,7 @@ void main() {
         final id = await post(s, 'sms:1', reading(amount: 1000));
         await s.close();
         final raw = sqlite3.open(path);
-        for (final t in ['split_shares', 'splits', 'people', 'manual_entries', 'category_choices', 'payee_profiles']) {
+        for (final t in ['split_shares', 'splits', 'people', 'manual_entries', 'category_choices', 'payee_profiles', 'payee_raw_keys']) {
           raw.execute('DROP TABLE $t');
         }
         raw.execute('PRAGMA user_version = 2');

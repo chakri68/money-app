@@ -235,17 +235,14 @@ class CategoryChoices extends Table {
 
 /// Payee memory (foundation F2): what the user chose or confirmed about a
 /// payee in one direction (`debit`: payments to them, `credit`: from them).
-/// [payeeKey] is the app's display-name key; [rawKey] the raw counterparty's
-/// key of the payment last written with, to find the profile again when the
-/// display name changes. Kept apart from the ledger's own tables, so no
-/// re-read or reconcile pass touches it. Since schema 5; the payee keys of
-/// [CategoryChoices] were moved here.
+/// [payeeKey] is the app's display-name key. Kept apart from the ledger's own
+/// tables, so no re-read or reconcile pass touches it. Since schema 5; the
+/// payee keys of [CategoryChoices] were moved here.
 @DataClassName('PayeeProfileRow')
 class PayeeProfiles extends Table {
   /// `Direction.name`.
   TextColumn get direction => text()();
   TextColumn get payeeKey => text()();
-  TextColumn get rawKey => text().nullable()();
 
   /// `Category.name`, and when it was chosen.
   TextColumn get category => text().nullable()();
@@ -265,6 +262,20 @@ class PayeeProfiles extends Table {
   Set<Column> get primaryKey => {direction, payeeKey};
 }
 
+/// The raw counterparty keys a payee profile was seen with (every message
+/// form: a card descriptor, a UPI id...), so the profile is found again when
+/// the payee's display name changes. Since schema 5.
+@DataClassName('PayeeRawKeyRow')
+class PayeeRawKeys extends Table {
+  TextColumn get direction => text()();
+  TextColumn get payeeKey => text()();
+  TextColumn get rawKey => text()();
+  IntColumn get addedAt => integer()();
+
+  @override
+  Set<Column> get primaryKey => {direction, payeeKey, rawKey};
+}
+
 @DriftDatabase(
   tables: [
     Observations,
@@ -279,6 +290,7 @@ class PayeeProfiles extends Table {
     ManualEntries,
     CategoryChoices,
     PayeeProfiles,
+    PayeeRawKeys,
   ],
 )
 class LedgerDatabase extends _$LedgerDatabase {
@@ -286,7 +298,8 @@ class LedgerDatabase extends _$LedgerDatabase {
 
   /// 1: the first ledger. 2: `user_decisions`. 3: `people`, `splits`,
   /// `split_shares`. 4: `manual_entries`, `category_choices`. 5:
-  /// `payee_profiles`, with the payee keys of `category_choices` moved in.
+  /// `payee_profiles` (the payee keys of `category_choices` moved in) and
+  /// `payee_raw_keys`.
   @override
   int get schemaVersion => 5;
 
@@ -321,6 +334,7 @@ class LedgerDatabase extends _$LedgerDatabase {
       },
       from4To5: (m, schema) async {
         await m.create(schema.payeeProfiles);
+        await m.create(schema.payeeRawKeys);
         await movePayeeChoices(m.database);
       },
     ),

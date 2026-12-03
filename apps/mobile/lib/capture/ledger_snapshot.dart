@@ -8,7 +8,7 @@ import '../app/entry_actions.dart';
 import '../app/insights.dart' show AnomalyReason, monthToDate, paymentsOf;
 import '../app/money_source.dart';
 import '../app/payee.dart';
-import '../app/payee_memory.dart' hide PayeeProfile;
+import '../app/payee_memory.dart';
 import '../app/review_actions.dart';
 import '../app/snapshot.dart';
 import '../app/split_actions.dart';
@@ -84,6 +84,7 @@ Future<MoneySnapshot> snapshotFromLedger(
         at: at,
         title: name ?? (credit ? 'Money received' : 'Payment'),
         named: name != null,
+        payeeRef: payee,
         payee: t.counterparty,
         merchant: p.merchant,
         amountMinor: t.amountMinor,
@@ -224,15 +225,25 @@ Future<MoneySnapshot> snapshotFromLedger(
 Category? categoryNamed(String? name) => Category.values.where((c) => c.name == name).firstOrNull;
 
 /// Payee memory's stored choices for [payees] (one read): each found by its
-/// name, else by its raw counterparty (the display name changed).
+/// name, else by one of its raw counterparties (the display name changed).
+/// A name whose payments match different profiles by raw key gets the
+/// newest, as the ledger's own rule.
 Future<Map<PayeeRef, PayeeChoices>> payeeChoicesOf(LedgerStore ledger, Iterable<PayeeRef> payees) async {
   final keys = {for (final p in payees) payeeKeyOf(p): p};
   final found = await ledger.payeeProfiles(keys.keys);
-  final out = <PayeeRef, PayeeChoices>{};
+  final best = <PayeeRef, PayeeRecord>{};
   for (final MapEntry(:key, value: profile) in found.entries) {
-    out.putIfAbsent(keys[key]!, () => payeeChoicesFrom(profile));
+    final ref = keys[key]!;
+    final had = best[ref];
+    if (had == null ||
+        had.key != ref.key &&
+            (profile.key == ref.key ||
+                profile.updatedAt.isAfter(had.updatedAt) ||
+                (profile.updatedAt == had.updatedAt && profile.key.compareTo(had.key) < 0))) {
+      best[ref] = profile;
+    }
   }
-  return out;
+  return {for (final MapEntry(:key, :value) in best.entries) key: payeeChoicesFrom(value)};
 }
 
 /// [p] as the ledger keys it.
@@ -240,7 +251,7 @@ PayeeKey payeeKeyOf(PayeeRef p) => PayeeKey(p.credit ? Direction.credit : Direct
 
 /// A stored profile as payee memory reads it (a category or reason this
 /// build does not know is left out).
-PayeeChoices payeeChoicesFrom(PayeeProfile p) => PayeeChoices(
+PayeeChoices payeeChoicesFrom(PayeeRecord p) => PayeeChoices(
   category: categoryNamed(p.category),
   usualMinor: p.usualMinor,
   displayName: p.displayName,
@@ -492,9 +503,28 @@ class LedgerMoneySource extends ChangeNotifier
     if (!status.supported) throw coreBuild;
     final trackFrom = await loadTrackFrom(api, now: now);
     final model = await modelInstalled(api);
-    return _read(
-      (store) => snapshotFromLedger(store, trackFrom: trackFrom, now: now(), modelInstalled: model, textsOf: _texts),
-    );
+    return _read((store) async {
+      final s = await snapshotFromLedger(
+        store,
+        trackFrom: trackFrom,
+        now: now(),
+        modelInstalled: model,
+        textsOf: _texts,
+      );
+      // Upkeep, not long work: notes each listed payee's raw counterparty on
+      // its profile, so a later change of display name still finds it
+      // (profiles moved from schema 4 have none). Writes only what is
+      // missing: once, then nothing.
+      try {
+        await store.notePayeeRawKeys([
+          for (final t in s.txns)
+            if (t.payeeRef case final p?) payeeKeyOf(p),
+        ]);
+      } on Object catch (e) {
+        debugPrint('Payee raw keys not noted: ${e.runtimeType}');
+      }
+      return s;
+    });
   }
 
   /// The stored text of [messageIds] (SMS only; saved state, never logged).
@@ -667,8 +697,14 @@ class LedgerMoneySource extends ChangeNotifier
   // Payee memory (PayeeActions): one small write each, then the screens reload.
 
   @override
-  Future<void> chooseCategory(PayeeRef payee, Category? category) =>
-      _payeeWrite((store) => store.setPayeeCategory(payeeKeyOf(payee), category?.name));
+  Future<Undo> chooseCategory(PayeeRef payee, Category? category, {Txn? on}) async {
+    final payments = [if (on?.id case final id?) txnCategoryKey(id), ?on?.entry?.id];
+    final change = await _read(
+      (store) => store.setPayeeCategory(payeeKeyOf(payee), category?.name, payments: payments),
+    );
+    changed();
+    return () => _payeeWrite((store) => store.undoPayeeCategory(change));
+  }
 
   @override
   Future<void> setUsualAmount(PayeeRef payee, int? amountMinor) =>

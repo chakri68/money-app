@@ -1220,6 +1220,7 @@ final class Schema5 extends i0.VersionedSchema {
     manualEntries,
     categoryChoices,
     payeeProfiles,
+    payeeRawKeys,
     evidenceMessage,
     evidenceTxn,
     evidenceReference,
@@ -1428,10 +1429,20 @@ final class Schema5 extends i0.VersionedSchema {
         _column_57,
         _column_58,
         _column_59,
-        _column_60,
         _column_37,
         _column_12,
       ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape12 payeeRawKeys = Shape12(
+    source: i0.VersionedTable(
+      entityName: 'payee_raw_keys',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(direction, payee_key, raw_key)'],
+      columns: [_column_21, _column_53, _column_60, _column_61],
       attachedDatabase: database,
     ),
     alias: null,
@@ -1464,8 +1475,6 @@ class Shape11 extends i0.VersionedTable {
       columnsByName['direction']! as i1.GeneratedColumn<String>;
   i1.GeneratedColumn<String> get payeeKey =>
       columnsByName['payee_key']! as i1.GeneratedColumn<String>;
-  i1.GeneratedColumn<String> get rawKey =>
-      columnsByName['raw_key']! as i1.GeneratedColumn<String>;
   i1.GeneratedColumn<String> get category =>
       columnsByName['category']! as i1.GeneratedColumn<String>;
   i1.GeneratedColumn<int> get categoryAt =>
@@ -1494,21 +1503,13 @@ i1.GeneratedColumn<String> _column_53(String aliasedName) =>
     );
 i1.GeneratedColumn<String> _column_54(String aliasedName) =>
     i1.GeneratedColumn<String>(
-      'raw_key',
-      aliasedName,
-      true,
-      type: i1.DriftSqlType.string,
-      $customConstraints: 'NULL',
-    );
-i1.GeneratedColumn<String> _column_55(String aliasedName) =>
-    i1.GeneratedColumn<String>(
       'category',
       aliasedName,
       true,
       type: i1.DriftSqlType.string,
       $customConstraints: 'NULL',
     );
-i1.GeneratedColumn<int> _column_56(String aliasedName) =>
+i1.GeneratedColumn<int> _column_55(String aliasedName) =>
     i1.GeneratedColumn<int>(
       'category_at',
       aliasedName,
@@ -1516,7 +1517,7 @@ i1.GeneratedColumn<int> _column_56(String aliasedName) =>
       type: i1.DriftSqlType.int,
       $customConstraints: 'NULL',
     );
-i1.GeneratedColumn<int> _column_57(String aliasedName) =>
+i1.GeneratedColumn<int> _column_56(String aliasedName) =>
     i1.GeneratedColumn<int>(
       'usual_minor',
       aliasedName,
@@ -1524,7 +1525,7 @@ i1.GeneratedColumn<int> _column_57(String aliasedName) =>
       type: i1.DriftSqlType.int,
       $customConstraints: 'NULL',
     );
-i1.GeneratedColumn<String> _column_58(String aliasedName) =>
+i1.GeneratedColumn<String> _column_57(String aliasedName) =>
     i1.GeneratedColumn<String>(
       'display_name',
       aliasedName,
@@ -1532,7 +1533,7 @@ i1.GeneratedColumn<String> _column_58(String aliasedName) =>
       type: i1.DriftSqlType.string,
       $customConstraints: 'NULL',
     );
-i1.GeneratedColumn<int> _column_59(String aliasedName) =>
+i1.GeneratedColumn<int> _column_58(String aliasedName) =>
     i1.GeneratedColumn<int>(
       'asked_category_at',
       aliasedName,
@@ -1540,13 +1541,42 @@ i1.GeneratedColumn<int> _column_59(String aliasedName) =>
       type: i1.DriftSqlType.int,
       $customConstraints: 'NULL',
     );
-i1.GeneratedColumn<String> _column_60(String aliasedName) =>
+i1.GeneratedColumn<String> _column_59(String aliasedName) =>
     i1.GeneratedColumn<String>(
       'fine',
       aliasedName,
       true,
       type: i1.DriftSqlType.string,
       $customConstraints: 'NULL',
+    );
+
+class Shape12 extends i0.VersionedTable {
+  Shape12({required super.source, required super.alias}) : super.aliased();
+  i1.GeneratedColumn<String> get direction =>
+      columnsByName['direction']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get payeeKey =>
+      columnsByName['payee_key']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get rawKey =>
+      columnsByName['raw_key']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<int> get addedAt =>
+      columnsByName['added_at']! as i1.GeneratedColumn<int>;
+}
+
+i1.GeneratedColumn<String> _column_60(String aliasedName) =>
+    i1.GeneratedColumn<String>(
+      'raw_key',
+      aliasedName,
+      false,
+      type: i1.DriftSqlType.string,
+      $customConstraints: 'NOT NULL',
+    );
+i1.GeneratedColumn<int> _column_61(String aliasedName) =>
+    i1.GeneratedColumn<int>(
+      'added_at',
+      aliasedName,
+      false,
+      type: i1.DriftSqlType.int,
+      $customConstraints: 'NOT NULL',
     );
 i0.MigrationStepWithVersion migrationSteps({
   required Future<void> Function(i1.Migrator m, Schema2 schema) from1To2,

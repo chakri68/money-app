@@ -129,12 +129,18 @@ final class PayeeMemory {
   Map<PayeeRef, PayeeProfile> profiles(Iterable<PayeeRef> payees) => {for (final p in payees) p: of(p)};
 }
 
+/// Puts back what a write changed (a snackbar's Undo).
+typedef Undo = Future<void> Function();
+
 /// The write side: one small saved-state write per call, on a user's tap
 /// (ADR-002); the source tells the screens to reload after.
 abstract interface class PayeeActions {
   /// Every payment with [payee] (in its direction) shows [category]; null
   /// forgets the choice (the model's or the keyword table's pick shows).
-  Future<void> chooseCategory(PayeeRef payee, Category? category);
+  /// Chosen [on] a payment, that payment's own earlier choice is cleared in
+  /// the same write, so the newer choice shows. Completes with the Undo of
+  /// both.
+  Future<Undo> chooseCategory(PayeeRef payee, Category? category, {Txn? on});
 
   /// The user confirmed [amountMinor] (above zero) as [payee]'s usual
   /// amount; null forgets it.

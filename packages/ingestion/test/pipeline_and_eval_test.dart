@@ -74,6 +74,8 @@ void main() {
           '  "counterparty": "zomato.payu@hdfcbank", "url": "https://x.y/a", "category": "food",\n} \n```');
       expect(r.outcome, EvalOutcome.correct);
       expect(r.validated!.observation.counterparty, 'zomato.payu@hdfcbank');
+      expect(r.tolerated, isTrue, reason: 'counted apart in the self-test');
+      expect(scoreOutput(byId('cc-upi'), '```json\n{"amount":"450.00","direction":"debit"}\n```').tolerated, isFalse);
     });
 
     test('extra fields, a number amount and an unknown category never fail a reading', () {

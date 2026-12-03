@@ -16,6 +16,16 @@ void main() {
       expect(() => Money.parse('', 'INR'), throwsFormatException);
     });
 
+    test('rejects amounts too long to be real (never wraps around)', () {
+      expect(Money.parse('9999999999999.99', 'INR').minor, 999999999999999);
+      expect(Money.parse('0009,999,999,999,999', 'INR').minor, 999999999999900);
+      final outOfRange = throwsA(isA<AmountOutOfRange>());
+      expect(() => Money.parse('99999999999999', 'INR'), outOfRange);
+      expect(() => Money.parse('99999999999999999', 'INR'), outOfRange, reason: 'would wrap');
+      expect(() => Money.parse('99999999999999999999', 'INR'), outOfRange);
+      expect(() => Money.parse('100000000000000000000.0', 'INR'), outOfRange);
+    });
+
     test('never mixes currencies', () {
       expect(() => Money.inr(100) + Money(100, 'USD'),
           throwsA(isA<CurrencyMismatch>()));

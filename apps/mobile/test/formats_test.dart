@@ -60,6 +60,9 @@ class JobApi extends FakeCaptureApi {
   /// Bodies the fake model fails on (throws), every time.
   Set<String> failOn = {};
 
+  /// Bodies the fake model answers with this raw text (synthetic).
+  Map<String, String> rawOn = {};
+
   @override
   Future<({String raw, int ms})> llmPropose(String system, String message) async {
     proposeCalls++;
@@ -68,6 +71,7 @@ class JobApi extends FakeCaptureApi {
     final input = RegExp(r'^Sender: (\S+)\nSMS: ([\s\S]*)$').firstMatch(message)!;
     senders.add(input.group(1)!);
     final body = input.group(2)!;
+    if (rawOn[body] case final raw?) return (raw: raw, ms: 5);
     var amount = RegExp(r'Rs\.([0-9,]+\.[0-9]{2})').firstMatch(body)!.group(1)!;
     if (wrongOn.contains(body)) amount = '1.00';
     final dir = body.contains('Received') ? 'credit' : 'debit';

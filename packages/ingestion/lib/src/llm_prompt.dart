@@ -22,7 +22,7 @@ Fields:
 - account: the user's masked account or card number after "A/c", "Acct", "Card", "XX", "*" or "ending", e.g. "XX1234" or "4321". Never digits from a UPI ID, phone number, reference or date.
 - reference: the transaction code after "Ref", "UPI Ref", "RRN" or "UTR", or a NEFT/IMPS code; only the code. In "Cr-ABCD0001234-NAME-...-ABCDN12345678901" the first code is the branch IFSC, the reference is the last one. Never a name; null if there is no code.
 - counterparty: who the user paid or was paid by, exactly as written: the full name or UPI ID. Never the user's own bank or account.
-- merchant_name: the short everyday name of a business counterparty, from its letters: "acmestyle.40912345@okicici" is "Acme Style", "PYU*ACMEFOODS BLR" is "Acme Foods" (drop store numbers, rzp/payu/pyu/pos, cities, Pvt/Ltd). null for a private person or no counterparty.
+- merchant_name: the short everyday name of a business counterparty, from its letters: "acmestyle.71820456@okicici" is "Acme Style", "PYU*ACMEFOODS BLR" is "Acme Foods" (drop store numbers, rzp/payu/pyu/pos, cities, Pvt/Ltd). null for a private person or no counterparty.
 - category: one of "food" (restaurants, cafes, food delivery), "groceries", "transport" (cabs, fuel, travel), "shopping", "bills" (utilities, phone, rent, insurance, card bills), "subscriptions" (streaming, apps), "investments" (funds, SIPs, stocks), "transfers" (to or from a person or own account), "income" (salary, interest, refunds, cashback), "other". null only for offers, OTPs or balance-only messages.
 
 Examples:
@@ -61,11 +61,11 @@ SMS: INR 12,000.00 deposited in HDFC Bank A/c XX1111 for NEFT Cr-ABCD0001234-ACM
 {"amount":"12,000.00","direction":"credit","kind":"transaction","account":"XX1111","reference":"ABCDN12345678901","counterparty":"ACME LABS PRIVATE LIMITED","merchant_name":"Acme Labs","category":"income"}
 
 Sender: VM-HDFCBK-S
-SMS: Sent Rs.2,340.00
+SMS: Sent Rs.1,875.00
 From HDFC Bank A/C *1111
-To acmestyle.40912345@hdfcbank
+To acmestyle.71820456@hdfcbank
 Ref 523456789012
-{"amount":"2,340.00","direction":"debit","kind":"transaction","account":"1111","reference":"523456789012","counterparty":"acmestyle.40912345@hdfcbank","merchant_name":"Acme Style","category":"shopping"}
+{"amount":"1,875.00","direction":"debit","kind":"transaction","account":"1111","reference":"523456789012","counterparty":"acmestyle.71820456@hdfcbank","merchant_name":"Acme Style","category":"shopping"}
 
 Sender: AX-ICICIB-S
 SMS: INR 640.00 spent using ICICI Bank Card XX3333 on PYU*ACMEFOODS BLR. Avl Limit: INR 52,000.00

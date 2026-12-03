@@ -75,6 +75,16 @@ void main() {
       'bad JSON': FieldProposal.fromJson(parseModelJson('```json\n{"amount": "299.00", "direction": "deb') ?? const {}),
       'amount not in the message': const FieldProposal(amount: '2990000', direction: 'debit', kind: 'transaction'),
       'amount disagrees with the text': const FieldProposal(amount: '4455', direction: 'debit', kind: 'transaction'),
+      // Digits doubled past any real amount: must not throw.
+      '20-digit number': FieldProposal.fromJson(
+          parseModelJson('{"amount": 99999999999999999999, "direction": "debit", "kind": "transaction"}')!),
+      '20-digit string': const FieldProposal(amount: '99999999999999999999', direction: 'debit', kind: 'transaction'),
+      '16-digit string': const FieldProposal(amount: '9999999999999999', direction: 'debit', kind: 'transaction'),
+      // Same amount, no direction: nothing against the basic reading.
+      'no direction': const FieldProposal(amount: '299.00', kind: 'transaction'),
+      'direction neither debit nor credit': const FieldProposal(amount: '299.00', direction: 'sent', kind: 'transaction'),
+      // The validator overrules "upcoming" when the text has no future wording.
+      'upcoming without future wording': const FieldProposal(amount: '9999.0.0', direction: 'debit', kind: 'upcoming'),
     };
     for (final MapEntry(key: name, value: p) in cases.entries) {
       test('$name: the basic parser\'s reading stands, unverified', () {
@@ -99,6 +109,33 @@ void main() {
         final o = resolveReading(sent, RuleBook(), ai: FieldProposal(kind: k), model: 'g');
         expect(o.status, ObservationStatus.needsReview, reason: k);
         expect(o.parser, 'ai:g', reason: k);
+      }
+    });
+
+    test('a direction the text does not back is a disagreement: review', () {
+      final o = resolveReading(sent, RuleBook(),
+          ai: const FieldProposal(amount: '299.00', direction: 'credit', kind: 'transaction'), model: 'g');
+      expect(o.status, ObservationStatus.needsReview);
+      expect(o.parser, 'ai:g');
+    });
+
+    test('"upcoming" with future wording and a garbled amount stays out of the total', () {
+      const later = 'Rs.299.00 will be debited from A/c 4455 on 05-12-26 towards Streamly Media';
+      final o = resolveReading(later, RuleBook(),
+          ai: const FieldProposal(amount: '99999999999999999999', direction: 'debit', kind: 'upcoming'), model: 'g');
+      expect(o.movesMoney, isFalse);
+      expect(o.parser, 'ai:g');
+    });
+
+    test('a long amount in the message itself never throws', () {
+      const long = 'Rs.299.00 debited from A/c 4455 to Streamly Media. Ref Rs.99999999999999999999';
+      expect(() => validateProposal(long, const FieldProposal(amount: '299.00', direction: 'debit'), parserId: 'x'),
+          returnsNormally);
+      for (final n in ['9999999999999999', '99999999999999999999']) {
+        final huge = 'Rs.$n debited from A/c 4455 to Streamly Media';
+        expect(parseGenericSms(huge).status, ObservationStatus.needsReview, reason: n);
+        expect(() => resolveReading(huge, RuleBook([ruleFor(sent)]), ai: FieldProposal(amount: n, direction: 'debit')),
+            returnsNormally, reason: n);
       }
     });
 

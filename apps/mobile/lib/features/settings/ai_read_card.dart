@@ -55,6 +55,7 @@ class AiReadCard extends StatelessWidget {
               hasModel
                   ? '$read of $total money messages read'
                         '${review > 0 ? ' · $review need review' : ''}'
+                        '${stats.unusable > 0 ? ' · ${stats.unusable} readings unusable' : ''}'
                   : 'Install a local model above: it reads every money message.',
               style: t.bodySmall,
             ),

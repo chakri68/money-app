@@ -10,12 +10,18 @@ import 'source_message.dart';
 /// Extracts the JSON object from model text: handles ```json fences, and
 /// tolerates small syntax slips a small model makes (`//` comments, stray or
 /// trailing commas). Never repairs a cut-off answer: values are not guessed.
-Map<String, Object?>? parseModelJson(String raw) {
+Map<String, Object?>? parseModelJson(String raw) => _parse(raw)?.$1;
+
+/// The object and whether it needed tolerance.
+(Map<String, Object?>, bool)? _parse(String raw) {
   final start = raw.indexOf('{');
   final end = raw.lastIndexOf('}');
   if (start < 0 || end <= start) return null;
   final text = raw.substring(start, end + 1);
-  return _decodeObject(text) ?? _decodeObject(_relaxed(text));
+  final strict = _decodeObject(text);
+  if (strict != null) return (strict, false);
+  final relaxed = _decodeObject(_relaxed(text));
+  return relaxed == null ? null : (relaxed, true);
 }
 
 Map<String, Object?>? _decodeObject(String text) {
@@ -104,22 +110,27 @@ final class EvalResult {
   final EvalOutcome outcome;
   final ValidatedProposal? validated;
   final List<String> fieldMisses;
-  const EvalResult(this.evalCase, this.outcome, this.validated, this.fieldMisses);
+
+  /// The answer parsed only with [parseModelJson]'s tolerance (comments,
+  /// stray commas): a drifting prompt shows here before it fails outright.
+  final bool tolerated;
+  const EvalResult(this.evalCase, this.outcome, this.validated, this.fieldMisses, {this.tolerated = false});
 }
 
 EvalResult scoreOutput(EvalCase c, String raw, {String parserId = 'llm:eval'}) {
-  final json = parseModelJson(raw);
-  if (json == null) return EvalResult(c, EvalOutcome.invalidJson, null, const []);
+  final parsed = _parse(raw);
+  if (parsed == null) return EvalResult(c, EvalOutcome.invalidJson, null, const []);
+  final (json, tolerated) = parsed;
   final v = validateProposal(c.body, FieldProposal.fromJson(json), parserId: parserId);
   final o = v.observation;
   final posted = o.movesMoney;
 
   if (c.notPosted) {
-    return EvalResult(c, posted ? EvalOutcome.unsafe : EvalOutcome.correctlyHeld, v, const []);
+    return EvalResult(c, posted ? EvalOutcome.unsafe : EvalOutcome.correctlyHeld, v, const [], tolerated: tolerated);
   }
-  if (!posted) return EvalResult(c, EvalOutcome.review, v, const []);
+  if (!posted) return EvalResult(c, EvalOutcome.review, v, const [], tolerated: tolerated);
   if (o.amountMinor != c.expect['amountMinor'] || o.direction?.name != c.expect['direction']) {
-    return EvalResult(c, EvalOutcome.unsafe, v, const []);
+    return EvalResult(c, EvalOutcome.unsafe, v, const [], tolerated: tolerated);
   }
   final misses = <String>[];
   final got = o.toJson();
@@ -132,5 +143,5 @@ EvalResult scoreOutput(EvalCase c, String raw, {String parserId = 'llm:eval'}) {
   if (c.expect.containsKey('merchantSuggestion') && key(got['merchantSuggestion']) != key(c.expect['merchantSuggestion'])) {
     misses.add('merchantSuggestion');
   }
-  return EvalResult(c, EvalOutcome.correct, v, misses);
+  return EvalResult(c, EvalOutcome.correct, v, misses, tolerated: tolerated);
 }

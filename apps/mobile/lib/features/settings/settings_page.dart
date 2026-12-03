@@ -100,7 +100,7 @@ class _SettingsPageState extends State<SettingsPage> {
       final models = await _api.llmModels();
       final model = models.where((m) => m.active).firstOrNull?.name;
       final trackFrom = await loadTrackFrom(_api);
-      final reads = readStats(events, await loadReads(_api), book, model, from: trackFrom);
+      final reads = readStats(events, await loadReads(_api), book, model, from: trackFrom, countUnusable: true);
       final summary = await loadLedgerSummary(_api);
       final items = [
         for (final e in events)

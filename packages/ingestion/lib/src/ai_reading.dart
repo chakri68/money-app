@@ -24,7 +24,10 @@ bool needsAiReading(String body) => tokenize(body).any((t) => t.kind == TokenKin
 ///   usable amount (unparseable output, or an amount that is not in the
 ///   message: [ValidatedProposal.amountRejected]) is no reading at all: the
 ///   generic parser's reading stands too, still provisional (never verified),
-///   so a bad model answer never withdraws a payment already counted.
+///   so a bad model answer never withdraws a payment already counted. So is
+///   an answer with the basic parser's amount but no direction
+///   ([ValidatedProposal.directionMissing]); a direction the text does not
+///   back stays a disagreement (review).
 /// * A confirmed rule's reading is never posted when the text says the
 ///   message is not a completed transaction (checked in [RuleBook.match]).
 Observation resolveReading(String body, RuleBook book, {FieldProposal? ai, String model = 'model'}) {
@@ -66,6 +69,12 @@ Observation resolveReading(String body, RuleBook book, {FieldProposal? ai, Strin
     if (m != null) return m.$2;
     final g = parseGenericSms(body);
     if (g.status == ObservationStatus.parsed) return g;
+  }
+  if (checked.directionMissing && m == null) {
+    // Same amount, no direction from the model: nothing against the basic
+    // parser's reading.
+    final g = parseGenericSms(body);
+    if (g.status == ObservationStatus.parsed && g.amountMinor == v.amountMinor) return g;
   }
   return v;
 }

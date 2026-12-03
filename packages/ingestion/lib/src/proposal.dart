@@ -103,12 +103,21 @@ final class ValidatedProposal {
   final List<String> dropped; // fields rejected by validation, for diagnostics
 
   /// The model gave no amount that is in the message (none, unparseable
-  /// output, or not one of its amounts) and did not call it anything but a
-  /// transaction: it read nothing usable, so it is no evidence against
-  /// another reader's reading (see `resolveReading`). False when the model
-  /// says failed, reversal, upcoming, balance or other: that doubt stays.
+  /// output, too long, or not one of its amounts) and did not call it
+  /// anything but a transaction: it read nothing usable, so it is no
+  /// evidence against another reader's reading (see `resolveReading`).
+  /// False when the model says failed, reversal, balance or other, or
+  /// upcoming while the text has future wording (without it the validator
+  /// overrules "upcoming" anyway): that doubt stays.
   final bool amountRejected;
-  const ValidatedProposal(this.observation, this.spans, this.dropped, {this.amountRejected = false});
+
+  /// A transaction whose amount checked out but the model gave no direction
+  /// (null, or neither "debit" nor "credit"): no evidence against a reading
+  /// with the same amount (see `resolveReading`). A "debit" or "credit" the
+  /// text does not back is a disagreement, not this.
+  final bool directionMissing;
+  const ValidatedProposal(this.observation, this.spans, this.dropped,
+      {this.amountRejected = false, this.directionMissing = false});
 }
 
 /// An account/card number must follow account wording ("A/c", "Card x",
@@ -137,6 +146,18 @@ String _alnum(String s) => s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
 final _leadingPrefix = RegExp('^$amountPrefix\\s*');
 final _amountShape = RegExp('^$amountNumber\$');
 final _merchantShape = RegExp(r"^[A-Za-z0-9][A-Za-z0-9 &.'\-]{0,39}$");
+
+/// [text] in minor units, or null when it is not an amount [Money.parse]
+/// accepts (too long, malformed).
+int? _minorOrNull(String text) {
+  try {
+    return Money.parse(text, india.currency).minor;
+  } on FormatException {
+    return null;
+  } on AmountOutOfRange {
+    return null;
+  }
+}
 
 ValidatedProposal validateProposal(
   String body,
@@ -227,28 +248,25 @@ ValidatedProposal validateProposal(
   if (rawAmount != null && _amountShape.hasMatch(rawAmount)) {
     // Prefer the occurrence inside an "Rs.<n>" token, so a matching digit
     // run elsewhere (a reference, a date) is never mistaken for the amount.
+    // An amount that does not parse (e.g. digits doubled past any real
+    // amount) is no usable amount.
+    final wanted = _minorOrNull(rawAmount);
     FieldSpan? span;
-    final wanted = Money.parse(rawAmount, india.currency).minor;
-    for (final t in tokenize(body)) {
-      if (t.kind != TokenKind.amount) continue;
-      final num = t.text.replaceFirst(_leadingPrefix, '');
-      if (!_amountShape.hasMatch(num)) continue;
-      if (Money.parse(num, india.currency).minor == wanted) {
-        span = FieldSpan(t.end - num.length, t.end);
-        break;
-      }
-    }
-    span ??= locate(rawAmount);
-    if (span != null) {
-      try {
-        final v = Money.parse(rawAmount, india.currency).minor;
-        if (v > 0) {
-          amount = v;
-          spans[Field.amount] = span;
+    if (wanted != null) {
+      for (final t in tokenize(body)) {
+        if (t.kind != TokenKind.amount) continue;
+        final num = t.text.replaceFirst(_leadingPrefix, '');
+        if (!_amountShape.hasMatch(num)) continue;
+        if (_minorOrNull(num) == wanted) {
+          span = FieldSpan(t.end - num.length, t.end);
+          break;
         }
-      } on FormatException {
-        // fall through to dropped
       }
+      span ??= locate(rawAmount);
+    }
+    if (span != null && wanted! > 0) {
+      amount = wanted;
+      spans[Field.amount] = span;
     }
   }
   if (amount == null) {
@@ -265,7 +283,8 @@ ValidatedProposal validateProposal(
   // Cross-check with the amounts actually written in the message.
   final allAmounts = RegExp('$amountPrefix\\s*($amountNumber)(?![0-9])')
       .allMatches(body)
-      .map((m) => Money.parse(m.group(1)!, india.currency).minor)
+      .map((m) => _minorOrNull(m.group(1)!))
+      .whereType<int>()
       .toSet();
   if (allAmounts.isNotEmpty && !allAmounts.contains(amount)) {
     return ValidatedProposal(
@@ -305,7 +324,8 @@ ValidatedProposal validateProposal(
   if (kind == ObservationKind.transaction && dir == null) {
     dropped.add('direction');
     return ValidatedProposal(
-        review('model direction not supported by text', amount: amount, checked: true), spans, dropped);
+        review('model direction not supported by text', amount: amount, checked: true), spans, dropped,
+        directionMissing: p.direction != 'debit' && p.direction != 'credit');
   }
 
   // Optional fields: kept only if verbatim and well-formed.

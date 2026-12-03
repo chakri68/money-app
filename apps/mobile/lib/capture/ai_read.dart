@@ -56,8 +56,18 @@ Future<Map<int, AiRead>> loadReads(CaptureApi api) async {
 }
 
 /// The reading to store for [body]: the model's, cross-checked by rules.
-Observation readingFor(String body, RuleBook book, AiRead? read) =>
-    resolveReading(body, book, ai: read?.proposal, model: read?.model ?? 'model');
+/// A model reading the code cannot handle (it throws) counts as no model
+/// reading, so one bad stored answer never stalls the read or apply job.
+Observation readingFor(String body, RuleBook book, AiRead? read) {
+  if (read == null) return resolveReading(body, book);
+  try {
+    return resolveReading(body, book, ai: read.proposal, model: read.model);
+  } on Object catch (err) {
+    // Never the message: only the kind of error.
+    debugPrint('MoneyLlm reading failed: ${err.runtimeType}');
+    return resolveReading(body, book);
+  }
+}
 
 /// Messages the model should (re-)read with [model]: those from a known
 /// institution first, then unlabelled senders, each newest first. Formats the
@@ -85,24 +95,48 @@ List<StoredEvent> toRead(
 }
 
 class ReadStats {
-  const ReadStats(this.read, this.total);
+  const ReadStats(this.read, this.total, {this.unusable = 0});
   final int read;
   final int total;
+
+  /// Read with the current model and prompt, but the answer gave nothing
+  /// usable (see [unusableReading]): a rising count means the prompt or
+  /// model regressed, even while totals stay right.
+  final int unusable;
   int get left => total - read;
 }
 
-/// Read and to-read counts over the money messages from [from] on.
+/// The model's answer for [body] gave nothing usable: it does not parse, or
+/// it has no amount in the message, or no direction (the basic reading or a
+/// confirmed format stands instead, see `resolveReading`).
+bool unusableReading(String body, AiRead read) {
+  try {
+    final j = parseModelJson(read.raw);
+    if (j == null) return true;
+    final v = validateProposal(body, FieldProposal.fromJson(j), parserId: 'ai:${read.model}');
+    return v.amountRejected || v.directionMissing;
+  } on Object {
+    return true;
+  }
+}
+
+/// Read and to-read counts over the money messages from [from] on; with
+/// [countUnusable], also the readings that gave nothing usable (validates
+/// each, so only where it is shown).
 ReadStats readStats(
   List<StoredEvent> events,
   Map<int, AiRead> reads,
   RuleBook book,
   String? model, {
   required DateTime from,
+  bool countUnusable = false,
 }) {
   final money = events.where((e) =>
       isTracked(e.message, from) && needsAiReading(e.body) && book.match(e.body)?.$1.kind != RuleKind.ignore);
-  final read = model == null ? 0 : money.where((e) => reads[e.id]?.isCurrent(model) ?? false).length;
-  return ReadStats(read, money.length);
+  if (model == null) return ReadStats(0, money.length);
+  final current = [for (final e in money) if (reads[e.id]?.isCurrent(model) ?? false) (e, reads[e.id]!)];
+  return ReadStats(current.length, money.length,
+      unusable: countUnusable ? current.where((c) => unusableReading(c.$1.body, c.$2)).length : 0);
 }
 
 /// More messages to read than this is a *backlog*: it reads only while the

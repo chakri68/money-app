@@ -412,7 +412,15 @@ Future<bool> _apply(CaptureApi api, bool verifiedOnly, LedgerStore? ledger) asyn
   final reads = await loadReads(api);
   final changes = <(StoredEvent, Observation)>[];
   for (final e in events) {
-    final next = readingFor(e.body, book, reads[e.id]).withMessage(e.message);
+    final Observation next;
+    try {
+      next = readingFor(e.body, book, reads[e.id]).withMessage(e.message);
+    } on Object catch (err) {
+      // One message the code cannot read keeps its stored reading; the rest
+      // go on. Never the message: only the kind of error.
+      debugPrint('MoneyLlm apply skipped a message: ${err.runtimeType}');
+      continue;
+    }
     // Legacy readings (no kind) are always rewritten.
     if (isLegacyReading(e.resultJson) || observationJson(next, e.body) != e.resultJson) {
       changes.add((e, next));
@@ -483,16 +491,22 @@ class SelfTestReport {
   /// Cases with a field (account, reference, payee, name, category) read wrong.
   final int fieldMisses;
 
+  /// Answers that parsed only with the tolerant parser (comments, stray
+  /// commas): counted apart, so "0 bad JSON" still means clean JSON.
+  final int tolerated;
+
   /// Per case: "id outcome [missed fields]" (synthetic cases only).
   final List<String> details;
-  const SelfTestReport(this.counts, this.medianMs, this.total, {this.fieldMisses = 0, this.details = const []});
+  const SelfTestReport(this.counts, this.medianMs, this.total,
+      {this.fieldMisses = 0, this.tolerated = 0, this.details = const []});
 
   String get summary {
     final c = counts;
     final right = c[EvalOutcome.correct]! + c[EvalOutcome.correctlyHeld]!;
     return '$right/$total right (${c[EvalOutcome.correctlyHeld]} correctly held back) · '
         '${c[EvalOutcome.review]} to review · ${c[EvalOutcome.unsafe]} unsafe · '
-        '${c[EvalOutcome.invalidJson]} bad JSON · $fieldMisses with a wrong detail · '
+        '${c[EvalOutcome.invalidJson]} bad JSON${tolerated > 0 ? ' ($tolerated more with slips)' : ''} · '
+        '$fieldMisses with a wrong detail · '
         '~${(medianMs / 1000).toStringAsFixed(1)} s each';
   }
 }
@@ -511,6 +525,7 @@ Future<SelfTestReport?> runSelfTest(
   final ms = <int>[];
   final details = <String>[];
   var misses = 0;
+  var tolerated = 0;
   for (var i = 0; i < cases.length; i++) {
     if (cancelled != null && await cancelled()) return null;
     progress?.call(i, cases.length);
@@ -519,13 +534,16 @@ Future<SelfTestReport?> runSelfTest(
     final s = scoreOutput(cases[i], r.raw);
     counts[s.outcome] = counts[s.outcome]! + 1;
     if (s.fieldMisses.isNotEmpty) misses++;
+    if (s.tolerated) tolerated++;
     final d = '${cases[i].id} ${s.outcome.name}'
         '${s.fieldMisses.isEmpty ? '' : ' wrong:${s.fieldMisses.join(',')}'}'
-        '${s.outcome == EvalOutcome.review ? ' (${s.validated?.observation.reason})' : ''}';
+        '${s.outcome == EvalOutcome.review ? ' (${s.validated?.observation.reason})' : ''}'
+        '${s.tolerated ? ' (slips)' : ''}';
     details.add(d);
     // Self-test messages are synthetic, so the model's answer may be logged.
     debugPrint('MoneyLlm selftest $d raw=${r.raw.replaceAll('\n', ' ')}');
   }
   ms.sort();
-  return SelfTestReport(counts, ms[ms.length ~/ 2], cases.length, fieldMisses: misses, details: details);
+  return SelfTestReport(counts, ms[ms.length ~/ 2], cases.length,
+      fieldMisses: misses, tolerated: tolerated, details: details);
 }

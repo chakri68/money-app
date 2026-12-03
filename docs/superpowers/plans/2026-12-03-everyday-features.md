@@ -61,6 +61,8 @@ screens only via F4, settings only via F5. Each feature gets a preview sample.
 - T18 Ask: plain-language questions → the local model outputs a JSON `QuerySpec` only (period, filters, measure), validated by code against the schema and the ledger's known payees/categories; insights computes the answer; the model never produces numbers (ADR-003 spirit). Shows the query it ran ("Swiggy, Nov 2026, spent") and the matching payments.
 - T19 Receipt photos: attach camera/gallery images (and PDFs) to a payment via blobs (F8); viewer in the sheet; included in backup.
 
+**After Phase 5: UI exploration** (owner, 2026-12-03: "After all these are done — we can check out a few ideas for the UI"). With every feature in place, explore a few UI directions together with the owner (references, preview screenshots in both themes, then on the phone) before committing to one; not started until T19 is done.
+
 ## Global Constraints
 - Read `CLAUDE.md`, `docs/architecture/decisions.md`, ADR-002/003/004 first. Add ADR-005 (this foundations layering) in T1.
 - Long work in background jobs (ADR-002); screens read saved state; writes are short user actions.

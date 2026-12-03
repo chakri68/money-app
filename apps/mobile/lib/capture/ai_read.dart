@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:money_ingestion/money_ingestion.dart';
 import 'package:money_storage/money_storage.dart';
 
@@ -153,21 +154,30 @@ Future<void> runReadJob(
   await withLedger(api, ledger, (ledger) => _read(api, model, ledger, now: now, pause: pause, clock: clock));
 }
 
-/// Reads the live captures from the last [liveWindow] still to read (at most
-/// [backlogThreshold]), planned afresh: some may have arrived during the run.
+/// A read run ends after this many messages in a row fail (an exception from
+/// the model or the store): the model is probably not loading.
+const maxReadFailures = 3;
+
+/// Reads the live captures from the last [liveWindow] still to read, planning
+/// again after each read (more may arrive meanwhile: the busy lane refuses
+/// their own trigger), at most [backlogThreshold] in total. [readOne] returns
+/// false when the run must end.
 Future<void> _readFresh(
   CaptureApi api,
   String model,
   DateTime Function() clock,
-  Future<void> Function(StoredEvent) readOne,
+  Set<int> skipped,
+  Future<bool> Function(StoredEvent) readOne,
 ) async {
-  final since = clock().subtract(liveWindow);
-  final todo = toRead(await api.events(), await loadReads(api), await loadRuleBook(api), model,
-      from: await loadTrackFrom(api));
-  final fresh = todo.where((e) => e.source == 'sms-live' && e.receivedAt.isAfter(since)).take(backlogThreshold);
-  for (final e in fresh) {
+  for (var n = 0; n < backlogThreshold; n++) {
     if (await api.jobCancelled()) return;
-    await readOne(e);
+    final since = clock().subtract(liveWindow);
+    final todo = toRead(await api.events(), await loadReads(api), await loadRuleBook(api), model,
+        from: await loadTrackFrom(api));
+    final next = todo
+        .where((e) => !skipped.contains(e.id) && e.source == 'sms-live' && e.receivedAt.isAfter(since))
+        .firstOrNull;
+    if (next == null || !await readOne(next)) return;
   }
 }
 
@@ -179,27 +189,42 @@ Future<void> _read(
   required Future<void> Function(Duration) pause,
   required DateTime Function() clock,
 }) async {
+  // Messages that failed in this run: skipped until the next run.
+  final skipped = <int>{};
+  var failures = 0;
+  var readAny = false;
   while (true) {
     final events = await api.events();
     final reads = await loadReads(api);
     final book = await loadRuleBook(api);
     // Re-read each round: the user may move the date while the job runs.
     final from = await loadTrackFrom(api);
-    final todo = toRead(events, reads, book, model, from: from);
+    final todo = toRead(events, reads, book, model, from: from).where((e) => !skipped.contains(e.id)).toList();
     if (todo.isEmpty) break;
     final total = readStats(events, reads, book, model, from: from).total;
     var done = total - todo.length;
     final backlog = readPace(todo.length, now: now) == ReadPace.backlog;
 
-    Future<void> readOne(StoredEvent e) async {
-      await api.jobProgress(done, total);
-      final r = await api.llmPropose(smsExtractSystemPrompt, modelInput(e.message));
-      final read = AiRead(raw: r.raw, model: model, prompt: promptVersion, ms: r.ms);
-      await api.aiPut(readKey(e.id), jsonEncode(read.toJson()));
-      final o = readingFor(e.body, book, read).withMessage(e.message);
-      await api.complete(e.id, status: 'processed', resultJson: observationJson(o, e.body));
-      await recordInLedger(ledger, e.message, o);
-      done++;
+    /// Reads [e]; false when [maxReadFailures] in a row failed.
+    Future<bool> readOne(StoredEvent e) async {
+      try {
+        await api.jobProgress(done, total);
+        final r = await api.llmPropose(smsExtractSystemPrompt, modelInput(e.message));
+        final read = AiRead(raw: r.raw, model: model, prompt: promptVersion, ms: r.ms);
+        await api.aiPut(readKey(e.id), jsonEncode(read.toJson()));
+        final o = readingFor(e.body, book, read).withMessage(e.message);
+        await api.complete(e.id, status: 'processed', resultJson: observationJson(o, e.body));
+        await recordInLedger(ledger, e.message, o);
+        done++;
+        failures = 0;
+        readAny = true;
+      } on Object catch (err) {
+        // Never the message: only the kind of error.
+        debugPrint('MoneyLlm read failed: ${err.runtimeType}');
+        skipped.add(e.id);
+        failures++;
+      }
+      return failures < maxReadFailures;
     }
 
     // A backlog reads [backlogRound] messages, then plans again.
@@ -209,11 +234,16 @@ Future<void> _read(
       // In use or off the charger (now, or since the last message): read only
       // fresh live captures, then wait again.
       if (backlog && !(await api.deviceState()).allowsBacklog) {
-        await _readFresh(api, model, clock, readOne);
+        await _readFresh(api, model, clock, skipped, readOne);
         await api.jobDefer();
         return;
       }
-      await readOne(e);
+      if (!await readOne(e)) {
+        // Give up for now. A backlog that made progress waits again (at
+        // least REQUEUE_MIN_DELAY_MINUTES); otherwise the next trigger retries.
+        if (backlog && readAny) await api.jobDefer();
+        return;
+      }
       if (backlog) await pause(backlogPause);
     }
   }

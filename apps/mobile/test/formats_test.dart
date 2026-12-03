@@ -57,9 +57,13 @@ class JobApi extends FakeCaptureApi {
     LlmModel.fromMap({'name': 'm.litertlm', 'bytes': 1, 'active': true, 'loaded': true}),
   ];
 
+  /// Bodies the fake model fails on (throws), every time.
+  Set<String> failOn = {};
+
   @override
   Future<({String raw, int ms})> llmPropose(String system, String message) async {
     proposeCalls++;
+    if (failOn.any(message.endsWith)) throw StateError('model failed');
     // The model input is "Sender: <sender>\nSMS: <body>" (modelInput).
     final input = RegExp(r'^Sender: (\S+)\nSMS: ([\s\S]*)$').firstMatch(message)!;
     senders.add(input.group(1)!);
@@ -91,8 +95,14 @@ class JobApi extends FakeCaptureApi {
   @override
   Future<void> jobDefer() async => defers++;
 
+  /// Called after each reading is saved.
+  void Function()? onRead;
+
   @override
-  Future<void> aiPut(String key, String json) async => store[key] = json;
+  Future<void> aiPut(String key, String json) async {
+    store[key] = json;
+    if (key.startsWith('read:')) onRead?.call();
+  }
 
   @override
   Future<void> aiDelete(String key) async {

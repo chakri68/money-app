@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:money_ingestion/money_ingestion.dart';
 
 import 'capture_api.dart';
@@ -76,9 +77,10 @@ DateTime _bounded(DateTime from, DateTime now) {
 }
 
 /// Saves [to] (as local midnight). Moving it earlier imports the extra range
-/// when SMS can be read; the caller then starts the apply job, which records
-/// the newly tracked messages already in the queue (the import schedules the
-/// queue worker for the new ones). Moving it later only narrows what counts.
+/// when SMS can be read and starts a read; the caller then starts the apply
+/// job, which records the newly tracked messages already in the queue (the
+/// import schedules the queue worker for the new ones). Moving it later only
+/// narrows what counts.
 Future<({bool earlier, HistoryImport? imported})> changeTrackFrom(
   CaptureApi api,
   DateTime to, {
@@ -90,6 +92,14 @@ Future<({bool earlier, HistoryImport? imported})> changeTrackFrom(
   if (!day.isBefore(before)) return (earlier: false, imported: null);
   // Saved first, so the queue worker records what the import adds.
   final imported = (await api.capabilities()).smsGranted ? await api.importHistory(since: _bounded(day, now())) : null;
+  // The model reads the newly tracked range (an import that adds nothing
+  // schedules nothing). An auto read: a backlog waits for the charger. False
+  // when the model lane is busy; a running read plans with the new date.
+  try {
+    await api.aiJobStart('read');
+  } on PlatformException {
+    // No job support here (e.g. the core build): nothing to read with.
+  }
   return (earlier: true, imported: imported);
 }
 

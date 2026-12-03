@@ -42,7 +42,8 @@ Then:
      new payment, not a payment); nothing can be settled today.
    - Transaction detail sheet; settings.
    - Mobbin pass on the designs first; screens only read saved state (ADR-002).
-2. **Check the first full AI reading run** over the backlog (~690 messages):
+2. **Check the first full AI reading run** over the tracked range (messages
+   since the Track-from date, read on the charger with the screen off):
    how many end in review, and why (the self-test has 21 cases now; re-run it
    on the phone after this branch).
 3. **Live notifications from the model**: a new SMS is notified from the instant
@@ -67,7 +68,8 @@ Then:
 Branch `track-from`:
 - Track from a date: import, read, record and count only from it; default start of this month, saved once; Activity row with three choices (`baddd09`); formats card and decisions follow the date (`571d0ce`)
 - Polite long reads: a backlog (> 5 to read) waits for charging and screen off, pauses between messages, stops when the screen comes on and resumes later; live reads at once; Read now on the AI reading card (`2dafc63`)
-- Polite reads review fixes: charging = plugged and a 2-min minimum re-queue delay (no loop under Adaptive Charging), live SMS first during a backlog (re-plan every 10), model closed after model jobs, Read now says when busy (this commit: "Backlog reads: no re-queue loop, live SMS first, model released")
+- Polite reads review fixes: charging = plugged and a 2-min minimum re-queue delay (no loop under Adaptive Charging), live SMS first during a backlog (re-plan every 10), model closed after model jobs, Read now says when busy (`0f2a86d`)
+- Backlog reads survive a failing message (skipped for the run; 3 in a row end it); fresh live SMS re-planned after each read; moving Track-from earlier starts a read (commit "Backlog reads survive a failing message; live SMS re-planned")
 
 Branch `multi-institution` ([ADR-004](architecture/adr-004-multi-institution-ledger.md)):
 - Region pack and institution registry; HDFC literals in data, signatures unchanged (golden test) (`38bf304`, `22cad9d`, `e6aa7ff`)

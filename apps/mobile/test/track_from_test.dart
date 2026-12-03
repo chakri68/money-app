@@ -23,7 +23,14 @@ const smallDebit = 'Rs.10.00 debited from a/c 1234';
 class TrackApi extends WiringApi {
   final phone = <(String, DateTime)>[];
   final sinces = <DateTime>[];
+  final jobStarts = <String>[];
   bool smsGranted = true;
+
+  @override
+  Future<bool> aiJobStart(String kind, {bool now = false}) async {
+    jobStarts.add(now ? '$kind:now' : kind);
+    return true;
+  }
 
   @override
   Future<CaptureStatus> capabilities() async => CaptureStatus(supported: true, smsGranted: smsGranted);
@@ -151,6 +158,7 @@ void main() {
     expect(a.sinces.last, DateTime(2026, 11));
     expect(change.imported!.added, 1);
     expect(await loadTrackFrom(a), DateTime(2026, 11));
+    expect(a.jobStarts, ['read'], reason: 'an auto read: it waits for the charger if it is a backlog');
     // What the screen starts next: the queue worker (scheduled by the
     // import) and the apply job.
     await processPendingQueue(a, now: () => now, ledger: ledger);
@@ -163,6 +171,7 @@ void main() {
     expect(later.earlier, isFalse);
     expect(later.imported, isNull);
     expect(a.sinces.length, 2, reason: 'no import when moving later');
+    expect(a.jobStarts, ['read'], reason: 'no new read when moving later');
     expect((await loadLedgerSummary(a, ledger: ledger))!.posted, 1);
   });
 
@@ -175,6 +184,7 @@ void main() {
     expect(change.earlier, isTrue);
     expect(change.imported, isNull);
     expect(a.sinces, isEmpty);
+    expect(a.jobStarts, ['read'], reason: 'stored messages from the new range still need reading');
     await runApplyJob(a, ledger: ledger);
     expect(await ledger.observation('sms:1'), isNotNull);
   });

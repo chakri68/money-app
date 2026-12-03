@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import '../card_bills.dart' show CardBillView;
 import '../insights.dart';
 import '../kv.dart';
 import '../nudges/nudge.dart';
@@ -25,6 +26,7 @@ class JobContext {
     this.trackedFrom,
     this.toReview = 0,
     this.payeeChoices = const {},
+    this.cardBills = const [],
   });
   final DateTime now;
   final PrefValues prefs;
@@ -40,6 +42,10 @@ class JobContext {
   /// Payee memory's stored choices for the payees of [payments] (as the
   /// screens' snapshot has them): "Not a subscription" (T10).
   final Map<PayeeRef, PayeeChoices> payeeChoices;
+
+  /// The card bills, with what was paid and the user's marks (T11), as the
+  /// screens' snapshot has them: the reminders job's card bill reminders.
+  final List<CardBillView> cardBills;
 
   /// What the insights job saved last (null before its first run). For the
   /// other jobs; the insights entry must not compare with it (it may be its

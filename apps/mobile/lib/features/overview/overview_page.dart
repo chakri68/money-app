@@ -4,7 +4,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
 import '../../app/budgets.dart';
-import '../../app/insights.dart' show BudgetLine;
+import '../../app/card_bills.dart';
+import '../../app/insights.dart' show BudgetLine, daysBetween;
 import '../../app/entry_actions.dart';
 import '../../app/money_view.dart';
 import '../../app/payee_memory.dart';
@@ -53,6 +54,7 @@ class OverviewPage extends StatelessWidget {
     this.now,
     this.onBudget,
     this.onSubscriptions,
+    this.onBill,
   });
   final MoneySnapshot data;
   final VoidCallback? onSeeAll;
@@ -91,6 +93,9 @@ class OverviewPage extends StatelessWidget {
   /// Opens the Subscriptions page (`money://subscriptions`): Upcoming's
   /// "See all" and its renewals. Null: no link.
   final VoidCallback? onSubscriptions;
+
+  /// Opens a card bill's sheet (`money://bill/...`): its Upcoming tile.
+  final void Function(CardBillView bill)? onBill;
 
   void _add(BuildContext context) => showEntrySheet(
     context,
@@ -221,7 +226,14 @@ class OverviewPage extends StatelessWidget {
                 children: [
                   for (final (i, u) in upcoming.indexed) ...[
                     if (i > 0) const SizedBox(width: Space.md),
-                    _UpcomingTile(u, now: data.asOf, onTap: u.due == null ? null : onSubscriptions),
+                    _UpcomingTile(
+                      u,
+                      now: data.asOf,
+                      onTap: switch (u.bill) {
+                        final bill? => onBill == null ? null : () => onBill!(bill),
+                        null => u.due == null ? null : onSubscriptions,
+                      },
+                    ),
                   ],
                 ],
               ),
@@ -593,6 +605,7 @@ class _UpcomingTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final colors = AppColors.of(context);
+    final overdue = c.due != null && daysBetween(now, c.due!) < 0;
     return SizedBox(
       width: 156,
       child: Surface(
@@ -604,8 +617,12 @@ class _UpcomingTile extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              c.due != null ? 'Due ${shortDate(c.due!)}' : 'Seen ${shortDate(c.noticed!)}',
-              style: t.labelMedium?.copyWith(color: colors.muted, fontWeight: FontWeight.w600),
+              switch (c.due) {
+                final due? when overdue => 'Was due ${shortDate(due)}',
+                final due? => 'Due ${shortDate(due)}',
+                null => 'Seen ${shortDate(c.noticed!)}',
+              },
+              style: t.labelMedium?.copyWith(color: overdue ? colors.negative : colors.muted, fontWeight: FontWeight.w600),
             ),
             const SizedBox(height: Space.md),
             Text(c.title, style: t.bodyMedium, maxLines: 1, overflow: TextOverflow.ellipsis),

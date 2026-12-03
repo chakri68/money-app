@@ -75,6 +75,21 @@ class TxnRow extends StatelessWidget {
                         ),
                       ),
                     ],
+                    if (txn.transfer) ...[
+                      const SizedBox(width: 6),
+                      Semantics(
+                        label: 'Card bill payment, not counted as spend',
+                        child: ExcludeSemantics(
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.swap_horiz, size: 14, color: c.muted),
+                              Text(' Card bill', style: t.labelSmall?.copyWith(color: c.muted)),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
                   ]),
                 ],
               ),

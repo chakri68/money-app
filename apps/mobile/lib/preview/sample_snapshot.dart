@@ -1,6 +1,7 @@
 import 'package:money_domain/money_domain.dart' show formatInr;
 
-import '../app/insights.dart' show Cadence, MoneyFlow;
+import '../app/card_bills.dart';
+import '../app/insights.dart' show Cadence, MoneyFlow, paymentsOf;
 import '../app/jobs/saved_insights.dart';
 import '../app/snapshot.dart';
 import '../app/txn_detail.dart';
@@ -196,6 +197,32 @@ MoneySnapshot sampleSnapshot() {
       category: Category.other,
       source: TxnSource.manual,
     ),
+    // A card bill paid from the bank (T11): the bank's debit and the card's
+    // "payment received" are one payment, and neither is spend or income.
+    Txn(
+      id: 'sample-bill-paid',
+      at: ago(6, 10, 30),
+      title: 'Acme Card ••4492',
+      payee: 'Credit Card XX4492',
+      amountMinor: sampleBillPaidMinor,
+      category: Category.bills,
+      account: 'A/c ••2539',
+      source: TxnSource.rule,
+      paysCard: '4492',
+      transfer: true,
+    ),
+    Txn(
+      id: 'sample-bill-received',
+      at: ago(5, 9, 10),
+      title: 'Payment received',
+      named: false,
+      amountMinor: sampleBillPaidMinor,
+      credit: true,
+      category: Category.transfers,
+      account: 'Card ••4492',
+      paysCard: '4492',
+      transfer: true,
+    ),
     Txn(
       id: 'sample-16',
       at: ago(23, 10, 0),
@@ -260,12 +287,12 @@ MoneySnapshot sampleSnapshot() {
     incomeMinor: 18500000,
     dailySpendMinor: daily,
     // Reminders the ledger noticed (no due date in the ledger); renewals
-    // come from the saved recurrences below.
+    // come from the saved recurrences below, card bills from [cardBills].
     upcoming: [
-      UpcomingCharge(title: 'Credit card bill', amountMinor: 4218000, noticed: DateTime(2026, 11, 22), via: 'Card ••2391'),
       UpcomingCharge(title: 'Index fund SIP', amountMinor: 500000, noticed: DateTime(2026, 11, 23), via: 'E-Mandate'),
     ],
     recurrences: sampleRecurrences(),
+    cardBills: cardBillsOf(sampleBillsSeen(), paymentsOf(txns)),
     coverage: 0.94,
     people: balancesOf([...txns.map((t) => t.splitPayment).nonNulls, ...sampleOrphanedSplits()]),
     knownPeople: const ['Asha', 'Meera', 'Ravi', 'Kabir'],
@@ -315,6 +342,33 @@ MoneySnapshot sampleSnapshot() {
     ],
   );
 }
+
+/// The sample bill paid from the bank (and received by the card).
+const sampleBillPaidMinor = 845000;
+
+/// Made-up card bills (T11) as their messages gave them: card ••2391's due
+/// in three days, unpaid; card ••4492's paid from the bank before its due
+/// date.
+List<BillSeen> sampleBillsSeen() => [
+  BillSeen(
+    messageId: 'sample-bill-msg-1',
+    card: '2391',
+    issuer: 'Acme',
+    totalMinor: 4218000,
+    minimumMinor: 211000,
+    dueOn: DateTime(2026, 11, 27),
+    at: DateTime(2026, 11, 21, 10),
+  ),
+  BillSeen(
+    messageId: 'sample-bill-msg-2',
+    card: '4492',
+    issuer: 'Acme',
+    totalMinor: sampleBillPaidMinor,
+    minimumMinor: 42300,
+    dueOn: DateTime(2026, 11, 20),
+    at: DateTime(2026, 11, 1, 9),
+  ),
+];
 
 /// Made-up linked messages for a sample transaction's detail sheet: an SMS
 /// worded from its fields (a statement row for a statement transaction, none

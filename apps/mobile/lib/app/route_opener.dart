@@ -4,9 +4,11 @@ import 'package:money_reconciliation/money_reconciliation.dart' show cashAccount
 import '../features/activity/txn_sheet.dart';
 import '../features/budgets/budgets_page.dart';
 import '../features/entry/entry_sheet.dart';
+import '../features/overview/bill_sheet.dart';
 import '../features/splits/split_editor.dart';
 import '../features/subscriptions/subscriptions_page.dart';
 import 'budgets.dart';
+import 'card_bills.dart';
 import 'entry_actions.dart';
 import 'money_source.dart';
 import 'payee_memory.dart';
@@ -33,6 +35,7 @@ class RouteOpener {
     required this.payees,
     required this.openSettings,
     this.budgets,
+    this.bills,
     this.activity,
     this.now,
   });
@@ -47,6 +50,10 @@ class RouteOpener {
   /// Setting budgets (the Budgets page); null: `money://budget` only shows
   /// the Overview.
   final BudgetActions? budgets;
+
+  /// Marking a card bill paid by hand (its sheet); null: the sheet is read
+  /// only.
+  final CardBillActions? bills;
 
   /// Where Activity's page takes its route from (its day or week, filter).
   final RouteFocus<ActivityRoute>? activity;
@@ -118,6 +125,11 @@ class RouteOpener {
             if (data != null && context.mounted) await _sheet(context, data, txn);
           },
         );
+      case BillRoute(:final card, :final dueOn):
+        final data = await _data();
+        final bill = data?.cardBills.where((b) => b.card == card && b.dueOn == dueOn).firstOrNull;
+        if (data == null || bill == null || !context.mounted) return;
+        await showBillSheet(context, bill, actions: bills, now: now?.call() ?? data.asOf);
       case BudgetRoute():
         final actions = budgets;
         if (actions == null || !context.mounted) return;

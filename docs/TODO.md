@@ -30,21 +30,27 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   slow, add a re-read that refreshes only the display fields, or a "Read
   again" on one transaction (no mass re-read job was added in the 2026-12-03
   fix round).
-- **Check the model's names and categories on the phone**: run the self-test
-  (23 cases now, with a store-id UPI name and categories) and look at
-  Activity: how often the model names a business, how often its category
-  differs from the keyword table, and whether it ever names a person.
-- **Own-account transfers and card bill payments on the ledger** (card → PayZapp
-  wallet → merchant must not count twice; a card bill payment is not spend).
-  Also income: Overview counts **every credit as income** today (refunds,
-  friends' transfers and own-account transfers included); classify credits
-  with the same work.
-- **Upcoming due dates for reminders** (T10 gave renewals real dates): a
-  recurring payment's next date now comes from insights' recurrences
-  ("Due 6 Dec · In 3 days"); reminders the ledger noticed (card bills, a new
-  mandate) still show "Seen <date>" for 7 days. Parse their due date into the
-  reading (T11 for card bills), show by due date, and drop one once a
-  matching debit posts (reconciliation).
+- **Re-run the self-test on the phone** (T11): 29 cases now (6 card bills:
+  5 statements/reminders, 1 bill paid from the bank). Bills are read by code
+  and agreed by the model, so a miss shows as `wrong:bill`. Then check real
+  card bills on the phone: Upcoming shows them by due date, the reminder comes
+  3 days before, a payment from the bank marks it paid and is not spend.
+- **Check the model's names and categories on the phone**: in the same
+  self-test run, look at Activity: how often the model names a business, how
+  often its category differs from the keyword table, and whether it ever
+  names a person.
+- **Own-account transfers on the ledger** (card bill payments done in T11):
+  card → PayZapp wallet → merchant must not count twice. Also income:
+  Overview counts **every credit as income** today (refunds, friends'
+  transfers and own-account transfers included); classify credits with the
+  same work.
+- **Card payments without a card number** (T11): "credit card bill payment
+  via BillDesk" with no last 4 stays spend (the card cannot be told). If the
+  user has one card in the ledger, it could be taken as that card.
+- **Upcoming due dates for other reminders** (T10 renewals, T11 card bills
+  have real dates): a new mandate's pre-debit notice still shows "Seen
+  <date>" for 7 days. Parse its due date into the reading, show by due date,
+  and drop it once a matching debit posts.
 - **Insights chained by background work while the app is open** (T10 review
   I2, mostly closed): a run chained by the app (start, a write) is listed by
   Kotlin's job status while it waits and the screens reload when it ends; one
@@ -171,7 +177,7 @@ Then:
    stays the raw payee. Cash rides stay unmatched. Then food/shopping receipts.
 3. **Check the first full AI reading run** over the tracked range (messages
    since the Track-from date, read on the charger with the screen off):
-   how many end in review, and why (the self-test has 23 cases now; re-run it
+   how many end in review, and why (the self-test has 29 cases now; re-run it
    on the phone after this branch).
 4. **Live notifications from the model**: a new SMS is notified from the instant
    parse; update or delay it until the model's reading (a few seconds).
@@ -374,6 +380,7 @@ Branch `everyday` ([ADR-005](architecture/adr-005-shared-foundations.md)):
 - T9 review fixes: digest rate window 6 h (a held summary no longer blocks the next: none lost at 23:00 or under Doze); keyed by occurrence (`digest:day:`/`digest:week:<date>`; a moved weekday sends both); a time before 12:00 sums up the previous day (Settings says so); nothing spent → opens Review; a past month's window gives that month's budget; days named for when they show ("Yesterday"); `floorToRupee` in insights; "Today ×"/"Yesterday ×" chips; selected segment w600; TODO for M3, M6 (`e401b02`)
 - T10 Subscriptions and renewals: insights' `isSubscription` (fixed price; monthly, quarterly, yearly, or weekly/fortnightly through a mandate; confidence ≥ 50, ≥ 25 backed or yearly; investments, transfers, income excluded) and `monthlyEquivalentMinor` (exact, one rounding); a single new-price payment continues a series only within half to twice its price (T1 review); the insights job saves the verdict, newest payment id and price-change date (saved shape v3), read into `MoneySnapshot.recurrences`; Subscriptions page (`money://subscriptions`, from Upcoming "See all", a renewal tile and Settings): "₹X a month", renewing soonest first, "Price went up ₹A → ₹B", Stopped collapsed, tap opens the newest payment, ⋮ → Not a subscription (payee memory flag `notSubscription` in the existing flags map, no migration; Undo); Overview Upcoming with real due dates ("Due 6 Dec", "In 3 days · AutoPay"), the ledger's reminders after; reminders job: renewal heads-ups 1–2 days out, several the same day as one, price rises once, through NudgeCenter (kind `renewal` live, lock screen "Upcoming renewal"); mandate hint from the counterparty; category writes chaining insights tested (T4 review M5); preview `?open=subscriptions` (`c95d249`)
 - T10 review fixes: price steps within a band split the series (₹649 → ₹699 stays a subscription, flagged on the first new payment; a step beyond 2× flagged when a second payment confirms it); `Observation.viaMandate` read by code from the message (Region phrases), `PostedTxn.mandate`, backfilled by the apply pass; "Looking for subscriptions…" until insights saved (shape v4); Kotlin lists a soon-due light run so the poll reloads the screens after a chained insights run; "Not subscriptions (n)" with Show again; minors M1–M7, M9, M10 (`73c0904`)
+- T11 Card bills: bills read by code from statement and bill-due messages (card, total, minimum, due date within 60 days; HDFC, ICICI, SBI Card, Axis, Amex-like wordings) and agreed by the model, prompt unchanged; kept in the reading's JSON (`Observation.bill`, `cardPayment`), no migration; a payment towards one of the user's own cards is `MoneyFlow.transfer` (not spend or income; the bank debit and the card's credit counted once by insights' `billStatus`); Upcoming "Acme card ••2391 · Due 27 Nov · In 3 days", "Was due" when late, cleared when paid; bill sheet (`money://bill/<card>?due=`) with Mark as paid / Not paid yet (payee memory flag); reminders job: "Card bill ₹X due in 3 days" and on the due day if unpaid, Paid button, cancelled when a payment posts (kind `billDue`, lock screen "Card bill due"); self-test 29 cases; preview `?open=bill|billpaid` (`HASH`)
 
 Branch `real-ui`:
 - Web preview builds again: device tabs moved to `lib/app/device_pages.dart` (only `lib/main.dart` imports it); `AppShell` takes its pages; `test/preview_imports_test.dart` guards the preview's import graph (`32c79ef`)

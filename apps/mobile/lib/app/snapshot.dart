@@ -3,6 +3,7 @@ import 'package:money_domain/money_domain.dart' show SplitMethod, SplitParts;
 
 import 'package:money_insights/money_insights.dart' as insights show balancesOf, balanceTotals;
 
+import 'card_bills.dart';
 import 'insights.dart';
 import 'jobs/saved_insights.dart';
 import 'payee_memory.dart';
@@ -61,6 +62,8 @@ class Txn {
     this._payeeRef,
     this.categoryChosen = false,
     this.mandate = false,
+    this.paysCard,
+    this.transfer = false,
   });
 
   /// The ledger's transaction id (null in sample data).
@@ -115,6 +118,16 @@ class Txn {
   /// subscriptions.
   final bool mandate;
 
+  /// The credit card (last four digits) whose bill it pays, when its message
+  /// says so (T11): the bank's debit for the bill or the card's "payment
+  /// received" (`billStatus`).
+  final String? paysCard;
+
+  /// Money moved between the user's own accounts: a bill paid to their own
+  /// card (T11). Neither spend nor income (`MoneyFlow.transfer`): the card's
+  /// purchases were already counted.
+  final bool transfer;
+
   /// This transaction split as [split] (null: not split).
   Txn withSplit(TxnSplit? split) => copyWith(split: () => split);
 
@@ -138,6 +151,8 @@ class Txn {
     payeeRef: _payeeRef,
     categoryChosen: categoryChosen ?? this.categoryChosen,
     mandate: mandate,
+    paysCard: paysCard,
+    transfer: transfer,
   );
 
   /// The split as the Splits tab lists it (null when not split or without
@@ -192,7 +207,21 @@ class UpcomingCharge {
     this.noticed,
     required this.via,
     this.payeeKey,
+    this.bill,
   }) : assert(due != null || noticed != null);
+
+  /// A card bill's charge (T11): [due] is its due date; the tile opens its
+  /// sheet.
+  UpcomingCharge.bill(CardBillView this.bill)
+    : title = bill.title,
+      amountMinor = bill.leftMinor,
+      due = bill.dueOn,
+      noticed = null,
+      via = 'Card bill',
+      payeeKey = null;
+
+  /// The card bill it is, if it is one.
+  final CardBillView? bill;
   final String title;
 
   /// Payee memory's key for whom it pays (`PayeeRef.key`, from the derived
@@ -466,6 +495,7 @@ class MoneySnapshot {
     this.budgets = const [],
     this.recurrences = const [],
     this.recurrencesSaved = true,
+    this.cardBills = const [],
     DateTime? asOf,
   }) : _asOf = asOf; // ignore: prefer_initializing_formals
 
@@ -488,6 +518,7 @@ class MoneySnapshot {
       budgets = const [],
       recurrences = const [],
       recurrencesSaved = true,
+      cardBills = const [],
       _asOf = null;
 
   final DateTime month;
@@ -539,6 +570,10 @@ class MoneySnapshot {
   /// before its first run (or after an upgrade, until it reruns): Subscriptions
   /// then says it is still looking rather than that it found none.
   final bool recurrencesSaved;
+
+  /// The card bills the messages gave (T11, `card_bills.dart`), each with
+  /// what was paid; newest due date first. Upcoming shows the unpaid ones.
+  final List<CardBillView> cardBills;
 
   /// When this snapshot was loaded ("now" for its figures: days left in a
   /// budget). Without one, the evening of the last day in

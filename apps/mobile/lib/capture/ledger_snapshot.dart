@@ -6,6 +6,7 @@ import 'package:money_storage/money_storage.dart';
 
 import '../app/ask_once.dart' show askAnswered;
 import '../app/budgets.dart' show BudgetActions;
+import '../app/card_bills.dart';
 import '../app/entry_actions.dart';
 import '../app/insights.dart' show AnomalyReason, MonthlyBudget, monthToDate, paymentsOf;
 import '../app/jobs/job_kind.dart';
@@ -62,6 +63,14 @@ Future<MoneySnapshot> snapshotFromLedger(
 }) async {
   final today = DateTime(now.year, now.month, now.day);
   final posted = await ledger.postedBetween(since: trackFrom);
+  final known = await ledger.accounts();
+  // Card bills (T11): the bills messages gave, and the user's own cards (a
+  // card the ledger has an account for, or one with a bill).
+  final billRecords = await ledger.cardBills(since: trackFrom);
+  final ownCards = {
+    for (final a in known) ?a.mask,
+    for (final b in billRecords) b.bill.card,
+  };
   final stored = {for (final x in await ledger.splits()) x.txnId: x};
   // Categories chosen for one payment (no payee), and payee memory for the
   // payees of the payments listed.
@@ -76,6 +85,7 @@ Future<MoneySnapshot> snapshotFromLedger(
     final name = _nameOf(p);
     final payee = payeeRefOf(p);
     final entry = p.manual;
+    final paysCard = ownCardPaid(p, ownCards);
     // The user's choice (for this payment, else for its payee) wins; then
     // the model's category; the keyword table is the fallback. An entry's
     // own choice (made without a payee) is keyed by the entry, so it
@@ -104,6 +114,8 @@ Future<MoneySnapshot> snapshotFromLedger(
         source: sourceOf(p.readers),
         verified: t.verified,
         mandate: p.mandate || isMandateCounterparty(t.counterparty),
+        paysCard: paysCard,
+        transfer: paysCard != null,
         split: txnSplitOf(stored[t.id]),
         entry: entry == null
             ? null
@@ -113,10 +125,43 @@ Future<MoneySnapshot> snapshotFromLedger(
   }
   // The figures come from insights (ADR-005), over the same transactions
   // the screens list.
-  final figures = monthToDate(paymentsOf(txns), now: now, trackedFrom: trackFrom);
+  final payments = paymentsOf(txns);
+  final figures = monthToDate(payments, now: now, trackedFrom: trackFrom);
+
+  // Each bill with what the payments paid (insights) and the user's marks
+  // (payee memory's flags on the card).
+  final cards = {for (final b in billRecords) b.bill.card};
+  final cardProfiles = await ledger.payeeProfiles([for (final c in cards) payeeKeyOf(cardBillPayee(c))]);
+  final marks = <String, DateTime>{
+    for (final c in cards)
+      if (cardProfiles[payeeKeyOf(cardBillPayee(c))] case final profile?)
+        for (final f in profile.fine.entries)
+          if (f.key.startsWith(billPaidPrefix)) '$c:${f.key.substring(billPaidPrefix.length)}': f.value.toLocal(),
+  };
+  final cardBills = cardBillsOf(
+    [
+      for (final b in billRecords)
+        BillSeen(
+          messageId: b.messageId,
+          card: b.bill.card,
+          totalMinor: b.bill.totalMinor,
+          minimumMinor: b.bill.minimumMinor,
+          dueOn: b.bill.dueOn,
+          at: (b.occurredAt ?? now).toLocal(),
+          issuer: shortIssuer(institutionName(b.institutionId)),
+        ),
+    ],
+    payments,
+    marks: marks,
+  );
+  final billMessages = {for (final b in billRecords) b.messageId};
 
   final upcomingFrom = _later(trackFrom, today.subtract(upcomingWindow));
-  final upcomingItems = await ledger.upcoming(since: upcomingFrom);
+  // A bill's own messages show as the bill (with its due date), not again.
+  final upcomingItems = [
+    for (final u in await ledger.upcoming(since: upcomingFrom))
+      if (!billMessages.contains(u.messageId)) u,
+  ];
   final upcomingMerchants = await ledger.merchantSuggestions(upcomingItems.map((u) => u.messageId));
   String? named(UpcomingItem u) => displayPayee(u.counterparty, merchant: upcomingMerchants[u.messageId]);
   // The message text of the unnamed ones (a few at most), for "AutoPay".
@@ -146,7 +191,6 @@ Future<MoneySnapshot> snapshotFromLedger(
   ];
 
   final inReview = await ledger.inReview(since: trackFrom);
-  final known = await ledger.accounts();
   final accounts = {for (final a in known) a.id: a};
   final decided = await ledger.userDecisionsOf(inReview.map((r) => r.messageId));
   final review = [
@@ -228,6 +272,7 @@ Future<MoneySnapshot> snapshotFromLedger(
     budgets: budgets,
     recurrences: recurrences,
     recurrencesSaved: recurrencesSaved,
+    cardBills: cardBills,
     asOf: now,
     accounts: [
       const AccountChoice(cashAccountId, 'Cash'),
@@ -235,6 +280,24 @@ Future<MoneySnapshot> snapshotFromLedger(
         if (accountLabel(a) case final label?) AccountChoice(a.id, label),
     ],
   );
+}
+
+/// The user's own card whose bill [p] pays (T11), or null: its message says
+/// it pays a card's bill (`PostedTxn.cardPayment`) and the card is one of
+/// [ownCards] (a card the ledger knows: an account, or one with a bill).
+/// The bank's debit names the card; the card's "payment received" is on the
+/// card itself (its account, when the text names no card). Such a payment
+/// is a transfer, neither spend nor income: the card's purchases were
+/// already counted (decisions.md, T11).
+String? ownCardPaid(PostedTxn p, Set<String> ownCards) {
+  final paid = p.cardPayment;
+  if (paid == null) return null;
+  final credit = p.txn.direction == Direction.credit;
+  final card = paid.card ?? (credit ? p.account?.mask : null);
+  if (card == null || !ownCards.contains(card)) return null;
+  // A debit on the card itself is a purchase, never its bill.
+  if (!credit && p.account?.mask == card) return null;
+  return card;
 }
 
 /// The category stored as [name] (`Category.name`), if this build knows it.
@@ -528,7 +591,8 @@ class LedgerMoneySource extends ChangeNotifier
         SplitActions,
         EntryActions,
         PayeeActions,
-        BudgetActions {
+        BudgetActions,
+        CardBillActions {
   LedgerMoneySource(this.api, {this.now = DateTime.now, this.ledger, JobScheduler? jobs, this.nudges, this.taps})
     : jobs = jobs ?? CaptureJobScheduler(api);
   final CaptureApi api;
@@ -884,6 +948,16 @@ class LedgerMoneySource extends ChangeNotifier
   @override
   Future<void> setNotSubscription(PayeeRef payee, {required bool not}) =>
       _payeeWrite((store) => store.setPayeeFine(payeeKeyOf(payee), notSubscriptionFlag, fine: not));
+
+  /// A card bill marked paid by hand (T11), or the Undo: payee memory's
+  /// flag on the card, then the screens reload; nothing chains (no figure
+  /// changes). Marking it paid takes its reminder back.
+  @override
+  Future<void> setBillPaid(String card, DateTime dueOn, {required bool paid}) async {
+    await _payeeWrite((store) => store.setPayeeFine(payeeKeyOf(cardBillPayee(card)), billPaidFlag(dueOn), fine: paid));
+    final center = nudges;
+    if (center != null) await billAnswered(center, billTagOf(card, dueOn), taps: taps, paid: paid);
+  }
 
   /// An entry saved with a payee and a category chose that payee's
   /// category: their question goes (ask once).

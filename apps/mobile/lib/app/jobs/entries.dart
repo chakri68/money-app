@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../budgets.dart';
+import '../card_bills.dart' as card_bills show billNudges;
 import '../digest.dart';
 import '../insights.dart';
 import '../nudges/nudge.dart';
@@ -222,8 +223,15 @@ final class RemindersEntry extends JobEntry<RemindersState> {
     return subscriptions.renewalNudges(recurrences, c.payeeChoices, morning: morning, now: c.now);
   }
 
-  /// T11: three days before a card bill is due.
-  List<Nudge> billNudges(JobContext c) => const [];
+  /// T11: three days before a card bill is due, and on the day if it is
+  /// still unpaid (`card_bills.dart`), from the bills in the snapshot this
+  /// run loaded (what was paid, the user's "Paid"). Stateless: keyed by card
+  /// and due date, so NudgeCenter shows each once.
+  List<Nudge> billNudges(JobContext c) {
+    final morning = dueRemindersAt(c.now);
+    if (morning == null) return const [];
+    return card_bills.billNudges(c.cardBills, morning: morning, now: c.now);
+  }
 
   /// T12/T13: splits to remind or settled.
   List<Nudge> splitNudges(JobContext c) => const [];

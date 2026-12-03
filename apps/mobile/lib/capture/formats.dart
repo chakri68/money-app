@@ -414,7 +414,7 @@ Future<bool> _apply(CaptureApi api, bool verifiedOnly, LedgerStore? ledger) asyn
   for (final e in events) {
     final Observation next;
     try {
-      next = readingFor(e.body, book, reads[e.id]).withMessage(e.message);
+      next = readingFor(e.body, book, reads[e.id], sentAt: e.message.sentAt).withMessage(e.message);
     } on Object catch (err) {
       // One message the code cannot read keeps its stored reading; the rest
       // go on. Never the message: only the kind of error.

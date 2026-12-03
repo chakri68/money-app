@@ -38,6 +38,12 @@ const correctAnswers = <String, Map<String, Object?>>{
   'paytm-wallet-debit': {'amount': '60.00', 'direction': 'debit', 'kind': 'transaction', 'reference': '41234567890', 'counterparty': 'Acme Tea Stall', 'merchant_name': 'Acme Tea Stall'},
   'promo-unknown-sender': {'amount': null, 'direction': null, 'kind': 'other'},
   'upi-store-id-vpa': {'amount': '2,340.00', 'direction': 'debit', 'kind': 'transaction', 'account': '8642', 'reference': '534512349876', 'counterparty': 'trendwear.40961234@hdfcbank', 'merchant_name': 'Trendwear', 'category': 'shopping'},
+  'hdfc-cc-bill': {'amount': '12,340.00', 'direction': null, 'kind': 'upcoming', 'account': 'XX2391', 'category': 'bills'},
+  'icici-cc-statement': {'amount': '8,456.50', 'direction': null, 'kind': 'upcoming', 'account': 'XX2468', 'category': 'bills'},
+  'sbicard-bill-reminder': {'amount': '23,999.00', 'direction': null, 'kind': 'upcoming', 'account': '1357', 'category': 'bills'},
+  'axis-cc-bill': {'amount': '4,560.00', 'direction': null, 'kind': 'upcoming', 'account': 'XX9753', 'category': 'bills'},
+  'card-statement-5digit': {'amount': '31,200.00', 'direction': null, 'kind': 'upcoming', 'account': '51005', 'category': 'bills'},
+  'cc-bill-paid-from-bank': {'amount': '12,340.00', 'direction': 'debit', 'kind': 'transaction', 'account': 'XX1111', 'reference': '612300001111', 'category': 'bills'},
   'card-descriptor-category': {'amount': '385.00', 'direction': 'debit', 'kind': 'transaction', 'account': '2468', 'counterparty': 'RSP*GREENLEAF CAFE', 'merchant_name': 'Greenleaf Cafe', 'category': 'food'},
 };
 

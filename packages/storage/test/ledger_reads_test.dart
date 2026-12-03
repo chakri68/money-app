@@ -207,4 +207,66 @@ void main() {
       expect([for (final t in near) t.counterparty], ['A', 'B']);
     });
   });
+
+  group('card bills (T11)', () {
+    Observation billReading(String card, int total, DateTime due, {required DateTime at}) => Observation(
+      status: ObservationStatus.parsed,
+      parser: 'ai:g',
+      kind: ObservationKind.upcoming,
+      amountMinor: total,
+      accountLast4: card,
+      occurredAt: at,
+      institutionId: 'hdfc',
+      source: MessageSource.sms,
+      bill: CardBill(card: card, totalMinor: total, minimumMinor: total ~/ 20, dueOn: due),
+    );
+
+    test('cardBills: readings with a bill, newest first, from [since]; still an upcoming item', () async {
+      await rec('sms:1', billReading('2391', 1234000, DateTime(2026, 12, 15), at: h(0)));
+      await rec('sms:2', billReading('9876', 500000, DateTime(2026, 12, 20), at: h(30)));
+      await rec('sms:3', reading(kind: ObservationKind.upcoming, at: h(40)));
+      await rec('sms:4', reading(at: h(50)));
+      final all = await store.cardBills();
+      expect([for (final b in all) (b.messageId, b.bill.card, b.bill.totalMinor)], [
+        ('sms:2', '9876', 500000),
+        ('sms:1', '2391', 1234000),
+      ]);
+      expect(all.last.bill.dueOn, DateTime(2026, 12, 15));
+      expect(all.last.bill.minimumMinor, 61700);
+      expect(all.last.institutionId, 'hdfc');
+      expect(all.last.occurredAt, h(0));
+      expect([for (final b in await store.cardBills(since: h(1))) b.messageId], ['sms:2']);
+      expect((await store.upcoming()).map((u) => u.messageId), containsAll(['sms:1', 'sms:2', 'sms:3']));
+    });
+
+    test('a bill the user said is not a payment is left out', () async {
+      await rec('sms:1', billReading('2391', 1234000, DateTime(2026, 12, 15), at: h(0)));
+      await store.settle('sms:1', const NotPayment());
+      expect(await store.cardBills(), isEmpty);
+      await store.settle('sms:1', null);
+      expect(await store.cardBills(), hasLength(1));
+    });
+
+    test("a payment's card-payment mark comes from a live reading's message", () async {
+      final o = reading(amount: 1234000, account: '1111', at: h(1));
+      final m = message('sms:1', o);
+      await store.record(
+        SourceMessage(
+          id: m.id,
+          source: m.source,
+          sender: m.sender,
+          senderKey: m.senderKey,
+          sentAt: m.sentAt,
+          receivedAt: m.receivedAt,
+          body: 'Synthetic Rs.12,340.00 debited from A/c XX1111 towards Credit Card XX2391 payment',
+        ),
+        o,
+      );
+      await rec('sms:2', reading(amount: 700, at: h(2)));
+      final all = await store.postedBetween();
+      expect([for (final p in all) (p.txn.amountMinor, p.cardPayment?.card)], [(700, null), (1234000, '2391')]);
+      expect(all.last.cardPayment, isNotNull);
+      expect(all.first.cardPayment, isNull);
+    });
+  });
 }

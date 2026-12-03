@@ -58,6 +58,7 @@ class _DeviceShellState extends State<DeviceShell> {
     entries: _session.source,
     payees: _session.source,
     budgets: _session.source,
+    bills: _session.source,
     activity: _activity,
     openSettings: _openSettings,
   );
@@ -152,6 +153,7 @@ class _DeviceShellState extends State<DeviceShell> {
             payees: _session.source,
             onBudget: () => _opener(context, const BudgetRoute()),
             onSubscriptions: () => _opener(context, const SubscriptionsRoute()),
+            onBill: (bill) => _opener(context, bill.route),
           ),
         ),
       ),

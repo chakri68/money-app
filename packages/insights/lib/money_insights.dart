@@ -7,6 +7,7 @@ library;
 export 'src/anomaly.dart';
 export 'src/balances.dart';
 export 'src/budget.dart';
+export 'src/card_bill.dart';
 export 'src/digest.dart';
 export 'src/month_to_date.dart';
 export 'src/payee_facts.dart';

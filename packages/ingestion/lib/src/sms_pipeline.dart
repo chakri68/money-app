@@ -3,6 +3,7 @@ library;
 
 import 'dart:convert';
 
+import 'card_bill.dart';
 import 'direction_words.dart';
 import 'generic_sms_parser.dart';
 import 'observation.dart';
@@ -92,15 +93,18 @@ String? ruleIdOf(Observation o) => o.parser.startsWith('rule:') ? o.parser.subst
 ///   returned if the result differs.
 ///
 /// The message context of [current] (time, institution, source) is kept, and
-/// the mandate mark read from [body] as `Observation.withMessage` does.
+/// the mandate and card-payment marks read from [body] as
+/// `Observation.withMessage` does.
 Observation? reparseIfStale(String body, Observation current, RuleBook book) {
   final id = ruleIdOf(current);
   if (id != null && book.hasRule(id)) return null;
-  final next = book.parse(body).withContext(
+  final parsed = book.parse(body);
+  final next = parsed.withContext(
       occurredAt: current.occurredAt,
       institutionId: current.institutionId,
       source: current.source,
-      viaMandate: mandateIn(body));
+      viaMandate: mandateIn(body),
+      cardPayment: parsed.kind == ObservationKind.transaction ? cardPaymentIn(body) : null);
   if (id == null && jsonEncode(next.toJson()) == jsonEncode(current.toJson())) return null;
   return next;
 }

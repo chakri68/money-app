@@ -11,6 +11,7 @@ library;
 
 import 'package:money_domain/money_domain.dart' show formatInr;
 
+import 'card_bills.dart' show upcomingBills;
 import 'insights.dart';
 import 'jobs/job_plan.dart' show dayKey;
 import 'jobs/saved_insights.dart';
@@ -116,13 +117,16 @@ extension SnapshotSubscriptions on MoneySnapshot {
 /// How far ahead the Overview's Upcoming looks for renewals.
 const upcomingAhead = 14;
 
-/// The Overview's Upcoming: live subscriptions due from today to
-/// [upcomingAhead] days on (by their expected date, soonest first), then
-/// the reminders the ledger noticed (`MoneySnapshot.upcoming`) that are not
-/// one of those (same payee key; same name when a reminder has none).
+/// The Overview's Upcoming: unpaid card bills (T11, `upcomingBills`: an
+/// overdue one first) and live subscriptions due from today to
+/// [upcomingAhead] days on, by date, soonest first (a bill before a renewal
+/// the same day); then the reminders the ledger noticed
+/// (`MoneySnapshot.upcoming`, a bill's own messages already left out) that
+/// are not one of those (same payee key; same name when a reminder has none).
 List<UpcomingCharge> upcomingOf(MoneySnapshot s) {
   final now = s.asOf;
-  final due = [
+  final bills = [for (final b in upcomingBills(s.cardBills, now)) UpcomingCharge.bill(b)];
+  final renewals = [
     for (final x in s.subscriptions.live)
       if (daysBetween(now, x.nextAt) case final d when d >= 0 && d <= upcomingAhead)
         UpcomingCharge(
@@ -133,8 +137,15 @@ List<UpcomingCharge> upcomingOf(MoneySnapshot s) {
           payeeKey: x.recurrence.payeeKey,
         ),
   ];
-  final keys = {for (final u in due) u.payeeKey};
-  final names = {for (final u in due) u.title.toLowerCase()};
+  // Bills go before the first renewal due the same day or later; the
+  // renewals keep their order.
+  final due = [...renewals];
+  for (final b in bills) {
+    final i = due.indexWhere((u) => u.bill == null && daysBetween(b.due!, u.due!) >= 0);
+    due.insert(i < 0 ? due.length : i, b);
+  }
+  final keys = {for (final u in renewals) u.payeeKey};
+  final names = {for (final u in renewals) u.title.toLowerCase()};
   return [
     ...due,
     for (final u in s.upcoming)

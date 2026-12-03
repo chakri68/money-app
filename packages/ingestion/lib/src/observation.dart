@@ -2,6 +2,7 @@
 /// reconciliation decides what (if anything) it becomes in the ledger.
 library;
 
+import 'card_bill.dart';
 import 'region.dart';
 import 'source_message.dart';
 
@@ -72,6 +73,16 @@ final class Observation {
   /// Stored only when true.
   final bool viaMandate;
 
+  /// A card bill this message gives (T11): read by code and agreed by the
+  /// model (`cardBillReading`); only on an upcoming reading. Stored only
+  /// when set.
+  final CardBill? bill;
+
+  /// The message says the money paid a credit card's bill (T11,
+  /// `cardPaymentIn`, read by code from the text in [withMessage]); only on
+  /// a transaction. Stored only when set.
+  final CardPayment? cardPayment;
+
   /// Set only when it differs from the default (`status == parsed`).
   final bool? _amountChecked;
 
@@ -99,28 +110,34 @@ final class Observation {
     this.institutionId,
     this.source,
     this.viaMandate = false,
+    this.bill,
+    this.cardPayment,
     bool? amountChecked,
   }) : _amountChecked = amountChecked;
 
   /// True only for a trustworthy reading of money that moved.
   bool get movesMoney => status == ObservationStatus.parsed && kind == ObservationKind.transaction;
 
-  /// This reading dated and attributed from [m], and marked [viaMandate]
-  /// when [m]'s text says so ([mandateIn]).
+  /// This reading dated and attributed from [m], marked [viaMandate] when
+  /// [m]'s text says so ([mandateIn]), and a transaction given its
+  /// [cardPayment] when the text says it pays a card's bill
+  /// ([cardPaymentIn]). Idempotent.
   Observation withMessage(SourceMessage m) => withContext(
         occurredAt: m.sentAt,
         institutionId: m.institutionId,
         source: m.source,
         viaMandate: viaMandate || mandateIn(m.body),
+        cardPayment: cardPayment ?? (kind == ObservationKind.transaction ? cardPaymentIn(m.body) : null),
       );
 
   /// This reading with the given message context (replaces all three; keeps
-  /// [viaMandate] unless given).
+  /// [viaMandate] and [cardPayment] unless given).
   Observation withContext({
     DateTime? occurredAt,
     String? institutionId,
     MessageSource? source,
     bool? viaMandate,
+    CardPayment? cardPayment,
   }) =>
       Observation(
         status: status,
@@ -139,11 +156,13 @@ final class Observation {
         institutionId: institutionId,
         source: source,
         viaMandate: viaMandate ?? this.viaMandate,
+        bill: bill,
+        cardPayment: cardPayment ?? this.cardPayment,
         amountChecked: _amountChecked,
       );
 
   /// `amountChecked` is written only when it differs from its default, and
-  /// `categorySuggestion` and `mandate` only when set, so readings stored
+  /// `categorySuggestion`, `mandate`, `bill` and `cardPayment` only when set, so readings stored
   /// before they existed encode the same as before.
   Map<String, Object?> toJson() => {
         'status': status.name,
@@ -163,6 +182,8 @@ final class Observation {
         'source': source?.name,
         if (amountChecked != (status == ObservationStatus.parsed)) 'amountChecked': amountChecked,
         if (viaMandate) 'mandate': true,
+        'bill': ?bill?.toJson(),
+        'cardPayment': ?cardPayment?.toJson(),
       };
 
   factory Observation.fromJson(Map<String, Object?> j) {
@@ -190,6 +211,8 @@ final class Observation {
       institutionId: j['institutionId'] as String?,
       source: j['source'] is String ? _byNameOr(MessageSource.values, j['source']! as String, null) : null,
       viaMandate: j['mandate'] == true,
+      bill: CardBill.fromJson(j['bill']),
+      cardPayment: CardPayment.fromJson(j['cardPayment']),
       amountChecked: j['amountChecked'] as bool?,
     );
   }

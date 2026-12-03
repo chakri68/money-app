@@ -8,6 +8,7 @@ import 'package:money_ingestion/money_ingestion.dart' show smsEventId;
 import 'package:money_storage/money_storage.dart';
 
 import '../app/ask_once.dart';
+import '../app/card_bills.dart' show BillPaidAnswers, settledBillTags;
 import '../app/home_widget.dart';
 import '../app/insights.dart' show Payment, paymentsOf;
 import '../app/jobs/entries.dart';
@@ -75,6 +76,8 @@ Future<void> runAppJob(
         ).run(const InsightsEntry(), await _context(prefs, log, clock(), paymentsOf(s.txns)));
         // Ask once: a question about the newest new payee in Other.
         await _ask(api, store, s, center: center, jobs: jobs, now: clock());
+        // A bill payment that posted takes its reminder back (T11).
+        await _clearPaidBills(s, center, now: clock());
       });
       // The widget's figure from what insights saved (chained update).
       await homeWidgetOf(api, prefs: prefs).publish();
@@ -98,6 +101,7 @@ Future<void> runAppJob(
             inbox,
             center: center,
             handlers: {
+              NudgeKind.billDue: BillPaidAnswers(payees),
               NudgeKind.askCategory: AskCategoryAnswers(
                 payees,
                 choicesOf: (p) async => (await payeeChoicesOf(store, [p]))[p],
@@ -151,6 +155,7 @@ Future<JobContext> _context(Prefs prefs, JobLog log, DateTime now, List<Payment>
       trackedFrom: from?.trackedFrom,
       toReview: from?.review.where(toCheck).length ?? 0,
       payeeChoices: from?.payeeChoices ?? const {},
+      cardBills: from?.cardBills ?? const [],
     );
 
 /// The context for the digest and reminders: insights computed now for
@@ -176,6 +181,7 @@ JobContext withFreshInsights(JobContext saved, {JobEntry<SavedInsights> entry = 
       trackedFrom: saved.trackedFrom,
       toReview: saved.toReview,
       payeeChoices: saved.payeeChoices,
+      cardBills: saved.cardBills,
     );
   } on Object catch (e) {
     debugPrint('Insights for the digest not computed: ${e.runtimeType}');
@@ -217,6 +223,19 @@ Future<bool> capturedLive(CaptureApi api, LedgerStore store, String txnId, {requ
     if (m.source == 'sms-live' && at != null && now.difference(at) < askLiveWindow) return true;
   }
   return false;
+}
+
+/// Takes back the reminders of bills now settled (`settledBillTags`: a
+/// payment posted, or the user said paid). Never fails the insights job;
+/// logs nothing about the bills.
+Future<void> _clearPaidBills(MoneySnapshot s, NudgeCenter center, {required DateTime now}) async {
+  for (final tag in settledBillTags(s.cardBills, now)) {
+    try {
+      await center.cancel(NudgeKind.billDue, tag);
+    } on Object catch (e) {
+      debugPrint('Bill reminder not taken back: ${e.runtimeType}');
+    }
+  }
 }
 
 /// A run of a job with no period of its own (Settings shows when it ran).

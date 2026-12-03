@@ -91,6 +91,7 @@ class _PreviewAppState extends State<PreviewApp> {
     entries: _source,
     payees: _source,
     budgets: _source,
+    bills: _source,
     activity: _activity,
     openSettings: _openSettings,
     now: () => _sampleNow,
@@ -101,7 +102,7 @@ class _PreviewAppState extends State<PreviewApp> {
   @override
   void initState() {
     super.initState();
-    // ?open=settings|txn|message|split|add|entry|category|budget|budgetsheet|subscriptions
+    // ?open=settings|txn|message|split|add|entry|category|budget|budgetsheet|subscriptions|bill|billpaid
     // opens that page or sheet (screenshots).
     final open = Uri.base.queryParameters['open'];
     if (open != null) WidgetsBinding.instance.addPostFrameCallback((_) => _open(open));
@@ -163,6 +164,10 @@ class _PreviewAppState extends State<PreviewApp> {
         await _opener(context, const BudgetRoute());
       case 'subscriptions':
         await _opener(context, const SubscriptionsRoute());
+      case 'bill' || 'billpaid':
+        // A card bill's sheet: the one due, or the one paid from the bank.
+        final bill = data.cardBills.where((b) => b.settled == (what == 'billpaid')).firstOrNull;
+        if (bill != null) await _opener(context, bill.route);
       case 'budgetsheet':
         // The sheet for a category budget (Food), with its hint.
         unawaited(_opener(context, const BudgetRoute()));
@@ -275,6 +280,7 @@ class _PreviewAppState extends State<PreviewApp> {
                       now: _sampleNow,
                       onBudget: () => _opener(context, const BudgetRoute()),
                       onSubscriptions: () => _opener(context, const SubscriptionsRoute()),
+                      onBill: (bill) => _opener(context, bill.route),
                     ),
                   ),
                 ),

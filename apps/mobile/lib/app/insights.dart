@@ -15,13 +15,18 @@ Payment paymentOf(Txn t, {int index = 0}) {
     id: t.id ?? 'sample:$index',
     at: t.at,
     amountMinor: t.amountMinor,
-    flow: t.credit ? MoneyFlow.income : MoneyFlow.spend,
+    flow: t.transfer
+        ? MoneyFlow.transfer
+        : t.credit
+        ? MoneyFlow.income
+        : MoneyFlow.spend,
     category: t.category.name,
     // Payee memory's key (the flow tells the direction).
     payeeKey: t.payeeRef?.key,
     payee: t.title,
     account: t.account,
     mandate: t.mandate,
+    paysCard: t.paysCard,
     shares: [
       for (final x in t.split?.shares ?? const <SplitShare>[])
         Share(personId: personKey(x.name), amountMinor: x.amountMinor, settled: x.settled),

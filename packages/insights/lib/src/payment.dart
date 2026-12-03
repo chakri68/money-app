@@ -47,6 +47,7 @@ final class Payment {
     this.ownSettled = false,
     this.mandate = false,
     this.timeKnown = true,
+    this.paysCard,
   }) : at = at.toLocal() {
     if (amountMinor < 0) throw ArgumentError.value(amountMinor, 'amountMinor', 'must be >= 0');
   }
@@ -91,6 +92,13 @@ final class Payment {
   /// The payment came through a mandate, AutoPay or standing instruction
   /// (a hint the loader takes from the message; recurrences report it).
   final bool mandate;
+
+  /// The credit card whose bill this pays, by the caller's key for the card
+  /// (the app uses its last four digits): the bank's debit for the bill and
+  /// the card's "payment received" both carry it. Usually a
+  /// [MoneyFlow.transfer] (the caller decides: only the user's own card).
+  /// See `billStatus`.
+  final String? paysCard;
 
   /// The time of day is real. False for sources that give only a date
   /// (statements): then the time is not judged (no "odd hour").

@@ -112,6 +112,11 @@ final class PostedTxn {
   /// standing instruction (`Observation.viaMandate`, in the stored JSON).
   final bool mandate;
 
+  /// A live reading of it says it pays a credit card's bill
+  /// (`Observation.cardPayment`, in the stored JSON; T11), naming the card
+  /// when the text does.
+  final CardPayment? cardPayment;
+
   const PostedTxn({
     required this.txn,
     this.account,
@@ -120,10 +125,22 @@ final class PostedTxn {
     this.category,
     this.manual,
     this.mandate = false,
+    this.cardPayment,
   });
 
   /// Only an entry by hand backs it (it can be edited and deleted).
   bool get byHandOnly => manual != null && readers.length == 1 && readers.single == manualReader;
+}
+
+/// A card bill a message gave (T11): the bill, read by code and agreed by
+/// the model (`Observation.bill`), and the message it came in.
+final class CardBillRecord {
+  final String messageId;
+  final CardBill bill;
+  final String? institutionId;
+  final DateTime? occurredAt;
+
+  const CardBillRecord({required this.messageId, required this.bill, this.institutionId, this.occurredAt});
 }
 
 /// Stored name of [d]; a [Detach] is named after what followed it.
@@ -552,6 +569,7 @@ final class LedgerStore {
     final categories = <String, (int, String)>{};
     final entryOf = <int, String>{};
     final mandates = <String>{};
+    final cardPayments = <String, CardPayment>{};
     for (final e in await (_db.select(
       _db.evidenceRows,
     )..where((e) => e.txnId.isIn(ids) & e.removedAt.isNull())).get()) {
@@ -562,6 +580,10 @@ final class LedgerStore {
       if (m != null && (merchants[e.txnId]?.$1 ?? -1) < rank) merchants[e.txnId] = (rank, m);
       if (c != null && (categories[e.txnId]?.$1 ?? -1) < rank) categories[e.txnId] = (rank, c);
       if (_viaMandate(e.observation)) mandates.add(e.txnId);
+      if (_cardPaymentOf(e.observation) case final c?) {
+        // A reading that names the card wins over one that does not.
+        if (cardPayments[e.txnId]?.card == null) cardPayments[e.txnId] = c;
+      }
     }
     final accountIds = {for (final r in rows) ?r.accountId};
     final accounts = {
@@ -583,7 +605,35 @@ final class LedgerStore {
           category: categories[r.id]?.$2,
           manual: manual[r.id],
           mandate: mandates.contains(r.id),
+          cardPayment: cardPayments[r.id],
         ),
+    ];
+  }
+
+  /// The card bills messages gave (T11: readings with a bill), whose message
+  /// time is at or after [since] (one without a time always counts), newest
+  /// first; a message the user said is not a payment is left out. Reads the
+  /// stored reading's bill with JSON1; no schema change.
+  Future<List<CardBillRecord>> cardBills({DateTime? since}) async {
+    final rows = await _db
+        .customSelect(
+          'SELECT * FROM observations o WHERE json_extract(o.json, \'\$.bill\') IS NOT NULL '
+          "AND o.message_id NOT IN (SELECT message_id FROM user_decisions WHERE decision = 'notPayment') "
+          '${since == null ? '' : 'AND (o.occurred_at IS NULL OR o.occurred_at >= ?1) '}'
+          'ORDER BY o.occurred_at DESC, o.message_id DESC',
+          variables: [if (since != null) Variable.withInt(since.millisecondsSinceEpoch)],
+          readsFrom: {_db.observations, _db.userDecisions},
+        )
+        .get();
+    return [
+      for (final r in rows.map((r) => _db.observations.map(r.data)))
+        if (_billOf(r.json) case final bill?)
+          CardBillRecord(
+            messageId: r.messageId,
+            bill: bill,
+            institutionId: _institutionOf(r.json),
+            occurredAt: _time(r.occurredAt),
+          ),
     ];
   }
 
@@ -1549,6 +1599,32 @@ final class _WorkingSet {
 /// stored JSON.
 /// A stored reading's `mandate` flag (`Observation.viaMandate`); a cheap
 /// look before decoding: only readings marked carry the key.
+CardPayment? _cardPaymentOf(String json) {
+  if (!json.contains('"cardPayment"')) return null;
+  try {
+    return CardPayment.fromJson((jsonDecode(json) as Map<String, Object?>)['cardPayment']);
+  } on FormatException {
+    return null;
+  }
+}
+
+CardBill? _billOf(String json) {
+  try {
+    return CardBill.fromJson((jsonDecode(json) as Map<String, Object?>)['bill']);
+  } on FormatException {
+    return null;
+  }
+}
+
+String? _institutionOf(String json) {
+  try {
+    final v = (jsonDecode(json) as Map<String, Object?>)['institutionId'];
+    return v is String ? v : null;
+  } on FormatException {
+    return null;
+  }
+}
+
 bool _viaMandate(String json) {
   if (!json.contains('"mandate"')) return false;
   try {

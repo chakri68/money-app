@@ -41,6 +41,20 @@ final class Region {
   /// An invitation to set one up (a footer), which is not a mandate debit.
   final List<String> mandateSetupPhrases;
 
+  /// A card bill (T11, `card_bill.dart`): the label before the bill's total
+  /// ("Total amount due"), before its minimum ("Min. amt due"), and the
+  /// wording before its due date ("due by", "pay by"). Read by code; the
+  /// model only says the message is a bill (upcoming or a statement).
+  final List<String> billTotalPhrases;
+  final List<String> billMinimumPhrases;
+  final List<String> billDuePhrases;
+
+  /// Money paid to a credit card's bill ("Payment ... received towards your
+  /// Credit Card", "towards Credit Card XX1234 payment"), and the words that
+  /// make such wording something else (a purchase, a refund).
+  final List<String> cardPaymentPhrases;
+  final List<String> notCardPaymentPhrases;
+
   /// A reference code: digits, or letters and digits; never a bank IFSC.
   final RegExp referenceShape;
 
@@ -60,6 +74,11 @@ final class Region {
     required this.reversalPhrases,
     this.mandatePhrases = const [],
     this.mandateSetupPhrases = const [],
+    this.billTotalPhrases = const [],
+    this.billMinimumPhrases = const [],
+    this.billDuePhrases = const [],
+    this.cardPaymentPhrases = const [],
+    this.notCardPaymentPhrases = const [],
     required this.referenceShape,
     required this.ifscShape,
   });
@@ -119,6 +138,36 @@ final india = Region(
   ],
   mandateSetupPhrases: const [
     r'\b(?:set ?up|register|enable|activate)\b[^\n]{0,20}?\b(?:auto ?pay|e?-?mandate|standing instruction)\b',
+  ],
+  billTotalPhrases: const [
+    r'\btotal\s+(?:amount\s+|amt\.?\s+)?(?:due|outstanding|payable)\b',
+    r'\btotal\s+dues?\b',
+    r'\b(?:statement|bill)\s+(?:amount|amt\.?|balance|outstanding)\b',
+    r'\bbill\s+(?:of|for)\b',
+    r'\b(?:outstanding|o/s)\s+(?:amount|amt\.?|balance)\b',
+    r'\b(?:amount|amt\.?)\s+due\b',
+  ],
+  billMinimumPhrases: const [
+    r'\bmin(?:imum|\.)?\s*(?:amount\s+|amt\.?\s*)?(?:due|payable|payment)\b',
+    r'\bMAD\b',
+  ],
+  billDuePhrases: const [
+    r'\b(?:due|payable|pay|paid)\s+(?:date\s*)?(?:by|on|before)?\b',
+    r'\bdue\s+date\b',
+    r'\bpayment\s+date\b',
+    r'\bby\b',
+  ],
+  cardPaymentPhrases: const [
+    // "Payment of Rs.X received towards your ... Credit Card XX1234"
+    r'\bpayment\b[^\n]{0,40}?\b(?:received|credited|successful|processed)\b[^\n]{0,40}?\bcard\b',
+    // "debited ... towards Credit Card XX1234 payment", "credit card bill payment"
+    r'\bcredit\s*card\b[^\n]{0,25}?\b(?:bill\s+)?(?:payment|pmt)\b',
+    r'\bcc\s*(?:bill\s*)?(?:payment|pmt)\b',
+    // "paid towards your credit card"
+    r'\b(?:paid|payment)\b[^\n]{0,30}?\btowards\b[^\n]{0,30}?\bcredit\s*card\b',
+  ],
+  notCardPaymentPhrases: const [
+    r'\b(?:using|spent|purchase|refund(?:ed)?|cashback|revers(?:ed|al)|failed|declined|will be|due)\b',
   ],
   referenceShape: RegExp(r'^(?![A-Za-z]{4}0[A-Za-z0-9]{6}$)(?=[A-Za-z]*[0-9])[A-Za-z0-9]{6,24}$'),
   ifscShape: RegExp(r'^[A-Za-z]{4}0[A-Za-z0-9]{6}$'),

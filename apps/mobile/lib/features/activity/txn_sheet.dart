@@ -355,7 +355,14 @@ class _TxnSheetState extends State<TxnSheet> {
                           overflow: TextOverflow.ellipsis,
                         ),
                       const SizedBox(height: 2),
-                      Text(txn.credit ? 'Received' : 'Paid', style: t.bodyMedium?.copyWith(color: c.muted)),
+                      Text(
+                        txn.transfer
+                            ? 'Card bill ••${txn.paysCard ?? ''} · not counted as spend or income'
+                            : txn.credit
+                            ? 'Received'
+                            : 'Paid',
+                        style: t.bodyMedium?.copyWith(color: c.muted),
+                      ),
                     ],
                   ),
                 ),

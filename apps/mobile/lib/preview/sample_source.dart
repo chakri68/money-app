@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:money_domain/money_domain.dart' show checkSplit;
 
 import '../app/budgets.dart';
+import '../app/card_bills.dart';
 import '../app/categories.dart';
 import '../app/entry_actions.dart';
 import '../app/insights.dart' show AnomalyReason, MonthlyBudget, monthToDate, paymentsOf;
@@ -36,7 +37,8 @@ class SampleMoneySource extends ChangeNotifier
         SplitActions,
         EntryActions,
         PayeeActions,
-        BudgetActions {
+        BudgetActions,
+        CardBillActions {
   /// Budgets live in [prefs] (the preview's in-memory settings, as on the
   /// phone); without it, in this source only.
   SampleMoneySource([this.state = SampleState.data, this.prefs]) {
@@ -195,6 +197,7 @@ class SampleMoneySource extends ChangeNotifier
       budgets: budgets,
       recurrences: s.recurrences,
       recurrencesSaved: s.recurrencesSaved,
+      cardBills: [for (final b in s.cardBills) b.withMark(_billMarks[b.key] ?? b.markedPaidAt)],
       asOf: s.asOf,
     );
   }
@@ -327,6 +330,20 @@ class SampleMoneySource extends ChangeNotifier
   @override
   Future<void> setFine(PayeeRef payee, AnomalyReason reason, {required bool fine}) async =>
       _update(payee, (c) => _with(c, fine: fine ? {...c.fine, reason} : ({...c.fine}..remove(reason))));
+
+  /// Bills marked paid by hand (by `CardBillView.key`), in memory.
+  final _billMarks = <String, DateTime>{};
+
+  @override
+  Future<void> setBillPaid(String card, DateTime dueOn, {required bool paid}) async {
+    final key = billTagOf(card, dueOn).substring(billTagPrefix.length);
+    if (paid) {
+      _billMarks[key] = DateTime.now();
+    } else {
+      _billMarks.remove(key);
+    }
+    notifyListeners();
+  }
 
   @override
   Future<void> setNotSubscription(PayeeRef payee, {required bool not}) async =>

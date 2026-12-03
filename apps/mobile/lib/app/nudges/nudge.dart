@@ -76,14 +76,17 @@ enum NudgeKind {
     live: true,
   ),
 
-  /// A card bill due soon (T11).
+  /// A card bill due soon (T11, `card_bills.dart`): from the reminders job,
+  /// three days before and on the day if still unpaid, with a "Paid"
+  /// button; taken back when its payment posts.
   billDue(
     label: 'Card bills',
-    detail: 'Three days before a card bill is due.',
-    lockScreen: 'A card bill is due',
+    detail: 'Three days before a card bill is due, and on the day if unpaid.',
+    lockScreen: 'Card bill due',
     dedupeFor: Duration(days: 20),
     rateLimit: 5,
     rateWindow: Duration(days: 1),
+    live: true,
   ),
 
   /// A charge unlike your usual ones (T17).

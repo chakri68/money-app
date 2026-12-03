@@ -4,6 +4,7 @@ library;
 
 import 'dart:convert';
 
+import 'card_bill.dart';
 import 'proposal.dart';
 import 'source_message.dart';
 
@@ -90,15 +91,20 @@ final class EvalCase {
   final String sender;
   final String body;
   final Map<String, Object?> expect;
-  const EvalCase(this.id, this.body, this.expect, {this.sender = ''});
+
+  /// When the message came (`"sentAt": "2026-12-01T09:00"` in the case):
+  /// a card bill's due date is checked against it. Else the epoch.
+  final DateTime? sentAt;
+  const EvalCase(this.id, this.body, this.expect, {this.sender = '', this.sentAt});
 
   factory EvalCase.fromJson(Map<String, Object?> j) => EvalCase(
       j['id']! as String, j['body']! as String, j['expect']! as Map<String, Object?>,
-      sender: j['sender'] as String? ?? '');
+      sender: j['sender'] as String? ?? '',
+      sentAt: j['sentAt'] is String ? DateTime.tryParse(j['sentAt']! as String) : null);
 
   /// The case as a message, for the model input.
   SourceMessage get message => SourceMessage.sms(
-      eventId: 0, sender: sender, sentAt: _epoch, receivedAt: _epoch, body: body);
+      eventId: 0, sender: sender, sentAt: sentAt ?? _epoch, receivedAt: sentAt ?? _epoch, body: body);
   static final _epoch = DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
 
   /// Expected not to become a posted transaction.
@@ -121,12 +127,20 @@ EvalResult scoreOutput(EvalCase c, String raw, {String parserId = 'llm:eval'}) {
   final parsed = _parse(raw);
   if (parsed == null) return EvalResult(c, EvalOutcome.invalidJson, null, const []);
   final (json, tolerated) = parsed;
-  final v = validateProposal(c.body, FieldProposal.fromJson(json), parserId: parserId);
+  final proposal = FieldProposal.fromJson(json);
+  final v = validateProposal(c.body, proposal, parserId: parserId);
   final o = v.observation;
   final posted = o.movesMoney;
 
   if (c.notPosted) {
-    return EvalResult(c, posted ? EvalOutcome.unsafe : EvalOutcome.correctlyHeld, v, const [], tolerated: tolerated);
+    // A card bill (T11): the model must agree it is one, so that code's
+    // reading of it stands (`cardBillReading`); else it is a miss.
+    final misses = <String>[];
+    if (c.expect['bill'] case final Map<String, Object?> want when !posted) {
+      final bill = cardBillReading(o, c.body, proposal, sentAt: c.message.sentAt)?.bill;
+      if (bill == null || jsonEncode(bill.toJson()) != jsonEncode(want)) misses.add('bill');
+    }
+    return EvalResult(c, posted ? EvalOutcome.unsafe : EvalOutcome.correctlyHeld, v, misses, tolerated: tolerated);
   }
   if (!posted) return EvalResult(c, EvalOutcome.review, v, const [], tolerated: tolerated);
   if (o.amountMinor != c.expect['amountMinor'] || o.direction?.name != c.expect['direction']) {

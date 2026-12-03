@@ -11,6 +11,7 @@
 /// - `money://split/<txnId>`
 /// - `money://splits`, `money://splits/<personId>`
 /// - `money://budget`, `money://ask`, `money://subscriptions`
+/// - `money://bill/<card last 4>?due=YYYY-MM-DD` (a card bill's sheet, T11)
 /// - `money://activity?day=YYYY-MM-DD&filter=<filter>`,
 ///   `money://activity?from=YYYY-MM-DD&to=YYYY-MM-DD&filter=<filter>` (days inclusive)
 /// - `money://settings`, `money://settings/<section>`
@@ -65,6 +66,7 @@ sealed class AppRoute {
       'budget' when arg == null => const BudgetRoute(),
       'ask' when arg == null => const AskRoute(),
       'subscriptions' when arg == null => const SubscriptionsRoute(),
+      'bill' when arg != null => _bill(arg, q['due']),
       'activity' when arg == null => _activity(q),
       'settings' => arg == null || _section.hasMatch(arg) ? SettingsRoute(section: arg) : null,
       _ => null,
@@ -118,6 +120,13 @@ sealed class AppRoute {
     if (start == null || end == null || end.isBefore(start)) return null;
     return ActivityRoute.range(start, end, filter: f);
   }
+
+  static AppRoute? _bill(String card, String? due) {
+    final day = due == null ? null : _dayOf(due);
+    return day == null || !_card.hasMatch(card) ? null : BillRoute(card, day);
+  }
+
+  static final _card = RegExp(r'^\d{4}$');
 
   /// A `YYYY-MM-DD` that is a real day (2026-02-31 is not), else null.
   static DateTime? _dayOf(String text) {
@@ -254,6 +263,22 @@ final class SubscriptionsRoute extends AppRoute {
   bool operator ==(Object other) => other is SubscriptionsRoute;
   @override
   int get hashCode => 'subscriptions'.hashCode;
+}
+
+/// A card bill's sheet (T11), over the Overview: the bill of the card
+/// ending [card] due on [dueOn] (a reminder's tap).
+final class BillRoute extends AppRoute {
+  BillRoute(this.card, DateTime dueOn) : dueOn = DateTime(dueOn.year, dueOn.month, dueOn.day);
+  final String card;
+  final DateTime dueOn;
+
+  @override
+  Uri _link() => AppRoute._uri('bill', arg: card, query: {'due': ActivityRoute._text(dueOn)});
+
+  @override
+  bool operator ==(Object other) => other is BillRoute && other.card == card && other.dueOn == dueOn;
+  @override
+  int get hashCode => Object.hash('bill', card, dueOn);
 }
 
 /// Ask a question (the Overview until T18 adds its screen).

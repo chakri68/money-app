@@ -56,12 +56,14 @@ Future<Map<int, AiRead>> loadReads(CaptureApi api) async {
 }
 
 /// The reading to store for [body]: the model's, cross-checked by rules.
-/// A model reading the code cannot handle (it throws) counts as no model
-/// reading, so one bad stored answer never stalls the read or apply job.
-Observation readingFor(String body, RuleBook book, AiRead? read) {
+/// With the message's [sentAt], a card bill the model agrees with is read
+/// too (`cardBillReading`, T11). A model reading the code cannot handle (it
+/// throws) counts as no model reading, so one bad stored answer never
+/// stalls the read or apply job.
+Observation readingFor(String body, RuleBook book, AiRead? read, {DateTime? sentAt}) {
   if (read == null) return resolveReading(body, book);
   try {
-    return resolveReading(body, book, ai: read.proposal, model: read.model);
+    return resolveReading(body, book, ai: read.proposal, model: read.model, sentAt: sentAt);
   } on Object catch (err) {
     // Never the message: only the kind of error.
     debugPrint('MoneyLlm reading failed: ${err.runtimeType}');
@@ -259,7 +261,7 @@ Future<bool> _read(
         final r = await api.llmPropose(smsExtractSystemPrompt, modelInput(e.message));
         final read = AiRead(raw: r.raw, model: model, prompt: promptVersion, ms: r.ms);
         await api.aiPut(readKey(e.id), jsonEncode(read.toJson()));
-        final o = readingFor(e.body, book, read).withMessage(e.message);
+        final o = readingFor(e.body, book, read, sentAt: e.message.sentAt).withMessage(e.message);
         await api.complete(e.id, status: 'processed', resultJson: observationJson(o, e.body));
         await recordInLedger(ledger, e.message, o);
         done++;

@@ -94,6 +94,34 @@ User decisions (payment / same as / not a payment) stored in the ledger,
 respected by decide() and reconcile-all, undo from the detail sheet; tests in
 reconciliation, storage and app. Commit: `Review items can be settled`.
 
+### Task 4b: Held readings on the Review tab
+Readings in `needsReview` (model or generic parser could not confirm) are Skip
+in the ledger and invisible today. Show them on the Review tab as check items
+with the reason, the amount only when `amountChecked`, a **Show message** link
+(on-demand read by message id, saved state only, no logging), candidates for
+**Same** (same amount and direction, within ±3 days), and the three decisions.
+Storage read `heldForReview({since})` (JSON1, no migration), excluding messages
+with a user decision; tracked range applies. Noise control: generic holds the
+model has not read yet go under "Waiting for the model" (or hide while a read
+is queued/running with a model installed); always shown when no model is
+installed. "AI and your confirmed format disagree" counts as amount-checked when
+the rule and the model agree on amount and direction. Tests per the Task 4 review.
+Commit: `Held readings can be settled from Review`.
+
 ### Task 5: First-run flow
 Guided setup for new installs; existing installs skip it. Widget tests.
 Commit: `First-run setup`.
+
+### Task 6: Polish from the phone check
+- Display names: prefer the merchant suggestion; brand from a VPA's local part
+  (`blinkit.rzp@…` → Blinkit); title-case ALL-CAPS names; strip "VPA " prefixes;
+  never use a reference-shaped string (e.g. a mandate UMN) as a title —
+  Upcoming cards use the merchant/counterparty. Keep the raw counterparty as a
+  secondary line in the detail sheet.
+- Categories: subscriptions (YouTube, JioHotstar/Hotstar, Netflix, Spotify,
+  Prime, Anthropic/Claude, OpenAI); rent/housing (Zolostays, NestAway, "rent")
+  → bills.
+- Task 3 minors: method-channel test for `messages`; per-row catch in
+  `CaptureQueue.messages`; one `sms:` id helper in ingestion; one debit sign
+  convention in list and sheet; institution as the message tile heading.
+Commit: `Readable payees and categories; sheet polish`.

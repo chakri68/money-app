@@ -5,6 +5,13 @@ import 'institutions.dart' as institutions;
 
 enum MessageSource { sms, email, statement, notification }
 
+/// The message id of capture queue event [eventId]: `sms:<id>`. The one
+/// place this id is made; [smsEventId] reads it back.
+String smsMessageId(int eventId) => 'sms:$eventId';
+
+/// The capture queue event id in an `sms:<id>` message id, else null.
+int? smsEventId(String messageId) => messageId.startsWith('sms:') ? int.tryParse(messageId.substring(4)) : null;
+
 final class SourceMessage {
   final String id;
   final MessageSource source;
@@ -38,15 +45,14 @@ final class SourceMessage {
     required DateTime sentAt,
     required DateTime receivedAt,
     required String body,
-  }) =>
-      SourceMessage(
-        id: 'sms:$eventId',
-        source: MessageSource.sms,
-        sender: sender,
-        senderKey: institutions.senderKey(sender),
-        institutionId: institutions.institutionForSender(sender)?.id,
-        sentAt: sentAt,
-        receivedAt: receivedAt,
-        body: body,
-      );
+  }) => SourceMessage(
+    id: smsMessageId(eventId),
+    source: MessageSource.sms,
+    sender: sender,
+    senderKey: institutions.senderKey(sender),
+    institutionId: institutions.institutionForSender(sender)?.id,
+    sentAt: sentAt,
+    receivedAt: receivedAt,
+    body: body,
+  );
 }

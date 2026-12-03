@@ -25,6 +25,26 @@ void main() {
     expect(debit('GROWW'), Category.investments);
   });
 
+  test('subscriptions and rent, as the phone showed them (synthetic shapes)', () {
+    expect(debit('ANTHROPIC* CLAUDE SUB'), Category.subscriptions);
+    expect(debit('OPENAI *CHATGPT SUBSCR'), Category.subscriptions);
+    expect(debit('ChatGPT Plus'), Category.subscriptions);
+    expect(debit('YOUTUBE PREMIUM'), Category.subscriptions);
+    expect(debit('youtubepremium@hdfcbank'), Category.subscriptions);
+    expect(debit('JIOHOTSTAR'), Category.subscriptions);
+    expect(debit('Disney Hotstar'), Category.subscriptions);
+    expect(debit('NETFLIX COM'), Category.subscriptions);
+    expect(debit('Spotify India'), Category.subscriptions);
+    expect(debit('Amazon Prime'), Category.subscriptions);
+    expect(debit('PRIME VIDEO'), Category.subscriptions);
+    expect(debit('AMAZON PAY INDIA'), Category.shopping, reason: 'Amazon without Prime is shopping');
+    expect(debit('ZOLOSTAYS HOMES PVT LTD'), Category.bills);
+    expect(debit('NestAway Technologies'), Category.bills);
+    expect(debit('STANZA LIVING'), Category.bills);
+    expect(debit('House rent December'), Category.bills);
+    expect(debit('Parent gift'), Category.other, reason: 'rent only as a whole word');
+  });
+
   test('a keyword also matches at the start of a UPI id', () {
     expect(debit('uberindia@axl'), Category.transport);
     expect(debit('zeptomarketplace@ybl'), Category.groceries);

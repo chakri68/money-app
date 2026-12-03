@@ -31,8 +31,12 @@ class _FirstRunPageState extends State<FirstRunPage> {
   var _denied = false;
   var _choice = 0;
 
-  /// The Track-from choice saved here; null: the default applies.
+  /// The saved Track-from choice; null: none saved, or a date that matches
+  /// no choice.
   int? _saved;
+
+  /// The saved Track-from date ("1 Oct 2026"); null: the default applies.
+  String? _savedDate;
   SetupImport? _imported;
   String? _model;
   var _hasModel = false;
@@ -48,10 +52,14 @@ class _FirstRunPageState extends State<FirstRunPage> {
     _guard(() async {
       final granted = await _a.smsGranted();
       final model = await _a.hasModel();
+      final saved = await _a.savedTrackFrom();
       if (!mounted) return;
       setState(() {
         _granted = granted;
         _hasModel = model;
+        _savedDate = saved?.date;
+        _saved = saved?.choice;
+        _choice = saved?.choice ?? 0;
       });
     });
   }
@@ -93,6 +101,7 @@ class _FirstRunPageState extends State<FirstRunPage> {
     await _a.saveTrackFrom(_choice);
     if (!mounted) return;
     _saved = _choice;
+    _savedDate = _a.trackChoices[_choice].date;
     _next();
   });
 
@@ -112,10 +121,17 @@ class _FirstRunPageState extends State<FirstRunPage> {
     });
   });
 
-  Future<void> _finish() => _guard(() async {
-    await _a.finish();
+  /// Saves that setup is done and opens the app; opens it even when the
+  /// save fails (the flow then shows again on the next start).
+  Future<void> _finish() async {
+    setState(() => _busy = true);
+    try {
+      await _a.finish();
+    } on Object catch (e) {
+      debugPrint('Setup finish not saved: ${e.runtimeType}');
+    }
     widget.onDone();
-  });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -273,7 +289,7 @@ class _FirstRunPageState extends State<FirstRunPage> {
   }
 
   _StepView _importStep(TextTheme t) {
-    final since = _a.trackChoices[_saved ?? 0].date;
+    final since = _savedDate ?? _a.trackChoices.first.date;
     final r = _imported;
     if (_granted != true) {
       return (

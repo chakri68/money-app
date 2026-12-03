@@ -36,6 +36,9 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   screen on; it starts on the charger with the screen off (within ~10 min, or at
   once while the app process lives), stops when the screen comes on, and a new
   SMS is still read at once; Read now works.
+- **History import behind a job if it proves slow**: setup and Settings run
+  `importHistory` (an inbox scan) from the screen; move it to a background job
+  if a large inbox makes it slow (ADR-002).
 - **Check first-run setup on the phone**: a fresh install (permission dialog,
   import count, model picker, "Start" opens Overview); an upgrade with data
   opens straight on Overview; denying SMS still lets setup finish.
@@ -95,7 +98,8 @@ Branch `real-ui`:
 - User decisions post only checked amounts (`Observation.amountChecked`; `verified` needs a parsed reading); "Undo your decision" on items back in review; buttons right-aligned (`d49ccd0`)
 - Held readings (`needsReview`, skipped by the ledger) on the Review tab with their reason, the amount only when checked, Show message, candidates for Same (same amount and direction, ±3 days) and the three decisions; parser holds the model has not read wait apart when a model is installed (`c346fa1`; plan `3b7e86e`)
 - Review fixes: the device shell test waits for loads (no flaky `pumpAndSettle` under the spinner); the basic parser's amount-less "not a completed" holds are held back, not counted; format items not counted (`1d1f345`)
-- First-run setup for new installs: SMS permission (denied: go on, Settings later) → Track from (three choices) → import with the count → local model (picker, or skip) → done; every step skippable, Back and system back go one step back; `settings:setup` in the capture key-value store; an existing install (Track-from saved or stored messages) is marked done without the flow; the session starts after setup; preview `?state=firstrun` (commit `First-run setup`)
+- First-run setup for new installs: SMS permission (denied: go on, Settings later) → Track from (three choices) → import with the count → local model (picker, or skip) → done; every step skippable, Back and system back go one step back; `settings:setup` in the capture key-value store; an existing install (Track-from saved or stored messages) is marked done without the flow; the session starts after setup; preview `?state=firstrun` (`3346e88`)
+- Readable payees and categories; sheet polish: display names (`displayPayee`: merchant suggestion first, brand from a business UPI id, "UPI ••1234" for personal ones, ALL CAPS title-cased with acronyms kept, card '*' and Pvt/Ltd/Sub noise dropped, never a reference such as a mandate UMN; Upcoming falls back to "AutoPay"); raw counterparty under the name in the sheet; subscriptions and rent categories; one `sms:` id helper in ingestion; per-row catch in Kotlin `messages` and a channel test; one sign convention (debits unsigned, credits "+"); institution as the message tile heading; setup: Start always opens the app, the saved Track-from date shows after a restart (commit `Readable payees and categories; sheet polish`)
 
 Branch `track-from`:
 - Track from a date: import, read, record and count only from it; default start of this month, saved once; Activity row with three choices (`baddd09`); formats card and decisions follow the date (`571d0ce`)

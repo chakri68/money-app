@@ -14,6 +14,10 @@ abstract interface class SetupActions {
   /// The Track-from choices, in order; the first is the default.
   List<TrackChoice> get trackChoices;
 
+  /// The Track-from date already saved (e.g. before a restart mid-setup),
+  /// without saving a default; null when none is.
+  Future<SavedTrackFrom?> savedTrackFrom();
+
   /// Saves the Track-from date of `trackChoices[index]`.
   Future<void> saveTrackFrom(int index);
 
@@ -36,6 +40,14 @@ class TrackChoice {
   const TrackChoice(this.label, this.date);
   final String label;
   final String date;
+}
+
+/// A saved Track-from date ("1 Oct 2026") and the index of the choice it
+/// matches today, if any.
+class SavedTrackFrom {
+  const SavedTrackFrom(this.date, {this.choice});
+  final String date;
+  final int? choice;
 }
 
 /// What an import found: SMS scanned, bank messages among them, new ones.

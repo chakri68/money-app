@@ -60,11 +60,24 @@ enum MessageKind {
 
 /// One message linked to a transaction.
 class LinkedMessage {
-  const LinkedMessage({required this.sender, required this.kind, required this.reader, this.at, this.body});
+  const LinkedMessage({
+    required this.sender,
+    required this.kind,
+    required this.reader,
+    this.at,
+    this.body,
+    this.institution,
+  });
 
   /// When it was sent.
   final DateTime? at;
+
+  /// The sender's code ("XX-HDFCBK"), or a name when the message is gone.
   final String sender;
+
+  /// The bank, card or wallet it came from ("HDFC Bank"), when known: the
+  /// tile's heading.
+  final String? institution;
   final MessageKind kind;
 
   /// Who read this message for the ledger.

@@ -40,12 +40,18 @@ class Txn {
     this.source = TxnSource.ai,
     this.splitWith = const [],
     this.verified = true,
+    this.payee,
   });
 
   /// The ledger's transaction id (null in sample data).
   final String? id;
   final DateTime at;
+
+  /// The payee's name for display (`displayPayee`).
   final String title;
+
+  /// The counterparty as the message wrote it (detail sheet), if any.
+  final String? payee;
   final int amountMinor;
   final bool credit;
   final Category category;

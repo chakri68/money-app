@@ -183,15 +183,21 @@ class CaptureQueue private constructor(context: Context) :
             ids.map { it.toString() }.toTypedArray(),
         ).use { c ->
             while (c.moveToNext()) {
-                val json = JSONObject(String(KeystoreCrypto.decrypt(c.getBlob(3), c.getBlob(4))))
-                out += mapOf(
-                    "id" to c.getLong(0),
-                    "source" to c.getString(1),
-                    "receivedAt" to c.getLong(2),
-                    "sentAt" to json.optLong("sentAt", c.getLong(2)),
-                    "sender" to json.getString("sender"),
-                    "body" to json.getString("body"),
-                )
+                // One unreadable row (key gone, bad payload) is left out; the
+                // others are still returned. No content in logs.
+                try {
+                    val json = JSONObject(String(KeystoreCrypto.decrypt(c.getBlob(3), c.getBlob(4))))
+                    out += mapOf(
+                        "id" to c.getLong(0),
+                        "source" to c.getString(1),
+                        "receivedAt" to c.getLong(2),
+                        "sentAt" to json.optLong("sentAt", c.getLong(2)),
+                        "sender" to json.getString("sender"),
+                        "body" to json.getString("body"),
+                    )
+                } catch (e: Exception) {
+                    android.util.Log.w("MoneyCapture", "messages: row ${c.getLong(0)} unreadable (${e.javaClass.simpleName})")
+                }
             }
         }
         return out

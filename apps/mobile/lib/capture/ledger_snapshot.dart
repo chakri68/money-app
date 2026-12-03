@@ -6,6 +6,7 @@ import 'package:money_storage/money_storage.dart';
 
 import '../app/categories.dart';
 import '../app/money_source.dart';
+import '../app/payee.dart';
 import '../app/review_actions.dart';
 import '../app/snapshot.dart';
 import '../app/txn_detail.dart';
@@ -62,10 +63,11 @@ Future<MoneySnapshot> snapshotFromLedger(
       Txn(
         id: t.id,
         at: at,
-        title: t.counterparty ?? (credit ? 'Money received' : 'Payment'),
+        title: displayPayee(t.counterparty, merchant: p.merchant) ?? (credit ? 'Money received' : 'Payment'),
+        payee: t.counterparty,
         amountMinor: t.amountMinor,
         credit: credit,
-        category: categoryOf(t.counterparty, credit: credit),
+        category: categoryOf([?p.merchant, ?t.counterparty].join(' '), credit: credit),
         account: accountLabel(p.account),
         source: sourceOf(p.readers),
         verified: t.verified,
@@ -84,10 +86,13 @@ Future<MoneySnapshot> snapshotFromLedger(
   }
 
   final upcomingFrom = _later(trackFrom, today.subtract(upcomingWindow));
+  final upcomingItems = await ledger.upcoming(since: upcomingFrom);
+  final upcomingMerchants = await ledger.merchantSuggestions(upcomingItems.map((u) => u.messageId));
   final upcoming = [
-    for (final u in await ledger.upcoming(since: upcomingFrom))
+    for (final u in upcomingItems)
       UpcomingCharge(
-        title: u.counterparty ?? 'Upcoming charge',
+        // A mandate reminder often names only its UMN: never shown as a name.
+        title: displayPayee(u.counterparty, merchant: upcomingMerchants[u.messageId]) ?? 'AutoPay',
         amountMinor: u.amountMinor,
         noticed: u.occurredAt?.toLocal() ?? now,
         via: institutionName(u.institutionId) ?? 'Reminder',
@@ -220,7 +225,7 @@ ReviewCandidate _candidate(LedgerTxn t, Map<String, Account> accounts) {
   final credit = t.direction == Direction.credit;
   return ReviewCandidate(
     txnId: t.id,
-    title: t.counterparty ?? (credit ? 'Money received' : 'Payment'),
+    title: displayPayee(t.counterparty) ?? (credit ? 'Money received' : 'Payment'),
     amountMinor: t.amountMinor,
     at: t.occurredAt.toLocal(),
     credit: credit,
@@ -295,7 +300,7 @@ SettledItem _settledItem(ObservationRecord r) {
   );
 }
 
-String _who(Observation o) => o.counterparty ?? o.merchantSuggestion ?? 'Unknown payee';
+String _who(Observation o) => displayPayee(o.counterparty, merchant: o.merchantSuggestion) ?? 'Unknown payee';
 
 String _when(Observation o) {
   final at = o.occurredAt?.toLocal();
@@ -378,7 +383,7 @@ class LedgerMoneySource extends ChangeNotifier implements MoneySource, TxnDetail
     final record = await _read((store) => store.observation(messageId));
     if (record == null) return null;
     final o = record.observation;
-    final id = smsQueueId(messageId);
+    final id = smsEventId(messageId);
     QueuedMessage? q;
     if (id != null) {
       try {
@@ -388,6 +393,7 @@ class LedgerMoneySource extends ChangeNotifier implements MoneySource, TxnDetail
       }
     }
     return LinkedMessage(
+      institution: institutionName(o.institutionId),
       at: q?.sentAt ?? o.occurredAt?.toLocal(),
       sender: q?.sender ?? institutionName(o.institutionId) ?? 'Unknown sender',
       kind: messageKindOf(o.source ?? MessageSource.sms),
@@ -443,26 +449,24 @@ class LedgerMoneySource extends ChangeNotifier implements MoneySource, TxnDetail
 /// message (gone, or not an SMS), the reading's time and institution. Logs
 /// no content.
 Future<List<LinkedMessage>> linkedMessages(CaptureApi api, List<Evidence> evidence) async {
-  final ids = [for (final e in evidence) ?smsQueueId(e.messageId)];
+  final ids = [for (final e in evidence) ?smsEventId(e.messageId)];
   var stored = <int, QueuedMessage>{};
   try {
     stored = {for (final m in await api.messages(ids.take(maxLinkedMessages).toList())) m.id: m};
   } on Object catch (e) {
     debugPrint('Linked messages read failed: ${e.runtimeType}');
   }
-  return [for (final e in evidence) _linked(e, stored[smsQueueId(e.messageId)])];
+  return [for (final e in evidence) _linked(e, stored[smsEventId(e.messageId)])];
 }
 
 LinkedMessage _linked(Evidence e, QueuedMessage? q) => LinkedMessage(
+  institution: institutionName(e.observation.institutionId),
   at: q?.sentAt ?? e.observation.occurredAt?.toLocal(),
   sender: q?.sender ?? institutionName(e.observation.institutionId) ?? 'Unknown sender',
   kind: messageKindOf(e.source),
   reader: sourceOf([e.reader]),
   body: q?.body,
 );
-
-/// The capture queue id of a ledger message id (`sms:<id>`), else null.
-int? smsQueueId(String messageId) => messageId.startsWith('sms:') ? int.tryParse(messageId.substring(4)) : null;
 
 MessageKind messageKindOf(MessageSource s) => switch (s) {
   MessageSource.sms => MessageKind.sms,

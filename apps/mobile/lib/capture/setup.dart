@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../app/setup_actions.dart';
 import 'capture_api.dart';
 import 'track_from.dart';
+import 'track_from.dart' as track show savedTrackFrom;
 
 /// First-run setup on the phone (device only). Whether it is done is one
 /// setting, `settings:setup` ({"done": bool}), in the capture queue's
@@ -86,6 +87,12 @@ class DeviceSetup implements SetupActions {
   List<TrackChoice> get trackChoices => [
     for (final c in TrackFromChoice.values) TrackChoice(c.label, dayLabel(trackFromFor(c, now()))),
   ];
+
+  @override
+  Future<SavedTrackFrom?> savedTrackFrom() async {
+    final at = await track.savedTrackFrom(api);
+    return at == null ? null : SavedTrackFrom(dayLabel(at), choice: choiceOf(at, now())?.index);
+  }
 
   @override
   Future<void> saveTrackFrom(int index) =>

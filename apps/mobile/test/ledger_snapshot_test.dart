@@ -71,8 +71,14 @@ Future<LedgerStore> seeded() async {
   await rec('sms:6', reading(amount: 77700, at: DateTime(2026, 12, 5, 9), kind: ObservationKind.failed));
   await rec('sms:7', reading(amount: 23400, at: DateTime(2026, 12, 15, 8), parser: genericParserId, payee: 'zepto'));
   // Upcoming: one noticed this week, one too long ago to still be ahead.
-  await rec('sms:8', reading(amount: 64900, at: DateTime(2026, 12, 12, 9), kind: ObservationKind.upcoming, payee: 'NETFLIX'));
-  await rec('sms:9', reading(amount: 14900, at: DateTime(2026, 12, 1, 9), kind: ObservationKind.upcoming, payee: 'Music'));
+  await rec(
+    'sms:8',
+    reading(amount: 64900, at: DateTime(2026, 12, 12, 9), kind: ObservationKind.upcoming, payee: 'NETFLIX'),
+  );
+  await rec(
+    'sms:9',
+    reading(amount: 14900, at: DateTime(2026, 12, 1, 9), kind: ObservationKind.upcoming, payee: 'Music'),
+  );
   // Same reference as a recorded payment, another amount: review.
   await rec('sms:10', reading(amount: 100, at: DateTime(2026, 12, 10, 9), payee: 'Cafe', reference: 'R9'));
   await rec('sms:11', reading(amount: 200, at: DateTime(2026, 12, 10, 10), payee: 'Cafe', reference: 'R9'));
@@ -109,8 +115,9 @@ void main() {
 
   test('transactions newest first, with category, account, reader and id', () async {
     final s = await snapshotFromLedger(store, trackFrom: DateTime(2026, 10), now: now);
-    expect([for (final t in s.txns) t.title], ['zepto', 'Cafe', 'Uber India', 'SWIGGY', 'ACME PAYROLL', 'Uber']);
-    final swiggy = s.txns.firstWhere((t) => t.title == 'SWIGGY');
+    expect([for (final t in s.txns) t.title], ['zepto', 'Cafe', 'Uber India', 'Swiggy', 'Acme Payroll', 'Uber']);
+    final swiggy = s.txns.firstWhere((t) => t.title == 'Swiggy');
+    expect(swiggy.payee, 'SWIGGY', reason: 'the raw counterparty, for the sheet');
     expect(swiggy.category, Category.food);
     expect(swiggy.source, TxnSource.rule);
     expect(swiggy.verified, isTrue);
@@ -146,13 +153,70 @@ void main() {
 
   test('upcoming: reminders from the last week, newest first', () async {
     final s = await snapshotFromLedger(store, trackFrom: DateTime(2026, 10), now: now);
-    expect([for (final u in s.upcoming) u.title], ['NETFLIX']);
+    expect([for (final u in s.upcoming) u.title], ['Netflix']);
     expect(s.upcoming.single.amountMinor, 64900);
     expect(s.upcoming.single.noticed, DateTime(2026, 12, 12, 9));
     expect(s.upcoming.single.via, 'HDFC Bank');
     // Never before the track-from date.
     final later = await snapshotFromLedger(store, trackFrom: DateTime(2026, 12, 13), now: now);
     expect(later.upcoming, isEmpty);
+  });
+
+  test('payees as the phone showed them: readable names, categories; raw kept (synthetic shapes)', () async {
+    final store = LedgerStore.open(NativeDatabase.memory());
+    addTearDown(store.close);
+    Future<void> rec(String id, Observation o) => store.record(message(id, o), o);
+    Observation named(Observation o, String merchant) =>
+        Observation.fromJson({...o.toJson(), 'merchantSuggestion': merchant});
+    final d = DateTime(2026, 12, 10, 9);
+    await rec('sms:1', reading(amount: 100, at: d, payee: 'blinkit.rzp@testbank'));
+    await rec('sms:2', reading(amount: 200, at: d.add(const Duration(hours: 1)), payee: 'q123456789@ybl'));
+    await rec('sms:3', reading(amount: 300, at: d.add(const Duration(hours: 2)), payee: 'ANTHROPIC* CLAUDE SUB'));
+    await rec('sms:4', reading(amount: 400, at: d.add(const Duration(hours: 3)), payee: 'ZOLOSTAYS HOMES PVT LTD'));
+    await rec('sms:5', reading(amount: 500, at: d.add(const Duration(hours: 4)), payee: 'VPA *4321@superyes'));
+    await rec(
+      'sms:6',
+      named(reading(amount: 600, at: d.add(const Duration(hours: 5)), payee: 'ICCL GROWW AUTOPAY'), 'Groww'),
+    );
+    // Mandate reminders named by their UMN: the merchant, else "AutoPay".
+    await rec(
+      'sms:7',
+      named(
+        reading(
+          amount: 14900,
+          at: DateTime(2026, 12, 13, 9),
+          kind: ObservationKind.upcoming,
+          payee: 'UMN 0123456789ab1234',
+        ),
+        'YouTube',
+      ),
+    );
+    await rec(
+      'sms:8',
+      reading(
+        amount: 600000,
+        at: DateTime(2026, 12, 14, 9),
+        kind: ObservationKind.upcoming,
+        payee: 'UMN fedcba9876541234',
+      ),
+    );
+    final s = await snapshotFromLedger(store, trackFrom: DateTime(2026, 12), now: now);
+    String title(int amount) => s.txns.firstWhere((t) => t.amountMinor == amount).title;
+    Category category(int amount) => s.txns.firstWhere((t) => t.amountMinor == amount).category;
+    expect(title(100), 'Blinkit');
+    expect(category(100), Category.groceries);
+    expect(title(200), 'UPI ••6789');
+    expect(title(300), 'Anthropic Claude');
+    expect(category(300), Category.subscriptions);
+    expect(title(400), 'Zolostays Homes');
+    expect(category(400), Category.bills);
+    expect(title(500), 'UPI ••4321');
+    expect(title(600), 'Groww');
+    expect(category(600), Category.investments);
+    expect(s.txns.firstWhere((t) => t.amountMinor == 100).payee, 'blinkit.rzp@testbank');
+    expect([for (final u in s.upcoming) u.title], ['AutoPay', 'YouTube']);
+    // Stored readings keep the raw counterparty.
+    expect((await store.observation('sms:1'))!.observation.counterparty, 'blinkit.rzp@testbank');
   });
 
   test('review items: the ledger\'s, tracked only', () async {
@@ -254,6 +318,7 @@ void main() {
         expect([for (final m in d.messages) m.reader], [TxnSource.rule, TxnSource.ai]);
         expect([for (final m in d.messages) m.kind], [MessageKind.sms, MessageKind.sms]);
         expect(d.messages.first.sender, 'XX-TESTBK');
+        expect(d.messages.first.institution, 'HDFC Bank', reason: "the tile's heading");
         expect(d.messages.last.at, DateTime(2026, 12, 3, 13, 1));
       });
 
@@ -264,6 +329,7 @@ void main() {
         expect(d.messages, hasLength(2));
         expect(d.messages.last.body, isNull);
         expect(d.messages.last.sender, institutionName('hdfc'));
+        expect(d.messages.last.institution, 'HDFC Bank');
         expect(d.messages.last.at, DateTime(2026, 12, 3, 13, 1));
       });
 
@@ -312,7 +378,10 @@ class _Api extends CaptureApi {
     if (ids.isEmpty) return const [];
     asked.add(ids);
     if (messagesFail) throw PlatformException(code: 'ERROR', message: 'Synthetic message 3 from XX-TESTBK');
-    return [for (final m in stored) if (ids.contains(m.id)) m];
+    return [
+      for (final m in stored)
+        if (ids.contains(m.id)) m,
+    ];
   }
 
   @override

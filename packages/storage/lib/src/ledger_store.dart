@@ -93,7 +93,11 @@ final class PostedTxn {
   /// parser), sorted.
   final List<String> readers;
 
-  const PostedTxn({required this.txn, this.account, this.readers = const []});
+  /// The merchant its most trusted live reading suggests (a confirmed format,
+  /// else the model, else the parser), for display; null when none does.
+  final String? merchant;
+
+  const PostedTxn({required this.txn, this.account, this.readers = const [], this.merchant});
 }
 
 /// Stored name of [d]; a [Detach] is named after what followed it.
@@ -422,10 +426,14 @@ final class LedgerStore {
     if (rows.isEmpty) return const [];
     final ids = {for (final r in rows) r.id};
     final readers = <String, Set<String>>{};
+    final merchants = <String, (int, String)>{};
     for (final e in await (_db.select(
       _db.evidenceRows,
     )..where((e) => e.txnId.isIn(ids) & e.removedAt.isNull())).get()) {
       (readers[e.txnId] ??= {}).add(e.reader);
+      final m = _merchantOf(e.observation);
+      final rank = _readerRank(e.reader);
+      if (m != null && (merchants[e.txnId]?.$1 ?? -1) < rank) merchants[e.txnId] = (rank, m);
     }
     final accountIds = {for (final r in rows) ?r.accountId};
     final accounts = {
@@ -438,8 +446,20 @@ final class LedgerStore {
           txn: _txn(r),
           account: accounts[r.accountId],
           readers: (readers[r.id]?.toList() ?? <String>[])..sort(),
+          merchant: merchants[r.id]?.$2,
         ),
     ];
+  }
+
+  /// The merchant suggestion of each of [messageIds]' stored readings that
+  /// has one (for display: Upcoming names). Reads only.
+  Future<Map<String, String>> merchantSuggestions(Iterable<String> messageIds) async {
+    final ids = messageIds.toSet();
+    if (ids.isEmpty) return const {};
+    return {
+      for (final r in await (_db.select(_db.observations)..where((o) => o.messageId.isIn(ids))).get())
+        if (_merchantOf(r.json) case final m?) r.messageId: m,
+    };
   }
 
   /// Messages waiting for review whose time is at or after [since] (one
@@ -727,3 +747,21 @@ final class _WorkingSet {
     return ws;
   }
 }
+
+/// A reading's merchant suggestion (non-blank), from its stored JSON.
+String? _merchantOf(String json) {
+  try {
+    final m = (jsonDecode(json) as Map<String, Object?>)['merchantSuggestion'];
+    return m is String && m.trim().isNotEmpty ? m.trim() : null;
+  } on FormatException {
+    return null;
+  }
+}
+
+/// How much a reader is trusted for display: a confirmed format, the model,
+/// the parser.
+int _readerRank(String reader) => reader.startsWith('rule:')
+    ? 2
+    : reader.startsWith('ai:')
+    ? 1
+    : 0;

@@ -8,6 +8,7 @@ import 'package:money_app/app/snapshot.dart';
 import 'package:money_app/app/theme.dart';
 import 'package:money_app/app/txn_detail.dart';
 import 'package:money_app/features/activity/transactions_page.dart';
+import 'package:money_app/features/activity/txn_row.dart';
 import 'package:money_app/features/activity/txn_sheet.dart';
 import 'package:money_app/features/overview/overview_page.dart';
 import 'package:money_app/main_preview.dart';
@@ -19,6 +20,7 @@ final swiggy = Txn(
   id: 'txn-1',
   at: DateTime(2026, 12, 3, 19, 42),
   title: 'Swiggy',
+  payee: 'swiggy.food@testbank',
   amountMinor: 64800,
   category: Category.food,
   account: 'Test Bank ••2391',
@@ -55,6 +57,7 @@ class FakeDetails implements TxnDetailSource {
         LinkedMessage(
           at: DateTime(2026, 12, 3, 19, 42),
           sender: 'XX-TESTBK',
+          institution: 'Test Bank',
           kind: MessageKind.sms,
           reader: TxnSource.parser,
           body: body,
@@ -97,7 +100,10 @@ void main() {
 
     expect(details.asked, ['txn-1']);
     expect(inSheet(find.text('Swiggy')), findsOneWidget);
-    expect(inSheet(find.text('−₹648.00')), findsOneWidget);
+    expect(inSheet(find.text('swiggy.food@testbank')), findsOneWidget, reason: 'the payee as written');
+    // One sign convention with the list: a debit has no sign, a credit "+".
+    expect(inSheet(find.text('₹648.00')), findsOneWidget);
+    expect(find.descendant(of: find.byType(TxnRow), matching: find.text('₹648.00')), findsWidgets);
     expect(inSheet(find.text('Paid')), findsOneWidget);
     expect(inSheet(find.text('Thu, 3 Dec 2026 · 19:42')), findsOneWidget);
     expect(inSheet(find.text('Test Bank ••2391')), findsOneWidget);
@@ -107,8 +113,9 @@ void main() {
 
     // Linked messages: time, sender, kind, reader and the text.
     expect(inSheet(find.text('Messages')), findsOneWidget);
-    expect(inSheet(find.text('XX-TESTBK')), findsOneWidget);
-    expect(inSheet(find.text('SMS · 3 Dec 19:42 · Parser')), findsOneWidget);
+    // The institution heads the tile; the sender's code is in the meta line.
+    expect(inSheet(find.text('Test Bank')), findsOneWidget);
+    expect(inSheet(find.text('SMS · XX-TESTBK · 3 Dec 19:42 · Parser')), findsOneWidget);
     expect(inSheet(find.text(body)), findsOneWidget);
     expect(inSheet(find.text('receipts@shop.test')), findsOneWidget);
     expect(inSheet(find.text('Email · 3 Dec 19:50 · AI')), findsOneWidget);
@@ -158,12 +165,12 @@ void main() {
     );
     await t.tap(find.text('Swiggy'));
     await t.pumpAndSettle();
-    expect(find.ancestor(of: inSheet(find.text('−₹648.00')), matching: find.byType(ImageFiltered)), findsOneWidget);
+    expect(find.ancestor(of: inSheet(find.text('₹648.00')), matching: find.byType(ImageFiltered)), findsOneWidget);
     expect(find.ancestor(of: inSheet(find.text(body)), matching: find.byType(ImageFiltered)), findsOneWidget);
 
     privacy.value = false;
     await t.pumpAndSettle();
-    expect(find.ancestor(of: inSheet(find.text('−₹648.00')), matching: find.byType(ImageFiltered)), findsNothing);
+    expect(find.ancestor(of: inSheet(find.text('₹648.00')), matching: find.byType(ImageFiltered)), findsNothing);
     expect(find.ancestor(of: inSheet(find.text(body)), matching: find.byType(ImageFiltered)), findsNothing);
   });
 

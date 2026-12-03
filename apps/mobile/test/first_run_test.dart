@@ -240,6 +240,41 @@ void main() {
     expect(find.byType(FirstRunPage), findsNothing);
   });
 
+  testWidgets('after a restart mid-setup, the saved Track-from date is the one shown and imported', (t) async {
+    final today = DateTime.now();
+    final threeMonths = DateTime(today.year, today.month - 2);
+    final api = _Api()
+      ..granted = true
+      ..kv[setupKey] = '{"done":false}'
+      ..kv[trackFromKey] = trackFromJson(threeMonths);
+    final (s, _) = await session(t, api);
+    await open(t, s);
+    expect(find.byType(FirstRunPage), findsOneWidget);
+    await t.tap(find.text('Continue'));
+    await t.pumpAndSettle();
+    final radio = t.widget<RadioGroup<int>>(find.byType(RadioGroup<int>));
+    expect(radio.groupValue, 1, reason: 'Last 3 months, as saved');
+    await t.tap(find.text('Skip'));
+    await t.pumpAndSettle();
+    expect(find.text('Import the bank messages already on this phone since ${dayLabel(threeMonths)}.'), findsOneWidget);
+    await t.tap(find.text('Import'));
+    await t.pumpAndSettle();
+    expect(api.importedSince, threeMonths);
+  });
+
+  testWidgets('Start opens the app even when saving "done" fails', (t) async {
+    final api = _FailingDone()..granted = true;
+    final (s, _) = await session(t, api);
+    await open(t, s);
+    for (final step in ['Continue', 'Skip', 'Skip', 'Skip']) {
+      await t.tap(find.text(step));
+      await t.pumpAndSettle();
+    }
+    await t.tap(find.text('Start'));
+    await settleLoads(t, until: find.text('No payments yet'));
+    expect(find.byType(FirstRunPage), findsNothing);
+  });
+
   testWidgets('an existing install opens straight on Overview', (t) async {
     final api = _Api(stored: 120)..granted = true;
     final (s, _) = await session(t, api);
@@ -271,4 +306,13 @@ void main() {
 class _Failing extends _Api {
   @override
   Future<Map<String, String>> aiGet(String prefix) async => throw PlatformException(code: 'BROKEN');
+}
+
+/// A new install whose "setup done" cannot be saved.
+class _FailingDone extends _Api {
+  @override
+  Future<void> aiPut(String key, String json) async {
+    if (key == setupKey && json.contains('true')) throw PlatformException(code: 'BROKEN');
+    return super.aiPut(key, json);
+  }
 }

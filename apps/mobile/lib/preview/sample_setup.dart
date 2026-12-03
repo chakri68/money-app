@@ -25,6 +25,9 @@ class SampleSetup implements SetupActions {
   ];
 
   @override
+  Future<SavedTrackFrom?> savedTrackFrom() async => null;
+
+  @override
   Future<void> saveTrackFrom(int index) async {}
 
   @override

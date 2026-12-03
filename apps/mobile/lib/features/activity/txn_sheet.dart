@@ -128,6 +128,14 @@ class _TxnSheetState extends State<TxnSheet> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(txn.title, style: t.titleLarge, maxLines: 2, overflow: TextOverflow.ellipsis),
+                          // As the message wrote it, when the name shown differs.
+                          if (txn.payee case final raw? when raw.trim().isNotEmpty && raw != txn.title)
+                            Text(
+                              raw,
+                              style: t.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           const SizedBox(height: 2),
                           Text(
                             txn.credit ? 'Received' : 'Paid',
@@ -142,7 +150,8 @@ class _TxnSheetState extends State<TxnSheet> {
                 Amount(
                   txn.amountMinor,
                   credit: txn.credit,
-                  signed: true,
+                  // As in the list: credits get "+", debits no sign.
+                  signed: txn.credit,
                   style: t.displaySmall?.copyWith(fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 16),
@@ -408,7 +417,14 @@ class MessageTile extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final m = message;
     final at = m.at;
-    final meta = [m.kind.label, if (at != null) shortDateTime(at), readerLabel(m.reader)].join(' · ');
+    // The institution heads the tile; the sender's code goes in the meta line.
+    final heading = m.institution ?? m.sender;
+    final meta = [
+      m.kind.label,
+      if (m.institution != null && m.sender != m.institution) m.sender,
+      if (at != null) shortDateTime(at),
+      readerLabel(m.reader),
+    ].join(' · ');
     final body = m.body;
     // The text names the amount: blurred like every Amount in privacy mode.
     final hidden = PrivacyMode.of(context)?.value ?? false;
@@ -441,7 +457,7 @@ class MessageTile extends StatelessWidget {
               Icon(m.kind.icon, size: 18, color: scheme.primary),
               const SizedBox(width: 8),
               Expanded(
-                child: Text(m.sender, style: t.titleSmall, maxLines: 1, overflow: TextOverflow.ellipsis),
+                child: Text(heading, style: t.titleSmall, maxLines: 1, overflow: TextOverflow.ellipsis),
               ),
             ],
           ),

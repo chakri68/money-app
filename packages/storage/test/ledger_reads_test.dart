@@ -37,6 +37,16 @@ void main() {
       expect([for (final p in window) p.txn.amountMinor], [900]);
     });
 
+    test("a transaction's merchant: the most trusted live reader's suggestion", () async {
+      Observation named(Observation o, String? merchant) =>
+          Observation.fromJson({...o.toJson(), 'merchantSuggestion': merchant});
+      await rec('sms:1', named(reading(parser: genericParserId, reference: 'R1', at: h(0)), 'Parser Shop'));
+      await rec('sms:2', named(reading(parser: 'ai:g', reference: 'R1', at: h(0)), 'Model Shop'));
+      await rec('sms:3', named(reading(amount: 700, at: h(2)), null));
+      final all = await store.postedBetween();
+      expect([for (final p in all) p.merchant], [null, 'Model Shop']);
+    });
+
     test('a voided transaction is not listed; a removed reader is not either', () async {
       await rec('sms:1', reading(amount: 100, at: h(0)));
       // The same message re-read as a failed payment: its txn has no live evidence.
@@ -56,6 +66,17 @@ void main() {
     expect(all.first.candidateTxnIds, hasLength(1));
     expect(all.first.observation.amountMinor, 8);
     expect([for (final r in await store.inReview(since: h(3))) r.messageId], ['sms:3']);
+  });
+
+  test("merchantSuggestions: each message's stored suggestion, if any", () async {
+    final o = Observation.fromJson({
+      ...reading(kind: ObservationKind.upcoming, counterparty: 'UMN 0123456789ab', at: h(0)).toJson(),
+      'merchantSuggestion': 'StreamCo',
+    });
+    await rec('sms:1', o);
+    await rec('sms:2', reading(kind: ObservationKind.upcoming, amount: 200, at: h(3)));
+    expect(await store.merchantSuggestions(['sms:1', 'sms:2', 'sms:9']), {'sms:1': 'StreamCo'});
+    expect(await store.merchantSuggestions([]), isEmpty);
   });
 
   test('upcoming since a date, newest first', () async {

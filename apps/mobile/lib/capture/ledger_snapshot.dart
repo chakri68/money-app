@@ -406,7 +406,7 @@ TxnSplit? txnSplitOf(StoredSplit? s) => s == null
             x.person.name,
             x.amountMinor,
             weight: x.weight,
-            settled: x.settled,
+            paidMinor: x.paidMinor,
             personId: x.person.id,
           ),
         ],
@@ -676,7 +676,7 @@ class LedgerMoneySource extends ChangeNotifier
 
   void changed() => notifyListeners();
 
-  /// A hand-entry write or a Review decision changed the payments: the screens reload and the
+  /// A hand-entry write, a Review decision or a split changed the payments: the screens reload and the
   /// insights job runs soon (as after an SMS pass). Never throws: no job
   /// system in tests and the core build; the next app start catches up.
   Future<void> _paymentsChanged() async {
@@ -947,26 +947,52 @@ class LedgerMoneySource extends ChangeNotifier
         shares: [for (final x in split.shares) ShareInput(x.name, x.amountMinor, weight: x.weight, personId: x.personId)],
       ),
     );
-    changed();
+    // A friend's payment that came before the split can settle it now.
+    await _paymentsChanged();
   }
 
   @override
   Future<void> deleteSplit(String txnId) async {
     await _read((store) => store.deleteSplit(txnId));
-    changed();
+    await _paymentsChanged();
   }
 
   @override
   Future<void> settleShare(String txnId, String person, {required bool settled, int? personId}) async {
-    await _read((store) async {
-      final key = personKey(person);
-      final share = (await store.split(txnId))?.shares
-          .where((x) => personId != null ? x.person.id == personId : personKey(x.person.name) == key)
-          .firstOrNull;
-      if (share == null) throw StateError('no such share');
-      await store.settleShare(txnId, share.person.id, settled: settled);
-    });
+    await _read(
+      (store) async => store.settleShare(txnId, await _shareOf(store, txnId, person, personId), settled: settled),
+    );
     changed();
+  }
+
+  @override
+  Future<ShareChange> payShare(String txnId, String person, int deltaMinor, {int? personId, int? expectedPaid}) async {
+    final out = await _read((store) async {
+      final id = await _shareOf(store, txnId, person, personId);
+      final share = (await store.split(txnId))!.shares.firstWhere((x) => x.person.id == id);
+      if (deltaMinor == 0) {
+        return ShareChange(appliedMinor: 0, paidMinor: share.paidMinor, amountMinor: share.amountMinor);
+      }
+      final r = await store.payShare(txnId, id, deltaMinor, expectedPaid: expectedPaid);
+      return ShareChange(
+        appliedMinor: r.appliedMinor,
+        paidMinor: r.paidMinor,
+        amountMinor: share.amountMinor,
+        changed: r.changed,
+      );
+    });
+    if (out.appliedMinor != 0) changed();
+    return out;
+  }
+
+  /// The person id of [person]'s share of the split of [txnId] (by
+  /// [personId] when given); [StateError] when there is none.
+  Future<int> _shareOf(LedgerStore store, String txnId, String person, int? personId) async {
+    final key = personKey(person);
+    final share = (await store.split(txnId))?.shares
+        .where((x) => personId != null ? x.person.id == personId : personKey(x.person.name) == key)
+        .firstOrNull;
+    return share?.person.id ?? (throw StateError('no such share'));
   }
 
   // People (F7, PeopleActions): one small write each, then the screens
@@ -1000,8 +1026,20 @@ class LedgerMoneySource extends ChangeNotifier
   @override
   Future<KnownPerson> setPersonPhone(int id, String? rawPhone) => _person((s) => s.setPersonPhone(id, rawPhone));
 
+  /// Merges, then the friends' payments recorded as [from]'s follow to
+  /// [into] (T13), so their Undo still finds the shares. A record left
+  /// behind (that write failed) only makes its Undo say nothing reopened.
   @override
-  Future<KnownPerson> mergePeople(int from, {required int into}) => _person((s) => s.mergePeople(from, into: into));
+  Future<KnownPerson> mergePeople(int from, {required int into}) async {
+    final p = await _person((s) => s.mergePeople(from, into: into));
+    try {
+      await paybacks.log.movePerson(from, into: p.id, name: p.name, now: now());
+      changed();
+    } on Object catch (e) {
+      debugPrint('Paybacks not moved: ${e.runtimeType}');
+    }
+    return p;
+  }
 
   @override
   Future<KnownPerson?> personOfVpa(String vpa) async => switch (await _read((s) => s.personOfVpa(vpa))) {

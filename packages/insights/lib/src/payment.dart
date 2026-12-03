@@ -14,18 +14,30 @@ enum MoneyFlow {
   transfer,
 }
 
-/// One other person's part of a split payment.
+/// One other person's part of a split payment, and how much of it was paid
+/// back (part payments, spec §5).
 final class Share {
-  Share({required this.personId, required this.amountMinor, this.settled = false}) {
+  /// [settled]: paid back in full ([paidMinor] is then [amountMinor]).
+  Share({required this.personId, required this.amountMinor, int paidMinor = 0, bool settled = false})
+    : paidMinor = settled ? amountMinor : paidMinor {
     if (amountMinor < 0) throw ArgumentError.value(amountMinor, 'amountMinor', 'must be >= 0');
+    if (this.paidMinor < 0 || this.paidMinor > amountMinor) {
+      throw ArgumentError.value(paidMinor, 'paidMinor', 'must be between 0 and amountMinor');
+    }
   }
 
   /// A stable id for the person (the app uses the name's lower-case key).
   final String personId;
   final int amountMinor;
 
-  /// Paid back.
-  final bool settled;
+  /// How much of it was paid back (0 to [amountMinor]).
+  final int paidMinor;
+
+  /// What is still owed on it: [amountMinor] less [paidMinor].
+  int get openMinor => amountMinor - paidMinor;
+
+  /// Paid back in full.
+  bool get settled => paidMinor >= amountMinor;
 }
 
 /// A posted payment, counted once (the ledger has already merged the

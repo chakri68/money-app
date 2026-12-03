@@ -146,7 +146,8 @@ class SampleMoneySource extends ChangeNotifier
   );
 
   /// What auto-settle decided (T13), in memory: Asha's payment settled her
-  /// Zomato part, and Ravi's ₹500 matched none of his parts (a suggestion).
+  /// Zomato part, Ravi's ₹200 paid part of his PVR part (applied by hand),
+  /// and his ₹500 matched none of his parts (a suggestion).
   final _paybackStore = MemoryKeyValueStore();
   Future<void>? _paybacksSeeded;
 
@@ -162,9 +163,22 @@ class SampleMoneySource extends ChangeNotifier
           person: 'Asha',
           amountMinor: 30000,
           creditAt: DateTime(2026, 11, 20, 18, 20),
-          txnIds: const ['sample-11'],
+          parts: const [PaybackPart('sample-11', appliedMinor: 30000)],
           about: 'Zomato',
           auto: true,
+          appliedAt: DateTime(2026, 11, 20, 18, 21),
+          at: at,
+        ),
+        PaybackRecord(
+          creditId: samplePaybackPart,
+          state: PaybackState.settled,
+          personId: ids['Ravi']!,
+          person: 'Ravi',
+          amountMinor: 20000,
+          creditAt: sampleSnapshot().txns.firstWhere((t) => t.id == samplePaybackPart).at,
+          parts: const [PaybackPart('sample-12', appliedMinor: 20000)],
+          about: 'PVR Cinemas',
+          appliedAt: DateTime(2026, 11, 19, 8, 31),
           at: at,
         ),
         PaybackRecord(
@@ -546,11 +560,37 @@ class SampleMoneySource extends ChangeNotifier
 
   @override
   Future<void> settleShare(String txnId, String person, {required bool settled, int? personId}) async {
+    _writeShare(txnId, person, personId, (x) => settled ? x.amountMinor : 0);
+  }
+
+  @override
+  Future<ShareChange> payShare(String txnId, String person, int deltaMinor, {int? personId, int? expectedPaid}) async {
+    final x = _share(txnId, person, personId).$2;
+    if (expectedPaid != null && x.paidMinor != expectedPaid) {
+      return ShareChange(appliedMinor: 0, paidMinor: x.paidMinor, amountMinor: x.amountMinor, changed: false);
+    }
+    final paid = (x.paidMinor + deltaMinor).clamp(0, x.amountMinor);
+    if (deltaMinor != 0) _writeShare(txnId, person, personId, (_) => paid);
+    return ShareChange(appliedMinor: paid - x.paidMinor, paidMinor: paid, amountMinor: x.amountMinor);
+  }
+
+  /// The split of [txnId] now and [person]'s share in it.
+  (TxnSplit, SplitShare) _share(String txnId, String person, int? personId) {
     final current = _splits.containsKey(txnId)
         ? _splits[txnId]
         : (sampleSnapshot().txns.where((t) => t.id == txnId).firstOrNull?.split ??
               sampleOrphanedSplits().where((p) => p.txnId == txnId).firstOrNull?.split);
-    if (current == null) throw StateError('no such split');
+    final share = current?.shares.where((x) => _isShare(x, person, personId)).firstOrNull;
+    if (current == null || share == null) throw StateError('no such share');
+    return (current, share);
+  }
+
+  bool _isShare(SplitShare x, String person, int? personId) =>
+      personId != null && x.personId != null ? x.personId == personId : personKey(x.name) == personKey(person);
+
+  /// [person]'s share of [txnId] with what [paid] says is paid of it.
+  void _writeShare(String txnId, String person, int? personId, int Function(SplitShare) paid) {
+    final (current, _) = _share(txnId, person, personId);
     _splits[txnId] = TxnSplit(
       totalMinor: current.totalMinor,
       method: current.method,
@@ -558,8 +598,8 @@ class SampleMoneySource extends ChangeNotifier
       yourWeight: current.yourWeight,
       shares: [
         for (final x in current.shares)
-          (personId != null && x.personId != null ? x.personId == personId : personKey(x.name) == personKey(person))
-              ? SplitShare(x.name, x.amountMinor, weight: x.weight, settled: settled, personId: x.personId)
+          _isShare(x, person, personId)
+              ? SplitShare(x.name, x.amountMinor, weight: x.weight, paidMinor: paid(x), personId: x.personId)
               : x,
       ],
     );

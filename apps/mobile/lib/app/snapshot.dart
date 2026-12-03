@@ -275,7 +275,9 @@ class TxnSplit {
 
 /// One other person's part of a split.
 class SplitShare {
-  const SplitShare(this.name, this.amountMinor, {this.weight, this.settled = false, this.personId});
+  /// [settled]: paid back in full ([paidMinor] is then [amountMinor]).
+  const SplitShare(this.name, this.amountMinor, {this.weight, bool settled = false, int paidMinor = 0, this.personId})
+    : paidMinor = settled ? amountMinor : paidMinor;
   final String name;
 
   /// The remembered person's id, when known (saved by it: a renamed person
@@ -286,8 +288,14 @@ class SplitShare {
   /// [SplitMethod.shares] only.
   final int? weight;
 
-  /// Paid back (marked by the user).
-  final bool settled;
+  /// How much of it was paid back (part payments; 0 to [amountMinor]).
+  final int paidMinor;
+
+  /// What is still owed on it.
+  int get openMinor => amountMinor - paidMinor;
+
+  /// Paid back in full.
+  bool get settled => paidMinor >= amountMinor;
 }
 
 /// A split payment as the Splits tab lists it.
@@ -323,25 +331,39 @@ class SplitPayment {
 
 /// One payment under a person on the Splits tab.
 class PersonShare {
-  const PersonShare({required this.payment, required this.amountMinor, required this.settled, this.settledBy});
+  const PersonShare({required this.payment, required this.amountMinor, this.paidMinor = 0, this.settledBy});
   final SplitPayment payment;
   final int amountMinor;
-  final bool settled;
 
-  /// The friend's payment that settled it (T13), when one did: Undo
-  /// reopens it.
+  /// How much of it was paid back (part payments).
+  final int paidMinor;
+
+  /// What is still owed on it.
+  int get openMinor => amountMinor - paidMinor;
+
+  /// Paid back in full.
+  bool get settled => paidMinor >= amountMinor;
+
+  /// Paid back in part: some paid, some still owed.
+  bool get partPaid => paidMinor > 0 && paidMinor < amountMinor;
+
+  /// The friend's payment that paid it (T13), the newest when several did:
+  /// Undo takes back what that payment paid of it.
   final SettledBy? settledBy;
 }
 
 /// Money a friend sent, as Activity labels it (T13): "Paid back · [about]".
 class TxnPayback {
-  const TxnPayback({required this.person, required this.about});
+  const TxnPayback({required this.person, required this.about, this.leftMinor = 0});
 
   /// Who sent it.
   final String person;
 
-  /// What it settled: a payment's title, or a few ("Dinner and Cab").
+  /// What it paid: a payment's title, or a few ("Dinner and Cab").
   final String about;
+
+  /// More than they owed on it (kept as money received, never applied).
+  final int leftMinor;
 }
 
 /// A share settled by a friend's payment (T13): the credit [creditId] of
@@ -353,13 +375,25 @@ class SettledBy {
   final int amountMinor;
 }
 
-/// Money from someone who owes the owner that matched none of their parts
-/// exactly (T13): never settled by itself; the person's sheet asks.
+/// Money from someone who owes the owner that was not applied by itself
+/// (T13): it matched none of their parts exactly, or auto-settle is off;
+/// the person's sheet asks.
 class PaybackSuggestion {
-  const PaybackSuggestion({required this.creditId, required this.amountMinor, required this.at});
+  const PaybackSuggestion({
+    required this.creditId,
+    required this.amountMinor,
+    required this.at,
+    this.matches = const [],
+    this.about = '',
+  });
   final String creditId;
   final int amountMinor;
   final DateTime at;
+
+  /// The payments it matches exactly (auto-settle off), oldest first, named
+  /// [about]; empty when it matches nothing exactly.
+  final List<String> matches;
+  final String about;
 }
 
 /// What auto-settle (T13, `paybacks.dart`) recorded, as the screens show it.
@@ -434,8 +468,8 @@ List<PersonBalance> balancesOf(
         PersonShare(
           payment: p,
           amountMinor: x.amountMinor,
-          settled: x.settled,
-          settledBy: x.settled && id != null ? paybacks.settledBy[PaybackMarks.settledKey(p.txnId, id)] : null,
+          paidMinor: x.paidMinor,
+          settledBy: x.paidMinor > 0 && id != null ? paybacks.settledBy[PaybackMarks.settledKey(p.txnId, id)] : null,
         ),
       );
       byKey[personKey(x.name)] = (name, list);

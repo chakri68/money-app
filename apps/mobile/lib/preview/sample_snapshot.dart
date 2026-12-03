@@ -167,6 +167,17 @@ MoneySnapshot sampleSnapshot() {
       account: 'Card ••4492',
       source: TxnSource.rule,
     ),
+    // Ravi's ₹200, applied by hand to his PVR part (part paid, T13).
+    Txn(
+      id: samplePaybackPart,
+      at: ago(5, 8, 30),
+      title: 'Ravi',
+      payee: '9876501234@okexample',
+      amountMinor: 20000,
+      credit: true,
+      category: Category.transfers,
+      account: 'UPI ••2539',
+    ),
     Txn(
       id: 'sample-11',
       at: ago(6, 22, 5),
@@ -188,11 +199,12 @@ MoneySnapshot sampleSnapshot() {
       amountMinor: 92000,
       category: Category.other,
       account: 'Card ••2391',
+      // Ravi's part was ₹660; his ₹200 paid part of it (₹460 open).
       split: const TxnSplit(
         totalMinor: 92000,
-        method: SplitMethod.equal,
-        yourMinor: 46000,
-        shares: [SplitShare('Ravi', 46000)],
+        method: SplitMethod.amounts,
+        yourMinor: 26000,
+        shares: [SplitShare('Ravi', 66000, paidMinor: 20000)],
       ),
     ),
     Txn(
@@ -370,6 +382,7 @@ MoneySnapshot sampleSnapshot() {
 /// suggestion.
 const samplePaybackSettled = 'sample-paid-1';
 const samplePaybackSuggested = 'sample-paid-2';
+const samplePaybackPart = 'sample-paid-3';
 
 /// The sample bill paid from the bank (and received by the card).
 const sampleBillPaidMinor = 845000;

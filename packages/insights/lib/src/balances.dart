@@ -4,8 +4,9 @@ library;
 import 'payment.dart';
 
 /// Each person's balance with you over [payments]: positive, they owe you;
-/// negative, you owe them. Open parts only ([Share.settled] and
-/// [Payment.ownSettled] parts are paid back). Transfers are ignored.
+/// negative, you owe them. What is open only ([Share.openMinor]: a part
+/// less what was paid of it; [Payment.ownSettled] parts are paid back).
+/// Transfers are ignored.
 ///
 /// When you paid ([Payment.paidBy] null), each other person owes you their
 /// part of a spend, and you owe them their part of money you received (a
@@ -23,7 +24,7 @@ Map<String, int> balancesOf(Iterable<Payment> payments) {
       out[payer] = (out[payer] ?? 0) - (p.ownSettled ? 0 : sign * p.ownShareMinor);
     } else {
       for (final s in p.shares) {
-        out[s.personId] = (out[s.personId] ?? 0) + (s.settled ? 0 : sign * s.amountMinor);
+        out[s.personId] = (out[s.personId] ?? 0) + sign * s.openMinor;
       }
     }
   }
@@ -45,9 +46,8 @@ Map<String, int> netBalances(Iterable<Payment> payments, {String me = 'me'}) {
     if (p.flow == MoneyFlow.transfer) continue;
     final holder = p.paidBy ?? me;
     for (final s in p.shares) {
-      if (s.settled) continue;
       // A spend: the person owes the payer. Income: the receiver owes them.
-      p.flow == MoneyFlow.spend ? move(s.personId, holder, s.amountMinor) : move(holder, s.personId, s.amountMinor);
+      p.flow == MoneyFlow.spend ? move(s.personId, holder, s.openMinor) : move(holder, s.personId, s.openMinor);
     }
     if (p.paidBy != null && !p.ownSettled) {
       p.flow == MoneyFlow.spend ? move(me, holder, p.ownShareMinor) : move(holder, me, p.ownShareMinor);

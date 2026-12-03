@@ -13,6 +13,7 @@ import 'package:test/test.dart';
 import 'drift/ledger/generated/schema.dart';
 import 'drift/ledger/generated/schema_v4.dart' show DatabaseAtV4;
 import 'ledger_store_test.dart' show fixedClock, message, reading, t0;
+import 'people_test.dart' show v7Shares;
 
 const shop = PayeeKey(Direction.debit, 'corner shop', raw: 'cornershop.123@okbank');
 
@@ -198,7 +199,8 @@ void main() {
       final raw = sqlite3.open(path);
       raw.execute('DROP TABLE payee_profiles');
       raw.execute('DROP TABLE payee_raw_keys');
-      // Schema 6's people additions.
+      // Schema 8's part payments, then schema 6's people additions.
+      raw.execute('ALTER TABLE split_shares DROP COLUMN paid_minor');
       raw.execute('DROP TABLE person_vpas');
       raw.execute('DROP TABLE person_vpa_refusals');
       raw.execute('DROP INDEX people_phone');
@@ -274,13 +276,14 @@ void main() {
       try {
         return {
           for (final t in tables)
-            // Schema 6 adds people.phone (null until given).
+            // Schema 6 adds people.phone (null until given), 8
+            // split_shares.paid_minor.
             t: db
-                .select(
-                  t == 'people'
-                      ? 'SELECT id, name, name_key, created_at FROM people ORDER BY 1'
-                      : 'SELECT * FROM "$t" ORDER BY 1',
-                )
+                .select(switch (t) {
+                  'people' => 'SELECT id, name, name_key, created_at FROM people ORDER BY 1',
+                  'split_shares' => '$v7Shares ORDER BY 1',
+                  _ => 'SELECT * FROM "$t" ORDER BY 1',
+                })
                 .map((r) => r.values.toString())
                 .toList(),
         };
@@ -312,7 +315,7 @@ void main() {
       await expectMoved(s);
       await s.close();
       final raw = sqlite3.open(path);
-      expect(raw.select('PRAGMA user_version').single.values.single, 7);
+      expect(raw.select('PRAGMA user_version').single.values.single, 8);
       raw.close();
       expect(dump(path), before, reason: 'no row of the v4 tables changed, category_choices included');
       s = LedgerStore.open(NativeDatabase(File(path)), clock: () => fixedClock);

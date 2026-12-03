@@ -379,7 +379,7 @@ void main() {
       await s.chooseCategory('txn:txn:1', 'food');
       await s.close();
       final after = sqlite3.open(path);
-      expect(after.select('PRAGMA user_version').single.values.single, 7);
+      expect(after.select('PRAGMA user_version').single.values.single, 8);
       for (final t in tables) {
         expect(
           after.select('SELECT * FROM "$t" ORDER BY 1').map((r) => r.values.toString()).toList(),

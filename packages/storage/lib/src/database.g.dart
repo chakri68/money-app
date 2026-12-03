@@ -4043,6 +4043,18 @@ class $SplitSharesTable extends SplitShares
     type: DriftSqlType.int,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _paidMinorMeta = const VerificationMeta(
+    'paidMinor',
+  );
+  @override
+  late final GeneratedColumn<int> paidMinor = GeneratedColumn<int>(
+    'paid_minor',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     splitId,
@@ -4051,6 +4063,7 @@ class $SplitSharesTable extends SplitShares
     amountMinor,
     weight,
     settledAt,
+    paidMinor,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -4111,6 +4124,12 @@ class $SplitSharesTable extends SplitShares
         settledAt.isAcceptableOrUnknown(data['settled_at']!, _settledAtMeta),
       );
     }
+    if (data.containsKey('paid_minor')) {
+      context.handle(
+        _paidMinorMeta,
+        paidMinor.isAcceptableOrUnknown(data['paid_minor']!, _paidMinorMeta),
+      );
+    }
     return context;
   }
 
@@ -4144,6 +4163,10 @@ class $SplitSharesTable extends SplitShares
         DriftSqlType.int,
         data['${effectivePrefix}settled_at'],
       ),
+      paidMinor: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}paid_minor'],
+      )!,
     );
   }
 
@@ -4164,8 +4187,13 @@ class SplitShareRow extends DataClass implements Insertable<SplitShareRow> {
   /// `shares` only.
   final int? weight;
 
-  /// When the user marked it paid back (null: open).
+  /// When it was paid back in full (null: open): set when [paidMinor]
+  /// reaches [amountMinor], cleared when it falls below.
   final int? settledAt;
+
+  /// How much of it was paid back (schema 8): friends' payments applied to
+  /// it and the user's marks; between 0 and [amountMinor].
+  final int paidMinor;
   const SplitShareRow({
     required this.splitId,
     required this.personId,
@@ -4173,6 +4201,7 @@ class SplitShareRow extends DataClass implements Insertable<SplitShareRow> {
     required this.amountMinor,
     this.weight,
     this.settledAt,
+    required this.paidMinor,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -4187,6 +4216,7 @@ class SplitShareRow extends DataClass implements Insertable<SplitShareRow> {
     if (!nullToAbsent || settledAt != null) {
       map['settled_at'] = Variable<int>(settledAt);
     }
+    map['paid_minor'] = Variable<int>(paidMinor);
     return map;
   }
 
@@ -4202,6 +4232,7 @@ class SplitShareRow extends DataClass implements Insertable<SplitShareRow> {
       settledAt: settledAt == null && nullToAbsent
           ? const Value.absent()
           : Value(settledAt),
+      paidMinor: Value(paidMinor),
     );
   }
 
@@ -4217,6 +4248,7 @@ class SplitShareRow extends DataClass implements Insertable<SplitShareRow> {
       amountMinor: serializer.fromJson<int>(json['amountMinor']),
       weight: serializer.fromJson<int?>(json['weight']),
       settledAt: serializer.fromJson<int?>(json['settledAt']),
+      paidMinor: serializer.fromJson<int>(json['paidMinor']),
     );
   }
   @override
@@ -4229,6 +4261,7 @@ class SplitShareRow extends DataClass implements Insertable<SplitShareRow> {
       'amountMinor': serializer.toJson<int>(amountMinor),
       'weight': serializer.toJson<int?>(weight),
       'settledAt': serializer.toJson<int?>(settledAt),
+      'paidMinor': serializer.toJson<int>(paidMinor),
     };
   }
 
@@ -4239,6 +4272,7 @@ class SplitShareRow extends DataClass implements Insertable<SplitShareRow> {
     int? amountMinor,
     Value<int?> weight = const Value.absent(),
     Value<int?> settledAt = const Value.absent(),
+    int? paidMinor,
   }) => SplitShareRow(
     splitId: splitId ?? this.splitId,
     personId: personId ?? this.personId,
@@ -4246,6 +4280,7 @@ class SplitShareRow extends DataClass implements Insertable<SplitShareRow> {
     amountMinor: amountMinor ?? this.amountMinor,
     weight: weight.present ? weight.value : this.weight,
     settledAt: settledAt.present ? settledAt.value : this.settledAt,
+    paidMinor: paidMinor ?? this.paidMinor,
   );
   SplitShareRow copyWithCompanion(SplitSharesCompanion data) {
     return SplitShareRow(
@@ -4257,6 +4292,7 @@ class SplitShareRow extends DataClass implements Insertable<SplitShareRow> {
           : this.amountMinor,
       weight: data.weight.present ? data.weight.value : this.weight,
       settledAt: data.settledAt.present ? data.settledAt.value : this.settledAt,
+      paidMinor: data.paidMinor.present ? data.paidMinor.value : this.paidMinor,
     );
   }
 
@@ -4268,14 +4304,22 @@ class SplitShareRow extends DataClass implements Insertable<SplitShareRow> {
           ..write('position: $position, ')
           ..write('amountMinor: $amountMinor, ')
           ..write('weight: $weight, ')
-          ..write('settledAt: $settledAt')
+          ..write('settledAt: $settledAt, ')
+          ..write('paidMinor: $paidMinor')
           ..write(')'))
         .toString();
   }
 
   @override
-  int get hashCode =>
-      Object.hash(splitId, personId, position, amountMinor, weight, settledAt);
+  int get hashCode => Object.hash(
+    splitId,
+    personId,
+    position,
+    amountMinor,
+    weight,
+    settledAt,
+    paidMinor,
+  );
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -4285,7 +4329,8 @@ class SplitShareRow extends DataClass implements Insertable<SplitShareRow> {
           other.position == this.position &&
           other.amountMinor == this.amountMinor &&
           other.weight == this.weight &&
-          other.settledAt == this.settledAt);
+          other.settledAt == this.settledAt &&
+          other.paidMinor == this.paidMinor);
 }
 
 class SplitSharesCompanion extends UpdateCompanion<SplitShareRow> {
@@ -4295,6 +4340,7 @@ class SplitSharesCompanion extends UpdateCompanion<SplitShareRow> {
   final Value<int> amountMinor;
   final Value<int?> weight;
   final Value<int?> settledAt;
+  final Value<int> paidMinor;
   final Value<int> rowid;
   const SplitSharesCompanion({
     this.splitId = const Value.absent(),
@@ -4303,6 +4349,7 @@ class SplitSharesCompanion extends UpdateCompanion<SplitShareRow> {
     this.amountMinor = const Value.absent(),
     this.weight = const Value.absent(),
     this.settledAt = const Value.absent(),
+    this.paidMinor = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   SplitSharesCompanion.insert({
@@ -4312,6 +4359,7 @@ class SplitSharesCompanion extends UpdateCompanion<SplitShareRow> {
     required int amountMinor,
     this.weight = const Value.absent(),
     this.settledAt = const Value.absent(),
+    this.paidMinor = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : splitId = Value(splitId),
        personId = Value(personId),
@@ -4324,6 +4372,7 @@ class SplitSharesCompanion extends UpdateCompanion<SplitShareRow> {
     Expression<int>? amountMinor,
     Expression<int>? weight,
     Expression<int>? settledAt,
+    Expression<int>? paidMinor,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -4333,6 +4382,7 @@ class SplitSharesCompanion extends UpdateCompanion<SplitShareRow> {
       if (amountMinor != null) 'amount_minor': amountMinor,
       if (weight != null) 'weight': weight,
       if (settledAt != null) 'settled_at': settledAt,
+      if (paidMinor != null) 'paid_minor': paidMinor,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -4344,6 +4394,7 @@ class SplitSharesCompanion extends UpdateCompanion<SplitShareRow> {
     Value<int>? amountMinor,
     Value<int?>? weight,
     Value<int?>? settledAt,
+    Value<int>? paidMinor,
     Value<int>? rowid,
   }) {
     return SplitSharesCompanion(
@@ -4353,6 +4404,7 @@ class SplitSharesCompanion extends UpdateCompanion<SplitShareRow> {
       amountMinor: amountMinor ?? this.amountMinor,
       weight: weight ?? this.weight,
       settledAt: settledAt ?? this.settledAt,
+      paidMinor: paidMinor ?? this.paidMinor,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -4378,6 +4430,9 @@ class SplitSharesCompanion extends UpdateCompanion<SplitShareRow> {
     if (settledAt.present) {
       map['settled_at'] = Variable<int>(settledAt.value);
     }
+    if (paidMinor.present) {
+      map['paid_minor'] = Variable<int>(paidMinor.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -4393,6 +4448,7 @@ class SplitSharesCompanion extends UpdateCompanion<SplitShareRow> {
           ..write('amountMinor: $amountMinor, ')
           ..write('weight: $weight, ')
           ..write('settledAt: $settledAt, ')
+          ..write('paidMinor: $paidMinor, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -8955,6 +9011,7 @@ typedef $$SplitSharesTableCreateCompanionBuilder =
       required int amountMinor,
       Value<int?> weight,
       Value<int?> settledAt,
+      Value<int> paidMinor,
       Value<int> rowid,
     });
 typedef $$SplitSharesTableUpdateCompanionBuilder =
@@ -8965,6 +9022,7 @@ typedef $$SplitSharesTableUpdateCompanionBuilder =
       Value<int> amountMinor,
       Value<int?> weight,
       Value<int?> settledAt,
+      Value<int> paidMinor,
       Value<int> rowid,
     });
 
@@ -9004,6 +9062,11 @@ class $$SplitSharesTableFilterComposer
 
   ColumnFilters<int> get settledAt => $composableBuilder(
     column: $table.settledAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get paidMinor => $composableBuilder(
+    column: $table.paidMinor,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -9046,6 +9109,11 @@ class $$SplitSharesTableOrderingComposer
     column: $table.settledAt,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<int> get paidMinor => $composableBuilder(
+    column: $table.paidMinor,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$SplitSharesTableAnnotationComposer
@@ -9076,6 +9144,9 @@ class $$SplitSharesTableAnnotationComposer
 
   GeneratedColumn<int> get settledAt =>
       $composableBuilder(column: $table.settledAt, builder: (column) => column);
+
+  GeneratedColumn<int> get paidMinor =>
+      $composableBuilder(column: $table.paidMinor, builder: (column) => column);
 }
 
 class $$SplitSharesTableTableManager
@@ -9115,6 +9186,7 @@ class $$SplitSharesTableTableManager
                 Value<int> amountMinor = const Value.absent(),
                 Value<int?> weight = const Value.absent(),
                 Value<int?> settledAt = const Value.absent(),
+                Value<int> paidMinor = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => SplitSharesCompanion(
                 splitId: splitId,
@@ -9123,6 +9195,7 @@ class $$SplitSharesTableTableManager
                 amountMinor: amountMinor,
                 weight: weight,
                 settledAt: settledAt,
+                paidMinor: paidMinor,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -9133,6 +9206,7 @@ class $$SplitSharesTableTableManager
                 required int amountMinor,
                 Value<int?> weight = const Value.absent(),
                 Value<int?> settledAt = const Value.absent(),
+                Value<int> paidMinor = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => SplitSharesCompanion.insert(
                 splitId: splitId,
@@ -9141,6 +9215,7 @@ class $$SplitSharesTableTableManager
                 amountMinor: amountMinor,
                 weight: weight,
                 settledAt: settledAt,
+                paidMinor: paidMinor,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0

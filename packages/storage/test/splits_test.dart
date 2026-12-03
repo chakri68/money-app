@@ -82,7 +82,7 @@ void main() {
     expect(await store.people(), isEmpty, reason: 'nothing is remembered from a refused split');
   });
 
-  test('settle and undo a share; edit keeps a settled share whose amount is unchanged', () async {
+  test('settle and undo a share; an edit keeps what was paid, capped at the new amount', () async {
     await equalSplit(['Asha', 'Ravi']);
     final asha = (await store.people()).firstWhere((p) => p.name == 'Asha');
     final ravi = (await store.people()).firstWhere((p) => p.name == 'Ravi');
@@ -96,17 +96,18 @@ void main() {
     await expectLater(store.settleShare(txn, 999, settled: true), throwsA(isA<StateError>()));
     await expectLater(store.settleShare('txn:99', asha.id, settled: true), throwsA(isA<StateError>()));
 
-    // Asha's amount stays (settled kept); Ravi's changes; Meera is new.
+    // Asha's amount grows (what she paid is kept: part paid); Ravi (open)
+    // changes; Meera is new.
     s = await store.saveSplit(
       txn,
       method: SplitMethod.amounts,
-      yourMinor: 20001,
-      shares: const [ShareInput('Asha', 30000), ShareInput('Ravi', 20000), ShareInput('Meera', 20000)],
+      yourMinor: 10001,
+      shares: const [ShareInput('Asha', 40000), ShareInput('Ravi', 20000), ShareInput('Meera', 20000)],
     );
     expect(s.method, SplitMethod.amounts);
     expect(
-      [for (final x in s.shares) (x.person.name, x.amountMinor, x.settled)],
-      [('Asha', 30000, true), ('Ravi', 20000, false), ('Meera', 20000, false)],
+      [for (final x in s.shares) (x.person.name, x.amountMinor, x.paidMinor, x.settled)],
+      [('Asha', 40000, 30000, false), ('Ravi', 20000, 0, false), ('Meera', 20000, 0, false)],
     );
     expect(s.createdAt, fixedClock);
     expect(s.updatedAt, now);
@@ -196,7 +197,7 @@ void main() {
       await s.close();
 
       final after = sqlite3.open(path);
-      expect(after.select('PRAGMA user_version').single.values.single, 7);
+      expect(after.select('PRAGMA user_version').single.values.single, 8);
       for (final t in tables) {
         expect(
           after.select('SELECT * FROM "$t" ORDER BY 1').map((r) => r.values.toString()).toList(),
@@ -230,7 +231,7 @@ void main() {
       expect(split.shares.single.person.name, 'Asha');
       await s.close();
       final after = sqlite3.open(path);
-      expect(after.select('PRAGMA user_version').single.values.single, 7);
+      expect(after.select('PRAGMA user_version').single.values.single, 8);
       after.close();
     });
 

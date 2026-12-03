@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/amount.dart';
 import '../../app/entry_actions.dart';
 import '../../app/payee_memory.dart';
+import '../../app/paybacks.dart' show paybackUndone;
 import '../../app/money_view.dart';
 import '../../app/reminders.dart';
 import '../../app/review_actions.dart';
@@ -143,6 +144,9 @@ class SplitsPage extends StatelessWidget {
                                       : p.amountMinor < 0
                                       ? 'you owe'
                                       : 'settled up',
+                                  // Money they sent that waits on their sheet (T13).
+                                  if (p.suggestions.isNotEmpty)
+                                    '${SplitReminder.rupees(p.suggestions.fold(0, (a, x) => a + x.amountMinor))} to match',
                                   if (p.amountMinor > 0 && p.remindedAt != null)
                                     remindedLabel(p.remindedAt!, reminders?.now() ?? DateTime.now()),
                                 ].join(' · '),
@@ -241,16 +245,16 @@ class _ShareRow extends StatefulWidget {
 class _ShareRowState extends State<_ShareRow> {
   var _busy = false;
 
-  /// Undo of a share a friend's payment settled (T13): reopens what that
-  /// payment settled, and it never settles it again.
+  /// Undo of a share a friend's payment paid (T13): takes back what that
+  /// payment paid, and it is never applied again.
   Future<void> _undoPayback(String creditId) async {
     final paybacks = widget.actions?.paybacks;
     if (paybacks == null) return _settle(false);
     final messenger = ScaffoldMessenger.maybeOf(context);
     setState(() => _busy = true);
     try {
-      await paybacks.undo(creditId);
-      messenger?.showSnackBar(const SnackBar(content: Text('Open again.')));
+      final reverted = await paybacks.undo(creditId);
+      messenger?.showSnackBar(SnackBar(content: Text(paybackUndone(reverted))));
     } on Object catch (e) {
       debugPrint('Payback undo failed: ${e.runtimeType}');
       messenger?.showSnackBar(const SnackBar(content: Text("Couldn't save that. Try again.")));
@@ -259,11 +263,15 @@ class _ShareRowState extends State<_ShareRow> {
     }
   }
 
+  /// Marks the share paid in full ([settled]), or open again. Its Undo
+  /// puts back what was paid before (a part payment stays).
   Future<void> _settle(bool settled) async {
     final actions = widget.actions!;
     final messenger = ScaffoldMessenger.maybeOf(context);
     final txnId = widget.share.payment.txnId;
     final person = widget.person;
+    final before = widget.share.paidMinor;
+    final amount = widget.share.amountMinor;
     setState(() => _busy = true);
     try {
       await actions.settleShare(txnId, person, settled: settled);
@@ -273,9 +281,12 @@ class _ShareRowState extends State<_ShareRow> {
           action: settled
               ? SnackBarAction(
                   label: 'Undo',
-                  onPressed: () => actions.settleShare(txnId, person, settled: false).catchError((Object e) {
-                    debugPrint('Settle undo failed: ${e.runtimeType}');
-                  }),
+                  onPressed: () => actions
+                      .payShare(txnId, person, before - amount, expectedPaid: amount)
+                      .catchError((Object e) {
+                        debugPrint('Settle undo failed: ${e.runtimeType}');
+                        return const ShareChange(appliedMinor: 0, paidMinor: 0, amountMinor: 0, changed: false);
+                      }),
                 )
               : null,
         ),
@@ -303,7 +314,12 @@ class _ShareRowState extends State<_ShareRow> {
         : null;
     final meta = [
       if (at != null) shortDate(at),
-      if (s.settledBy case final by?) 'Paid back ${shortDate(by.at)}' else if (s.settled) 'Settled',
+      if (s.partPaid)
+        '${SplitReminder.rupees(s.paidMinor)} of ${SplitReminder.rupees(s.amountMinor)} paid back'
+      else if (s.settledBy case final by? when s.settled)
+        'Paid back ${shortDate(by.at)}'
+      else if (s.settled)
+        'Settled',
     ].join(' · ');
     // Not counted in any balance: muted, and deleted rather than settled.
     final quiet = s.settled || p.orphaned;
@@ -357,7 +373,7 @@ class _ShareRowState extends State<_ShareRow> {
                     : TextButton(
                         onPressed: _busy
                             ? null
-                            : s.settledBy != null
+                            : s.settled && s.settledBy != null
                             ? () => _undoPayback(s.settledBy!.creditId)
                             : () => _settle(!s.settled),
                         child: Text(s.settled ? 'Undo' : 'Settle'),

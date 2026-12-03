@@ -2,6 +2,21 @@ import 'paybacks.dart';
 import 'people.dart';
 import 'snapshot.dart';
 
+/// What [SplitActions.payShare] did to a share: [appliedMinor] added
+/// (negative: taken off), what is paid of it now, and its amount.
+/// [changed] false: what was paid was not the amount expected; nothing was
+/// written.
+class ShareChange {
+  const ShareChange({required this.appliedMinor, required this.paidMinor, required this.amountMinor, this.changed = true});
+  final int appliedMinor;
+  final int paidMinor;
+  final int amountMinor;
+  final bool changed;
+
+  /// What is still owed on it.
+  int get openMinor => amountMinor - paidMinor;
+}
+
 /// Splitting payments with people: written to the ledger on the phone
 /// (`LedgerMoneySource`, device-only) and kept in memory in the web preview
 /// (`SampleMoneySource`). Shared code knows only this interface, so it never
@@ -16,11 +31,20 @@ abstract interface class SplitActions {
   /// Removes the split of [txnId]; its people stay remembered.
   Future<void> deleteSplit(String txnId);
 
-  /// Marks [person]'s share of the split of [txnId] paid back, or open again
-  /// ([settled] false: undo). [personId], when given, finds the share by the
-  /// remembered person instead (a person renamed since is still them).
-  /// Throws [StateError] when there is no such share.
+  /// Marks [person]'s share of the split of [txnId] paid back in full, or
+  /// open again ([settled] false: nothing paid). [personId], when given,
+  /// finds the share by the remembered person instead (a person renamed
+  /// since is still them). Throws [StateError] when there is no such share.
   Future<void> settleShare(String txnId, String person, {required bool settled, int? personId});
+
+  /// Adds [deltaMinor] (negative: takes off) to what was paid of [person]'s
+  /// share of the split of [txnId] (part payments), kept between 0 and its
+  /// amount; settled when it covers it. With [expectedPaid], only when what
+  /// was paid is still that (else nothing is written: [ShareChange.changed]
+  /// false). A delta of 0 writes nothing and tells where the share stands.
+  /// [personId] as for [settleShare]. Throws [StateError] when there is no
+  /// such share.
+  Future<ShareChange> payShare(String txnId, String person, int deltaMinor, {int? personId, int? expectedPaid});
 
   /// The people foundation (F7) the split editor chooses people through
   /// (from contacts too); null: by name only.

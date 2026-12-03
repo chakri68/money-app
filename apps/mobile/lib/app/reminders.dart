@@ -58,13 +58,13 @@ final class ReminderFor {
 
 /// What can be asked of [balance]'s person, when they owe the owner: the
 /// whole balance (insights' net) first, then each open part of a payment the
-/// owner made (newest first), when there is more than one. When the owner
-/// also owes them an open part (money received and split), only the net is
-/// offered, described as such: a single part could ask for more than they
-/// owe. None when they owe nothing.
+/// owner made (what is still owed of it; newest first), when there is more
+/// than one. When the owner also owes them an open part (money received and
+/// split), only the net is offered, described as such: a single part could
+/// ask for more than they owe. None when they owe nothing.
 List<ReminderFor> reminderChoices(PersonBalance balance) {
   if (balance.amountMinor <= 0) return const [];
-  bool open(PersonShare s) => !s.settled && !s.payment.orphaned && s.amountMinor > 0;
+  bool open(PersonShare s) => !s.payment.orphaned && s.openMinor > 0;
   final theirs = [
     for (final s in balance.payments)
       if (open(s) && !s.payment.credit) s,
@@ -83,7 +83,7 @@ List<ReminderFor> reminderChoices(PersonBalance balance) {
     ReminderFor(amountMinor: balance.amountMinor, about: about, whole: true),
     if (theirs.length > 1)
       for (final s in theirs)
-        ReminderFor(amountMinor: s.amountMinor, about: s.payment.title, txnId: s.payment.txnId, whole: false),
+        ReminderFor(amountMinor: s.openMinor, about: s.payment.title, txnId: s.payment.txnId, whole: false),
   ];
 }
 

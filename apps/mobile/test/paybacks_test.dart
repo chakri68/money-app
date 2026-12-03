@@ -1,5 +1,7 @@
 // Auto-settle (T13) on the ledger, through the insights job and the Nudge
 // actions path. Every name, UPI id and amount here is synthetic test data.
+import 'dart:math';
+
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -151,7 +153,7 @@ void main() {
           person: 'Ravi',
           amountMinor: 100000,
           creditAt: DateTime(2026, 12, 3, 9),
-          txnIds: [txn],
+          parts: [PaybackPart(txn, appliedMinor: 100000)],
           about: 'Dinner Place',
           auto: true,
           at: now,
@@ -209,23 +211,28 @@ void main() {
     expect(notifier.cancelled, contains(notifier.shown.single.id));
   });
 
-  test('a part payment is a suggestion; the owner settles a part or puts it aside', () async {
+  test('a part payment is a suggestion; applied, it pays part of the share and the rest stays owed', () async {
     final txn = await dinner();
     final part = await post(50000, DateTime(2026, 12, 3, 9), 'UPI-9876501234@ybl-RAVI', credit: true);
     await insights();
     expect((await raviShare(txn)).settled, isFalse);
     expect(notifier.shown, isEmpty);
     var ravi = (await source().load()).people.firstWhere((p) => p.name == 'Ravi');
-    expect([for (final x in ravi.suggestions) (x.creditId, x.amountMinor)], [(part, 50000)]);
+    expect([for (final x in ravi.suggestions) (x.creditId, x.amountMinor, x.matches.length)], [(part, 50000, 0)]);
 
     final paybacks = source().paybacks;
-    await paybacks.settleWith(part, txnIds: [txn], about: 'Dinner Place');
-    expect((await raviShare(txn)).settled, isTrue);
+    final r = await paybacks.settleWith(part, txnIds: [txn], titles: {txn: 'Dinner Place'});
+    expect((r.appliedMinor, r.leftMinor, r.about), (50000, 0, 'Dinner Place'));
+    expect(paybackApplied(r), 'Applied ₹500 to Dinner Place.');
+    final share = await raviShare(txn);
+    expect((share.paidMinor, share.settled), (50000, false));
     ravi = (await source().load()).people.firstWhere((p) => p.name == 'Ravi');
+    expect(ravi.amountMinor, 50000, reason: 'the ₹500 he still owes stays owed');
     expect(ravi.suggestions, isEmpty);
-    expect(ravi.payments.single.settledBy?.creditId, part);
-    await paybacks.undo(part);
-    expect((await raviShare(txn)).settled, isFalse);
+    final row = ravi.payments.single;
+    expect((row.paidMinor, row.openMinor, row.partPaid, row.settledBy?.creditId), (50000, 50000, true, part));
+    expect(await paybacks.undo(part), 50000);
+    expect((await raviShare(txn)).paidMinor, 0);
 
     final other = await post(20000, DateTime(2026, 12, 3, 18), 'UPI-9876501234@ybl-RAVI', credit: true);
     await insights();
@@ -278,7 +285,7 @@ void main() {
       person: 'Ravi Kumar',
       amountMinor: 100050,
       creditAt: DateTime(2026, 12, 3),
-      txnIds: const ['txn:1'],
+      parts: const [PaybackPart('txn:1', appliedMinor: 100050)],
       about: 'Dinner Place',
       sameAmount: 2,
       at: now,
@@ -296,7 +303,7 @@ void main() {
         person: 'Ravi',
         amountMinor: 130000,
         creditAt: DateTime(2026, 12, 3),
-        txnIds: const ['txn:1', 'txn:2'],
+        parts: const [PaybackPart('txn:1', appliedMinor: 100000), PaybackPart('txn:2', appliedMinor: 30000)],
         about: 'Dinner Place and Cab',
         whole: true,
         at: now,
@@ -304,5 +311,242 @@ void main() {
       now: now,
     );
     expect(n2.body, 'Settled everything they owed: Dinner Place and Cab. Not right? Undo.');
+  });
+
+  group('part payments and who owns a payment (review fixes)', () {
+    Future<int> raviId() async => (await store.people()).firstWhere((p) => p.name == 'Ravi').id;
+    Future<int> owes(String name) async => (await source().load()).people.firstWhere((p) => p.name == name).amountMinor;
+    PaybackLog log() => PaybackLog(CaptureKeyValueStore(api));
+
+    test('over-payment: applies what is owed; the rest is noted, never a negative balance', () async {
+      final txn = await dinner();
+      final c = await post(150000, DateTime(2026, 12, 3, 9), 'UPI-9876501234@ybl-RAVI', credit: true);
+      await insights();
+      final r = await source().paybacks.settleWith(c, txnIds: [txn], titles: {txn: 'Dinner Place'});
+      expect((r.appliedMinor, r.leftMinor), (100000, 50000));
+      expect(paybackApplied(r), 'Applied ₹1,000 to Dinner Place. ₹500 more than owed, kept as money received.');
+      expect(await owes('Ravi'), 0);
+      expect((await raviShare(txn)).settled, isTrue);
+      final s = await source().load();
+      expect(s.txns.firstWhere((t) => t.id == c).payback?.leftMinor, 50000);
+    });
+
+    test('everything they owe: oldest first, never more than the credit', () async {
+      final txn = await dinner();
+      final cab = await post(60000, DateTime(2026, 12, 2, 9), 'Cab Co');
+      await store.saveSplit(
+        cab,
+        method: SplitMethod.amounts,
+        yourMinor: 30000,
+        shares: const [ShareInput('Ravi', 30000)],
+      );
+      final c = await post(120000, DateTime(2026, 12, 3, 9), 'UPI-9876501234@ybl-RAVI', credit: true);
+      await insights();
+      final r = await source().paybacks.settleWith(c, txnIds: [txn, cab]);
+      expect([for (final p in r.parts) (p.txnId, p.appliedMinor)], [(txn, 100000), (cab, 20000)]);
+      expect(r.leftMinor, 0);
+      expect((await raviShare(txn)).settled, isTrue);
+      expect((await raviShare(cab)).paidMinor, 20000);
+      expect(await owes('Ravi'), 10000);
+    });
+
+    test('settleWith checks the parts: theirs, open, not repeated; a credit no longer suggested', () async {
+      final txn = await dinner();
+      final mine = await post(40000, DateTime(2026, 12, 2, 9), 'Shop');
+      final c = await post(50000, DateTime(2026, 12, 3, 9), 'UPI-9876501234@ybl-RAVI', credit: true);
+      await insights();
+      final paybacks = source().paybacks;
+      await expectLater(paybacks.settleWith(c, txnIds: [mine]), throwsArgumentError, reason: 'not split');
+      await expectLater(paybacks.settleWith(c, txnIds: [txn, txn]), throwsArgumentError);
+      await expectLater(paybacks.settleWith(c, txnIds: []), throwsArgumentError);
+      await store.settleShare(txn, await raviId(), settled: true);
+      await expectLater(paybacks.settleWith(c, txnIds: [txn]), throwsArgumentError, reason: 'paid already');
+      expect((await log().read(c))!.state, PaybackState.suggested, reason: 'nothing written');
+      await store.settleShare(txn, await raviId(), settled: false);
+      await paybacks.dismiss(c);
+      await expectLater(paybacks.settleWith(c, txnIds: [txn]), throwsStateError);
+      expect((await raviShare(txn)).paidMinor, 0);
+    });
+
+    test('I1: a cut run and a second equal credit never pay one share twice', () async {
+      final txn = await dinner();
+      final c1 = await post(100000, DateTime(2026, 12, 3, 9), 'UPI-9876501234@ybl-RAVI', credit: true);
+      await api.kv.write(
+        '${PaybackLog.prefix}$c1',
+        paybackStoreOf([
+          PaybackRecord(
+            creditId: c1,
+            state: PaybackState.settling,
+            personId: await raviId(),
+            person: 'Ravi',
+            amountMinor: 100000,
+            creditAt: DateTime(2026, 12, 3, 9),
+            parts: [PaybackPart(txn, appliedMinor: 100000)],
+            about: 'Dinner Place',
+            auto: true,
+            appliedAt: now,
+            at: now,
+          ),
+        ]).entries.values.single,
+      );
+      final c2 = await post(100000, DateTime(2026, 12, 3, 18), 'UPI-9876501234@ybl-RAVI', credit: true);
+      await insights();
+      expect((await log().read(c1))!.state, PaybackState.settled);
+      expect((await log().read(c2))?.settles ?? false, isFalse, reason: 'Dinner was paid by c1');
+      expect(notifier.shown, hasLength(1));
+      expect((await raviShare(txn)).paidMinor, 100000);
+    });
+
+    test('I2: Undo takes back nothing a later payment owns (reopened by hand, then paid again)', () async {
+      final txn = await dinner();
+      final c1 = await post(100000, DateTime(2026, 12, 3, 9), 'UPI-9876501234@ybl-RAVI', credit: true);
+      await insights();
+      await source().settleShare(txn, 'Ravi', settled: false);
+      now = now.add(const Duration(hours: 1));
+      final c2 = await post(100000, DateTime(2026, 12, 4, 9), 'UPI-9876501234@ybl-RAVI', credit: true);
+      await insights();
+      expect((await log().read(c2))!.state, PaybackState.settled);
+      expect(await source().paybacks.undo(c1), 0);
+      expect(paybackUndone(0), 'Nothing to reopen: the split changed since.');
+      expect((await raviShare(txn)).settled, isTrue, reason: "c2's payment stands");
+      final s = await source().load();
+      expect(s.txns.firstWhere((t) => t.id == c2).payback?.about, 'Dinner Place');
+      expect(s.people.firstWhere((p) => p.name == 'Ravi').payments.single.settledBy?.creditId, c2);
+    });
+
+    test('I2: an edit raising the share, then the rest paid by another: Undo takes back only its own', () async {
+      final txn = await dinner();
+      final c1 = await post(100000, DateTime(2026, 12, 3, 9), 'UPI-9876501234@ybl-RAVI', credit: true);
+      await insights();
+      await store.saveSplit(
+        txn,
+        method: SplitMethod.amounts,
+        yourMinor: 80000,
+        shares: const [ShareInput('Ravi', 120000), ShareInput('Asha', 100000)],
+      );
+      expect(((await raviShare(txn)).paidMinor, (await raviShare(txn)).settled), (100000, false));
+      now = now.add(const Duration(hours: 1));
+      final c2 = await post(20000, DateTime(2026, 12, 4, 9), 'UPI-9876501234@ybl-RAVI', credit: true);
+      await insights();
+      expect((await log().read(c2))!.state, PaybackState.settled, reason: 'the ₹200 left matched exactly');
+      expect(await source().paybacks.undo(c1), 100000);
+      expect((await raviShare(txn)).paidMinor, 20000);
+      expect(await owes('Ravi'), 100000);
+      expect(await source().paybacks.undo(c2), 20000);
+      expect(await owes('Ravi'), 120000);
+    });
+
+    test('I3: after a merge, Undo finds the share under the person kept, and says what it reopened', () async {
+      final txn = await dinner();
+      final c1 = await post(100000, DateTime(2026, 12, 3, 9), 'UPI-9876501234@ybl-RAVI', credit: true);
+      await insights();
+      final cab = await post(60000, DateTime(2026, 12, 2, 9), 'Cab Co');
+      await store.saveSplit(
+        cab,
+        method: SplitMethod.amounts,
+        yourMinor: 30000,
+        shares: const [ShareInput('Ravi Kumar', 30000)],
+      );
+      final kept = (await store.people()).firstWhere((p) => p.name == 'Ravi Kumar').id;
+      final src = source();
+      await src.mergePeople(await raviId(), into: kept);
+      expect((await log().read(c1))!.personId, kept);
+      var s = await source().load();
+      final rk = s.people.firstWhere((p) => p.name == 'Ravi Kumar');
+      expect(rk.payments.firstWhere((x) => x.payment.txnId == txn).settledBy?.creditId, c1);
+      expect(await src.paybacks.undo(c1), 100000);
+      s = await source().load();
+      expect(s.people.firstWhere((p) => p.name == 'Ravi Kumar').amountMinor, 130000);
+    });
+
+    test('M2 and M1: a suggestion settles by itself once a split it matches is saved', () async {
+      final txn = await dinner();
+      final cab = await post(50000, DateTime(2026, 12, 2, 9), 'Cab Co');
+      final c = await post(50000, DateTime(2026, 12, 3, 9), 'UPI-9876501234@ybl-RAVI', credit: true);
+      await insights();
+      expect((await log().read(c))!.state, PaybackState.suggested);
+      jobs.chained.clear();
+      await source().saveSplit(
+        cab,
+        const TxnSplit(
+          totalMinor: 50000,
+          method: SplitMethod.amounts,
+          yourMinor: 0,
+          shares: [SplitShare('Ravi', 50000)],
+        ),
+      );
+      expect(jobs.chained, contains(JobKind.insights), reason: 'saving a split runs insights');
+      await insights();
+      final r = (await log().read(c))!;
+      expect((r.state, r.txnIds.join()), (PaybackState.settled, cab));
+      expect((await raviShare(cab)).settled, isTrue);
+      expect((await raviShare(txn)).paidMinor, 0);
+      expect(notifier.shown.single.title, 'Ravi paid you back ₹500');
+    });
+
+    test('M3: with auto-settle off an exact match is offered by name, one tap', () async {
+      await prefsOf(api).write(Prefs.autoSettle, false);
+      final txn = await dinner();
+      final c = await post(100000, DateTime(2026, 12, 3, 9), 'UPI-9876501234@ybl-RAVI', credit: true);
+      await insights();
+      final x = (await source().load()).people.firstWhere((p) => p.name == 'Ravi').suggestions.single;
+      expect((x.matches.join(), x.about), (txn, 'Dinner Place'));
+      await source().paybacks.settleWith(c, txnIds: x.matches, titles: {txn: x.about});
+      expect((await raviShare(txn)).settled, isTrue);
+    });
+
+    test('property: applied and undone in any order, balances are exact, never negative, and round-trip', () async {
+      await prefsOf(api).write(Prefs.autoSettle, false);
+      final rnd = Random(13);
+      final txn = await dinner();
+      final parts = [txn];
+      for (var i = 0; i < 2; i++) {
+        final t = await post(90000, DateTime(2026, 12, 2, 9 + i), 'Shop $i');
+        await store.saveSplit(
+          t,
+          method: SplitMethod.amounts,
+          yourMinor: 90000 - 30000 * (i + 1),
+          shares: [ShareInput('Ravi', 30000 * (i + 1))],
+        );
+        parts.add(t);
+      }
+      final credits = [
+        for (var i = 0; i < 6; i++)
+          await post(1000 + rnd.nextInt(90000), DateTime(2026, 12, 3, 9, i), 'UPI-9876501234@ybl-RAVI', credit: true),
+      ];
+      await insights();
+      final start = await owes('Ravi');
+      expect(start, 100000 + 30000 + 60000);
+      final paybacks = source().paybacks;
+      final applied = <String>[];
+      Future<void> check() async {
+        var open = 0;
+        for (final t in parts) {
+          final x = await raviShare(t);
+          expect(x.paidMinor, inInclusiveRange(0, x.amountMinor));
+          open += x.amountMinor - x.paidMinor;
+        }
+        expect(await owes('Ravi'), open);
+        final records = (await log().all()).values.where((r) => r.settles);
+        expect(start - open, records.fold(0, (a, r) => a + r.appliedMinor), reason: 'paid is what records applied');
+      }
+
+      for (final c in credits) {
+        final open = [
+          for (final t in parts)
+            if ((await raviShare(t)).openMinor > 0) t,
+        ]..shuffle(rnd);
+        if (open.isEmpty) break;
+        await paybacks.settleWith(c, txnIds: open.take(1 + rnd.nextInt(open.length)).toList());
+        applied.add(c);
+        await check();
+      }
+      applied.shuffle(rnd);
+      for (final c in applied) {
+        await paybacks.undo(c);
+        await check();
+      }
+      expect(await owes('Ravi'), start);
+    });
   });
 }

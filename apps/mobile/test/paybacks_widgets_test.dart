@@ -48,7 +48,7 @@ void main() {
     expect(find.text('Settled by their payment on 20 Nov'), findsOneWidget);
     await t.tap(find.byKey(const ValueKey('payback-undo-$samplePaybackSettled')));
     await t.pumpAndSettle();
-    expect(find.textContaining('This payment will not settle it again'), findsOneWidget);
+    expect(find.text('₹300 is open again.'), findsNWidgets(2), reason: 'the row and the snack bar');
     final s = await source.load();
     final asha = s.people.firstWhere((p) => p.name == 'Asha');
     expect(asha.payments.firstWhere((x) => x.payment.txnId == 'sample-11').settled, isFalse);
@@ -56,19 +56,53 @@ void main() {
     expect((await source.paybacks.log.read(samplePaybackSettled))!.state, PaybackState.undone);
   });
 
-  testWidgets('a part payment: settle the split it paid for', (t) async {
+  testWidgets('a part payment: applied to one split, it pays what it was and the rest stays owed', (t) async {
     final source = SampleMoneySource();
     await sheet(t, source, 'Ravi');
     expect(find.text('₹500 from Ravi on 23 Nov'), findsOneWidget);
+    expect(find.text('Not an exact match for any split.'), findsOneWidget);
+    // His ₹200 earlier paid part of PVR.
+    expect(find.text('Part paid by their payment on 19 Nov'), findsOneWidget);
     await t.tap(find.byKey(const ValueKey('payback-settle-$samplePaybackSuggested')));
     await t.pumpAndSettle();
     expect(find.text('What did ₹500 pay for?'), findsOneWidget);
-    await t.tap(find.byKey(const ValueKey('payback-part-sample-12')));
+    expect(find.textContaining('Pays ₹216 of'), findsNothing);
+    expect(find.textContaining('₹284 more than owed'), findsOneWidget, reason: 'Swiggy: ₹216 open');
+    expect(find.textContaining('₹40 more than owed'), findsOneWidget, reason: 'PVR: ₹460 open');
+    expect(find.textContaining('Oldest first · Pays ₹500 of ₹676'), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('payback-part-all')));
     await t.pumpAndSettle();
     final ravi = (await source.load()).people.firstWhere((p) => p.name == 'Ravi');
+    expect(ravi.amountMinor, 17600, reason: '₹676 less the ₹500');
     final pvr = ravi.payments.firstWhere((x) => x.payment.txnId == 'sample-12');
-    expect((pvr.settled, pvr.settledBy?.creditId), (true, samplePaybackSuggested));
+    final swiggy = ravi.payments.firstWhere((x) => x.payment.txnId == 'sample-1');
+    expect((pvr.settled, pvr.settledBy?.creditId), (true, samplePaybackSuggested), reason: 'the older one first');
+    expect((swiggy.paidMinor, swiggy.partPaid), (4000, true));
     expect(ravi.suggestions, isEmpty);
+    expect(find.text('Applied ₹500 to PVR Cinemas and Swiggy.'), findsWidgets);
+  });
+
+  testWidgets('more than owed: the rest is noted, never applied', (t) async {
+    final source = SampleMoneySource();
+    await sheet(t, source, 'Ravi');
+    await t.tap(find.byKey(const ValueKey('payback-settle-$samplePaybackSuggested')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('payback-part-sample-1')));
+    await t.pumpAndSettle();
+    final s = await source.load();
+    final ravi = s.people.firstWhere((p) => p.name == 'Ravi');
+    expect(ravi.amountMinor, 46000);
+    expect(s.txns.firstWhere((x) => x.id == samplePaybackSuggested).payback?.leftMinor, 28400);
+    expect(find.text('Applied ₹216 to Swiggy. ₹284 more than owed, kept as money received.'), findsWidgets);
+  });
+
+  testWidgets('Splits row: a part paid shows how much of it was paid back', (t) async {
+    final s = await SampleMoneySource().load();
+    final pvr = s.people.firstWhere((p) => p.name == 'Ravi').payments.firstWhere((x) => x.payment.txnId == 'sample-12');
+    expect(
+      (pvr.amountMinor, pvr.paidMinor, pvr.openMinor, pvr.settledBy?.creditId),
+      (66000, 20000, 46000, samplePaybackPart),
+    );
   });
 
   testWidgets('a part payment can be put aside', (t) async {

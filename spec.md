@@ -94,7 +94,7 @@ Bill
 - Without a receipt, an auto-split uses the total with the template's weights. With entered/scanned items, recompute itemized.
 
 **Settlement**
-- Person = local alias + known UPI VPAs + phone (optional). Incoming credit from a known VPA matching one outstanding receivable → suggest settlement (auto-apply only on exact amount + single candidate). Partial and over-payment supported.
+- Person = local alias + known UPI VPAs + phone (optional). Incoming credit from a known VPA matching one outstanding receivable → suggest settlement (auto-apply only on exact amount + single candidate). Partial and over-payment supported. When several open parts of that person have exactly the credit's amount, the oldest of the equal parts is the one candidate settled, and the notice names it (one-tap Undo; decisions.md "Auto-settle").
 - "Request" shares a text summary + `upi://pay?pa=…&am=…&tn=…` link via share sheet. App never initiates payment.
 - Reports separate gross outflow, personal share (net expense) and receivables.
 

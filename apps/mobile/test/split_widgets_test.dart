@@ -33,6 +33,14 @@ class FakeSplits implements SplitActions {
   @override
   Future<void> settleShare(String txnId, String person, {required bool settled, int? personId}) async =>
       this.settled.add((txnId, person, settled));
+
+  final paid = <(String, String, int, int?)>[];
+
+  @override
+  Future<ShareChange> payShare(String txnId, String person, int deltaMinor, {int? personId, int? expectedPaid}) async {
+    paid.add((txnId, person, deltaMinor, expectedPaid));
+    return ShareChange(appliedMinor: deltaMinor, paidMinor: 0, amountMinor: 30000);
+  }
 }
 
 final dinner = Txn(
@@ -265,7 +273,8 @@ void main() {
     expect(find.text('Settled with Asha.'), findsOneWidget);
     await t.tap(find.widgetWithText(SnackBarAction, 'Undo'));
     await t.pumpAndSettle();
-    expect(splits.settled.last, ('txn-1', 'Asha', false));
+    // Back to what was paid before (nothing): only while it is still paid in full.
+    expect(splits.paid.single, ('txn-1', 'Asha', -30000, 30000));
     await t.tap(find.widgetWithText(TextButton, 'Undo'));
     await t.pumpAndSettle();
     expect(splits.settled.last, ('txn-1', 'Ravi', false));

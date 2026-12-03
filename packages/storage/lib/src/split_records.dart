@@ -26,14 +26,26 @@ final class ShareInput {
 
 /// One other person's part of a stored split.
 final class StoredShare {
-  const StoredShare({required this.person, required this.amountMinor, this.weight, this.settledAt});
+  const StoredShare({
+    required this.person,
+    required this.amountMinor,
+    this.weight,
+    this.settledAt,
+    this.paidMinor = 0,
+  });
   final Person person;
   final int amountMinor;
   final int? weight;
 
-  /// When the user marked it paid back; null while it is open.
+  /// When it was paid back in full; null while some of it is open.
   final DateTime? settledAt;
   bool get settled => settledAt != null;
+
+  /// How much of it was paid back (0 to [amountMinor]; part payments).
+  final int paidMinor;
+
+  /// What is still owed on it.
+  int get openMinor => paidMinor >= amountMinor ? 0 : amountMinor - paidMinor;
 }
 
 /// A stored split of transaction [txnId].
@@ -65,4 +77,14 @@ final class StoredSplit {
   final DateTime updatedAt;
 
   SplitParts get parts => SplitParts(yourMinor, [for (final s in shares) s.amountMinor]);
+}
+
+/// What a change to a share's paid amount did: [appliedMinor] added (negative:
+/// taken off), and what is paid now. [changed] false: the share's paid amount
+/// was not the one expected, nothing was written.
+final class SharePaid {
+  const SharePaid({required this.appliedMinor, required this.paidMinor, this.changed = true});
+  final int appliedMinor;
+  final int paidMinor;
+  final bool changed;
 }

@@ -50,6 +50,10 @@ class _Splits implements SplitActions {
   Future<void> deleteSplit(String txnId) async {}
   @override
   Future<void> settleShare(String txnId, String person, {required bool settled, int? personId}) async {}
+
+  @override
+  Future<ShareChange> payShare(String txnId, String person, int deltaMinor, {int? personId, int? expectedPaid}) async =>
+      throw StateError('no such share');
 }
 
 class _Api extends CaptureApi {

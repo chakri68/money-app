@@ -29,14 +29,18 @@ final class ExactPayback extends Payback {
     required super.personId,
     required super.amountMinor,
     required super.at,
-    required this.paymentIds,
+    required this.parts,
     this.whole = false,
     this.sameAmount = 1,
   });
 
-  /// The payments whose part of [personId] it settles, oldest first: one
-  /// part, or (when [whole]) every open part between you and them.
-  final List<String> paymentIds;
+  /// What it pays of each payment's part of [personId] (what was open of
+  /// it), oldest first: one part, or (when [whole]) every open part between
+  /// you and them.
+  final Map<String, int> parts;
+
+  /// The payments whose part it settles, oldest first.
+  List<String> get paymentIds => [...parts.keys];
 
   /// It is their whole balance with you (no single part matched).
   final bool whole;
@@ -51,9 +55,10 @@ final class ExactPayback extends Payback {
   String toString() => 'ExactPayback($creditId → $paymentIds${whole ? ', whole' : ''})';
 }
 
-/// The credit is from someone who owes you, but matches neither one open
-/// part nor their whole balance (a part payment, an overpayment, or money
-/// for something else): only a suggestion, never settled by itself.
+/// The credit is from someone who owes you, but matches neither what is open
+/// of one part nor their whole balance (a part payment, an overpayment, or
+/// money for something else): only a suggestion, never settled by itself
+/// (the user may apply it with [applyPayment]).
 final class InexactPayback extends Payback {
   const InexactPayback({
     required super.creditId,
@@ -81,8 +86,10 @@ final class InexactPayback extends Payback {
 /// already settled) is never taken again. For a credit from person P:
 ///
 /// * an open part P owes on a payment you made (a spend, made before the
-///   credit) with exactly the credit's amount → [ExactPayback] of that part;
-///   several with that amount → the oldest ([ExactPayback.sameAmount]);
+///   credit) with exactly the credit's amount still open ([Share.openMinor]:
+///   a part paid in part counts what is left) → [ExactPayback] of that
+///   part; several with that amount → the oldest
+///   ([ExactPayback.sameAmount]);
 /// * else, when P owes you (balance > 0) exactly the credit's amount and
 ///   every open part between you (both ways) is from before the credit, with
 ///   nothing else between you (no payment P paid for) → [ExactPayback.whole]
@@ -113,7 +120,7 @@ List<Payback> matchPaybacks(
       continue;
     }
     for (final s in p.shares) {
-      if (!s.settled && s.amountMinor > 0) (open[s.personId] ??= []).add((p, s));
+      if (s.openMinor > 0) (open[s.personId] ??= []).add((p, s));
     }
   }
   final taken = <(String, String)>{};
@@ -130,7 +137,7 @@ List<Payback> matchPaybacks(
     final owed = balance[person] ?? 0;
     final same = [
       for (final (p, s) in left)
-        if (p.flow == MoneyFlow.spend && p.at.isBefore(c.at) && s.amountMinor == c.amountMinor) p,
+        if (p.flow == MoneyFlow.spend && p.at.isBefore(c.at) && s.openMinor == c.amountMinor) p,
     ];
     Payback? match;
     if (same.isNotEmpty) {
@@ -139,7 +146,7 @@ List<Payback> matchPaybacks(
         personId: person,
         amountMinor: c.amountMinor,
         at: c.at,
-        paymentIds: [same.first.id],
+        parts: {same.first.id: c.amountMinor},
         sameAmount: same.length,
       );
     } else if (owed > 0 &&
@@ -152,7 +159,7 @@ List<Payback> matchPaybacks(
         personId: person,
         amountMinor: c.amountMinor,
         at: c.at,
-        paymentIds: [for (final (p, _) in left) p.id],
+        parts: {for (final (p, s) in left) p.id: s.openMinor},
         whole: true,
       );
     } else if (owed > 0) {
@@ -164,9 +171,43 @@ List<Payback> matchPaybacks(
       for (final id in match.paymentIds) {
         final (p, s) = left.firstWhere((x) => x.$1.id == id);
         taken.add((id, person));
-        balance[person] = (balance[person] ?? 0) - (p.flow == MoneyFlow.spend ? s.amountMinor : -s.amountMinor);
+        balance[person] = (balance[person] ?? 0) - (p.flow == MoneyFlow.spend ? s.openMinor : -s.openMinor);
       }
     }
   }
   return out;
+}
+
+/// [amountMinor] a person paid, applied to their open [parts] (a payment id
+/// and what is open of their part of it) in the order given (the caller
+/// gives oldest first): each takes what is open of it until the money runs
+/// out. [PaymentApplied.applied] is what each part took (only parts that
+/// took something, in order); [PaymentApplied.leftMinor] is what was more
+/// than they owed on them (never applied: no part goes below 0). Exact in
+/// paise.
+PaymentApplied applyPayment(Iterable<(String, int)> parts, int amountMinor) {
+  if (amountMinor < 0) throw ArgumentError.value(amountMinor, 'amountMinor', 'must be >= 0');
+  final applied = <String, int>{};
+  var left = amountMinor;
+  for (final (id, open) in parts) {
+    if (left == 0) break;
+    if (open <= 0) continue;
+    final take = open < left ? open : left;
+    applied[id] = (applied[id] ?? 0) + take;
+    left -= take;
+  }
+  return PaymentApplied(applied, left);
+}
+
+/// What [applyPayment] did.
+final class PaymentApplied {
+  const PaymentApplied(this.applied, this.leftMinor);
+
+  /// By payment id, in the order applied.
+  final Map<String, int> applied;
+
+  /// More than was owed on the parts given.
+  final int leftMinor;
+
+  int get appliedMinor => applied.values.fold(0, (a, b) => a + b);
 }

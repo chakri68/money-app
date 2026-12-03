@@ -1,5 +1,7 @@
 // All names, phone numbers, UPI ids and amounts in this file are synthetic
 // test data.
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:money_app/app/kv.dart';
@@ -501,6 +503,36 @@ void main() {
     expect(find.text('Not set. Asked the first time you remind someone.'), findsOneWidget);
     expect(await prefs.read(Prefs.ownerUpiId), isNull);
     expect(await prefs.read(Prefs.ownerName), isNull);
+  });
+
+  testWidgets('Remove: busy while it saves (no second tap), and says so when it fails', (t) async {
+    final removing = Completer<void>();
+    var calls = 0;
+    await t.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.light),
+        home: Scaffold(
+          body: PayToForm(
+            initial: const PayTo('me@okexample', name: 'Sam'),
+            save: (vpa, name) async => PayTo(vpa, name: name),
+            onRemove: () {
+              calls++;
+              return removing.future;
+            },
+          ),
+        ),
+      ),
+    );
+    await t.tap(find.byKey(const ValueKey('payto-remove')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('payto-remove-confirm')));
+    await t.pump();
+    expect(t.widget<TextButton>(find.byKey(const ValueKey('payto-remove'))).onPressed, isNull, reason: 'busy');
+    removing.completeError(StateError('store'));
+    await t.pumpAndSettle();
+    expect(calls, 1);
+    expect(find.text("Couldn't remove it. Try again."), findsOneWidget);
+    expect(t.widget<TextButton>(find.byKey(const ValueKey('payto-remove'))).onPressed, isNotNull);
   });
 
   testWidgets('money://splits/<id> opens that person\'s sheet with their balance and Remind', (t) async {

@@ -187,4 +187,111 @@ void main() {
       }
     }
   });
+
+  group('part payments', () {
+    test('a share keeps what was paid; settled means paid in full; nothing outside 0..amount', () {
+      final s = Share(personId: 'ravi', amountMinor: 1000, paidMinor: 400);
+      expect((s.openMinor, s.settled), (600, false));
+      expect(Share(personId: 'ravi', amountMinor: 1000, settled: true).paidMinor, 1000);
+      expect(() => Share(personId: 'ravi', amountMinor: 1000, paidMinor: -1), throwsArgumentError);
+      expect(() => Share(personId: 'ravi', amountMinor: 1000, paidMinor: 1001), throwsArgumentError);
+    });
+
+    test('balances count only what is open; a part paid in part matches its remainder exactly', () {
+      final ps = [
+        pay('dinner', d1, 300000, shares: [Share(personId: 'ravi', amountMinor: 100000, paidMinor: 50000)]),
+        credit('c1', d3, 50000),
+      ];
+      expect(balancesOf(ps), {'ravi': 50000});
+      expect(netBalances(ps), {'ravi': -50000, 'me': 50000});
+      final m = matchPaybacks(ps, senders: {'c1': 'ravi'}).single as ExactPayback;
+      expect(m.parts, {'dinner': 50000});
+      expect(m.whole, isFalse);
+    });
+
+    test('a whole match pays what is open of each part', () {
+      final ps = [
+        pay('dinner', d1, 300000, shares: [Share(personId: 'ravi', amountMinor: 100000, paidMinor: 30000)]),
+        pay('cab', d2, 40000, shares: [part('ravi', 20000)]),
+        credit('c1', d3, 90000),
+      ];
+      final m = matchPaybacks(ps, senders: {'c1': 'ravi'}).single as ExactPayback;
+      expect(m.parts, {'dinner': 70000, 'cab': 20000});
+      expect(m.whole, isTrue);
+    });
+
+    test('applyPayment: oldest first, never more than open, the rest left over', () {
+      var a = applyPayment([('dinner', 1000), ('cab', 500)], 1200);
+      expect(a.applied, {'dinner': 1000, 'cab': 200});
+      expect((a.leftMinor, a.appliedMinor), (0, 1200));
+      a = applyPayment([('dinner', 1000), ('done', 0), ('cab', 500)], 1700);
+      expect(a.applied, {'dinner': 1000, 'cab': 500});
+      expect(a.leftMinor, 200);
+      a = applyPayment([('dinner', 1000)], 0);
+      expect(a.applied, isEmpty);
+      expect(a.leftMinor, 0);
+    });
+
+    test('property: balance is the sum of amount less paid, applying a payment moves it by exactly what was '
+        'applied, and taking it back round-trips', () {
+      final rnd = Random(55);
+      for (var round = 0; round < 500; round++) {
+        final people = ['asha', 'ravi', 'meera'];
+        final paid = <(String, String), int>{};
+        final amounts = <(String, String), int>{};
+        final ps = <Payment>[];
+        for (var i = 0; i < 1 + rnd.nextInt(6); i++) {
+          final shares = <Share>[];
+          for (final who in people) {
+            if (rnd.nextBool()) continue;
+            final amount = rnd.nextInt(5000);
+            final p = rnd.nextInt(3) == 0 ? amount : rnd.nextInt(amount + 1);
+            amounts[('p$i', who)] = amount;
+            paid[('p$i', who)] = p;
+            shares.add(Share(personId: who, amountMinor: amount, paidMinor: p));
+          }
+          ps.add(pay('p$i', d1.add(Duration(hours: i)), 20000, shares: shares));
+        }
+        List<Payment> build() => [
+          for (final p in ps)
+            pay(
+              p.id,
+              p.at,
+              p.amountMinor,
+              shares: [
+                for (final s in p.shares)
+                  Share(personId: s.personId, amountMinor: s.amountMinor, paidMinor: paid[(p.id, s.personId)]!),
+              ],
+            ),
+        ];
+        int expected(String who) => [
+          for (final MapEntry(:key, :value) in amounts.entries)
+            if (key.$2 == who) value - paid[key]!,
+        ].fold(0, (a, b) => a + b);
+        final before = balancesOf(build());
+        for (final who in people) {
+          expect(before[who] ?? 0, expected(who), reason: 'round $round');
+          expect(before[who] ?? 0, greaterThanOrEqualTo(0));
+        }
+        final who = people[rnd.nextInt(3)];
+        final open = [
+          for (final p in ps)
+            if (amounts[(p.id, who)] case final a?) (p.id, a - paid[(p.id, who)]!),
+        ];
+        final money = rnd.nextInt(8000);
+        final applied = applyPayment(open, money);
+        expect(applied.appliedMinor + applied.leftMinor, money);
+        applied.applied.forEach((id, m) => paid[(id, who)] = paid[(id, who)]! + m);
+        final after = balancesOf(build());
+        expect((before[who] ?? 0) - (after[who] ?? 0), applied.appliedMinor, reason: 'round $round');
+        expect(applied.leftMinor == 0 || (after[who] ?? 0) == 0, isTrue, reason: 'left over only when all paid');
+        for (final MapEntry(:key, :value) in paid.entries) {
+          expect(value, inInclusiveRange(0, amounts[key]!));
+        }
+        // Undo: take back exactly what was applied.
+        applied.applied.forEach((id, m) => paid[(id, who)] = paid[(id, who)]! - m);
+        expect(balancesOf(build()), before, reason: 'round $round');
+      }
+    });
+  });
 }

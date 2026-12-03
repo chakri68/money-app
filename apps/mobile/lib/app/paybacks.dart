@@ -38,21 +38,47 @@ const paybackWindow = Duration(days: 30);
 
 /// Where a credit's record stands.
 enum PaybackState {
-  /// Settling its shares (a run cut here finishes it next time).
+  /// Paying its parts (a run cut here finishes it next time).
   settling,
 
-  /// Its shares are settled (automatically, or by the user from a
-  /// suggestion); Undo reopens them.
+  /// Its parts are paid (automatically, or by the user from a suggestion);
+  /// Undo takes back what it paid.
   settled,
 
-  /// It matched nothing exactly: the person's sheet asks.
+  /// It matched nothing exactly, or auto-settle is off: the person's sheet
+  /// asks. Matched again on each run (a split saved later may match it).
   suggested,
 
   /// The user said it was not for splits.
   dismissed,
 
-  /// The user undid its settle: never settled by it again.
+  /// The user undid it: never applied by itself again.
   undone,
+}
+
+/// What a credit pays of one split part: [appliedMinor] added to what was
+/// paid of [txnId]'s share of its sender, which was [paidBefore] then.
+@immutable
+class PaybackPart {
+  const PaybackPart(this.txnId, {required this.appliedMinor, this.paidBefore = 0});
+  final String txnId;
+
+  /// Null: the whole share (a record from before part payments).
+  final int? appliedMinor;
+  final int paidBefore;
+
+  PaybackPart withApplied(int applied) => PaybackPart(txnId, appliedMinor: applied, paidBefore: paidBefore);
+
+  List<Object?> toJson() => [txnId, paidBefore, appliedMinor];
+
+  @override
+  bool operator ==(Object other) =>
+      other is PaybackPart &&
+      other.txnId == txnId &&
+      other.appliedMinor == appliedMinor &&
+      other.paidBefore == paidBefore;
+  @override
+  int get hashCode => Object.hash(txnId, appliedMinor, paidBefore);
 }
 
 /// What was decided about one credit from a friend.
@@ -65,11 +91,13 @@ class PaybackRecord {
     required this.person,
     required this.amountMinor,
     required this.creditAt,
-    this.txnIds = const [],
+    this.parts = const [],
     this.about = '',
     this.whole = false,
     this.sameAmount = 1,
     this.auto = false,
+    this.leftMinor = 0,
+    this.appliedAt,
     required this.at,
   });
 
@@ -84,10 +112,12 @@ class PaybackRecord {
   final int amountMinor;
   final DateTime creditAt;
 
-  /// The split payments whose part of [personId] it settles (oldest first).
-  final List<String> txnIds;
+  /// What it pays of each split part of [personId] (oldest first). On a
+  /// [PaybackState.suggested] record: the exact match found (auto-settle
+  /// off), which the sheet offers in one tap; else none.
+  final List<PaybackPart> parts;
 
-  /// What it settles, as the user knows it: "Dinner", "Dinner and Cab".
+  /// What it pays, as the user knows it: "Dinner", "Dinner and Cab".
   final String about;
 
   /// The whole balance (not one part).
@@ -100,48 +130,71 @@ class PaybackRecord {
   /// Settled by the job (not by the user from a suggestion).
   final bool auto;
 
+  /// More than they owed on [parts]: kept as money received, never applied
+  /// (no balance goes below 0); the sheet notes it.
+  final int leftMinor;
+
+  /// When [parts] were applied: of two credits paying one share, the later
+  /// owns what was paid last.
+  final DateTime? appliedAt;
+
   /// When [state] was reached.
   final DateTime at;
 
   bool get settles => state == PaybackState.settled || state == PaybackState.settling;
 
+  /// The split payments it pays (or would).
+  List<String> get txnIds => [for (final p in parts) p.txnId];
+
+  /// What it paid of its parts in all ([leftMinor] aside).
+  int get appliedMinor => parts.fold(0, (a, p) => a + (p.appliedMinor ?? 0));
+
   PaybackRecord copyWith({
     PaybackState? state,
-    List<String>? txnIds,
+    int? personId,
+    String? person,
+    List<PaybackPart>? parts,
     String? about,
     bool? whole,
+    int? leftMinor,
+    DateTime? appliedAt,
     required DateTime at,
   }) => PaybackRecord(
     creditId: creditId,
     state: state ?? this.state,
-    personId: personId,
-    person: person,
+    personId: personId ?? this.personId,
+    person: person ?? this.person,
     amountMinor: amountMinor,
     creditAt: creditAt,
-    txnIds: txnIds ?? this.txnIds,
+    parts: parts ?? this.parts,
     about: about ?? this.about,
     whole: whole ?? this.whole,
     sameAmount: sameAmount,
     auto: auto,
+    leftMinor: leftMinor ?? this.leftMinor,
+    appliedAt: appliedAt ?? this.appliedAt,
     at: at,
   );
 
   Map<String, Object?> toJson() => {
-    'v': 1,
+    'v': 2,
     'state': state.name,
     'person': personId,
     'name': person,
     'amount': amountMinor,
     'creditAt': creditAt.millisecondsSinceEpoch,
-    'txns': txnIds,
+    'parts': [for (final p in parts) p.toJson()],
     'about': about,
     'whole': whole,
     'same': sameAmount,
     'auto': auto,
+    'left': leftMinor,
+    'appliedAt': appliedAt?.millisecondsSinceEpoch,
     'at': at.millisecondsSinceEpoch,
   };
 
-  /// Null when [j] is not a record this build reads.
+  /// Null when [j] is not a record this build reads. A first-build record
+  /// (`txns`, no amounts) paid its shares whole.
   static PaybackRecord? fromJson(String creditId, Object? j) => switch (j) {
     {
       'state': final String state,
@@ -149,7 +202,6 @@ class PaybackRecord {
       'name': final String person,
       'amount': final int amount,
       'creditAt': final int creditAt,
-      'txns': final List txns,
       'at': final int at,
     } =>
       switch (PaybackState.values.asNameMap()[state]) {
@@ -160,17 +212,37 @@ class PaybackRecord {
           person: person,
           amountMinor: amount,
           creditAt: DateTime.fromMillisecondsSinceEpoch(creditAt),
-          txnIds: [for (final t in txns) ?(t is String ? t : null)],
+          parts: switch (j) {
+            {'parts': final List parts} => [
+              for (final p in parts)
+                if (p case [final String txn, final int before, final int? applied])
+                  PaybackPart(txn, appliedMinor: applied, paidBefore: before),
+            ],
+            {'txns': final List txns} => [
+              for (final t in txns)
+                if (t is String) PaybackPart(t, appliedMinor: null),
+            ],
+            _ => const [],
+          },
           about: j['about'] is String ? j['about'] as String : '',
           whole: j['whole'] == true,
           sameAmount: j['same'] is int ? j['same'] as int : 1,
           auto: j['auto'] == true,
+          leftMinor: j['left'] is int ? j['left'] as int : 0,
+          appliedAt: j['appliedAt'] is int ? DateTime.fromMillisecondsSinceEpoch(j['appliedAt'] as int) : null,
           at: DateTime.fromMillisecondsSinceEpoch(at),
         ),
         null => null,
       },
     _ => null,
   };
+}
+
+/// The order credits paid a share in: of two paying one share, the later
+/// owns what was paid last.
+int _byApplied(PaybackRecord a, PaybackRecord b) {
+  final c = (a.appliedAt ?? a.creditAt).compareTo(b.appliedAt ?? b.creditAt);
+  return c != 0 ? c : a.creditId.compareTo(b.creditId);
 }
 
 /// The records, one entry per credit in the shared store:
@@ -206,6 +278,22 @@ class PaybackLog {
     jsonEncode(next.toJson()),
   );
 
+  /// Person [from] was merged into [into] (named [name]): their records
+  /// follow, so Undo finds the shares and the sheet shows them. Each record
+  /// compare-and-set, tried again when changed meanwhile.
+  Future<void> movePerson(int from, {required int into, required String name, required DateTime now}) async {
+    for (final r in (await all()).values) {
+      if (r.personId != from) continue;
+      var current = r;
+      for (var attempt = 0; attempt < 3; attempt++) {
+        if (await replace(current, current.copyWith(personId: into, person: name, at: now))) break;
+        final again = await read(r.creditId);
+        if (again == null || again.personId != from) break;
+        current = again;
+      }
+    }
+  }
+
   static PaybackRecord? _decode(String creditId, String? value) {
     if (value == null) return null;
     try {
@@ -216,26 +304,34 @@ class PaybackLog {
   }
 }
 
-/// [records] as the screens show them: which shares a payment settled, the
-/// suggestions by person, and each settling credit's "Paid back" label.
-/// [names] (by person id) names people as they are now.
+/// [records] as the screens show them: which credit paid each share (the
+/// latest when several did), the suggestions by person, and each paying
+/// credit's "Paid back" label. [names] (by person id) names people as they
+/// are now.
 PaybackMarks paybackMarks(Iterable<PaybackRecord> records, {Map<int, String> names = const {}}) {
   final settledBy = <String, SettledBy>{};
   final suggestions = <int, List<PaybackSuggestion>>{};
   final paidBack = <String, TxnPayback>{};
-  for (final r in records) {
+  for (final r in [...records]..sort(_byApplied)) {
     if (r.settles) {
-      for (final id in r.txnIds) {
-        settledBy[PaybackMarks.settledKey(id, r.personId)] = SettledBy(
+      for (final part in r.parts) {
+        if (part.appliedMinor == 0) continue;
+        settledBy[PaybackMarks.settledKey(part.txnId, r.personId)] = SettledBy(
           creditId: r.creditId,
           at: r.creditAt,
           amountMinor: r.amountMinor,
         );
       }
-      paidBack[r.creditId] = TxnPayback(person: names[r.personId] ?? r.person, about: r.about);
+      paidBack[r.creditId] = TxnPayback(person: names[r.personId] ?? r.person, about: r.about, leftMinor: r.leftMinor);
     } else if (r.state == PaybackState.suggested) {
       (suggestions[r.personId] ??= []).add(
-        PaybackSuggestion(creditId: r.creditId, amountMinor: r.amountMinor, at: r.creditAt),
+        PaybackSuggestion(
+          creditId: r.creditId,
+          amountMinor: r.amountMinor,
+          at: r.creditAt,
+          matches: r.txnIds,
+          about: r.about,
+        ),
       );
     }
   }
@@ -285,6 +381,18 @@ Nudge settledNudge(PaybackRecord r, {required DateTime now, DateTime? paidOn}) {
   );
 }
 
+/// What Undo says: what was taken back, or that nothing was (the shares
+/// changed since: reopened by hand, edited, or paid by another payment).
+String paybackUndone(int revertedMinor) => revertedMinor > 0
+    ? '${SplitReminder.rupees(revertedMinor)} is open again.'
+    : 'Nothing to reopen: the split changed since.';
+
+/// What applying a payment says: what it paid, and what was more than owed.
+String paybackApplied(PaybackRecord r) => [
+  'Applied ${SplitReminder.rupees(r.appliedMinor)} to ${r.about}.',
+  if (r.leftMinor > 0) '${SplitReminder.rupees(r.leftMinor)} more than owed, kept as money received.',
+].join(' ');
+
 String _day(DateTime d) =>
     '${d.day} ${const ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.month - 1]}';
 
@@ -297,8 +405,16 @@ class PaybackRun {
 }
 
 /// The auto-settle feature: the job's [run], and the user's answers (Undo,
-/// a suggestion settled or dismissed). Every share change goes through
-/// [splits]; who sent a credit, through [people].
+/// a suggestion applied or dismissed). Every share change goes through
+/// [splits] (`payShare`: part payments, exact paise); who sent a credit,
+/// through [people].
+///
+/// One rule for who owns what was paid of a share: each credit owns at most
+/// what it applied, the latest applied first ([PaybackRecord.appliedAt]).
+/// Undo takes back only what its credit still owns, so a share reopened by
+/// hand or paid again by another credit is never taken from that other
+/// credit; and a share's paid amount is only written when it is still what
+/// was read (compare-and-set), so two credits never pay one part twice.
 final class Paybacks {
   Paybacks({
     required this.splits,
@@ -324,19 +440,29 @@ final class Paybacks {
   /// After an answer changed a record (the screens reload).
   final void Function()? onChanged;
 
-  /// The insights job's step, over the screens' snapshot [s]: finishes a
-  /// settle a cut run left, then matches each recent credit (within
-  /// [paybackWindow]) not decided before. With [auto] an exact match is
-  /// settled (and a nudge posted); otherwise, and for anything inexact, it
-  /// is a suggestion. Idempotent: a credit with a record is never matched
-  /// again. Logs no payee, amount or UPI id.
+  /// The insights job's step, over the screens' snapshot [s]: finishes what
+  /// a cut run left, then matches each recent credit (within
+  /// [paybackWindow]) not decided before, and each suggestion again (a
+  /// split saved since may match it exactly). With [auto] an exact match
+  /// is applied (and a nudge posted); otherwise, and for anything inexact,
+  /// it is a suggestion. Idempotent: a credit applied, dismissed or undone
+  /// is never matched again. Logs no payee, amount or UPI id.
   Future<PaybackRun> run(MoneySnapshot s, {required bool auto}) async {
     final at = now();
     final records = await log.all();
     var settled = 0;
     var suggested = 0;
+    // What a run cut short left: its parts were (or are now) paid after
+    // [s] was read, so [s] is brought up to date with them before matching.
+    final paidSince = <(String, int), (int, int)>{};
     for (final r in records.values) {
-      if (r.state == PaybackState.settling && await _finish(r, s)) settled++;
+      if (r.state != PaybackState.settling) continue;
+      final done = await _finish(r, s: s, post: true);
+      if (done == null) continue;
+      if (done.state == PaybackState.settled) settled++;
+      for (final p in done.parts) {
+        paidSince[(p.txnId, r.personId)] = (p.paidBefore, p.appliedMinor ?? 0);
+      }
     }
     final since = at.subtract(paybackWindow);
     final credits = [
@@ -347,7 +473,7 @@ final class Paybacks {
             t.split == null &&
             t.payee != null &&
             !t.at.isBefore(since) &&
-            !records.containsKey(t.id))
+            (records[t.id]?.state ?? PaybackState.suggested) == PaybackState.suggested)
           t,
     ];
     if (credits.isEmpty) return PaybackRun(settled: settled);
@@ -368,7 +494,7 @@ final class Paybacks {
     final splitPayments = {
       for (final b in s.people)
         for (final x in b.payments)
-          if (!x.payment.orphaned) x.payment.txnId: x.payment,
+          if (!x.payment.orphaned) x.payment.txnId: _paidSince(x.payment, paidSince),
     };
     final payments = [
       for (final p in splitPayments.values) splitPaymentOf(p),
@@ -377,7 +503,14 @@ final class Paybacks {
     ];
     for (final m in matchPaybacks(payments, senders: senders, since: since)) {
       final person = byKey[m.personId]!;
+      final before = records[m.creditId];
       final exact = m is ExactPayback ? m : null;
+      // A suggestion stays one until it matches exactly.
+      if (before != null && exact == null) continue;
+      final share = {
+        for (final id in exact?.paymentIds ?? const <String>[])
+          id: splitPayments[id]!.split.shares.firstWhere((x) => personKey(x.name) == m.personId),
+      };
       final record = PaybackRecord(
         creditId: m.creditId,
         state: exact != null && auto ? PaybackState.settling : PaybackState.suggested,
@@ -385,82 +518,223 @@ final class Paybacks {
         person: person.name,
         amountMinor: m.amountMinor,
         creditAt: m.at,
-        txnIds: exact?.paymentIds ?? const [],
+        parts: [
+          for (final MapEntry(key: id, value: applied) in exact?.parts.entries ?? const <MapEntry<String, int>>[])
+            PaybackPart(id, appliedMinor: applied, paidBefore: share[id]!.paidMinor),
+        ],
         about: titlesAbout([for (final id in exact?.paymentIds ?? const <String>[]) splitPayments[id]!.title]),
         whole: exact?.whole ?? false,
         sameAmount: exact?.sameAmount ?? 1,
         auto: exact != null && auto,
+        appliedAt: exact != null && auto ? at : null,
         at: at,
       );
-      // Someone else decided it first (another run): theirs stands.
-      if (!await log.replace(null, record)) continue;
+      if (before != null && before.txnIds.join() == record.txnIds.join() && record.state == before.state) continue;
+      // Someone else decided it first (another run, the user): theirs stands.
+      if (!await log.replace(before, record)) continue;
       if (record.state == PaybackState.settling) {
-        if (await _finish(record, s)) settled++;
-      } else {
+        if ((await _finish(record, s: s, post: true))?.state == PaybackState.settled) settled++;
+      } else if (before == null) {
         suggested++;
       }
     }
     return PaybackRun(settled: settled, suggested: suggested);
   }
 
-  /// Settles [r]'s shares, posts its nudge, then marks it settled. Each
-  /// step may run again after a cut (a settled share stays settled, the
-  /// nudge is deduped by its key). True when it is marked settled now.
-  Future<bool> _finish(PaybackRecord r, MoneySnapshot s) async {
-    await _settle(r, settled: true);
+  /// [p] with what credits paid of it after the snapshot was read: by
+  /// (txn, person id), what was paid before and what they added.
+  static SplitPayment _paidSince(SplitPayment p, Map<(String, int), (int, int)> paid) {
+    if (!p.split.shares.any((x) => x.personId != null && paid.containsKey((p.txnId, x.personId!)))) return p;
+    return SplitPayment(
+      txnId: p.txnId,
+      title: p.title,
+      at: p.at,
+      credit: p.credit,
+      orphaned: p.orphaned,
+      amountMinor: p.amountMinor,
+      split: TxnSplit(
+        totalMinor: p.split.totalMinor,
+        method: p.split.method,
+        yourMinor: p.split.yourMinor,
+        yourWeight: p.split.yourWeight,
+        shares: [
+          for (final x in p.split.shares)
+            switch (paid[(p.txnId, x.personId ?? -1)]) {
+              // Read before it was paid: add what was paid.
+              (final before, final applied) when x.paidMinor == before => SplitShare(
+                x.name,
+                x.amountMinor,
+                weight: x.weight,
+                paidMinor: (before + applied).clamp(0, x.amountMinor),
+                personId: x.personId,
+              ),
+              _ => x,
+            },
+        ],
+      ),
+    );
+  }
+
+  /// Applies [r]'s parts (each only while what was paid of it is still
+  /// [PaybackPart.paidBefore]; a part paid by a cut run of this is kept),
+  /// posts its nudge ([post], the job's), then marks it settled with what
+  /// was really applied. Nothing applied (each part changed meanwhile): it
+  /// is a suggestion again. Each step may run again after a cut (the nudge
+  /// is deduped by its key). The record as saved, or null when it was
+  /// changed meanwhile (Undo: what this applied is taken back).
+  Future<PaybackRecord?> _finish(PaybackRecord r, {MoneySnapshot? s, required bool post}) async {
+    final parts = [for (final p in r.parts) await _apply(r, p)];
+    final applied = parts.fold(0, (a, p) => a + (p.appliedMinor ?? 0));
+    final current = await log.read(r.creditId);
+    if (current == null || current.state != PaybackState.settling) {
+      // Undone (or answered) while this ran: take back what this applied.
+      await _takeBackParts(r.copyWith(parts: parts, at: r.at));
+      return null;
+    }
+    if (applied == 0) {
+      final next = r.copyWith(state: PaybackState.suggested, parts: const [], about: '', whole: false, at: now());
+      return await log.replace(current, next) ? next : null;
+    }
+    final next = r.copyWith(state: PaybackState.settled, parts: parts, at: now());
     final nudges = this.nudges;
-    if (nudges != null) {
-      final paidOn = s.people
+    if (post && nudges != null) {
+      final paidOn = s?.people
           .expand((b) => b.payments)
           .where((x) => r.txnIds.isNotEmpty && x.payment.txnId == r.txnIds.first)
           .firstOrNull
           ?.payment
           .at;
       try {
-        await nudges.post(settledNudge(r, now: now(), paidOn: paidOn));
+        await nudges.post(settledNudge(next, now: now(), paidOn: paidOn));
       } on Object catch (e) {
         debugPrint('Settled nudge not posted: ${e.runtimeType}');
       }
     }
-    return log.replace(r, r.copyWith(state: PaybackState.settled, at: now()));
+    if (await log.replace(current, next)) return next;
+    // Changed meanwhile (an Undo): its nudge goes.
+    await _takeBack(r.creditId);
+    return null;
   }
 
-  /// Marks [r]'s shares settled, or open again; a share gone since (the
-  /// split deleted or changed, the person merged) is skipped.
-  Future<void> _settle(PaybackRecord r, {required bool settled}) async {
-    for (final id in r.txnIds) {
-      try {
-        await splits.settleShare(id, r.person, settled: settled, personId: r.personId);
-      } on StateError {
-        // No such share any more: nothing to change.
-      }
+  /// Pays [part] of [r]'s sender's share; what was really applied.
+  Future<PaybackPart> _apply(PaybackRecord r, PaybackPart part) async {
+    final want = part.appliedMinor ?? 0;
+    try {
+      final c = await splits.payShare(part.txnId, r.person, want, personId: r.personId, expectedPaid: part.paidBefore);
+      if (c.changed) return part.withApplied(c.appliedMinor);
+      // Applied by a cut run of this record; else paid by someone else since.
+      return part.withApplied(c.paidMinor == part.paidBefore + want ? want : 0);
+    } on StateError {
+      // No such share any more: nothing applied.
+      return part.withApplied(0);
     }
   }
 
-  /// Undo (the nudge's button, the person sheet, the Splits row): reopens
-  /// exactly the shares credit [creditId] settled, and it never settles
-  /// anything again. A no-op when it settled nothing (idempotent).
-  Future<void> undo(String creditId) async {
+  /// Takes back what [r] still owns of each share (see [Paybacks]); what
+  /// was taken back in all.
+  Future<int> _takeBackParts(PaybackRecord r) async {
+    final others = [
+      for (final o in (await log.all()).values)
+        if (o.creditId != r.creditId && o.settles && o.personId == r.personId && _byApplied(o, r) > 0) o,
+    ];
+    var total = 0;
+    for (final part in r.parts) {
+      final later = [
+        for (final o in others)
+          for (final p in o.parts)
+            if (p.txnId == part.txnId) p.appliedMinor,
+      ];
+      for (var attempt = 0; attempt < 3; attempt++) {
+        try {
+          final share = await splits.payShare(part.txnId, r.person, 0, personId: r.personId);
+          // What later credits paid is theirs; a whole share (null) is theirs too.
+          final theirs = later.contains(null) ? share.amountMinor : later.fold(0, (a, b) => a + b!);
+          final mine = (share.paidMinor - theirs).clamp(0, part.appliedMinor ?? share.paidMinor);
+          if (mine == 0) break;
+          final c = await splits.payShare(
+            part.txnId,
+            r.person,
+            -mine,
+            personId: r.personId,
+            expectedPaid: share.paidMinor,
+          );
+          if (!c.changed) continue;
+          total -= c.appliedMinor;
+          break;
+        } on StateError {
+          break; // No such share any more: nothing to take back.
+        }
+      }
+    }
+    return total;
+  }
+
+  /// Undo (the nudge's button, the person sheet, the Splits row): takes back
+  /// what credit [creditId] paid of each share and it still owns (see
+  /// [Paybacks]), and it is never applied again. What was taken back (0:
+  /// nothing to reopen, the shares changed since; the caller says so).
+  /// Idempotent.
+  Future<int> undo(String creditId) async {
+    var reverted = 0;
     for (var attempt = 0; attempt < 3; attempt++) {
       final r = await log.read(creditId);
-      if (r == null || !r.settles) return;
-      await _settle(r, settled: false);
+      if (r == null || !r.settles) break;
+      reverted += await _takeBackParts(r);
       if (await log.replace(r, r.copyWith(state: PaybackState.undone, at: now()))) break;
     }
     await _takeBack(creditId);
     onChanged?.call();
+    return reverted;
   }
 
-  /// A suggestion answered: [txnIds]' parts of its sender are settled by
-  /// credit [creditId] (undo as for an automatic one). [about] names them.
-  Future<void> settleWith(String creditId, {required List<String> txnIds, required String about}) async {
-    if (txnIds.isEmpty) throw ArgumentError.value(txnIds, 'txnIds', 'empty');
+  /// A suggestion answered: credit [creditId] pays its sender's open parts
+  /// of [txnIds], in that order (the caller gives oldest first), each up to
+  /// what is open of it, never more than the credit; what is left over is
+  /// noted, never applied. [titles] names the payments (by id). Undo as for
+  /// an automatic one. Throws [ArgumentError] when a payment is not an open
+  /// part of the sender's, [StateError] when the credit is no longer a
+  /// suggestion. The record as saved.
+  Future<PaybackRecord> settleWith(
+    String creditId, {
+    required List<String> txnIds,
+    Map<String, String> titles = const {},
+  }) async {
+    if (txnIds.isEmpty || txnIds.toSet().length != txnIds.length) {
+      throw ArgumentError.value(txnIds, 'txnIds', 'empty or repeated');
+    }
     final r = await log.read(creditId);
     if (r == null || r.state != PaybackState.suggested) throw StateError('not a suggestion');
-    final next = r.copyWith(state: PaybackState.settled, txnIds: txnIds, about: about, at: now());
-    await _settle(next, settled: true);
+    final open = <String, ShareChange>{};
+    for (final id in txnIds) {
+      final ShareChange c;
+      try {
+        c = await splits.payShare(id, r.person, 0, personId: r.personId);
+      } on StateError {
+        throw ArgumentError.value(id, 'txnIds', 'not a part of theirs');
+      }
+      if (c.openMinor <= 0) throw ArgumentError.value(id, 'txnIds', 'paid already');
+      open[id] = c;
+    }
+    final applied = applyPayment([for (final id in txnIds) (id, open[id]!.openMinor)], r.amountMinor);
+    assert(applied.appliedMinor <= r.amountMinor);
+    final ids = [...applied.applied.keys];
+    final next = r.copyWith(
+      state: PaybackState.settling,
+      parts: [
+        for (final id in ids) PaybackPart(id, appliedMinor: applied.applied[id], paidBefore: open[id]!.paidMinor),
+      ],
+      about: titlesAbout([for (final id in ids) titles[id] ?? 'a split']),
+      whole: false,
+      leftMinor: applied.leftMinor,
+      appliedAt: now(),
+      at: now(),
+    );
+    // The record first: a share is never paid without one (and its Undo).
     if (!await log.replace(r, next)) throw StateError('changed meanwhile');
+    final done = await _finish(next, post: false);
     onChanged?.call();
+    if (done == null || done.state != PaybackState.settled) throw StateError('changed meanwhile');
+    return done;
   }
 
   /// A suggestion answered "not for splits": it is not asked again.

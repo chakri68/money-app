@@ -29,7 +29,7 @@ Payment paymentOf(Txn t, {int index = 0}) {
     paysCard: t.paysCard,
     shares: [
       for (final x in t.split?.shares ?? const <SplitShare>[])
-        Share(personId: personKey(x.name), amountMinor: x.amountMinor, settled: x.settled),
+        Share(personId: personKey(x.name), amountMinor: x.amountMinor, paidMinor: x.paidMinor),
     ],
   );
 }
@@ -53,6 +53,6 @@ Payment splitPaymentOf(SplitPayment p) => Payment(
   flow: p.credit ? MoneyFlow.income : MoneyFlow.spend,
   category: Category.other.name,
   shares: [
-    for (final x in p.split.shares) Share(personId: personKey(x.name), amountMinor: x.amountMinor, settled: x.settled),
+    for (final x in p.split.shares) Share(personId: personKey(x.name), amountMinor: x.amountMinor, paidMinor: x.paidMinor),
   ],
 );

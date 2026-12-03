@@ -39,7 +39,11 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   <payment>", and Overview's spent and received are unchanged. Tap Undo on
   the notification (also from the lock screen): the part is open again and
   that payment never settles it again. Ask for a different amount: their
-  sheet shows "₹X from <Name> on <date>" with Settle… and Not for splits.
+  sheet shows "₹X from <Name> on <date>" with Apply… and Not for splits;
+  Apply… to a part bigger than the payment: the row says "₹X of ₹Y paid
+  back" and the rest is still owed; Undo on the sheet says "₹X is open
+  again". The first open after the update upgrades the ledger to schema 8
+  (settled shares count as paid in full; nothing else changes).
   Turn Settings → Reminders → "Settle automatically…" off and check an
   exact payback is only suggested. Record which UPI apps' credit SMS carry
   the payer's UPI id (GPay, PhonePe, Paytm, BHIM): without it nothing can

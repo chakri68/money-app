@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/amount.dart';
 import '../../app/entry_actions.dart';
 import '../../app/payee_memory.dart';
+import '../../app/reminders.dart' show SplitReminder;
 import '../../app/review_actions.dart';
 import '../../app/snapshot.dart';
 import '../../app/split_actions.dart';
@@ -390,7 +391,10 @@ class _TxnSheetState extends State<TxnSheet> {
                       Icons.handshake_outlined,
                       'Paid back',
                       p.about,
-                      detail: '${p.person} settled this. Still counted as money received.',
+                      detail: [
+                        '${p.person} paid this back. Still counted as money received.',
+                        if (p.leftMinor > 0) '${SplitReminder.rupees(p.leftMinor)} was more than they owed.',
+                      ].join(' '),
                     ),
                   if (txn.account case final account?)
                     _Field(Icons.account_balance_outlined, 'Account', account)
@@ -717,7 +721,16 @@ class _SplitSection extends StatelessWidget {
             children: [
               _ShareLine(name: 'You', detail: 'Your part', minor: split.yourMinor),
               for (final x in split.shares)
-                _ShareLine(name: x.name, detail: x.settled ? 'Settled' : open, minor: x.amountMinor, done: x.settled),
+                _ShareLine(
+                  name: x.name,
+                  detail: x.settled
+                      ? 'Settled'
+                      : x.paidMinor > 0
+                      ? '${SplitReminder.rupees(x.paidMinor)} of ${SplitReminder.rupees(x.amountMinor)} paid back'
+                      : open,
+                  minor: x.amountMinor,
+                  done: x.settled,
+                ),
             ],
           ),
         ),

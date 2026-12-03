@@ -201,8 +201,13 @@ class SplitShares extends Table {
   /// `shares` only.
   IntColumn get weight => integer().nullable()();
 
-  /// When the user marked it paid back (null: open).
+  /// When it was paid back in full (null: open): set when [paidMinor]
+  /// reaches [amountMinor], cleared when it falls below.
   IntColumn get settledAt => integer().nullable()();
+
+  /// How much of it was paid back (schema 8): friends' payments applied to
+  /// it and the user's marks; between 0 and [amountMinor].
+  IntColumn get paidMinor => integer().withDefault(const Constant(0))();
 
   @override
   Set<Column> get primaryKey => {splitId, personId};
@@ -334,9 +339,10 @@ class LedgerDatabase extends _$LedgerDatabase {
   /// `split_shares`. 4: `manual_entries`, `category_choices`. 5:
   /// `payee_profiles` (the payee keys of `category_choices` moved in) and
   /// `payee_raw_keys`. 6: `people.phone` (unique index `people_phone`) and
-  /// `person_vpas`. 7: `person_vpa_refusals`.
+  /// `person_vpas`. 7: `person_vpa_refusals`. 8: `split_shares.paid_minor`
+  /// (part payments; a settled share counts as paid in full).
   @override
-  int get schemaVersion => 7;
+  int get schemaVersion => 8;
 
   /// Creating the schema is idempotent (`IF NOT EXISTS` for tables and
   /// indexes): another engine may be creating it in the same file right now.
@@ -381,6 +387,10 @@ class LedgerDatabase extends _$LedgerDatabase {
       from6To7: (m, schema) async {
         await m.create(schema.personVpaRefusals);
       },
+      from7To8: (m, schema) async {
+        await addColumnOnce(m, schema.splitShares, schema.splitShares.paidMinor);
+        await markSettledPaid(m.database);
+      },
     ),
   );
 }
@@ -406,6 +416,13 @@ Future<void> movePayeeChoices(DatabaseConnectionUser db) async {
   await copy('debit', 'payee:', where: legacy);
   await copy('credit', 'payee:', where: legacy);
 }
+
+/// Schema 8: a share settled before part payments existed was paid in
+/// full. Only rows still at 0 are written, so running it again (an upgrade
+/// cut short, or a second engine at the same moment) changes nothing.
+Future<void> markSettledPaid(DatabaseConnectionUser db) => db.customStatement(
+  'UPDATE split_shares SET paid_minor = amount_minor WHERE settled_at IS NOT NULL AND paid_minor = 0',
+);
 
 /// Adds [column] to [table] unless it is there: SQLite has no `ADD COLUMN
 /// IF NOT EXISTS`, so an upgrade cut short after the column was added, or a

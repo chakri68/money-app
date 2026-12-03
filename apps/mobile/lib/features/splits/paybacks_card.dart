@@ -8,11 +8,12 @@ import '../../app/surfaces.dart';
 import '../../app/theme.dart';
 import '../overview/overview_page.dart' show shortDate;
 
-/// On a person's sheet (T13): what their payments settled, each with Undo,
-/// and their payments that matched none of their parts exactly ("₹500 from
-/// Ravi on 23 Nov: settle part?"), which the owner settles or puts aside.
-/// Every answer goes through [paybacks]; the screens reload after it, and
-/// this card shows the outcome meanwhile.
+/// On a person's sheet (T13): what their payments paid, each with Undo,
+/// and their payments not applied by themselves ("₹500 from Ravi on 23
+/// Nov"), which the owner applies or puts aside. A payment only ever pays
+/// what is open, never more than it was; the rest is noted. Every answer
+/// goes through [paybacks]; the screens reload after it, and this card
+/// shows the outcome meanwhile.
 class PaybacksCard extends StatefulWidget {
   const PaybacksCard({super.key, required this.balance, required this.paybacks});
   final PersonBalance balance;
@@ -31,15 +32,15 @@ class _PaybacksCardState extends State<PaybacksCard> {
   final _done = <String, String>{};
   String? _busy;
 
-  String get _first => widget.balance.name.trim().split(RegExp(r'\s+')).first;
-
-  Future<void> _answer(String creditId, Future<void> Function() write, String done, {String? snack}) async {
+  /// Saves an answer: [write] gives what the row says after it (and the
+  /// snack bar).
+  Future<void> _answer(String creditId, Future<String> Function() write) async {
     final messenger = ScaffoldMessenger.maybeOf(context);
     setState(() => _busy = creditId);
     try {
-      await write();
+      final done = await write();
       if (mounted) setState(() => _done[creditId] = done);
-      if (snack != null) messenger?.showSnackBar(SnackBar(content: Text(snack)));
+      messenger?.showSnackBar(SnackBar(content: Text(done)));
     } on Object catch (e) {
       // The type only: never the amount or the person.
       debugPrint('Payback answer not saved: ${e.runtimeType}');
@@ -49,35 +50,32 @@ class _PaybacksCardState extends State<PaybacksCard> {
     }
   }
 
-  /// The open parts a suggestion can settle: theirs to pay, oldest first.
+  /// The parts a payment can pay: theirs, with something open, oldest first.
   List<PersonShare> get _open => [
     for (final s in widget.balance.payments.reversed)
-      if (!s.settled && !s.payment.orphaned && !s.payment.credit && s.amountMinor > 0) s,
+      if (!s.payment.orphaned && !s.payment.credit && s.openMinor > 0) s,
   ];
 
-  Future<void> _settlePart(PaybackSuggestion x) async {
-    final open = _open;
+  Map<String, String> get _titles => {for (final s in widget.balance.payments) s.payment.txnId: s.payment.title};
+
+  Future<void> _apply(PaybackSuggestion x, List<String> txnIds) => _answer(
+    x.creditId,
+    () async => paybackApplied(await widget.paybacks.settleWith(x.creditId, txnIds: txnIds, titles: _titles)),
+  );
+
+  Future<void> _choose(PaybackSuggestion x) async {
     final chosen = await showDialog<List<PersonShare>>(
       context: context,
-      builder: (context) => _PartDialog(suggestion: x, open: open),
+      builder: (context) => _PartDialog(suggestion: x, open: _open),
     );
     if (chosen == null || chosen.isEmpty || !mounted) return;
-    await _answer(
-      x.creditId,
-      () => widget.paybacks.settleWith(
-        x.creditId,
-        txnIds: [for (final s in chosen) s.payment.txnId],
-        about: titlesAbout([for (final s in chosen) s.payment.title]),
-      ),
-      'Settled',
-      snack: 'Settled with $_first.',
-    );
+    await _apply(x, [for (final s in chosen) s.payment.txnId]);
   }
 
   @override
   Widget build(BuildContext context) {
-    // One row per payment that settled something (a whole balance settles
-    // several parts at once), newest first.
+    // One row per payment that paid something (a whole balance pays several
+    // parts at once), newest first.
     final settled = <String, (SettledBy, List<PersonShare>)>{};
     for (final s in widget.balance.payments) {
       if (s.settledBy case final by?) (settled[by.creditId] ??= (by, [])).$2.add(s);
@@ -99,25 +97,21 @@ class _PaybacksCardState extends State<PaybacksCard> {
   Widget _settled(BuildContext context, SettledBy by, List<PersonShare> shares) {
     final c = AppColors.of(context);
     final done = _done[by.creditId];
+    final part = shares.any((s) => !s.settled);
     return _PaybackRow(
       key: ValueKey('payback-${by.creditId}'),
       icon: Icons.handshake_outlined,
       color: c.accent,
       title: titlesAbout([for (final s in shares) s.payment.title]),
       amountMinor: by.amountMinor,
-      detail: done ?? 'Settled by their payment on ${shortDate(by.at)}',
+      detail: done ?? '${part ? 'Part paid' : 'Settled'} by their payment on ${shortDate(by.at)}',
       actions: [
         if (done == null)
           TextButton(
             key: ValueKey('payback-undo-${by.creditId}'),
             onPressed: _busy != null
                 ? null
-                : () => _answer(
-                    by.creditId,
-                    () => widget.paybacks.undo(by.creditId),
-                    'Open again. This payment will not settle it again.',
-                    snack: 'Open again.',
-                  ),
+                : () => _answer(by.creditId, () async => paybackUndone(await widget.paybacks.undo(by.creditId))),
             child: const Text('Undo'),
           ),
       ],
@@ -127,26 +121,38 @@ class _PaybacksCardState extends State<PaybacksCard> {
   Widget _suggestion(BuildContext context, PaybackSuggestion x) {
     final c = AppColors.of(context);
     final done = _done[x.creditId];
+    final first = widget.balance.name.trim().split(RegExp(r'\s+')).first;
+    final exact = x.matches.isNotEmpty;
     return _PaybackRow(
       key: ValueKey('payback-${x.creditId}'),
       icon: Icons.payments_outlined,
       color: c.attention,
-      title: '${SplitReminder.rupees(x.amountMinor)} from $_first on ${shortDate(x.at)}',
-      detail: done ?? 'It matches none of their splits exactly. Settle part?',
+      title: '${SplitReminder.rupees(x.amountMinor)} from $first on ${shortDate(x.at)}',
+      detail: done ?? (exact ? 'Matches ${x.about} exactly.' : 'Not an exact match for any split.'),
       actions: [
         if (done == null) ...[
           TextButton(
             key: ValueKey('payback-dismiss-${x.creditId}'),
             onPressed: _busy != null
                 ? null
-                : () => _answer(x.creditId, () => widget.paybacks.dismiss(x.creditId), 'Not for splits.'),
+                : () => _answer(x.creditId, () async {
+                    await widget.paybacks.dismiss(x.creditId);
+                    return 'Not for splits.';
+                  }),
             child: const Text('Not for splits'),
           ),
-          FilledButton.tonal(
-            key: ValueKey('payback-settle-${x.creditId}'),
-            onPressed: _busy != null || _open.isEmpty ? null : () => _settlePart(x),
-            child: const Text('Settle…'),
-          ),
+          if (exact)
+            FilledButton.tonal(
+              key: ValueKey('payback-settle-${x.creditId}'),
+              onPressed: _busy != null ? null : () => _apply(x, x.matches),
+              child: Text('Settle ${x.about}', maxLines: 1, overflow: TextOverflow.ellipsis),
+            )
+          else
+            FilledButton.tonal(
+              key: ValueKey('payback-settle-${x.creditId}'),
+              onPressed: _busy != null || _open.isEmpty ? null : () => _choose(x),
+              child: const Text('Apply…'),
+            ),
         ],
       ],
     );
@@ -216,9 +222,9 @@ class _PaybackRow extends StatelessWidget {
   }
 }
 
-/// "What did ₹500 pay for?": one open part, or all of them. The parts
-/// picked are settled in full (a share is open or settled; the user
-/// decides, never the app).
+/// "What did ₹500 pay for?": one open part, or everything they owe
+/// (oldest first). It pays what is open of each, never more than the
+/// payment; what is more than they owe stays money received.
 class _PartDialog extends StatelessWidget {
   const _PartDialog({required this.suggestion, required this.open});
   final PaybackSuggestion suggestion;
@@ -228,8 +234,14 @@ class _PartDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final c = AppColors.of(context);
-    final all = open.fold(0, (a, s) => a + s.amountMinor);
-    Widget option(String key, String title, String? detail, int amount, List<PersonShare> pick) => SimpleDialogOption(
+    final money = suggestion.amountMinor;
+    final all = open.fold(0, (a, s) => a + s.openMinor);
+    String pays(int openMinor) => money < openMinor
+        ? 'Pays ${SplitReminder.rupees(money)} of ${SplitReminder.rupees(openMinor)}'
+        : money > openMinor
+        ? '${SplitReminder.rupees(money - openMinor)} more than owed'
+        : 'Pays it exactly';
+    Widget option(String key, String title, String detail, int amount, List<PersonShare> pick) => SimpleDialogOption(
       key: ValueKey('payback-part-$key'),
       onPressed: () => Navigator.of(context).pop(pick),
       padding: const EdgeInsets.symmetric(horizontal: Space.xl, vertical: Space.md),
@@ -240,7 +252,7 @@ class _PartDialog extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(title, style: t.bodyMedium, maxLines: 1, overflow: TextOverflow.ellipsis),
-                if (detail != null) Text(detail, style: t.bodySmall?.copyWith(color: c.muted)),
+                Text(detail, style: t.bodySmall?.copyWith(color: c.muted)),
               ],
             ),
           ),
@@ -250,12 +262,12 @@ class _PartDialog extends StatelessWidget {
       ),
     );
     return SimpleDialog(
-      title: Text('What did ${SplitReminder.rupees(suggestion.amountMinor)} pay for?'),
+      title: Text('What did ${SplitReminder.rupees(money)} pay for?'),
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(Space.xl, 0, Space.xl, Space.sm),
           child: Text(
-            'The split you pick is marked settled in full. Undo reopens it.',
+            'It pays what is still owed, never more than ${SplitReminder.rupees(money)}. Undo takes it back.',
             style: t.bodySmall?.copyWith(color: c.muted),
           ),
         ),
@@ -263,11 +275,11 @@ class _PartDialog extends StatelessWidget {
           option(
             s.payment.txnId,
             s.payment.title,
-            s.payment.at == null ? null : shortDate(s.payment.at!),
-            s.amountMinor,
+            [if (s.payment.at != null) shortDate(s.payment.at!), pays(s.openMinor)].join(' · '),
+            s.openMinor,
             [s],
           ),
-        if (open.length > 1) option('all', 'Everything they owe', null, all, open),
+        if (open.length > 1) option('all', 'Everything they owe', 'Oldest first · ${pays(all)}', all, open),
         Align(
           alignment: Alignment.centerRight,
           child: Padding(

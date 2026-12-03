@@ -20,6 +20,9 @@ import 'splits_test.dart' show post;
 
 const ashaPhone = '+919876543210';
 
+/// `split_shares` as it was before schema 8 (no `paid_minor`).
+const v7Shares = 'SELECT split_id, person_id, position, amount_minor, weight, settled_at FROM split_shares';
+
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
 
@@ -429,6 +432,7 @@ void main() {
       await s.close();
       final raw = sqlite3.open(path);
       setup(raw);
+      raw.execute('ALTER TABLE split_shares DROP COLUMN paid_minor');
       raw.execute('DROP TABLE person_vpa_refusals');
       raw.execute('DROP TABLE person_vpas');
       raw.execute('DROP INDEX people_phone');
@@ -483,11 +487,12 @@ void main() {
         return {
           for (final t in tables)
             t: db
-                .select(
-                  t == 'people' && withoutPhone
-                      ? 'SELECT id, name, name_key, created_at FROM people ORDER BY 1'
-                      : 'SELECT * FROM "$t" ORDER BY 1',
-                )
+                .select(switch (t) {
+                  'people' when withoutPhone => 'SELECT id, name, name_key, created_at FROM people ORDER BY 1',
+                  // Schema 8 adds paid_minor (checked on its own).
+                  'split_shares' => '$v7Shares ORDER BY 1',
+                  _ => 'SELECT * FROM "$t" ORDER BY 1',
+                })
                 .map((r) => r.values.toString())
                 .toList(),
         };
@@ -520,8 +525,9 @@ void main() {
       expect([for (final p in people) (p.name, p.phone, p.vpas.length)], [('Asha', null, 0), ('Ravi', null, 0)]);
       final split = (await s.split(txn))!;
       expect(
-        [for (final x in split.shares) (x.person.name, x.amountMinor, x.settled)],
-        [('Asha', 333, true), ('Ravi', 333, false)],
+        [for (final x in split.shares) (x.person.name, x.amountMinor, x.settled, x.paidMinor)],
+        [('Asha', 333, true, 333), ('Ravi', 333, false, 0)],
+        reason: 'a share settled before schema 8 counts as paid in full',
       );
       // The new columns and table work.
       final a = await s.personWithPhone('98765 43210', name: 'asha');
@@ -535,7 +541,7 @@ void main() {
       final s = LedgerStore.open(NativeDatabase(File(path)), clock: () => fixedClock);
       expect([for (final p in await s.people()) p.phone], [null, null]);
       await s.close();
-      expect(version(), 7);
+      expect(version(), 8);
       expect(dump(path, withoutPhone: true), before, reason: 'no row of the v5 tables changed');
       final again = LedgerStore.open(NativeDatabase(File(path)), clock: () => fixedClock);
       await expectUpgraded(again, txn);
@@ -550,7 +556,7 @@ void main() {
       final s = LedgerStore.open(NativeDatabase(File(path)), clock: () => fixedClock);
       await expectUpgraded(s, txn);
       await s.close();
-      expect(version(), 7);
+      expect(version(), 8);
       final reference = '${dir.path}/fresh.db';
       final fresh = LedgerStore.open(NativeDatabase(File(reference)), clock: () => fixedClock);
       await fresh.people();
@@ -571,7 +577,7 @@ void main() {
       expect((await s.people()).first.vpas, {'asha@okaxis'});
       await s.close();
       expect(dump(path), before);
-      expect(version(), 7);
+      expect(version(), 8);
     });
 
     test('two engines opening an encrypted v5 ledger at once both upgrade it, rows kept', () async {
@@ -593,7 +599,7 @@ void main() {
         }
         final raw = sqlite3.open(path);
         setup(raw);
-        expect(raw.select('PRAGMA user_version').single.values.single, 7);
+        expect(raw.select('PRAGMA user_version').single.values.single, 8);
         expect(raw.select('PRAGMA integrity_check').single.values.single, 'ok');
         raw.close();
         final plain = sqlite3.open(path);
@@ -617,6 +623,7 @@ void main() {
       await s.close();
       final raw = sqlite3.open(path);
       setup(raw);
+      raw.execute('ALTER TABLE split_shares DROP COLUMN paid_minor');
       raw.execute('DROP TABLE person_vpa_refusals');
       raw.execute('PRAGMA user_version = 6');
       raw.close();
@@ -653,7 +660,7 @@ void main() {
       await s.close();
       raw = sqlite3.open(path);
       setup(raw);
-      expect(raw.select('PRAGMA user_version').single.values.single, 7);
+      expect(raw.select('PRAGMA user_version').single.values.single, 8);
       expect(raw.select('PRAGMA integrity_check').single.values.single, 'ok');
       raw.close();
     });
@@ -671,7 +678,7 @@ void main() {
         for (final x in stores) {
           await x.close();
         }
-        expect(version(), 7);
+        expect(version(), 8);
         final after = dump(path);
         for (final t in tables) {
           if (t != 'people') expect(after[t], before[t], reason: '$t, round $round');
@@ -689,6 +696,7 @@ void main() {
       await s.addPersonVpa(a.id, 'asha@okaxis');
       await s.close();
       var raw = sqlite3.open(path);
+      raw.execute('ALTER TABLE split_shares DROP COLUMN paid_minor');
       raw.execute('DROP TABLE person_vpa_refusals');
       raw.execute('PRAGMA user_version = 6');
       raw.close();
@@ -700,7 +708,7 @@ void main() {
       expect((await s.split(txn))!.shares, hasLength(2));
       await s.close();
       expect(dump(path), before);
-      expect(version(), 7);
+      expect(version(), 8);
     });
 
     test('two engines opening a v5 ledger at once both upgrade it', () async {
@@ -721,12 +729,12 @@ void main() {
     });
   });
 
-  test('migrations 6 → 7 and 5 → 7 (and from 1 to 4) give exactly the version-7 schema', () async {
+  test('migrations from every version (1 to 7) give exactly the version-8 schema', () async {
     final verifier = SchemaVerifier(GeneratedHelper());
-    for (final from in [1, 2, 3, 4, 5, 6]) {
+    for (final from in [1, 2, 3, 4, 5, 6, 7]) {
       final schema = await verifier.schemaAt(from);
       final db = LedgerDatabase(schema.newConnection());
-      await verifier.migrateAndValidate(db, 7);
+      await verifier.migrateAndValidate(db, 8);
       await db.close();
     }
   });

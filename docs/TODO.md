@@ -26,23 +26,26 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
 
 Then:
 
-1. **Check the first full AI reading run** over the backlog (~690 messages):
+1. **The real UI on the phone, on the ledger** (the glass designs exist in the
+   web preview with sample data; the phone still shows placeholder screens):
+   - First run: SMS permission, import history, model import, in one guided flow.
+   - Overview: spend this month, upcoming charges, coverage meter, from the ledger.
+   - Activity: the real transaction list from the ledger (one row per payment,
+     its messages underneath); job and format cards move to a settings page.
+   - Review: the ledger's review items with a way to settle them (attach,
+     new payment, not a payment); nothing can be settled today.
+   - Transaction detail sheet; settings.
+   - Mobbin pass on the designs first; screens only read saved state (ADR-002).
+2. **Check the first full AI reading run** over the backlog (~690 messages):
    how many end in review, and why (the self-test has 21 cases now; re-run it
    on the phone after this branch).
-2. **Live notifications from the model**: a new SMS is notified from the instant
+3. **Live notifications from the model**: a new SMS is notified from the instant
    parse; update or delay it until the model's reading (a few seconds).
-3. **Payee quality**: HDFC writes some UPI IDs with a space instead of '@'
+4. **Payee quality**: HDFC writes some UPI IDs with a space instead of '@'
    ("me10000001 mairtel"); show them as one VPA. PayZapp wallet debits name
    the wallet as the payee.
-4. **Upcoming charges on the Overview**: reminders are upcoming items in the
-   ledger now; show them on the Overview.
 
 ## Later
-
-- **UI look**: glass theme and Overview / Activity / Review / Splits designs
-  exist in the web preview with sample data. Remaining: wire them to the
-  ledger on device (the device app still shows the spike Activity screen),
-  Mobbin pass on the designs, transaction detail sheet, settings.
 
 - Measure SMS-to-notification latency in a release build (debug: ~26 s).
 - Find out why the "worker ran" log line from `ProcessQueueWorker` never appears.
@@ -51,8 +54,6 @@ Then:
 - Email capture over IMAP (P1): HDFC alerts, then merchant receipts (Zomato,
   Swiggy, Rapido, Uber, Amazon) for itemised splits.
 - Notification listener as a capture trigger (P2).
-- The real Activity list on the ledger (P1); the current Activity page is a
-  spike screen with a ledger summary line.
 - Open questions: see `spec.md` §10.
 
 ## Done

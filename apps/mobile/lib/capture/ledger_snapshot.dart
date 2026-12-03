@@ -1,10 +1,11 @@
-import 'package:flutter/foundation.dart';
+import 'package:flutter/foundation.dart' hide Category;
 import 'package:flutter/services.dart';
 import 'package:money_ingestion/money_ingestion.dart';
 import 'package:money_reconciliation/money_reconciliation.dart';
 import 'package:money_storage/money_storage.dart';
 
 import '../app/categories.dart';
+import '../app/entry_actions.dart';
 import '../app/money_source.dart';
 import '../app/payee.dart';
 import '../app/review_actions.dart';
@@ -52,6 +53,7 @@ Future<MoneySnapshot> snapshotFromLedger(
   final today = DateTime(now.year, now.month, now.day);
   final posted = await ledger.postedBetween(since: trackFrom);
   final stored = {for (final x in await ledger.splits()) x.txnId: x};
+  final choices = await ledger.categoryChoices();
 
   var spent = 0;
   var income = 0;
@@ -62,21 +64,31 @@ Future<MoneySnapshot> snapshotFromLedger(
     final t = p.txn;
     final at = t.occurredAt.toLocal();
     final credit = t.direction == Direction.credit;
+    final name = displayPayee(t.counterparty, merchant: p.merchant);
+    // The user's choice (for this payment, else for its payee) wins; then
+    // the model's category; the keyword table is the fallback.
+    final key = payeeCategoryKey(name) ?? txnCategoryKey(t.id);
+    final chosen = categoryNamed(choices[txnCategoryKey(t.id)] ?? choices[key]);
+    final entry = p.manual;
     txns.add(
       Txn(
         id: t.id,
         at: at,
-        title: displayPayee(t.counterparty, merchant: p.merchant) ?? (credit ? 'Money received' : 'Payment'),
+        title: name ?? (credit ? 'Money received' : 'Payment'),
         payee: t.counterparty,
         merchant: p.merchant,
         amountMinor: t.amountMinor,
         credit: credit,
-        // The model's category wins; the keyword table is the fallback.
-        category: categoryOf([?p.merchant, ?t.counterparty].join(' '), credit: credit, suggested: p.category),
-        account: accountLabel(p.account),
+        category: chosen ?? categoryOf([?p.merchant, ?t.counterparty].join(' '), credit: credit, suggested: p.category),
+        categoryKey: key,
+        categoryChosen: chosen != null,
+        account: accountLabel(p.account) ?? (entry?.accountId == cashAccountId ? 'Cash' : null),
         source: sourceOf(p.readers),
         verified: t.verified,
         split: txnSplitOf(stored[t.id]),
+        entry: entry == null
+            ? null
+            : TxnEntry(id: entry.messageId, payee: entry.payee, accountId: entry.accountId, note: entry.note),
       ),
     );
     if (!at.isBefore(month)) {
@@ -121,7 +133,8 @@ Future<MoneySnapshot> snapshotFromLedger(
   ];
 
   final inReview = await ledger.inReview(since: trackFrom);
-  final accounts = {for (final a in await ledger.accounts()) a.id: a};
+  final known = await ledger.accounts();
+  final accounts = {for (final a in known) a.id: a};
   final decided = await ledger.userDecisionsOf(inReview.map((r) => r.messageId));
   final review = [
     for (final r in inReview)
@@ -198,8 +211,21 @@ Future<MoneySnapshot> snapshotFromLedger(
     review: review,
     settled: settled,
     trackedFrom: trackFrom,
+    accounts: [
+      const AccountChoice(cashAccountId, 'Cash'),
+      for (final a in known)
+        if (accountLabel(a) case final label?) AccountChoice(a.id, label),
+    ],
   );
 }
+
+/// The category stored as [name] (`Category.name`), if this build knows it.
+Category? categoryNamed(String? name) => Category.values.where((c) => c.name == name).firstOrNull;
+
+/// The category key of a payment entered with [payee] (as its `Txn.categoryKey`
+/// will be), else of transaction [txnId]; null with neither.
+String? entryCategoryKey(String? payee, String? txnId) =>
+    payeeCategoryKey(displayPayee(payee, merchant: payee)) ?? (txnId == null ? null : txnCategoryKey(txnId));
 
 /// A stored split as the screens show it.
 TxnSplit? txnSplitOf(StoredSplit? s) => s == null
@@ -256,10 +282,12 @@ String? accountLabel(Account? a) {
 }
 
 /// The most trusted reader of a transaction: a confirmed format, else the
-/// model, else only the basic parser.
+/// model, else the basic parser; only the user ([manualReader]) for a payment
+/// entered by hand that no message backs.
 TxnSource sourceOf(List<String> readers) {
   if (readers.any((r) => r.startsWith('rule:'))) return TxnSource.rule;
   if (readers.any((r) => r.startsWith('ai:'))) return TxnSource.ai;
+  if (readers.isNotEmpty && readers.every((r) => r == manualReader)) return TxnSource.manual;
   return TxnSource.parser;
 }
 
@@ -282,6 +310,10 @@ ReviewItem _reviewItem(ObservationRecord r, List<ReviewCandidate> candidates, {b
       'The payment you chose changed',
       'It no longer has this amount, or is gone. Which one is it now?',
     ),
+    reviewLooksRecorded => (
+      'Already recorded?',
+      'You added this by hand; a payment read from a message looks the same. Is it that one?',
+    ),
     _ => ('Needs a look', 'The app could not decide what this message is.'),
   };
   return ReviewItem(
@@ -295,6 +327,7 @@ ReviewItem _reviewItem(ObservationRecord r, List<ReviewCandidate> candidates, {b
     canPost: o.amountChecked && o.amountMinor != null && o.direction != null,
     candidates: candidates,
     decided: decided,
+    byHand: manualEntryId(r.messageId) != null,
   );
 }
 
@@ -401,7 +434,7 @@ SettleKind settleKindOf(UserDecision d) => switch (d) {
 /// reads it and closes it, so the headless jobs' writes are always seen.
 /// [changed] tells the screens to load again.
 class LedgerMoneySource extends ChangeNotifier
-    implements MoneySource, TxnDetailSource, ReviewActions, MessageReader, SplitActions {
+    implements MoneySource, TxnDetailSource, ReviewActions, MessageReader, SplitActions, EntryActions {
   LedgerMoneySource(this.api, {this.now = DateTime.now, this.ledger});
   final CaptureApi api;
   final DateTime Function() now;
@@ -458,12 +491,12 @@ class LedgerMoneySource extends ChangeNotifier
   /// only). A message whose text cannot be read is still listed, without it.
   @override
   Future<TxnDetail> detail(String txnId) async {
-    final (evidence, decided) = await _read((store) async {
+    final (evidence, decided, notes) = await _read((store) async {
       final evidence = await store.evidenceOf(txnId);
-      return (evidence, await store.userDecisionsOf(evidence.map((e) => e.messageId)));
+      return (evidence, await store.userDecisionsOf(evidence.map((e) => e.messageId)), await _notes(store, evidence));
     });
     return TxnDetail(
-      messages: await linkedMessages(api, evidence),
+      messages: await linkedMessages(api, evidence, notes: notes),
       decisions: [
         for (final e in evidence)
           if (decided[e.messageId] case final d?) TxnDecision(messageId: e.messageId, kind: settleKindOf(d)),
@@ -479,6 +512,16 @@ class LedgerMoneySource extends ChangeNotifier
     final record = await _read((store) => store.observation(messageId));
     if (record == null) return null;
     final o = record.observation;
+    if (manualEntryId(messageId) case final entry?) {
+      final note = (await _read((store) => store.manualEntry(entry)))?.note;
+      return LinkedMessage(
+        at: o.occurredAt?.toLocal(),
+        sender: 'You',
+        kind: MessageKind.manual,
+        reader: TxnSource.manual,
+        body: note,
+      );
+    }
     final id = smsEventId(messageId);
     QueuedMessage? q;
     if (id != null) {
@@ -545,6 +588,72 @@ class LedgerMoneySource extends ChangeNotifier
     changed();
   }
 
+  /// Records a payment the user entered (one small write, on a tap), with
+  /// the category they picked remembered, and reloads the screens.
+  @override
+  Future<EntrySaved> addEntry(EntryInput input) async {
+    final saved = await _read((store) async {
+      final saved = await store.addManual(_manualInput(input));
+      await _remember(store, input, saved.txnId);
+      return saved;
+    });
+    changed();
+    return EntrySaved(saved.entry.messageId, inReview: saved.txnId == null);
+  }
+
+  @override
+  Future<void> editEntry(String entryId, EntryInput input) async {
+    await _read((store) async {
+      final saved = await store.editManual(_entryId(entryId), _manualInput(input));
+      await _remember(store, input, saved.txnId);
+    });
+    changed();
+  }
+
+  @override
+  Future<void> deleteEntry(String entryId) async {
+    await _read((store) => store.deleteManual(_entryId(entryId)));
+    changed();
+  }
+
+  @override
+  Future<void> restoreEntry(String entryId) async {
+    await _read((store) => store.restoreManual(_entryId(entryId)));
+    changed();
+  }
+
+  @override
+  Future<void> chooseCategory(String key, Category? category) async {
+    await _read((store) => store.chooseCategory(key, category?.name));
+    changed();
+  }
+
+  static int _entryId(String messageId) => manualEntryId(messageId) ?? (throw ArgumentError.value(messageId));
+
+  static ManualInput _manualInput(EntryInput i) => ManualInput(
+    amountMinor: i.amountMinor,
+    direction: i.credit ? Direction.credit : Direction.debit,
+    occurredAt: i.at,
+    payee: i.payee,
+    accountId: i.accountId,
+    note: i.note,
+  );
+
+  /// The category the user picked when entering a payment: for its payee,
+  /// else for its transaction.
+  static Future<void> _remember(LedgerStore store, EntryInput input, String? txnId) async {
+    final category = input.category;
+    if (category == null) return;
+    final key = entryCategoryKey(input.payee, txnId);
+    if (key != null) await store.chooseCategory(key, category.name);
+  }
+
+  /// The notes of the payments entered by hand among [evidence], by message id.
+  static Future<Map<String, String>> _notes(LedgerStore store, List<Evidence> evidence) async => {
+    for (final e in evidence)
+      if (manualEntryId(e.messageId) case final id?) e.messageId: ?(await store.manualEntry(id))?.note,
+  };
+
   /// Runs [body] on the given ledger, or on one opened for it and closed
   /// after (reads, the user's decisions and splits).
   Future<T> _read<T>(Future<T> Function(LedgerStore) body) async {
@@ -577,7 +686,13 @@ class LedgerMoneySource extends ChangeNotifier
 /// text and sent time of each SMS from the capture queue; without the stored
 /// message (gone, or not an SMS), the reading's time and institution. Logs
 /// no content.
-Future<List<LinkedMessage>> linkedMessages(CaptureApi api, List<Evidence> evidence) async {
+/// A payment entered by hand is listed as "Entered by you" with its note
+/// ([notes], by message id) as its text.
+Future<List<LinkedMessage>> linkedMessages(
+  CaptureApi api,
+  List<Evidence> evidence, {
+  Map<String, String> notes = const {},
+}) async {
   final ids = [for (final e in evidence) ?smsEventId(e.messageId)];
   var stored = <int, QueuedMessage>{};
   try {
@@ -585,7 +700,19 @@ Future<List<LinkedMessage>> linkedMessages(CaptureApi api, List<Evidence> eviden
   } on Object catch (e) {
     debugPrint('Linked messages read failed: ${e.runtimeType}');
   }
-  return [for (final e in evidence) _linked(e, stored[smsEventId(e.messageId)])];
+  return [
+    for (final e in evidence)
+      if (e.source == MessageSource.manual)
+        LinkedMessage(
+          at: e.observation.occurredAt?.toLocal(),
+          sender: 'You',
+          kind: MessageKind.manual,
+          reader: TxnSource.manual,
+          body: notes[e.messageId],
+        )
+      else
+        _linked(e, stored[smsEventId(e.messageId)]),
+  ];
 }
 
 LinkedMessage _linked(Evidence e, QueuedMessage? q) => LinkedMessage(
@@ -602,6 +729,7 @@ MessageKind messageKindOf(MessageSource s) => switch (s) {
   MessageSource.email => MessageKind.email,
   MessageSource.statement => MessageKind.statement,
   MessageSource.notification => MessageKind.notification,
+  MessageSource.manual => MessageKind.manual,
 };
 
 /// A model is installed and selected (`llmModels`); false when it cannot be

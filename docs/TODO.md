@@ -37,6 +37,23 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
 - **Check splits on the phone**: split, edit, settle and delete on the real
   ledger (the first open after the update runs the 2 → 3 migration in the UI
   or a headless engine); the split survives the next read and apply job.
+- **Check adding payments by hand on the phone**: add, edit, delete and Undo,
+  a category change, on the real ledger (the first open after the update runs
+  the 3 → 4 migration in the UI or a headless engine); an SMS arriving after a
+  hand entry with the card attaches to it; an entry after its SMS waits on Review.
+- **Ledger on the core flavor**: manual entries are core's main source, but core
+  has no ledger yet (decisions.md, UI). Needs the Keystore key code in the main
+  source set, `ledgerKey`/`ledgerDirectory` in the core bridge, a load path
+  without the capture channel (Track-from, model state) and a first run without
+  the SMS steps; then core shows the "+".
+- **Undo a merge the app made with a hand entry**: an SMS that auto-attached to a
+  payment entered by hand cannot be taken apart from the app (as for two
+  messages today). A "Not the same payment" on the sheet would store a user
+  decision for the message.
+- **Quick entry from the home screen**: widget and quick-settings tile (spec §3).
+- **Snackbars with Undo stay until dismissed** (Flutter's default for a snackbar
+  with an action): Review, Splits and sheet ones queue up; the hand-entry ones
+  now go after 6 s (`persist: false`). Decide one rule for all.
 - **A split does not follow its payment when a re-read changes the amount**:
   the re-read posts a new transaction and the split stays on the voided one
   (orphaned, listed but not counted). Offer "Move the split to this payment" when the
@@ -135,6 +152,7 @@ Branch `real-ui`:
 - Re-review minors: a card issuer's upcoming item is "Card bill" before AutoPay wording in its text; investments a lighter indigo in dark mode (3:1 on its tint, tested for every category) (`ce9d3d5`)
 - Split a payment with people (owner: "Allow splits from activity too"): from the transaction sheet or a long press on an Activity row; people added by name and remembered; equally, by amounts or by shares, exact in paise with the remainder yours (`packages/domain` `split.dart`, property tests); stored in the ledger (`people`, `splits`, `split_shares`, schema 3, Drift step 2 → 3 tested on a version-2 file); survives re-reads, orphaned (kept, marked) when its payment is voided; Splits tab with balances, payments per person, Settle and Undo; edit and delete from the sheet; Overview "₹X owed to you" beside the full spend; preview sample people and splits (`4eca46a`)
 - Split review fixes: orphaned splits listed but not counted; a too-large amount is explained, not thrown; no ₹0 parts; settling takes the write lock; orphan copy covers a re-read with another amount; typed amounts survive a method switch; "owed to you, all time" (`1f6b925`)
+- Add payments by hand and change a category (owner: "We need option to add expense and all too"): "+" on Activity and Overview → keypad-first sheet (spent/received, payee, category, when, account with Cash default, note; amount + Save for cash); a hand entry is ledger evidence of source kind `manual` (`manual_entries`, schema 4, Drift step 3 → 4) decided by `decide()`: a later SMS attaches (single candidate, 12 h), an entry after its SMS waits on Review with Same as, cash never matches; edit keeps the id, delete is a revision with Undo (split and category carried over); category chosen from the sheet is remembered per payee in `category_choices` and wins on Overview, Activity and search; core keeps "No ledger in this build" (no "+"); split editor: a person just added in Amounts mode is not called out at ₹0 until typed (this commit)
 
 Branch `track-from`:
 - Track from a date: import, read, record and count only from it; default start of this month, saved once; Activity row with three choices (`baddd09`); formats card and decisions follow the date (`571d0ce`)

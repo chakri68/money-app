@@ -189,16 +189,69 @@ class SplitShares extends Table {
   Set<Column> get primaryKey => {splitId, personId};
 }
 
+/// Payments the user entered by hand (spec §3, manual quick entry): what they
+/// typed. Each is recorded in the ledger as the message `manual:<id>`, a
+/// reading of source kind `manual`, and decided like any message. A deleted
+/// one keeps its row ([deletedAt] set; its reading moves no money), so delete
+/// can be undone.
+@DataClassName('ManualEntryRow')
+class ManualEntries extends Table {
+  IntColumn get id => integer().autoIncrement()();
+  IntColumn get amountMinor => integer()();
+
+  /// `Direction.name`.
+  TextColumn get direction => text()();
+  TextColumn get payee => text().nullable()();
+  IntColumn get occurredAt => integer()();
+
+  /// An account id from [Accounts], `acct:cash` for cash, null when not said.
+  TextColumn get accountId => text().nullable()();
+  TextColumn get note => text().nullable()();
+
+  /// The transaction it was last linked to (to carry a split or a category
+  /// over when undoing a delete posts it again under a new id).
+  TextColumn get txnId => text().nullable()();
+  IntColumn get createdAt => integer()();
+  IntColumn get updatedAt => integer()();
+  IntColumn get deletedAt => integer().nullable()();
+}
+
+/// The category the user chose (correction memory): by payee
+/// (`payee:<name key>`) or for one transaction (`txn:<id>`). The app's keys;
+/// kept apart from the ledger's own tables, so no re-read or reconcile pass
+/// touches them.
+@DataClassName('CategoryChoiceRow')
+class CategoryChoices extends Table {
+  TextColumn get key => text()();
+  TextColumn get category => text()();
+  IntColumn get updatedAt => integer()();
+
+  @override
+  Set<Column> get primaryKey => {key};
+}
+
 @DriftDatabase(
-  tables: [Observations, Accounts, Txns, EvidenceRows, UpcomingItems, UserDecisions, People, Splits, SplitShares],
+  tables: [
+    Observations,
+    Accounts,
+    Txns,
+    EvidenceRows,
+    UpcomingItems,
+    UserDecisions,
+    People,
+    Splits,
+    SplitShares,
+    ManualEntries,
+    CategoryChoices,
+  ],
 )
 class LedgerDatabase extends _$LedgerDatabase {
   LedgerDatabase(super.e);
 
   /// 1: the first ledger. 2: `user_decisions`. 3: `people`, `splits`,
-  /// `split_shares`.
+  /// `split_shares`. 4: `manual_entries`, `category_choices`.
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   /// Creating the schema is idempotent (`IF NOT EXISTS` for tables and
   /// indexes): another engine may be creating it in the same file right now.
@@ -224,6 +277,10 @@ class LedgerDatabase extends _$LedgerDatabase {
         await m.create(schema.splits);
         await m.create(schema.splitShares);
         await m.createIndex(_ifNotExists(schema.splitSharesPerson));
+      },
+      from3To4: (m, schema) async {
+        await m.create(schema.manualEntries);
+        await m.create(schema.categoryChoices);
       },
     ),
   );

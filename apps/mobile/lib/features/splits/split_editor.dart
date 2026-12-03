@@ -41,6 +41,9 @@ class _Entry {
   final String name;
   final TextEditingController amount;
   int weight;
+
+  /// The user typed in this person's amount field.
+  var touched = false;
 }
 
 String _rupees(int minor) => formatInr(minor, symbol: false).replaceAll(',', '').replaceFirst(RegExp(r'\.00$'), '');
@@ -128,8 +131,16 @@ class _SplitEditorState extends State<SplitEditor> {
         ),
         SplitMethod.amounts => _amounts(),
       };
-      // A person with nothing to pay is not part of the split.
+      // A person with nothing to pay is not part of the split. In amounts
+      // mode someone just added starts at ₹0: said only once their amount
+      // was typed (until then Save is simply off).
       if (parts != null && parts.othersMinor.any((a) => a == 0)) {
+        final untyped = [
+          for (final (i, p) in _people.indexed)
+            if (parts.othersMinor[i] == 0 && _method == SplitMethod.amounts && !p.touched) p,
+        ];
+        final zeros = parts.othersMinor.where((a) => a == 0).length;
+        if (untyped.length == zeros) return (null, null);
         return (null, 'Everyone needs a part above ₹0; remove them instead.');
       }
       return (parts, problem);
@@ -354,7 +365,10 @@ class _SplitEditorState extends State<SplitEditor> {
                                   child: TextField(
                                     key: ValueKey('amount-${p.name}'),
                                     controller: p.amount,
-                                    onChanged: (_) => setState(() => _typed = true),
+                                    onChanged: (_) => setState(() {
+                                      _typed = true;
+                                      p.touched = true;
+                                    }),
                                     keyboardType: const TextInputType.numberWithOptions(decimal: true),
                                     inputFormatters: [
                                       FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),

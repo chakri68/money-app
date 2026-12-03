@@ -6,6 +6,7 @@ library;
 import 'package:money_ingestion/money_ingestion.dart';
 
 import 'ledger.dart';
+import 'manual.dart';
 
 /// Messages of two different source kinds (sms, email, notification) about
 /// the same payment arrive within this of each other.
@@ -186,6 +187,10 @@ const reviewNoCheckedAmount = 'you settled it, but the reading has no checked am
 /// with the reading's amount and direction.
 const reviewChosenPaymentDiffers = 'the payment you chose no longer matches';
 
+/// A payment entered by hand that a recorded payment (from a message) may
+/// already be: never merged without the user ("Same as" or "It's a payment").
+const reviewLooksRecorded = 'a payment like this is already recorded';
+
 /// Confirmed rules and validated model readings; not the generic parser.
 bool isTrustedReader(String parser) => parser.startsWith('rule:') || parser.startsWith('ai:');
 
@@ -210,6 +215,7 @@ MessageSource sourceOf(String messageId, Observation o) {
 Duration? windowFor(MessageSource a, MessageSource b) {
   if (a == b) return null;
   if (a == MessageSource.statement || b == MessageSource.statement) return statementWindow;
+  if (a == MessageSource.manual || b == MessageSource.manual) return manualWindow;
   return smsEmailWindow;
 }
 
@@ -273,8 +279,14 @@ int _byTrust(Evidence a, Evidence b) {
 ///    removed their decision) or there is no decision (undo), it is detached
 ///    and the message decided without it. Then a [UserDecision] for the
 ///    message comes before everything else (see [_decideByUser]).
-/// 1. Linked already: still a parsed transaction with the txn's amount and
-///    direction, and its reference names no other compatible posted txn →
+///    A payment entered by hand that the user deleted (a reading that moves
+///    no money, source [MessageSource.manual]) comes first of all: unlinked,
+///    [Skip], whatever was decided about it.
+/// 1. Linked already: an entry by hand that is its transaction's only live
+///    evidence stays linked whatever the user changed (editing the entry
+///    edits the payment: [KeepAndRefresh], same id). Otherwise: still a
+///    parsed transaction with the txn's amount and direction, and its
+///    reference names no other compatible posted txn →
 ///    [Skip] if the reading is unchanged, else [KeepAndRefresh]. Otherwise
 ///    [Detach] with the decision for the message unlinked (so a reference
 ///    found on re-read merges it into the payment that has it).
@@ -287,7 +299,11 @@ int _byTrust(Evidence a, Evidence b) {
 /// 4. Window: posted txns with the same amount and direction, a compatible
 ///    account, no live evidence from the message's source kind, and some
 ///    evidence within the source-pair window. One → [Attach], several →
-///    [Review], none → [NewTxn]. No time → [NewTxn].
+///    [Review], none → [NewTxn]. No time → [NewTxn]. A cash payment entered
+///    by hand never window-matches (no message is about cash). A payment
+///    entered by hand with candidates goes to [Review]
+///    ([reviewLooksRecorded]), even with one: the user said it happened, so
+///    only they merge it.
 Decision decide(
   String messageId,
   Observation o,
@@ -297,6 +313,8 @@ Decision decide(
 }) {
   final user = view.userDecision(messageId);
   final linked = view.liveEvidenceFor(messageId);
+  final manual = sourceOf(messageId, o) == MessageSource.manual;
+  if (manual && !o.movesMoney) return linked == null ? const Skip() : Detach(linked.txnId, const Skip());
   if (linked != null && linked.createdBy == EvidenceBy.user && (decisionChanged || user == null)) {
     return Detach(linked.txnId, decide(messageId, o, _Without(view, linked), reader: reader));
   }
@@ -304,12 +322,16 @@ Decision decide(
   if (linked != null) {
     final txn = view.txn(linked.txnId);
     final without = _Without(view, linked);
+    final keep = linked.reader == reader && _sameReading(linked.observation, o)
+        ? const Skip()
+        : KeepAndRefresh(linked.txnId);
+    if (txn != null && manual && without.liveEvidenceOf(txn.id).isEmpty) return keep;
     if (txn != null &&
         o.movesMoney &&
         o.amountMinor == txn.amountMinor &&
         o.direction == txn.direction &&
         !_referencesAnotherTxn(o, without, txn.id)) {
-      return linked.reader == reader && _sameReading(linked.observation, o) ? const Skip() : KeepAndRefresh(txn.id);
+      return keep;
     }
     return Detach(linked.txnId, _decideUnlinked(messageId, o, without));
   }
@@ -392,7 +414,7 @@ Decision _decideUnlinked(String messageId, Observation o, LedgerView view) {
   }
 
   final at = o.occurredAt;
-  if (at == null) return const NewTxn();
+  if (at == null || isCash(o)) return const NewTxn();
   final source = sourceOf(messageId, o);
   final reach = statementWindow * 2;
   final candidates = <LedgerTxn>[];
@@ -406,7 +428,7 @@ Decision _decideUnlinked(String messageId, Observation o, LedgerView view) {
     if (!_accountCompatible(o, view, t)) continue;
     final live = view.liveEvidenceOf(t.id).toList();
     if (live.isEmpty) continue;
-    if (live.any((e) => e.source == source)) continue;
+    if (live.any((e) => e.source == source || isCash(e.observation))) continue;
     final near = live.any((e) {
       final w = windowFor(source, e.source);
       final et = e.observation.occurredAt;
@@ -415,6 +437,7 @@ Decision _decideUnlinked(String messageId, Observation o, LedgerView view) {
     if (near) candidates.add(t);
   }
   if (candidates.isEmpty) return const NewTxn();
+  if (source == MessageSource.manual) return Review(_ids(candidates), reviewLooksRecorded);
   if (candidates.length == 1) return Attach(candidates.single.id);
   return Review(_ids(candidates), reviewSeveralCandidates);
 }

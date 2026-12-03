@@ -11,6 +11,7 @@ import 'package:money_ingestion/money_ingestion.dart';
 import 'package:money_reconciliation/money_reconciliation.dart';
 
 import 'database.dart';
+import 'manual_records.dart';
 import 'split_records.dart';
 
 /// Counts for the home screen.
@@ -103,7 +104,20 @@ final class PostedTxn {
   /// of `readingCategories`), for display; null when none does.
   final String? category;
 
-  const PostedTxn({required this.txn, this.account, this.readers = const [], this.merchant, this.category});
+  /// The payment the user entered by hand that is evidence of it, if any.
+  final ManualEntry? manual;
+
+  const PostedTxn({
+    required this.txn,
+    this.account,
+    this.readers = const [],
+    this.merchant,
+    this.category,
+    this.manual,
+  });
+
+  /// Only an entry by hand backs it (it can be edited and deleted).
+  bool get byHandOnly => manual != null && readers.length == 1 && readers.single == manualReader;
 }
 
 /// Stored name of [d]; a [Detach] is named after what followed it.
@@ -434,10 +448,12 @@ final class LedgerStore {
     final readers = <String, Set<String>>{};
     final merchants = <String, (int, String)>{};
     final categories = <String, (int, String)>{};
+    final entryOf = <int, String>{};
     for (final e in await (_db.select(
       _db.evidenceRows,
     )..where((e) => e.txnId.isIn(ids) & e.removedAt.isNull())).get()) {
       (readers[e.txnId] ??= {}).add(e.reader);
+      if (manualEntryId(e.messageId) case final id?) entryOf[id] = e.txnId;
       final (m, c) = _displayOf(e.observation);
       final rank = _readerRank(e.reader);
       if (m != null && (merchants[e.txnId]?.$1 ?? -1) < rank) merchants[e.txnId] = (rank, m);
@@ -448,6 +464,11 @@ final class LedgerStore {
       if (accountIds.isNotEmpty)
         for (final a in await (_db.select(_db.accounts)..where((a) => a.id.isIn(accountIds))).get()) a.id: _account(a),
     };
+    final manual = {
+      if (entryOf.isNotEmpty)
+        for (final m in await (_db.select(_db.manualEntries)..where((m) => m.id.isIn(entryOf.keys))).get())
+          entryOf[m.id]!: _manual(m),
+    };
     return [
       for (final r in rows)
         PostedTxn(
@@ -456,6 +477,7 @@ final class LedgerStore {
           readers: (readers[r.id]?.toList() ?? <String>[])..sort(),
           merchant: merchants[r.id]?.$2,
           category: categories[r.id]?.$2,
+          manual: manual[r.id],
         ),
     ];
   }
@@ -614,6 +636,178 @@ final class LedgerStore {
       upcoming: row.read<int>('upcoming'),
     );
   }
+
+  // --- Payments entered by hand ---------------------------------------------
+
+  /// Stores a payment the user entered by hand and records it in the ledger
+  /// as the message `manual:<id>` (one database transaction). It is decided
+  /// like any message: posted as its own transaction, or, when a recorded
+  /// payment may already be it, left in review for the user. Throws
+  /// [ArgumentError] for an amount not above zero or an unknown account.
+  Future<ManualSaved> addManual(ManualInput input) => _saveManual(null, input: input);
+
+  /// Changes entry [id] to [input]. While it is the only evidence of its
+  /// transaction the transaction keeps its id. Throws [StateError] when there
+  /// is no such entry or it is deleted.
+  Future<ManualSaved> editManual(int id, ManualInput input) => _saveManual(id, input: input);
+
+  /// Deletes entry [id]: a revision, not a drop. The row stays (marked
+  /// deleted), its reading becomes "no payment", so its transaction is
+  /// voided (or keeps only its messages). [restoreManual] undoes it.
+  Future<ManualSaved> deleteManual(int id) => _saveManual(id, deleted: true);
+
+  /// Undoes [deleteManual]. The entry is decided again (a new transaction id
+  /// when it posts); a split or a category chosen for the transaction it had
+  /// moves to the new one.
+  Future<ManualSaved> restoreManual(int id) => _saveManual(id, deleted: false);
+
+  Future<ManualSaved> _saveManual(int? id, {ManualInput? input, bool? deleted}) => _db.transaction(() async {
+    await _writeLock();
+    final now = _clock();
+    final ms = now.millisecondsSinceEpoch;
+    if (input != null) await _checkManual(input);
+    final ManualEntryRow before;
+    if (id == null) {
+      final i = input!;
+      final newId = await _db
+          .into(_db.manualEntries)
+          .insert(
+            ManualEntriesCompanion.insert(
+              amountMinor: i.amountMinor,
+              direction: i.direction.name,
+              payee: Value(_blankNull(i.payee)),
+              occurredAt: i.occurredAt.millisecondsSinceEpoch,
+              accountId: Value(i.accountId),
+              note: Value(_blankNull(i.note)),
+              createdAt: ms,
+              updatedAt: ms,
+            ),
+          );
+      before = (await (_db.select(_db.manualEntries)..where((m) => m.id.equals(newId))).getSingle());
+    } else {
+      final found = await (_db.select(_db.manualEntries)..where((m) => m.id.equals(id))).getSingleOrNull();
+      if (found == null) throw StateError('no such entry');
+      if (input != null && found.deletedAt != null) throw StateError('the entry is deleted');
+      before = found;
+      await (_db.update(_db.manualEntries)..where((m) => m.id.equals(id))).write(
+        ManualEntriesCompanion(
+          updatedAt: Value(ms),
+          deletedAt: deleted == null ? const Value.absent() : Value(deleted ? ms : null),
+          amountMinor: input == null ? const Value.absent() : Value(input.amountMinor),
+          direction: input == null ? const Value.absent() : Value(input.direction.name),
+          payee: input == null ? const Value.absent() : Value(_blankNull(input.payee)),
+          occurredAt: input == null ? const Value.absent() : Value(input.occurredAt.millisecondsSinceEpoch),
+          accountId: input == null ? const Value.absent() : Value(input.accountId),
+          note: input == null ? const Value.absent() : Value(_blankNull(input.note)),
+        ),
+      );
+    }
+    final entryId = before.id;
+    var entry = _manual(await (_db.select(_db.manualEntries)..where((m) => m.id.equals(entryId))).getSingle());
+    final messageId = entry.messageId;
+    final o = await _manualReading(entry);
+    await _db.into(_db.observations).insertOnConflictUpdate(_observationRow(messageId, o, now, decision: 'pending'));
+    final d = await _decideAndApply(messageId, o, now, (mem) => mem.record(messageId, o, reader: manualReader));
+    final txnId = (await observation(messageId))?.txnId;
+
+    // Posted again under a new id (undo of a delete): what the user hung on
+    // the old, now void, transaction follows it.
+    final old = before.txnId;
+    if (txnId != null && old != null && old != txnId && (await txn(old))?.state == TxnState.void_) {
+      await _carryOver(old, txnId);
+    }
+    if (txnId != null && txnId != before.txnId) {
+      await (_db.update(
+        _db.manualEntries,
+      )..where((m) => m.id.equals(entryId))).write(ManualEntriesCompanion(txnId: Value(txnId)));
+      entry = _manual(await (_db.select(_db.manualEntries)..where((m) => m.id.equals(entryId))).getSingle());
+    }
+    return ManualSaved(entry: entry, decision: d, txnId: txnId);
+  });
+
+  Future<void> _checkManual(ManualInput i) async {
+    if (i.amountMinor <= 0) throw ArgumentError.value(i.amountMinor, 'amountMinor', 'must be above zero');
+    final a = i.accountId;
+    if (a == null || a == cashAccountId) return;
+    final found = await (_db.select(_db.accounts)..where((r) => r.id.equals(a))).getSingleOrNull();
+    if (found == null) throw ArgumentError.value(a, 'accountId', 'unknown account');
+  }
+
+  /// The ledger reading of [e]: its account's mask and institution, cash's
+  /// institution, or none.
+  Future<Observation> _manualReading(ManualEntry e) async {
+    String? last4;
+    String? institution;
+    if (e.accountId == cashAccountId) {
+      institution = cashInstitutionId;
+    } else if (e.accountId case final id?) {
+      final a = await (_db.select(_db.accounts)..where((r) => r.id.equals(id))).getSingleOrNull();
+      last4 = a?.mask;
+      institution = a?.institutionId;
+    }
+    return manualReading(
+      amountMinor: e.amountMinor,
+      direction: e.direction,
+      at: e.occurredAt,
+      payee: e.payee,
+      accountLast4: last4,
+      institutionId: institution,
+      withdrawn: e.deleted,
+    );
+  }
+
+  /// Moves the split and the category chosen for transaction [from] to [to],
+  /// unless [to] has its own.
+  Future<void> _carryOver(String from, String to) async {
+    final theirs = await (_db.select(_db.splits)..where((r) => r.txnId.equals(to))).getSingleOrNull();
+    if (theirs == null) {
+      await (_db.update(_db.splits)..where((r) => r.txnId.equals(from))).write(SplitsCompanion(txnId: Value(to)));
+    }
+    final choice = await (_db.select(
+      _db.categoryChoices,
+    )..where((r) => r.key.equals(txnCategoryKey(from)))).getSingleOrNull();
+    if (choice != null) {
+      await _db
+          .into(_db.categoryChoices)
+          .insert(
+            CategoryChoicesCompanion.insert(
+              key: txnCategoryKey(to),
+              category: choice.category,
+              updatedAt: choice.updatedAt,
+            ),
+            mode: InsertMode.insertOrIgnore,
+          );
+      await (_db.delete(_db.categoryChoices)..where((r) => r.key.equals(txnCategoryKey(from)))).go();
+    }
+  }
+
+  /// Entry [id], deleted or not.
+  Future<ManualEntry?> manualEntry(int id) async {
+    final r = await (_db.select(_db.manualEntries)..where((m) => m.id.equals(id))).getSingleOrNull();
+    return r == null ? null : _manual(r);
+  }
+
+  // --- Categories the user chose (correction memory) -----------------------
+
+  /// The categories the user chose, by key (`payee:<name key>` or
+  /// `txn:<id>`, the app's keys).
+  Future<Map<String, String>> categoryChoices() async => {
+    for (final r in await _db.select(_db.categoryChoices).get()) r.key: r.category,
+  };
+
+  /// Remembers [category] for [key] (null forgets it: undo).
+  Future<void> chooseCategory(String key, String? category) => _db.transaction(() async {
+    await _writeLock();
+    if (category == null) {
+      await (_db.delete(_db.categoryChoices)..where((r) => r.key.equals(key))).go();
+    } else {
+      await _db
+          .into(_db.categoryChoices)
+          .insertOnConflictUpdate(
+            CategoryChoicesCompanion.insert(key: key, category: category, updatedAt: _clock().millisecondsSinceEpoch),
+          );
+    }
+  });
 
   // --- Splits (the user's own records; no record or reconcile pass touches
   // them) ------------------------------------------------------------------
@@ -829,6 +1023,29 @@ Evidence _evidence(EvidenceRow r) => Evidence(
   observation: Observation.fromJson(jsonDecode(r.observation) as Map<String, Object?>),
 );
 
+/// The category key of one transaction (`txn:<id>`); payee keys are the
+/// app's.
+String txnCategoryKey(String txnId) => 'txn:$txnId';
+
+String? _blankNull(String? s) {
+  final t = s?.trim();
+  return t == null || t.isEmpty ? null : t;
+}
+
+ManualEntry _manual(ManualEntryRow r) => ManualEntry(
+  id: r.id,
+  amountMinor: r.amountMinor,
+  direction: Direction.values.byName(r.direction),
+  occurredAt: DateTime.fromMillisecondsSinceEpoch(r.occurredAt, isUtc: true),
+  payee: r.payee,
+  accountId: r.accountId,
+  note: r.note,
+  txnId: r.txnId,
+  createdAt: DateTime.fromMillisecondsSinceEpoch(r.createdAt, isUtc: true),
+  updatedAt: DateTime.fromMillisecondsSinceEpoch(r.updatedAt, isUtc: true),
+  deletedAt: _time(r.deletedAt),
+);
+
 Account _account(AccountRow r) =>
     Account(id: r.id, institutionId: r.institutionId, mask: r.mask, type: AccountType.values.byName(r.type));
 
@@ -944,9 +1161,11 @@ final class _WorkingSet {
   }
 }
 
-/// How much a reader is trusted for display: a confirmed format, the model,
-/// the parser.
-int _readerRank(String reader) => reader.startsWith('rule:')
+/// How much a reader is trusted for display: what the user typed, a
+/// confirmed format, the model, the parser.
+int _readerRank(String reader) => reader == manualReader
+    ? 3
+    : reader.startsWith('rule:')
     ? 2
     : reader.startsWith('ai:')
     ? 1

@@ -3,12 +3,14 @@ import 'dart:ui' show ImageFilter;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
+import '../../app/entry_actions.dart';
 import '../../app/review_actions.dart';
 import '../../app/snapshot.dart';
 import '../../app/split_actions.dart';
 import '../../app/surfaces.dart';
 import '../../app/theme.dart';
 import '../../app/txn_detail.dart';
+import '../entry/entry_sheet.dart';
 import '../splits/split_editor.dart';
 import 'txn_row.dart';
 
@@ -31,7 +33,9 @@ typedef TxnActionsBuilder = List<Widget> Function(BuildContext context, TxnDetai
 /// the sheet once the detail is loaded. With [decisions], the user's
 /// decisions behind the transaction show with Undo ([undoDecisions]). With
 /// [splits], it can be split with people ([knownPeople] are suggested), and
-/// its split edited or deleted.
+/// its split edited or deleted. With [entries], its category can be changed
+/// (remembered for its payee), and a payment entered by hand edited
+/// ([accounts] and [txns] feed the entry sheet) or deleted (with Undo).
 Future<void> showTxnSheet(
   BuildContext context,
   Txn txn, {
@@ -40,6 +44,9 @@ Future<void> showTxnSheet(
   TxnActionsBuilder? actions,
   SplitActions? splits,
   List<String> knownPeople = const [],
+  EntryActions? entries,
+  List<AccountChoice> accounts = const [],
+  List<Txn> txns = const [],
 }) {
   // The sheet's route sits above the shell's PrivacyMode: carry it over so
   // amounts (and message text) stay blurred.
@@ -56,6 +63,9 @@ Future<void> showTxnSheet(
         actions: actions ?? (decisions == null ? null : undoDecisions(decisions)),
         splits: splits,
         knownPeople: knownPeople,
+        entries: entries,
+        accounts: accounts,
+        txns: txns,
       );
       return privacy == null ? sheet : PrivacyMode(notifier: privacy, child: sheet);
     },
@@ -65,7 +75,17 @@ Future<void> showTxnSheet(
 /// A transaction's detail: amount, payee, time, account, category, who read
 /// it, whether it is verified, and the messages linked to it.
 class TxnSheet extends StatefulWidget {
-  const TxnSheet({super.key, required this.txn, this.details, this.actions, this.splits, this.knownPeople = const []});
+  const TxnSheet({
+    super.key,
+    required this.txn,
+    this.details,
+    this.actions,
+    this.splits,
+    this.knownPeople = const [],
+    this.entries,
+    this.accounts = const [],
+    this.txns = const [],
+  });
   final Txn txn;
   final TxnDetailSource? details;
   final TxnActionsBuilder? actions;
@@ -74,12 +94,119 @@ class TxnSheet extends StatefulWidget {
   final SplitActions? splits;
   final List<String> knownPeople;
 
+  /// Change the category; edit or delete a payment entered by hand.
+  final EntryActions? entries;
+  final List<AccountChoice> accounts;
+  final List<Txn> txns;
+
   @override
   State<TxnSheet> createState() => _TxnSheetState();
 }
 
 class _TxnSheetState extends State<TxnSheet> {
   late Future<TxnDetail> _detail = _load();
+
+  /// The category shown: changed here, before the screens reload.
+  late Category _category = widget.txn.category;
+  late bool _chosen = widget.txn.categoryChosen;
+  var _busy = false;
+
+  /// Picks a category for the payment (remembered for its payee); Undo puts
+  /// back the user's earlier choice, or the app's pick.
+  Future<void> _changeCategory(BuildContext context) async {
+    final key = widget.txn.categoryKey;
+    final entries = widget.entries;
+    if (key == null || entries == null) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final picked = await showCategoryPicker(context, widget.txn.copyWith(category: _category, categoryChosen: _chosen));
+    if (picked == null || !mounted) return;
+    final (category,) = picked;
+    final before = _chosen ? _category : null;
+    try {
+      await entries.chooseCategory(key, category);
+    } on Object catch (e) {
+      debugPrint('Category change failed: ${e.runtimeType}');
+      messenger?.showSnackBar(const SnackBar(content: Text("Couldn't change the category. Try again.")));
+      return;
+    }
+    if (!mounted) return;
+    // "The app's pick" shows once the screens reload.
+    setState(() {
+      if (category != null) _category = category;
+      _chosen = category != null;
+    });
+    final who = key.startsWith('payee:')
+        ? ' for every payment ${widget.txn.credit ? 'from' : 'to'} ${widget.txn.title}'
+        : '';
+    messenger?.showSnackBar(
+      SnackBar(
+        content: Text(category == null ? "Back to the app's category." : '${category.label}$who.'),
+        // Goes after a while like any snackbar (one with an action stays by default).
+        persist: false,
+        duration: const Duration(seconds: 6),
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () async {
+            try {
+              await entries.chooseCategory(key, before);
+            } on Object catch (e) {
+              debugPrint('Category undo failed: ${e.runtimeType}');
+            }
+          },
+        ),
+      ),
+    );
+  }
+
+  /// Edits the payment entered by hand; the sheet closes after a save (its
+  /// transaction is a snapshot; the screens reload).
+  Future<void> _edit(BuildContext context) async {
+    final navigator = Navigator.of(context);
+    final done = await showEntrySheet(
+      context,
+      actions: widget.entries!,
+      accounts: widget.accounts,
+      txns: widget.txns,
+      editing: widget.txn.copyWith(category: _category, categoryChosen: _chosen),
+    );
+    if (done != null && navigator.mounted) navigator.pop();
+  }
+
+  /// Deletes the payment entered by hand (a revision: Undo restores it).
+  Future<void> _delete(BuildContext context) async {
+    final entries = widget.entries!;
+    final id = widget.txn.entry!.id;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final navigator = Navigator.of(context);
+    setState(() => _busy = true);
+    try {
+      await entries.deleteEntry(id);
+    } on Object catch (e) {
+      debugPrint('Entry delete failed: ${e.runtimeType}');
+      if (mounted) setState(() => _busy = false);
+      messenger?.showSnackBar(const SnackBar(content: Text("Couldn't delete the payment. Try again.")));
+      return;
+    }
+    if (navigator.mounted) navigator.pop();
+    messenger?.showSnackBar(
+      SnackBar(
+        content: const Text('Payment deleted.'),
+        // Goes after a while like any snackbar (one with an action stays by default).
+        persist: false,
+        duration: const Duration(seconds: 6),
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () async {
+            try {
+              await entries.restoreEntry(id);
+            } on Object catch (e) {
+              debugPrint('Entry restore failed: ${e.runtimeType}');
+            }
+          },
+        ),
+      ),
+    );
+  }
 
   Future<TxnDetail> _load() async {
     final id = widget.txn.id;
@@ -123,7 +250,7 @@ class _TxnSheetState extends State<TxnSheet> {
             const SheetHandle(),
             Row(
               children: [
-                CategoryBadge(txn.category, size: 48),
+                CategoryBadge(_category, size: 48),
                 const SizedBox(width: Space.md + 2),
                 Expanded(
                   child: Column(
@@ -170,22 +297,62 @@ class _TxnSheetState extends State<TxnSheet> {
                       builder: (context, snap) => _Field(
                         Icons.account_balance_outlined,
                         'Account',
-                        accountFromMessages(snap.data?.messages ?? const []) ?? 'Not named',
+                        accountFromMessages(snap.data?.messages ?? const []) ?? (txn.byHand ? 'Not said' : 'Not named'),
                       ),
                     ),
-                  _Field(txn.category.icon, 'Category', txn.category.label),
-                  _Field(Icons.auto_awesome_outlined, 'Read by', readerLabel(txn.source)),
                   _Field(
-                    txn.verified ? Icons.verified_outlined : Icons.hourglass_empty,
-                    'Verified',
-                    txn.verified ? 'Verified' : 'Not yet',
-                    detail: txn.verified
-                        ? 'A confirmed format or a checked AI reading backs it.'
-                        : 'Only a provisional reading backs it so far.',
+                    _category.icon,
+                    'Category',
+                    _category.label,
+                    detail: _chosen ? 'Your choice' : null,
+                    key: const ValueKey('txn-category'),
+                    onTap: widget.entries == null || txn.categoryKey == null ? null : () => _changeCategory(context),
                   ),
+                  if (txn.entry?.note case final note?) _Field(Icons.notes, 'Note', note),
+                  _Field(Icons.auto_awesome_outlined, 'Read by', readerLabel(txn.source)),
+                  if (txn.byHand)
+                    const _Field(
+                      Icons.edit_note,
+                      'Verified',
+                      'Not yet',
+                      detail: 'You entered it; no bank message backs it so far.',
+                    )
+                  else
+                    _Field(
+                      txn.verified ? Icons.verified_outlined : Icons.hourglass_empty,
+                      'Verified',
+                      txn.verified ? 'Verified' : 'Not yet',
+                      detail: txn.verified
+                          ? 'A confirmed format or a checked AI reading backs it.'
+                          : 'Only a provisional reading backs it so far.',
+                    ),
                 ],
               ),
             ),
+            if (txn.byHand && widget.entries != null) ...[
+              const SizedBox(height: Space.lg),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      key: const ValueKey('txn-edit'),
+                      onPressed: _busy ? null : () => _edit(context),
+                      icon: const Icon(Icons.edit_outlined),
+                      label: const Text('Edit'),
+                    ),
+                  ),
+                  const SizedBox(width: Space.sm),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      key: const ValueKey('txn-delete'),
+                      onPressed: _busy ? null : () => _delete(context),
+                      icon: const Icon(Icons.delete_outline),
+                      label: const Text('Delete'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
             if (txn.split case final split?)
               _SplitSection(
                 txn: txn,
@@ -476,16 +643,25 @@ class _ShareLine extends StatelessWidget {
 }
 
 class _Field extends StatelessWidget {
-  const _Field(this.icon, this.label, this.value, {this.detail});
+  const _Field(this.icon, this.label, this.value, {super.key, this.detail, this.onTap});
   final IconData icon;
   final String label;
   final String value;
   final String? detail;
 
+  /// Makes the row a button (e.g. change the category), with a chevron.
+  final VoidCallback? onTap;
+
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final muted = AppColors.of(context).muted;
+    final row = _row(t, muted);
+    if (onTap == null) return row;
+    return InkWell(onTap: onTap, borderRadius: BorderRadius.circular(Radii.tile), child: row);
+  }
+
+  Widget _row(TextTheme t, Color muted) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: Space.md),
       child: Row(
@@ -509,6 +685,7 @@ class _Field extends StatelessWidget {
               ],
             ),
           ),
+          if (onTap != null) Icon(Icons.chevron_right, size: 20, color: muted),
         ],
       ),
     );
@@ -532,14 +709,15 @@ class MessageTile extends StatelessWidget {
       m.kind.label,
       if (m.institution != null && m.sender != m.institution) m.sender,
       if (at != null) shortDateTime(at),
-      readerLabel(m.reader),
+      // "Entered by you" is already the kind.
+      if (m.kind != MessageKind.manual) readerLabel(m.reader),
     ].join(' · ');
     final body = m.body;
     // The text names the amount: blurred like every Amount in privacy mode.
     final hidden = PrivacyMode.of(context)?.value ?? false;
     Widget text = body == null
         ? Text(
-            'The message text is no longer stored.',
+            m.kind == MessageKind.manual ? 'No note.' : 'The message text is no longer stored.',
             style: t.bodySmall?.copyWith(color: c.muted, fontStyle: FontStyle.italic),
           )
         : SelectableText(body, style: t.bodyMedium?.copyWith(height: 1.4));

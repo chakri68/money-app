@@ -48,7 +48,8 @@ class ReviewPage extends StatelessWidget {
       i,
       key: ValueKey('review-${i.id ?? i.title}'),
       actions: i.id != null && i.kind != ReviewKind.format ? actions : null,
-      messages: i.id == null ? null : messages,
+      // A payment entered by hand has no message to show.
+      messages: i.id == null || i.byHand ? null : messages,
       onCheck: onCheck == null ? null : () => onCheck!(i),
     );
     return ListView(

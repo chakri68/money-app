@@ -8,6 +8,7 @@ import 'app/shell.dart';
 import 'app/theme.dart';
 import 'features/activity/transactions_page.dart';
 import 'features/activity/txn_sheet.dart';
+import 'features/entry/entry_sheet.dart';
 import 'features/overview/overview_page.dart';
 import 'features/review/review_page.dart';
 import 'features/setup/first_run_page.dart';
@@ -36,6 +37,9 @@ class PreviewApp extends StatefulWidget {
   State<PreviewApp> createState() => _PreviewAppState();
 }
 
+/// "Now" in the sample data (payments added in the preview land there).
+final _sampleNow = DateTime(2026, 11, 24, 21);
+
 /// Width of the preview's phone frame.
 const _phoneWidth = 412.0;
 
@@ -56,7 +60,8 @@ class _PreviewAppState extends State<PreviewApp> {
   @override
   void initState() {
     super.initState();
-    // ?open=settings|txn|message|split opens that page or sheet (screenshots).
+    // ?open=settings|txn|message|split|add|entry|category opens that page or
+    // sheet (screenshots).
     final open = Uri.base.queryParameters['open'];
     if (open != null) WidgetsBinding.instance.addPostFrameCallback((_) => _open(open));
   }
@@ -82,6 +87,26 @@ class _PreviewAppState extends State<PreviewApp> {
         // The split editor on a split payment (screenshots).
         final txn = data.txns.firstWhere((t) => t.split != null, orElse: () => data.txns.first);
         showSplitEditor(context, txn, actions: _source, knownPeople: data.knownPeople);
+      case 'add':
+        showEntrySheet(context, actions: _source, accounts: data.accounts, txns: data.txns, now: () => _sampleNow);
+      case 'entry' || 'category':
+        // A payment entered by hand (Edit, Delete), or a payee's category.
+        final txn = what == 'entry' ? data.txns.firstWhere((t) => t.byHand) : data.txns.first;
+        showTxnSheet(
+          context,
+          txn,
+          details: _source,
+          decisions: _source,
+          splits: _source,
+          knownPeople: data.knownPeople,
+          entries: _source,
+          accounts: data.accounts,
+          txns: data.txns,
+        );
+        if (what == 'category') {
+          await Future<void>.delayed(const Duration(milliseconds: 400));
+          if (context.mounted) showCategoryPicker(context, txn);
+        }
       case 'message':
         final id = data.review.map((i) => i.id).nonNulls.firstOrNull;
         if (id != null) showMessageSheet(context, () => _source.message(id));
@@ -157,6 +182,8 @@ class _PreviewAppState extends State<PreviewApp> {
                       decisions: _source,
                       splits: _source,
                       onSplits: () => go(2),
+                      entries: _source,
+                      now: _sampleNow,
                     ),
                   ),
                 ),
@@ -165,11 +192,13 @@ class _PreviewAppState extends State<PreviewApp> {
                   title: 'Activity',
                   builder: (_, data) => TransactionsPage(
                     txns: data.txns,
-                    now: DateTime(2026, 11, 24, 21),
+                    now: _sampleNow,
                     details: _source,
                     decisions: _source,
                     splits: _source,
                     knownPeople: data.knownPeople,
+                    entries: _source,
+                    accounts: data.accounts,
                   ),
                 ),
                 MoneyView(
@@ -182,6 +211,8 @@ class _PreviewAppState extends State<PreviewApp> {
                     details: _source,
                     decisions: _source,
                     knownPeople: data.knownPeople,
+                    entries: _source,
+                    accounts: data.accounts,
                   ),
                 ),
                 MoneyView(

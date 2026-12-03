@@ -30,8 +30,7 @@ enum Category {
   final Color? darkColor;
 
   /// The colour for the current theme.
-  Color colorIn(BuildContext context) =>
-      Theme.of(context).brightness == Brightness.dark ? darkColor ?? color : color;
+  Color colorIn(BuildContext context) => Theme.of(context).brightness == Brightness.dark ? darkColor ?? color : color;
 }
 
 /// Where a transaction was read from. [parser]: only the basic parser read
@@ -52,6 +51,9 @@ class Txn {
     this.verified = true,
     this.payee,
     this.merchant,
+    this.entry,
+    this._categoryKey,
+    this.categoryChosen = false,
   });
 
   /// The ledger's transaction id (null in sample data).
@@ -75,20 +77,44 @@ class Txn {
   /// How the user split it with people, if they did.
   final TxnSplit? split;
 
+  /// The payment the user entered by hand behind it, if any.
+  final TxnEntry? entry;
+
+  /// Only an entry by hand backs it: it can be edited and deleted (a
+  /// payment a message backs cannot be deleted, only settled on Review).
+  bool get byHand => entry != null && source == TxnSource.manual;
+
+  final String? _categoryKey;
+
+  /// Where a category the user picks for it is remembered: its payee
+  /// (`payee:<name>`, every payment to or from them), or this payment alone
+  /// (`txn:<id>`) when it has no payee. Null when it can be neither.
+  String? get categoryKey => _categoryKey ?? payeeCategoryKey(title);
+
+  /// [category] is the user's choice (not the model's or the keyword table's).
+  final bool categoryChosen;
+
   /// This transaction split as [split] (null: not split).
-  Txn withSplit(TxnSplit? split) => Txn(
+  Txn withSplit(TxnSplit? split) => copyWith(split: () => split);
+
+  /// A copy with the given fields replaced ([split] is a thunk so null can
+  /// be given).
+  Txn copyWith({TxnSplit? Function()? split, Category? category, bool? categoryChosen}) => Txn(
     id: id,
     at: at,
     title: title,
     amountMinor: amountMinor,
-    category: category,
+    category: category ?? this.category,
     credit: credit,
     account: account,
     source: source,
-    split: split,
+    split: split == null ? this.split : split(),
     verified: verified,
     payee: payee,
     merchant: merchant,
+    entry: entry,
+    categoryKey: _categoryKey,
+    categoryChosen: categoryChosen ?? this.categoryChosen,
   );
 
   /// The split as the Splits tab lists it (null when not split or without
@@ -110,6 +136,36 @@ class Txn {
 
   /// Backed by a confirmed format or a validated model reading.
   final bool verified;
+}
+
+/// A payment the user entered by hand, as its sheet shows and edits it.
+class TxnEntry {
+  const TxnEntry({required this.id, this.payee, this.accountId, this.note});
+
+  /// The ledger's message id of the entry (`manual:<id>`).
+  final String id;
+
+  /// As typed.
+  final String? payee;
+
+  /// An [AccountChoice.id], or null when not said.
+  final String? accountId;
+  final String? note;
+}
+
+/// An account a payment entered by hand can name: cash, or one the ledger
+/// knows from messages.
+class AccountChoice {
+  const AccountChoice(this.id, this.label);
+  final String id;
+  final String label; // "Cash", "HDFC Bank ••1234"
+}
+
+/// The category key of a payee (see [Txn.categoryKey]): its name trimmed,
+/// spaces collapsed, lower case; null when blank.
+String? payeeCategoryKey(String? payee) {
+  final k = payee?.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
+  return k == null || k.isEmpty ? null : 'payee:$k';
 }
 
 class UpcomingCharge {
@@ -222,8 +278,7 @@ class PersonBalance {
 /// settled (or orphaned) is listed with 0.
 List<PersonBalance> balancesOf(List<SplitPayment> payments) {
   final byName = <String, (String, int, List<PersonShare>)>{};
-  final ordered = [...payments]
-    ..sort((a, b) => (b.at ?? DateTime(0)).compareTo(a.at ?? DateTime(0)));
+  final ordered = [...payments]..sort((a, b) => (b.at ?? DateTime(0)).compareTo(a.at ?? DateTime(0)));
   for (final p in ordered) {
     for (final x in p.split.shares) {
       final key = x.name.trim().toLowerCase();
@@ -264,8 +319,12 @@ class ReviewItem {
     this.amountMinor,
     this.candidates = const [],
     this.decided = false,
+    this.byHand = false,
     bool? canPost,
   }) : canPost = canPost ?? amountMinor != null;
+
+  /// A payment the user entered by hand (no message to show).
+  final bool byHand;
 
   /// The ledger's message id (null in sample data without actions).
   final String? id;
@@ -360,6 +419,7 @@ class MoneySnapshot {
     this.settled = const [],
     this.trackedFrom,
     this.knownPeople = const [],
+    this.accounts = const [],
   });
 
   /// Nothing recorded: no transactions, upcoming charges or review items.
@@ -374,7 +434,8 @@ class MoneySnapshot {
       txns = const [],
       review = const [],
       settled = const [],
-      knownPeople = const [];
+      knownPeople = const [],
+      accounts = const [];
 
   final DateTime month;
   final int spentMinor;
@@ -391,6 +452,7 @@ class MoneySnapshot {
   /// Share of statement rows matched to a captured transaction (0..1), or
   /// null before the first statement import.
   final double? coverage;
+
   /// Balances of the people payments are split with, each with their split
   /// payments (orphaned ones included).
   final List<PersonBalance> people;
@@ -398,6 +460,10 @@ class MoneySnapshot {
   /// Everyone the user has split with, remembered by name (the split
   /// editor's suggestions).
   final List<String> knownPeople;
+
+  /// What a payment entered by hand can name (cash first); empty when
+  /// entering payments is not possible.
+  final List<AccountChoice> accounts;
   final List<Txn> txns; // newest first
   final List<ReviewItem> review;
 

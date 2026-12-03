@@ -109,6 +109,7 @@ class _DeviceShellState extends State<DeviceShell> {
             decisions: _session.source,
             splits: _session.source,
             onSplits: () => go(2),
+            entries: _session.source,
           ),
         ),
       ),
@@ -121,6 +122,8 @@ class _DeviceShellState extends State<DeviceShell> {
           decisions: _session.source,
           splits: _session.source,
           knownPeople: data.knownPeople,
+          entries: _session.source,
+          accounts: data.accounts,
         ),
       ),
       MoneyView(
@@ -133,6 +136,8 @@ class _DeviceShellState extends State<DeviceShell> {
           details: _session.source,
           decisions: _session.source,
           knownPeople: data.knownPeople,
+          entries: _session.source,
+          accounts: data.accounts,
         ),
       ),
       MoneyView(

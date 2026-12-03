@@ -3,7 +3,10 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:money_domain/money_domain.dart' show checkSplit;
 
+import '../app/categories.dart';
+import '../app/entry_actions.dart';
 import '../app/money_source.dart';
+import '../app/payee.dart';
 import '../app/review_actions.dart';
 import '../app/split_actions.dart';
 import '../app/snapshot.dart';
@@ -15,13 +18,45 @@ enum SampleState { data, empty, loading, unavailable }
 
 /// Sample data for the web preview. Its transactions' detail sheets show
 /// made-up messages. Review items can be settled and undone, and payments
-/// split, edited, settled and deleted: the changes live in memory only
+/// split, edited, settled and deleted, payments added, edited and deleted by
+/// hand, and categories changed: the changes live in memory only
 /// (until the preview reloads), and it notifies so the screens reload, as
 /// the ledger source does.
 class SampleMoneySource extends ChangeNotifier
-    implements MoneySource, TxnDetailSource, ReviewActions, MessageReader, SplitActions {
-  SampleMoneySource([this.state = SampleState.data]);
+    implements MoneySource, TxnDetailSource, ReviewActions, MessageReader, SplitActions, EntryActions {
+  SampleMoneySource([this.state = SampleState.data]) {
+    // One payment entered by hand (cash, with a note), so its sheet shows
+    // Edit and Delete.
+    if (state == SampleState.data) {
+      _entries['manual:1'] = (
+        EntryInput(
+          amountMinor: 4000,
+          credit: false,
+          at: DateTime(2026, 11, 24, 7, 50),
+          payee: 'Chai stall',
+          accountId: sampleCash,
+          note: 'Two teas',
+        ),
+        false,
+      );
+    }
+  }
   final SampleState state;
+
+  /// The accounts a payment entered by hand can name in the preview.
+  static const sampleCash = 'acct:cash';
+  static const sampleAccounts = [
+    AccountChoice(sampleCash, 'Cash'),
+    AccountChoice('acct:sample:2391', 'Card ••2391'),
+    AccountChoice('acct:sample:2539', 'A/c ••2539'),
+  ];
+
+  /// Payments entered by hand, by entry id (`manual:<n>`), and whether each
+  /// is deleted.
+  final _entries = <String, (EntryInput, bool)>{};
+
+  /// Categories the user chose, by `Txn.categoryKey`.
+  final _choices = <String, Category>{};
 
   /// The user's decisions, by review item id.
   final _decisions = <String, Settlement>{};
@@ -52,10 +87,24 @@ class SampleMoneySource extends ChangeNotifier
       for (final MapEntry(:key, :value) in _decisions.entries)
         if (value.kind == SettleKind.payment && items[key] != null) _paymentTxn(key, items[key]!),
     ];
-    final txns = [
-      for (final t in [...paid, ...s.txns])
-        if (t.id != null && _splits.containsKey(t.id)) t.withSplit(_splits[t.id]) else t,
+    final entries = [
+      for (final MapEntry(:key, value: (input, deleted)) in _entries.entries)
+        if (!deleted) _entryTxn(key, input),
     ];
+    final txns = [
+      for (final t in [...paid, ...entries, ...s.txns]..sort((a, b) => b.at.compareTo(a.at)))
+        _chosen(t.id != null && _splits.containsKey(t.id) ? t.withSplit(_splits[t.id]) : t),
+    ];
+    int sum(bool credit) => entries.fold(
+      0,
+      (a, t) => t.credit == credit && t.at.year == s.month.year && t.at.month == s.month.month ? a + t.amountMinor : a,
+    );
+    final daily = [...s.dailySpendMinor];
+    for (final t in entries) {
+      if (!t.credit && t.at.year == s.month.year && t.at.month == s.month.month && t.at.day <= daily.length) {
+        daily[t.at.day - 1] += t.amountMinor;
+      }
+    }
     final orphans = [
       for (final p in sampleOrphanedSplits())
         if (!_splits.containsKey(p.txnId))
@@ -71,23 +120,106 @@ class SampleMoneySource extends ChangeNotifier
     }
     return MoneySnapshot(
       month: s.month,
-      spentMinor: s.spentMinor + paid.fold(0, (a, t) => a + t.amountMinor),
+      spentMinor: s.spentMinor + paid.fold<int>(0, (a, t) => a + t.amountMinor) + sum(false),
       spentLastMonthMinor: s.spentLastMonthMinor,
-      incomeMinor: s.incomeMinor,
-      dailySpendMinor: s.dailySpendMinor,
+      incomeMinor: s.incomeMinor + sum(true),
+      dailySpendMinor: daily,
       upcoming: s.upcoming,
       coverage: s.coverage,
       people: balancesOf([...txns.map((t) => t.splitPayment).nonNulls, ...orphans]),
       knownPeople: names.toList(),
       txns: txns,
-      review: [for (final i in s.review) if (!_decisions.containsKey(i.id)) i],
+      review: [
+        for (final i in s.review)
+          if (!_decisions.containsKey(i.id)) i,
+      ],
       settled: [
         for (final i in s.review)
           if (_decisions[i.id]?.kind == SettleKind.notPayment)
-            SettledItem(id: i.id!, title: i.title, detail: 'You said this is not a payment.', amountMinor: i.amountMinor),
+            SettledItem(
+              id: i.id!,
+              title: i.title,
+              detail: 'You said this is not a payment.',
+              amountMinor: i.amountMinor,
+            ),
       ],
       trackedFrom: s.trackedFrom,
+      accounts: sampleAccounts,
     );
+  }
+
+  /// [t] with the category the user chose for it (or its payee).
+  Txn _chosen(Txn t) {
+    final chosen = _choices[t.categoryKey];
+    return chosen == null ? t : t.copyWith(category: chosen, categoryChosen: true);
+  }
+
+  static Txn _entryTxn(String id, EntryInput i) {
+    final name = displayPayee(i.payee, merchant: i.payee);
+    return Txn(
+      id: 'entry-${id.substring('manual:'.length)}',
+      at: i.at,
+      title: name ?? (i.credit ? 'Money received' : 'Payment'),
+      payee: i.payee,
+      amountMinor: i.amountMinor,
+      credit: i.credit,
+      category: categoryOf(i.payee, credit: i.credit),
+      account: sampleAccounts.where((a) => a.id == i.accountId).firstOrNull?.label,
+      source: TxnSource.manual,
+      verified: false,
+      entry: TxnEntry(id: id, payee: i.payee, accountId: i.accountId, note: i.note),
+      categoryKey: payeeCategoryKey(name) ?? 'txn:entry-$id',
+    );
+  }
+
+  @override
+  Future<EntrySaved> addEntry(EntryInput input) async {
+    final id = 'manual:${_entries.length + 1}';
+    _entries[id] = (input, false);
+    _remember(input, id);
+    notifyListeners();
+    return EntrySaved(id);
+  }
+
+  @override
+  Future<void> editEntry(String entryId, EntryInput input) async {
+    if (!_entries.containsKey(entryId)) throw StateError('no such entry');
+    _entries[entryId] = (input, false);
+    _remember(input, entryId);
+    notifyListeners();
+  }
+
+  void _remember(EntryInput input, String id) {
+    final category = input.category;
+    if (category == null) return;
+    final key = _entryTxn(id, input).categoryKey;
+    if (key != null) _choices[key] = category;
+  }
+
+  @override
+  Future<void> deleteEntry(String entryId) async {
+    final e = _entries[entryId];
+    if (e == null) throw StateError('no such entry');
+    _entries[entryId] = (e.$1, true);
+    notifyListeners();
+  }
+
+  @override
+  Future<void> restoreEntry(String entryId) async {
+    final e = _entries[entryId];
+    if (e == null) throw StateError('no such entry');
+    _entries[entryId] = (e.$1, false);
+    notifyListeners();
+  }
+
+  @override
+  Future<void> chooseCategory(String key, Category? category) async {
+    if (category == null) {
+      _choices.remove(key);
+    } else {
+      _choices[key] = category;
+    }
+    notifyListeners();
   }
 
   static Txn _paymentTxn(String itemId, ReviewItem item) => Txn(
@@ -102,9 +234,27 @@ class SampleMoneySource extends ChangeNotifier
 
   @override
   Future<TxnDetail> detail(String txnId) async {
+    if (txnId.startsWith('entry-')) {
+      final id = 'manual:${txnId.substring('entry-'.length)}';
+      final input = _entries[id]?.$1;
+      return TxnDetail(
+        messages: [
+          if (input != null)
+            LinkedMessage(
+              at: input.at,
+              sender: 'You',
+              kind: MessageKind.manual,
+              reader: TxnSource.manual,
+              body: input.note,
+            ),
+        ],
+      );
+    }
     if (txnId.startsWith('decided-')) {
       final id = txnId.substring('decided-'.length);
-      return TxnDetail(decisions: [TxnDecision(messageId: id, kind: SettleKind.payment)]);
+      return TxnDetail(
+        decisions: [TxnDecision(messageId: id, kind: SettleKind.payment)],
+      );
     }
     final txn = sampleSnapshot().txns.where((t) => t.id == txnId).firstOrNull;
     if (txn == null) return const TxnDetail();

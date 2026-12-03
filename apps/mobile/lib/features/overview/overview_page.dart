@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
+import '../../app/entry_actions.dart';
 import '../../app/money_view.dart';
 import '../../app/review_actions.dart';
 import '../../app/snapshot.dart';
@@ -12,6 +13,7 @@ import '../../app/theme.dart';
 import '../../app/txn_detail.dart';
 import '../activity/txn_row.dart';
 import '../activity/txn_sheet.dart';
+import '../entry/entry_sheet.dart';
 
 const _months = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -40,6 +42,8 @@ class OverviewPage extends StatelessWidget {
     this.decisions,
     this.splits,
     this.onSplits,
+    this.entries,
+    this.now,
   });
   final MoneySnapshot data;
   final VoidCallback? onSeeAll;
@@ -60,6 +64,21 @@ class OverviewPage extends StatelessWidget {
   /// Opens the Splits tab (the Splits card).
   final VoidCallback? onSplits;
 
+  /// Adding a payment by hand ("+"), and editing payments from their sheet.
+  final EntryActions? entries;
+
+  /// "Now" for a payment added by hand (the preview's sample date); else
+  /// the clock.
+  final DateTime? now;
+
+  void _add(BuildContext context) => showEntrySheet(
+    context,
+    actions: entries!,
+    accounts: data.accounts,
+    txns: data.txns,
+    now: now == null ? null : () => now!,
+  );
+
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
@@ -68,6 +87,7 @@ class OverviewPage extends StatelessWidget {
       monthName(data.month),
       overline: 'Overview',
       actions: [
+        if (entries != null) addPaymentButton(() => _add(context)),
         if (privacy != null)
           IconButton(
             tooltip: privacy.value ? 'Show amounts' : 'Hide amounts',
@@ -91,9 +111,16 @@ class OverviewPage extends StatelessWidget {
             detail:
                 'Payments ${from == null ? '' : 'since ${shortDate(from)} '}show up here once your bank\'s '
                 'messages are read. Import past messages or change the date in Settings.',
-            action: onSettings == null
-                ? null
-                : OutlinedButton(onPressed: onSettings, child: const Text('Open Settings')),
+            action: Wrap(
+              alignment: WrapAlignment.center,
+              spacing: Space.sm,
+              runSpacing: Space.sm,
+              children: [
+                if (entries != null)
+                  OutlinedButton(onPressed: () => _add(context), child: const Text('Add a payment')),
+                if (onSettings != null) OutlinedButton(onPressed: onSettings, child: const Text('Open Settings')),
+              ],
+            ),
           ),
         ],
       );
@@ -184,6 +211,9 @@ class OverviewPage extends StatelessWidget {
                           decisions: decisions,
                           splits: splits,
                           knownPeople: data.knownPeople,
+                          entries: entries,
+                          accounts: data.accounts,
+                          txns: data.txns,
                         ),
                       ),
                   ],

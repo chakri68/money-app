@@ -51,7 +51,10 @@ enum MessageKind {
   sms('SMS', Icons.sms_outlined),
   email('Email', Icons.mail_outline),
   statement('Statement', Icons.description_outlined),
-  notification('Notification', Icons.notifications_none);
+  notification('Notification', Icons.notifications_none),
+
+  /// A payment the user entered by hand (its "text" is their note).
+  manual('Entered by you', Icons.edit_note);
 
   const MessageKind(this.label, this.icon);
   final String label;

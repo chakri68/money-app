@@ -1,0 +1,66 @@
+import 'snapshot.dart';
+
+/// Payments entered by hand and categories the user picks: written to the
+/// ledger on the phone (`LedgerMoneySource`, device-only) and kept in memory
+/// in the web preview (`SampleMoneySource`). Shared code knows only this
+/// interface, so it never imports storage. Each call is one small
+/// saved-state write on a tap (no long work, ADR-002); afterwards the source
+/// tells the screens to reload.
+abstract interface class EntryActions {
+  /// Records a payment the user entered. With [EntryInput.category] the
+  /// category is remembered for its payee (or for the payment, without one).
+  Future<EntrySaved> addEntry(EntryInput input);
+
+  /// Changes the entry [entryId] (`TxnEntry.id`) to [input].
+  Future<void> editEntry(String entryId, EntryInput input);
+
+  /// Deletes the entry [entryId]; [restoreEntry] undoes it.
+  Future<void> deleteEntry(String entryId);
+
+  Future<void> restoreEntry(String entryId);
+
+  /// Remembers [category] for [key] (`Txn.categoryKey`); null forgets it,
+  /// so the model's or the keyword table's category shows again.
+  Future<void> chooseCategory(String key, Category? category);
+}
+
+/// What the user entered for a payment.
+class EntryInput {
+  const EntryInput({
+    required this.amountMinor,
+    required this.credit,
+    required this.at,
+    this.payee,
+    this.accountId,
+    this.note,
+    this.category,
+  });
+
+  /// Above zero.
+  final int amountMinor;
+
+  /// Received (true) or spent.
+  final bool credit;
+  final DateTime at;
+  final String? payee;
+
+  /// An [AccountChoice.id], or null when not said.
+  final String? accountId;
+  final String? note;
+
+  /// The category the user picked, when they changed it from the one shown
+  /// first; null keeps what the app would pick.
+  final Category? category;
+}
+
+/// What adding a payment by hand did.
+class EntrySaved {
+  const EntrySaved(this.entryId, {this.inReview = false});
+
+  /// The entry's id (`TxnEntry.id`), for Undo.
+  final String entryId;
+
+  /// A payment recorded from a message may already be it: it waits on
+  /// Review ("Same as" or "It's a payment") instead of being counted.
+  final bool inReview;
+}

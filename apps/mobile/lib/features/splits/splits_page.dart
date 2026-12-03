@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
+import '../../app/entry_actions.dart';
 import '../../app/money_view.dart';
 import '../../app/review_actions.dart';
 import '../../app/snapshot.dart';
@@ -24,6 +25,8 @@ class SplitsPage extends StatelessWidget {
     this.details,
     this.decisions,
     this.knownPeople = const [],
+    this.entries,
+    this.accounts = const [],
   });
   final List<PersonBalance> people;
 
@@ -35,6 +38,10 @@ class SplitsPage extends StatelessWidget {
   final TxnDetailSource? details;
   final ReviewActions? decisions;
   final List<String> knownPeople;
+
+  /// Change a category, edit or delete a payment entered by hand (its sheet).
+  final EntryActions? entries;
+  final List<AccountChoice> accounts;
 
   @override
   Widget build(BuildContext context) {
@@ -141,6 +148,9 @@ class SplitsPage extends StatelessWidget {
         decisions: decisions,
         splits: actions,
         knownPeople: knownPeople,
+        entries: entries,
+        accounts: accounts,
+        txns: txns,
       );
       return;
     }

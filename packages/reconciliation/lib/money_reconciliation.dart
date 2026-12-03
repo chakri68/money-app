@@ -3,3 +3,4 @@ library;
 
 export 'src/decide.dart';
 export 'src/ledger.dart';
+export 'src/manual.dart';

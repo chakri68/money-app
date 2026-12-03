@@ -1,0 +1,572 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:money_domain/money_domain.dart' show formatInr;
+
+import '../../app/amount.dart';
+import '../../app/categories.dart';
+import '../../app/entry_actions.dart';
+import '../../app/snapshot.dart';
+import '../../app/surfaces.dart';
+import '../../app/theme.dart';
+import '../activity/txn_row.dart' show CategoryBadge, hhmm;
+import '../overview/overview_page.dart' show shortDate;
+
+/// The "+" that opens [showEntrySheet] (Activity and Overview headers).
+Widget addPaymentButton(VoidCallback onPressed) => IconButton.filledTonal(
+  key: const ValueKey('add-payment'),
+  tooltip: 'Add a payment',
+  icon: const Icon(Icons.add),
+  onPressed: onPressed,
+);
+
+/// What the entry sheet did.
+enum EntryEdit { added, inReview, saved }
+
+/// Opens the sheet to enter a payment by hand (spec §3, manual quick entry):
+/// the amount on a keypad first, then optionally spent or received, payee,
+/// category, when, account and a note. A quick cash expense is the amount
+/// and Save. With [editing] (a `Txn.byHand` payment) the sheet changes it.
+/// [accounts] are offered (cash first); [txns] give payee suggestions and
+/// each payee's category as last shown. Shows a snackbar for the outcome
+/// (Undo deletes a payment just added).
+Future<EntryEdit?> showEntrySheet(
+  BuildContext context, {
+  required EntryActions actions,
+  List<AccountChoice> accounts = const [],
+  List<Txn> txns = const [],
+  Txn? editing,
+  DateTime Function()? now,
+}) async {
+  final privacy = PrivacyMode.of(context);
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final done = await showModalBottomSheet<(EntryEdit, String?)>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    elevation: 0,
+    builder: (_) {
+      final sheet = EntrySheet(actions: actions, accounts: accounts, txns: txns, editing: editing, now: now);
+      return privacy == null ? sheet : PrivacyMode(notifier: privacy, child: sheet);
+    },
+  );
+  if (done == null) return null;
+  final (what, entryId) = done;
+  messenger?.showSnackBar(switch (what) {
+    EntryEdit.added => SnackBar(
+      content: const Text('Payment added.'),
+      // Goes after a while like any snackbar (one with an action stays by default).
+      persist: false,
+      duration: const Duration(seconds: 6),
+      action: entryId == null
+          ? null
+          : SnackBarAction(label: 'Undo', onPressed: () => _quietly(() => actions.deleteEntry(entryId), 'Undo add')),
+    ),
+    EntryEdit.inReview => const SnackBar(
+      content: Text('Saved. A payment like it is already recorded: settle it on Review.'),
+    ),
+    EntryEdit.saved => const SnackBar(content: Text('Payment updated.')),
+  });
+  return what;
+}
+
+/// Runs a write from a snackbar action; logs the error type only.
+Future<void> _quietly(Future<void> Function() write, String what) async {
+  try {
+    await write();
+  } on Object catch (e) {
+    debugPrint('$what failed: ${e.runtimeType}');
+  }
+}
+
+/// The most digits before the decimal point (₹99,99,99,999).
+const _maxRupeeDigits = 9;
+
+/// Entering (or editing) a payment by hand.
+class EntrySheet extends StatefulWidget {
+  const EntrySheet({
+    super.key,
+    required this.actions,
+    this.accounts = const [],
+    this.txns = const [],
+    this.editing,
+    this.now,
+  });
+  final EntryActions actions;
+  final List<AccountChoice> accounts;
+  final List<Txn> txns;
+  final Txn? editing;
+  final DateTime Function()? now;
+
+  @override
+  State<EntrySheet> createState() => _EntrySheetState();
+}
+
+class _EntrySheetState extends State<EntrySheet> {
+  late final Txn? _old = widget.editing;
+
+  /// The amount as typed on the keypad ("1250", "12.5").
+  late String _typed = _old == null ? '' : _digitsOf(_old.amountMinor);
+  late bool _credit = _old?.credit ?? false;
+  late final _payee = TextEditingController(text: _old?.entry?.payee ?? '');
+  late final _note = TextEditingController(text: _old?.entry?.note ?? '');
+  final _payeeFocus = FocusNode();
+  final _noteFocus = FocusNode();
+  late DateTime _at = _old?.at ?? (widget.now ?? DateTime.now)();
+
+  /// Cash first; an edited entry keeps what it named.
+  late String? _account = _old == null ? widget.accounts.firstOrNull?.id : _old.entry?.accountId;
+
+  /// The category the user picked (null: the one the app would pick).
+  late Category? _picked = _old?.category;
+  var _busy = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _payeeFocus.addListener(_refresh);
+    _noteFocus.addListener(_refresh);
+  }
+
+  void _refresh() => setState(() {});
+
+  @override
+  void dispose() {
+    _payee.dispose();
+    _note.dispose();
+    _payeeFocus.dispose();
+    _noteFocus.dispose();
+    super.dispose();
+  }
+
+  static String _digitsOf(int minor) {
+    final rupees = '${minor ~/ 100}';
+    final paise = minor % 100;
+    if (paise == 0) return rupees;
+    final p = paise.toString().padLeft(2, '0');
+    return '$rupees.${p.endsWith('0') ? p[0] : p}';
+  }
+
+  /// The typed amount in paise (0 when nothing is typed).
+  int get _minor {
+    if (_typed.isEmpty) return 0;
+    final [whole, ...rest] = _typed.split('.');
+    final frac = rest.isEmpty ? '' : rest.single;
+    return (int.tryParse(whole.isEmpty ? '0' : whole) ?? 0) * 100 + int.parse(frac.padRight(2, '0'));
+  }
+
+  void _key(String k) => setState(() {
+    _error = null;
+    final dot = _typed.indexOf('.');
+    switch (k) {
+      case 'back':
+        if (_typed.isNotEmpty) _typed = _typed.substring(0, _typed.length - 1);
+      case '.':
+        if (dot < 0) _typed = _typed.isEmpty ? '0.' : '$_typed.';
+      default:
+        if (dot >= 0 && _typed.length - dot > 2) return;
+        if (dot < 0 && _typed.length >= _maxRupeeDigits) return;
+        _typed = _typed == '0' ? k : '$_typed$k';
+    }
+  });
+
+  /// "₹1,250", "₹12.5" as typed.
+  String get _shown {
+    final dot = _typed.indexOf('.');
+    final whole = dot < 0 ? _typed : _typed.substring(0, dot);
+    final grouped = formatInr((int.tryParse(whole.isEmpty ? '0' : whole) ?? 0) * 100)
+        .replaceFirst(RegExp(r'\.00$'), '');
+    return dot < 0 ? grouped : '$grouped${_typed.substring(dot)}';
+  }
+
+  /// The category the payee had last (as shown on a payment to them), else
+  /// the keyword table's.
+  Category get _auto {
+    if (_credit) return Category.income;
+    final key = payeeCategoryKey(_payee.text);
+    if (key != null) {
+      for (final t in widget.txns) {
+        if (t.categoryKey == key && t.credit == _credit) return t.category;
+      }
+    }
+    return categoryOf(_payee.text, credit: _credit);
+  }
+
+  Category get _category => _picked ?? _auto;
+
+  /// What a payment with no payee gets first (Income, Other), then the rest.
+  List<Category> get _chipOrder => [
+    Category.income,
+    Category.other,
+    for (final k in Category.values)
+      if (k != Category.income && k != Category.other) k,
+  ];
+
+  Future<void> _pickWhen() async {
+    final now = (widget.now ?? DateTime.now)();
+    final day = await showDatePicker(
+      context: context,
+      initialDate: _at,
+      firstDate: DateTime(now.year - 5),
+      lastDate: now,
+    );
+    if (day == null || !mounted) return;
+    final time = await showTimePicker(context: context, initialTime: TimeOfDay.fromDateTime(_at));
+    if (!mounted) return;
+    final t = time ?? TimeOfDay.fromDateTime(_at);
+    setState(() => _at = DateTime(day.year, day.month, day.day, t.hour, t.minute));
+  }
+
+  Future<void> _save() async {
+    final minor = _minor;
+    if (minor <= 0) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    final old = _old;
+    // A category is remembered only when the user changed it from the one
+    // shown first.
+    final first = old == null ? _auto : old.category;
+    final input = EntryInput(
+      amountMinor: minor,
+      credit: _credit,
+      at: _at,
+      payee: _payee.text.trim().isEmpty ? null : _payee.text.trim(),
+      accountId: _account,
+      note: _note.text.trim().isEmpty ? null : _note.text.trim(),
+      category: _picked != null && _picked != first ? _picked : null,
+    );
+    try {
+      if (old?.entry case final entry?) {
+        await widget.actions.editEntry(entry.id, input);
+        if (mounted) Navigator.of(context).pop((EntryEdit.saved, entry.id));
+      } else {
+        final saved = await widget.actions.addEntry(input);
+        if (mounted) {
+          Navigator.of(context).pop((saved.inReview ? EntryEdit.inReview : EntryEdit.added, saved.entryId));
+        }
+      }
+    } on Object catch (e) {
+      // No content in logs: the type only.
+      debugPrint('Entry save failed: ${e.runtimeType}');
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _error = "Couldn't save the payment. Try again.";
+        });
+      }
+    }
+  }
+
+  List<String> get _suggestions {
+    final typed = _payee.text.trim().toLowerCase();
+    final seen = <String>{};
+    return [
+      for (final t in widget.txns)
+        if (t.categoryKey != null &&
+            t.categoryKey == payeeCategoryKey(t.title) &&
+            t.title.toLowerCase() != typed &&
+            (typed.isEmpty || t.title.toLowerCase().contains(typed)) &&
+            seen.add(t.title.toLowerCase()))
+          t.title,
+    ].take(6).toList();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = AppColors.of(context);
+    final typing = _payeeFocus.hasFocus || _noteFocus.hasFocus;
+    final suggestions = _payeeFocus.hasFocus ? _suggestions : const <String>[];
+    final now = (widget.now ?? DateTime.now)();
+    final today = DateTime(now.year, now.month, now.day);
+    final day = DateTime(_at.year, _at.month, _at.day);
+    final dayLabel = day == today
+        ? 'Today'
+        : day == today.subtract(const Duration(days: 1))
+        ? 'Yesterday'
+        : shortDate(_at);
+    final accounts = [
+      ...widget.accounts,
+      // An edited entry may name an account no longer known.
+      if (_account != null && !widget.accounts.any((a) => a.id == _account)) AccountChoice(_account!, 'Account'),
+    ];
+
+    // As tall as its content (the keypad sits right under the fields).
+    return SheetFrame(
+      child: Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: ListView(
+                shrinkWrap: true,
+                padding: const EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.sm),
+                children: [
+                  const SheetHandle(),
+                  Row(
+                    children: [
+                      Expanded(child: Text(_old == null ? 'Add payment' : 'Edit payment', style: t.titleLarge)),
+                      SegmentedButton<bool>(
+                        showSelectedIcon: false,
+                        style: const ButtonStyle(visualDensity: VisualDensity.compact),
+                        segments: const [
+                          ButtonSegment(value: false, label: Text('Spent')),
+                          ButtonSegment(value: true, label: Text('Received')),
+                        ],
+                        selected: {_credit},
+                        onSelectionChanged: (s) => setState(() {
+                          _credit = s.single;
+                          // A picked spend category does not carry over to money received.
+                          if (_picked != null && (_picked == Category.income) != _credit) _picked = null;
+                        }),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: Space.lg),
+                  Center(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        key: const ValueKey('entry-amount'),
+                        '${_credit ? '+' : ''}$_shown',
+                        style: heroAmountStyle(
+                          context,
+                          size: 44,
+                        ).copyWith(color: _typed.isEmpty ? c.faint : (_credit ? c.accent : null)),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: Space.lg),
+                  TextField(
+                    key: const ValueKey('entry-payee'),
+                    controller: _payee,
+                    focusNode: _payeeFocus,
+                    textCapitalization: TextCapitalization.words,
+                    textInputAction: TextInputAction.done,
+                    onChanged: (_) => setState(() {}),
+                    onSubmitted: (_) => _payeeFocus.unfocus(),
+                    decoration: InputDecoration(
+                      hintText: _credit ? 'From (optional)' : 'Paid to (optional)',
+                      prefixIcon: Icon(Icons.storefront_outlined, color: c.muted),
+                      isDense: true,
+                    ),
+                  ),
+                  if (suggestions.isNotEmpty) ...[
+                    const SizedBox(height: Space.sm),
+                    Wrap(
+                      spacing: Space.sm,
+                      runSpacing: Space.sm,
+                      children: [
+                        for (final n in suggestions)
+                          ActionChip(
+                            label: Text(n),
+                            onPressed: () => setState(() {
+                              _payee.text = n;
+                              _payeeFocus.unfocus();
+                            }),
+                          ),
+                      ],
+                    ),
+                  ],
+                  const SizedBox(height: Space.md),
+                  _ChipRow(
+                    children: [
+                      for (final k in _chipOrder)
+                        if ((k == Category.income) == _credit || k == Category.other || k == Category.transfers)
+                          ChoiceChip(
+                            key: ValueKey('entry-category-${k.name}'),
+                            avatar: Icon(k.icon, size: 16, color: k.colorIn(context)),
+                            label: Text(k.label),
+                            selected: _category == k,
+                            onSelected: (_) => setState(() => _picked = k),
+                          ),
+                    ],
+                  ),
+                  const SizedBox(height: Space.sm),
+                  _ChipRow(
+                    children: [
+                      ActionChip(
+                        key: const ValueKey('entry-when'),
+                        avatar: Icon(Icons.schedule, size: 16, color: c.muted),
+                        label: Text('$dayLabel, ${hhmm(_at)}'),
+                        onPressed: _pickWhen,
+                      ),
+                      for (final a in accounts)
+                        ChoiceChip(
+                          key: ValueKey('entry-account-${a.id}'),
+                          label: Text(a.label),
+                          selected: _account == a.id,
+                          onSelected: (_) => setState(() => _account = a.id),
+                        ),
+                      ChoiceChip(
+                        key: const ValueKey('entry-account-none'),
+                        label: const Text('Other account'),
+                        selected: _account == null,
+                        onSelected: (_) => setState(() => _account = null),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: Space.sm),
+                  TextField(
+                    key: const ValueKey('entry-note'),
+                    controller: _note,
+                    focusNode: _noteFocus,
+                    textCapitalization: TextCapitalization.sentences,
+                    textInputAction: TextInputAction.done,
+                    onSubmitted: (_) => _noteFocus.unfocus(),
+                    decoration: InputDecoration(
+                      hintText: 'Note (optional)',
+                      prefixIcon: Icon(Icons.notes, color: c.muted),
+                      isDense: true,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(Space.xl, Space.xs, Space.xl, Space.lg),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // The system keyboard is up while a text field has focus.
+                  if (!typing) _Keypad(onKey: _key),
+                  if (_error case final message?)
+                    Padding(
+                      padding: const EdgeInsets.only(top: Space.sm),
+                      child: Text(message, style: t.bodySmall?.copyWith(color: c.negative)),
+                    ),
+                  const SizedBox(height: Space.sm),
+                  FilledButton(
+                    key: const ValueKey('entry-save'),
+                    onPressed: _busy || _minor <= 0 ? null : _save,
+                    child: Text(_old == null ? 'Save' : 'Save changes'),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// One horizontal, scrolling row of chips (all built: a dozen at most).
+class _ChipRow extends StatelessWidget {
+  const _ChipRow({required this.children});
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => SingleChildScrollView(
+    scrollDirection: Axis.horizontal,
+    clipBehavior: Clip.none,
+    child: Row(
+      children: [
+        for (final w in children)
+          Padding(
+            padding: const EdgeInsets.only(right: Space.sm),
+            child: w,
+          ),
+      ],
+    ),
+  );
+}
+
+/// Digits, a decimal point and backspace.
+class _Keypad extends StatelessWidget {
+  const _Keypad({required this.onKey});
+  final ValueChanged<String> onKey;
+
+  static const _keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'back'];
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = AppColors.of(context);
+    return GridView.count(
+      crossAxisCount: 3,
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      childAspectRatio: 2.4,
+      mainAxisSpacing: Space.xs,
+      crossAxisSpacing: Space.xs,
+      children: [
+        for (final k in _keys)
+          Material(
+            color: c.raised,
+            borderRadius: BorderRadius.circular(Radii.tile),
+            child: InkWell(
+              key: ValueKey('key-$k'),
+              borderRadius: BorderRadius.circular(Radii.tile),
+              onTap: () => onKey(k),
+              child: Center(
+                child: k == 'back'
+                    ? Icon(Icons.backspace_outlined, color: c.muted, semanticLabel: 'Delete digit')
+                    : Text(k, style: t.headlineSmall?.copyWith(fontFeatures: tabularFigures)),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// Opens a list of categories to pick one for [txn]. Completes with the
+/// category picked, `null` inside a record for "the app's pick" (forget the
+/// user's choice), or null when closed.
+Future<(Category?,)?> showCategoryPicker(BuildContext context, Txn txn) => showModalBottomSheet<(Category?,)>(
+  context: context,
+  isScrollControlled: true,
+  useSafeArea: true,
+  elevation: 0,
+  builder: (context) {
+    final t = Theme.of(context).textTheme;
+    final c = AppColors.of(context);
+    final everyPayment = txn.categoryKey?.startsWith('payee:') ?? false;
+    return SheetFrame(
+      child: ListView(
+        shrinkWrap: true,
+        padding: const EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.xxl),
+        children: [
+          const SheetHandle(),
+          Text('Category', style: t.titleLarge),
+          const SizedBox(height: Space.xs),
+          Text(
+            everyPayment ? 'For every payment ${txn.credit ? 'from' : 'to'} ${txn.title}.' : 'For this payment.',
+            style: t.bodyMedium?.copyWith(color: c.muted),
+          ),
+          const SizedBox(height: Space.md),
+          Surface(
+            level: SurfaceLevel.raised,
+            radius: Radii.tile + 4,
+            padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.xs),
+            child: RowGroup(
+              indent: 56,
+              children: [
+                for (final k in Category.values)
+                  ListTile(
+                    key: ValueKey('pick-${k.name}'),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: Space.sm),
+                    leading: CategoryBadge(k, size: 36),
+                    title: Text(k.label),
+                    trailing: k == txn.category ? Icon(Icons.check, color: c.accent) : null,
+                    onTap: () => Navigator.of(context).pop((k,)),
+                  ),
+              ],
+            ),
+          ),
+          if (txn.categoryChosen) ...[
+            const SizedBox(height: Space.md),
+            TextButton(
+              key: const ValueKey('pick-auto'),
+              onPressed: () => Navigator.of(context).pop((null,)),
+              child: const Text("Use the app's pick"),
+            ),
+          ],
+        ],
+      ),
+    );
+  },
+);

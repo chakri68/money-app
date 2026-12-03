@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
+import '../../app/entry_actions.dart';
 import '../../app/money_view.dart' show PageHeader, StateCard, StateTone;
 import '../../app/review_actions.dart';
 import '../../app/snapshot.dart';
@@ -8,6 +9,7 @@ import '../../app/split_actions.dart';
 import '../../app/surfaces.dart';
 import '../../app/theme.dart';
 import '../../app/txn_detail.dart';
+import '../entry/entry_sheet.dart';
 import '../overview/overview_page.dart' show shortDate;
 import '../splits/split_editor.dart';
 import 'txn_row.dart';
@@ -23,6 +25,8 @@ class TransactionsPage extends StatefulWidget {
     this.decisions,
     this.splits,
     this.knownPeople = const [],
+    this.entries,
+    this.accounts = const [],
   });
   final List<Txn> txns;
   final DateTime? now;
@@ -38,6 +42,13 @@ class TransactionsPage extends StatefulWidget {
 
   /// People split with before (the split editor's suggestions).
   final List<String> knownPeople;
+
+  /// Adding payments by hand ("+"), editing or deleting them, and changing
+  /// a category from a payment's sheet. Without it there is no "+".
+  final EntryActions? entries;
+
+  /// What a payment entered by hand can name (cash first).
+  final List<AccountChoice> accounts;
 
   @override
   State<TransactionsPage> createState() => _TransactionsPageState();
@@ -72,6 +83,14 @@ class _TransactionsPageState extends State<TransactionsPage> {
       _Filter.ai => t.source == TxnSource.ai,
     };
   }
+
+  void _add(BuildContext context) => showEntrySheet(
+    context,
+    actions: widget.entries!,
+    accounts: widget.accounts,
+    txns: widget.txns,
+    now: widget.now == null ? null : () => widget.now!,
+  );
 
   /// Long press: the split editor straight away.
   Future<void> _split(BuildContext context, Txn tx) async {
@@ -111,7 +130,7 @@ class _TransactionsPageState extends State<TransactionsPage> {
           padding: EdgeInsets.fromLTRB(pad.left, pad.top, pad.right, 0),
           sliver: SliverList.list(
             children: [
-              const PageHeader('Activity'),
+              PageHeader('Activity', actions: [if (widget.entries != null) addPaymentButton(() => _add(context))]),
               const SizedBox(height: Space.md),
               TextField(
                 controller: _search,
@@ -169,11 +188,14 @@ class _TransactionsPageState extends State<TransactionsPage> {
             padding: EdgeInsets.fromLTRB(pad.left, Space.xxl, pad.right, 0),
             sliver: SliverToBoxAdapter(
               child: widget.txns.isEmpty
-                  ? const StateCard(
+                  ? StateCard(
                       icon: Icons.receipt_long_outlined,
                       tone: StateTone.muted,
                       title: 'No payments yet',
-                      detail: "Payments appear here once your bank's messages are read.",
+                      detail: "Payments appear here once your bank's messages are read, or when you add one.",
+                      action: widget.entries == null
+                          ? null
+                          : OutlinedButton(onPressed: () => _add(context), child: const Text('Add a payment')),
                     )
                   : Text(
                       'Nothing matches.',
@@ -221,6 +243,9 @@ class _TransactionsPageState extends State<TransactionsPage> {
                               decisions: widget.decisions,
                               splits: widget.splits,
                               knownPeople: widget.knownPeople,
+                              entries: widget.entries,
+                              accounts: widget.accounts,
+                              txns: widget.txns,
                             ),
                             onLongPress: widget.splits == null || tx.id == null ? null : () => _split(context, tx),
                           ),

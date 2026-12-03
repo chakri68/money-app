@@ -3,7 +3,9 @@ library;
 
 import 'institutions.dart' as institutions;
 
-enum MessageSource { sms, email, statement, notification }
+/// Where a message came from. [manual]: a payment the user entered by hand
+/// (no message text; the reading is what they typed).
+enum MessageSource { sms, email, statement, notification, manual }
 
 /// The message id of capture queue event [eventId]: `sms:<id>`. The one
 /// place this id is made; [smsEventId] reads it back.

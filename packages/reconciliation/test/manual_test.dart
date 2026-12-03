@@ -73,6 +73,34 @@ void main() {
       expect(m.posted, hasLength(2));
     });
 
+    test('It\'s a payment: its scope', () {
+      // An SMS waiting in review is unlinked: It's a payment posts it alone and
+      // leaves the candidate as it was.
+      final l = MemoryLedger();
+      rec(l, 'manual:1', entry(account: null));
+      final id = l.posted.single.id;
+      expect(rec(l, 'sms:1', reading()), Review([id], reviewMaybeEnteredByHand));
+      expect(l.settle('sms:1', const ItsPayment(), reading(), reader: 'rule:r1'), const NewTxn());
+      expect(liveOf(l, id), ['manual:1']);
+      // A message the app attached to another message's payment stays there
+      // on every re-read (no decision); the app offers It's a payment only
+      // for a message in review or, through "Not the same payment", for a
+      // hand entry (manual:), never for a linked message.
+      final m = MemoryLedger();
+      rec(m, 'sms:1', reading());
+      final t = m.posted.single.id;
+      final note = reading(source: MessageSource.notification, at: t0.add(const Duration(minutes: 1)));
+      expect(rec(m, 'notification:1', note), Attach(t));
+      expect(rec(m, 'notification:1', note), const Skip());
+      expect(rec(m, 'sms:1', reading()), const Skip());
+      expect(liveOf(m, t), unorderedEquals(['sms:1', 'notification:1']));
+      // A link made under It's a payment is kept on re-reads.
+      expect(m.settle('manual:2', const ItsPayment(), entry(cash: true), reader: manualReader), const NewTxn());
+      final own = m.liveEvidenceFor('manual:2')!.txnId;
+      expect(rec(m, 'manual:2', entry(cash: true)), const Skip());
+      expect(m.liveEvidenceFor('manual:2')!.txnId, own);
+    });
+
     test('another card does not attach', () {
       final m = MemoryLedger();
       rec(m, 'manual:1', entry(account: '9999'));

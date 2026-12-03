@@ -16,11 +16,13 @@ abstract interface class EntryActions {
 
   /// "Not the same payment": the entry [entryId], merged with a payment read
   /// from a message, becomes its own payment again (a decision the ledger
-  /// keeps: re-reads do not merge them). [samePayment] undoes it.
-  Future<void> notSamePayment(String entryId);
+  /// keeps: re-reads do not merge them). Returns what [samePayment] needs to
+  /// undo it (the messages whose "Same as" became "It's a payment").
+  Future<List<String>> notSamePayment(String entryId);
 
-  /// "Same as": the entry [entryId] is the payment [txnId].
-  Future<void> samePayment(String entryId, String txnId);
+  /// "Same as": the entry [entryId] is the payment [txnId]; [restore] (from
+  /// [notSamePayment]) are "Same as" it again.
+  Future<void> samePayment(String entryId, String txnId, {List<String> restore = const []});
 
   /// Deletes the entry [entryId]; [restoreEntry] undoes it.
   Future<void> deleteEntry(String entryId);

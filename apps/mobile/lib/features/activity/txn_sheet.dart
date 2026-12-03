@@ -222,8 +222,9 @@ class _TxnSheetState extends State<TxnSheet> {
     final messenger = ScaffoldMessenger.maybeOf(context);
     final navigator = Navigator.of(context);
     setState(() => _busy = true);
+    final List<String> restore;
     try {
-      await entries.notSamePayment(id);
+      restore = await entries.notSamePayment(id);
     } on Object catch (e) {
       debugPrint('Not the same failed: ${e.runtimeType}');
       if (mounted) setState(() => _busy = false);
@@ -243,7 +244,7 @@ class _TxnSheetState extends State<TxnSheet> {
                 label: 'Undo',
                 onPressed: () async {
                   try {
-                    await entries.samePayment(id, txnId);
+                    await entries.samePayment(id, txnId, restore: restore);
                   } on Object catch (e) {
                     debugPrint('Not the same undo failed: ${e.runtimeType}');
                   }

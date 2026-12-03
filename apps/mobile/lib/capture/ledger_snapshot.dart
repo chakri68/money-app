@@ -615,14 +615,15 @@ class LedgerMoneySource extends ChangeNotifier
   }
 
   @override
-  Future<void> notSamePayment(String entryId) async {
-    await _read((store) => store.settle(entryId, const ItsPayment()));
+  Future<List<String>> notSamePayment(String entryId) async {
+    final converted = await _read((store) => store.separateManual(_entryId(entryId)));
     changed();
+    return converted;
   }
 
   @override
-  Future<void> samePayment(String entryId, String txnId) async {
-    await _read((store) => store.settle(entryId, SameAs(txnId)));
+  Future<void> samePayment(String entryId, String txnId, {List<String> restore = const []}) async {
+    await _read((store) => store.rejoinManual(_entryId(entryId), txnId, messages: restore));
     changed();
   }
 

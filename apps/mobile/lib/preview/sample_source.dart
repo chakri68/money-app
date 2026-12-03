@@ -192,10 +192,10 @@ class SampleMoneySource extends ChangeNotifier
 
   // Sample entries are never merged with a message.
   @override
-  Future<void> notSamePayment(String entryId) async {}
+  Future<List<String>> notSamePayment(String entryId) async => const [];
 
   @override
-  Future<void> samePayment(String entryId, String txnId) async {}
+  Future<void> samePayment(String entryId, String txnId, {List<String> restore = const []}) async {}
 
   void _remember(EntryInput input, String id) {
     final category = input.category;

@@ -192,6 +192,37 @@ void main() {
     expect((await store.posted()).where((t) => t.amountMinor == 50000), hasLength(2));
   });
 
+  test(
+    'Same as, then "Not the same payment": the SMS keeps its payment on its next read; Undo restores both',
+    () async {
+      final saved = await store.addManual(input(amount: 20000, account: null));
+      final t = saved.txnId!;
+      final o = reading(amount: 20000, at: t0.add(const Duration(hours: 2)));
+      await store.record(message('sms:1', o), o);
+      await store.settle('sms:1', SameAs(t));
+      expect(await store.posted(), hasLength(1));
+      final converted = await store.separateManual(saved.entry.id);
+      expect(converted, ['sms:1']);
+      expect(await store.userDecision('sms:1'), const ItsPayment());
+      expect(await store.posted(), hasLength(2));
+      // The model reads it again.
+      final again = reading(amount: 20000, at: t0.add(const Duration(hours: 2)), parser: 'ai:g');
+      await store.record(message('sms:1', again), again);
+      expect((await store.txn(t))!.state, TxnState.posted);
+      expect((await store.observation('sms:1'))!.txnId, t);
+      expect(await store.inReview(), isEmpty);
+      expect(await store.posted(), hasLength(2));
+      // Undo: one payment again, the SMS "Same as" it.
+      await store.rejoinManual(saved.entry.id, t, messages: converted);
+      expect(await store.posted(), hasLength(1));
+      expect((await store.observation(saved.entry.messageId))!.txnId, t);
+      expect(await store.userDecision('sms:1'), SameAs(t));
+      await store.record(message('sms:1', again), again);
+      expect(await store.posted(), hasLength(1));
+      expect(await store.inReview(), isEmpty);
+    },
+  );
+
   test('an entry waiting on a payment that goes away is decided again', () async {
     final id = await sms('sms:1');
     final saved = await store.addManual(input(account: null));

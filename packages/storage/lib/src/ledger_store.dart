@@ -226,6 +226,56 @@ final class LedgerStore {
     return d;
   });
 
+  /// "Not the same payment": hand entry [entryId], merged with the messages
+  /// of its transaction, becomes its own payment (It's a payment). A message
+  /// the user put on that transaction ("Same as" it) keeps it, now as It's a
+  /// payment: its "Same as" would follow the entry away, or ask again, on its
+  /// next read. One write. Returns those messages, for [rejoinManual].
+  Future<List<String>> separateManual(int entryId) => _db.transaction(() async {
+    await _writeLock();
+    final messageId = manualMessageId(entryId);
+    final txnId = (await observation(messageId))?.txnId;
+    final converted = <String>[];
+    if (txnId != null) {
+      final rows =
+          await (_db.select(_db.userDecisions)
+                ..where((r) => r.decision.equals('sameAs') & r.txnId.equals(txnId))
+                ..where((r) => r.messageId.equals(messageId).not()))
+              .get();
+      for (final r in rows) {
+        await (_db.update(_db.userDecisions)..where((x) => x.messageId.equals(r.messageId))).write(
+          UserDecisionsCompanion(
+            decision: Value(const ItsPayment().name),
+            txnId: const Value(null),
+            decidedAt: Value(_clock().millisecondsSinceEpoch),
+          ),
+        );
+        converted.add(r.messageId);
+      }
+    }
+    await settle(messageId, const ItsPayment());
+    return converted;
+  });
+
+  /// Undo of [separateManual]: entry [entryId] is the payment [txnId] again,
+  /// and the messages it changed ([messages]) are "Same as" it again. One
+  /// write.
+  Future<void> rejoinManual(int entryId, String txnId, {List<String> messages = const []}) => _db.transaction(() async {
+    await _writeLock();
+    for (final m in messages) {
+      await (_db.update(
+        _db.userDecisions,
+      )..where((x) => x.messageId.equals(m) & x.decision.equals(const ItsPayment().name))).write(
+        UserDecisionsCompanion(
+          decision: Value(SameAs(txnId).name),
+          txnId: Value(txnId),
+          decidedAt: Value(_clock().millisecondsSinceEpoch),
+        ),
+      );
+    }
+    await settle(manualMessageId(entryId), SameAs(txnId));
+  });
+
   /// Loads the working set for [messageId] (with its stored user decision),
   /// runs [run] on it, writes back what changed and the observation row.
   Future<Decision> _decideAndApply(

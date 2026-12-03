@@ -29,13 +29,17 @@ class FakeEntries implements EntryActions {
   Future<EntrySaved> editEntry(String entryId, EntryInput input) async => EntrySaved(entryId);
 
   final notSame = <String>[];
-  final same = <(String, String)>[];
+  final same = <(String, String, List<String>)>[];
 
   @override
-  Future<void> notSamePayment(String entryId) async => notSame.add(entryId);
+  Future<List<String>> notSamePayment(String entryId) async {
+    notSame.add(entryId);
+    return const ['sms:7'];
+  }
 
   @override
-  Future<void> samePayment(String entryId, String txnId) async => same.add((entryId, txnId));
+  Future<void> samePayment(String entryId, String txnId, {List<String> restore = const []}) async =>
+      same.add((entryId, txnId, restore));
 
   @override
   Future<void> deleteEntry(String entryId) async {}
@@ -453,7 +457,9 @@ void main() {
     expect(find.text('Kept as two payments.'), findsOneWidget);
     await t.tap(find.text('Undo'));
     await t.pumpAndSettle();
-    expect(fake.same, [('manual:2', 'txn:4')]);
+    expect(fake.same, [
+      ('manual:2', 'txn:4', const ['sms:7']),
+    ]);
   });
 
   testWidgets('a message that may be a payment added by hand: Same, or Not the same', (t) async {

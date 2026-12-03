@@ -174,3 +174,31 @@ matching stay P2).
   this in decisions.md.
 - Preview: sample people and splits. Widget tests for split create/edit/settle.
 Commit: `Split a payment with people`.
+
+### Task 9: Add expenses by hand; change a category
+The owner (2026-12-03): "We need option to add expense and all too". Spec §3
+"Manual quick entry" (P1: cash, corrections, ≤2 taps; widget/tile later).
+- **Add**: a "+" on Activity and Overview → sheet: amount (keypad first),
+  spent/received, payee, category (prefilled from the payee table), date/time
+  (default now), account (optional: cash or a known account), note. Saves at
+  once; ≤2 taps for a quick cash expense (amount → Save).
+- A manual entry is evidence of source kind `manual` in the ledger (storage:
+  new evidence kind; migration only if the schema needs it) and goes through
+  `decide()` like any other evidence, so a later SMS for the same payment
+  attaches to it instead of counting twice (same amount and direction, within
+  the window, single candidate; several → Review). Tests in reconciliation and
+  storage for both orders (manual first, SMS first → the manual entry offers
+  "Same as" in Review).
+- **Edit and delete** a manual entry from the detail sheet (delete is a
+  revision with undo, never a silent drop; SMS-backed transactions cannot be
+  deleted, only decided "Not a payment" as today).
+- **Change category** of any transaction from the sheet; remembered for that
+  payee (correction memory, stored in the ledger; the keyword table is the
+  fallback). Search and Overview use the corrected category.
+- Works in the `core` flavor too (no SMS): manual entries are its main source,
+  so the ledger must be available there or the entry stored where core can read
+  it; if the core ledger is out of scope, say so in decisions.md and hide "+"
+  on core with the existing "unavailable" message.
+- Preview: "+" opens the sheet with sample data. Widget tests: quick add, edit,
+  delete+undo, category change remembered.
+Commit: `Add payments by hand; change a category`.

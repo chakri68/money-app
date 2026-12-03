@@ -76,6 +76,70 @@ void main() {
     expect((r.currentMinor, r.previousMinor, r.priceChanged, r.lapsed), (179900, 149900, true, false));
   });
 
+  test('a one-off just before a renewal is not a price change', () {
+    final yt = [for (var m = 1; m <= 8; m++) pay('a$m', DateTime(2026, m, 15, 9), 12900, payee: 'google')];
+    final ps = [...yt, pay('x', DateTime(2026, 9, 13, 12), 5000, payee: 'google')];
+    for (final now in [DateTime(2026, 9, 14), DateTime(2026, 9, 16)]) {
+      final sub = findRecurrences(ps, now: now).where((r) => r.paymentIds.contains('a1')).single;
+      expect(sub.paymentIds, hasLength(8), reason: 'as of $now');
+      expect((sub.currentMinor, sub.priceChanged, sub.previousMinor), (12900, false, null));
+    }
+    // The renewal posts: still the old price.
+    final renewed = findRecurrences([
+      ...ps,
+      pay('a9', DateTime(2026, 9, 15, 9), 12900, payee: 'google'),
+    ], now: DateTime(2026, 10));
+    final sub = renewed.where((r) => r.paymentIds.contains('a1')).single;
+    expect((sub.paymentIds.length, sub.currentMinor, sub.priceChanged), (9, 12900, false));
+  });
+
+  test('an order 362 days after Prime is not Prime at a new price while the renewal may still come', () {
+    final ps = [
+      pay('p1', DateTime(2024, 3, 10, 10), 149900, payee: 'amazon'),
+      pay('p2', DateTime(2025, 3, 10, 10), 149900, payee: 'amazon'),
+      pay('order', DateTime(2026, 3, 7, 18), 45000, payee: 'amazon'),
+    ];
+    final r = findRecurrences(ps, now: DateTime(2026, 3, 9)).single;
+    expect(r.paymentIds, ['p1', 'p2']);
+    expect((r.currentMinor, r.priceChanged), (149900, false));
+    final renewed = findRecurrences([
+      ...ps,
+      pay('p3', DateTime(2026, 3, 10, 10), 149900, payee: 'amazon'),
+    ], now: DateTime(2026, 4));
+    expect(renewed.single.paymentIds, ['p1', 'p2', 'p3']);
+    expect(renewed.single.priceChanged, isFalse);
+  });
+
+  test('property: one-offs never change a fixed-price series\' price or cadence', () {
+    for (var seed = 0; seed < 200; seed++) {
+      final rnd = Random(seed);
+      final sub = [for (var m = 0; m < 10; m++) pay('s$m', DateTime(2025, 1 + m, 15, 9), 12900, payee: 'google')];
+      final last = sub.last.at;
+      final oneOffs = [
+        for (var j = 0; j < rnd.nextInt(12); j++)
+          pay(
+            'o$j',
+            DateTime(
+              2025,
+              1,
+              1,
+            ).add(Duration(days: rnd.nextInt(last.difference(DateTime(2025)).inDays + 5), hours: rnd.nextInt(24))),
+            [5000, 9900, 25000, 60000, 1000 + rnd.nextInt(200000)][rnd.nextInt(5)],
+            payee: 'google',
+          ),
+      ];
+      final r = findRecurrences([...sub, ...oneOffs], now: DateTime(last.year, last.month, last.day + 5));
+      final series = r.where((x) => x.paymentIds.contains('s0'));
+      expect(series, hasLength(1), reason: 'seed $seed');
+      final s = series.single;
+      expect(s.cadence, Cadence.monthly, reason: 'seed $seed');
+      expect(s.currentMinor, 12900, reason: 'seed $seed');
+      expect(s.priceChanged, isFalse, reason: 'seed $seed');
+      expect(s.previousMinor, isNull, reason: 'seed $seed');
+      expect(s.paymentIds.where((id) => id.startsWith('o')), isEmpty, reason: 'seed $seed');
+    }
+  });
+
   test('a one-off near the renewal date does not take the place of the new price', () {
     final ps = [
       for (var m = 1; m <= 6; m++) pay('a$m', DateTime(2026, m, 10, 9), 19900, payee: 'shop'),

@@ -117,10 +117,11 @@ final class Recurrence {
 /// you also buy from is its own candidate; when a band keeps no cadence,
 /// its most common exact amount is tried alone. Two payments to one payee on the
 /// same day in one band are two parallel series. A band that starts one
-/// cadence after another ends (its own gaps on the same cadence; payments
-/// of other amounts between are ignored) continues it at a new price; when
-/// several could, the one keeping the cadence and closest to the expected
-/// date does.
+/// cadence after another ends continues it at a new price when it keeps
+/// that cadence itself, or, as a single payment, once the old-price renewal
+/// has not come by the expected date plus a few days; payments of other
+/// amounts between are ignored. When several could, the one keeping the
+/// cadence and closest to the expected date does.
 /// A series needs at least 3 in 4 gaps of one [Cadence] and
 /// [minOccurrences] payments (yearly: at most 2).
 List<Recurrence> findRecurrences(
@@ -146,7 +147,7 @@ List<Recurrence> findRecurrences(
       for (final chain in chains) {
         final series = chain.expand((s) => s).toList();
         final cadence = _cadenceOf(series);
-        if (cadence == null || !_continues(piece, series, cadence)) continue;
+        if (cadence == null || !_continues(piece, series, cadence, now)) continue;
         // Payments of other amounts between are ignored (a shop you also
         // buy from); of the pieces that could continue the series, the one
         // that keeps its cadence and comes closest to the expected date does.
@@ -155,7 +156,7 @@ List<Recurrence> findRecurrences(
             (p.length > 1 && _cadenceOf(p) == cadence ? 0 : 100000) + daysBetween(expected, p.first.at).abs();
         final rivals = [
           for (final other in pieces.skip(i + 1))
-            if (_continues(other, series, cadence)) other,
+            if (_continues(other, series, cadence, now)) other,
         ];
         if (rivals.any((r) => rank(r) < rank(piece))) continue;
         into = chain;
@@ -238,16 +239,26 @@ Recurrence? _recurrence(
   );
 }
 
-/// [piece] could continue [series] (oldest first) at [cadence]: it starts
-/// after the series' last payment, one cadence on, and keeps the same
-/// cadence itself when it has several payments.
-bool _continues(List<Payment> piece, List<Payment> series, Cadence cadence) {
+/// [piece] could continue [series] (oldest first) at [cadence] as of [now]:
+/// it starts after the series' last payment, one cadence on, and either
+/// keeps that cadence itself (several payments; an irregular piece never
+/// continues a series) or is a single payment at a new price that is
+/// confirmed: the renewal at the old price has not come by the expected
+/// date plus [_confirmDays]. Until then a one-off just before a renewal
+/// (a ₹50 order two days before it) cannot pass for a price change.
+bool _continues(List<Payment> piece, List<Payment> series, Cadence cadence, DateTime now) {
   final last = series.last;
   if (byTime(last, piece.first) >= 0) return false;
   if (!cadence.fits(daysBetween(last.at, piece.first.at))) return false;
-  final own = piece.length > 1 ? _cadenceOf(piece) : null;
-  return own == null || own == cadence;
+  if (piece.length > 1) return _cadenceOf(piece) == cadence;
+  final expected = _next(cadence, series);
+  final confirm = cadence.graceDays < _confirmDays ? cadence.graceDays : _confirmDays;
+  return !now.isBefore(DateTime(expected.year, expected.month, expected.day + confirm, expected.hour, expected.minute));
 }
+
+/// How late an old-price renewal may be before a single payment at a new
+/// price counts as the price change.
+const _confirmDays = 3;
 
 /// The cadence most gaps fit (ties: the shorter), and how many fit.
 (Cadence?, int) _best(List<int> gaps) {

@@ -9,11 +9,15 @@ import 'people_records.dart';
 
 /// One other person's part of a split, to store.
 final class ShareInput {
-  const ShareInput(this.name, this.amountMinor, {this.weight});
+  const ShareInput(this.name, this.amountMinor, {this.weight, this.personId});
 
   /// The person, by name: a remembered one, or someone new (remembered from
-  /// now on).
+  /// now on). Used only when [personId] is not a remembered person.
   final String name;
+
+  /// The person, by id (wins over [name]: a person renamed since the split
+  /// was opened is still them, never a new person under the old name).
+  final int? personId;
   final int amountMinor;
 
   /// [SplitMethod.shares] only.

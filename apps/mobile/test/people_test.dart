@@ -176,7 +176,9 @@ void main() {
       await t.pumpAndSettle();
       expect(find.widgetWithText(ActionChip, 'Ravi'), findsNothing, reason: 'the old name cannot be chosen again');
       await t.tap(find.widgetWithText(ActionChip, 'Ravi K'));
+      await t.pumpAndSettle();
       expect(chosen, ['Ravi K']);
+      expect(persons.single!.name, 'Ravi K', reason: 'a remembered person comes with their id');
     });
 
     testWidgets('a merge from the sheet drops the merged person\'s chip', (t) async {
@@ -470,6 +472,92 @@ void main() {
         findsOneWidget,
       );
       expect(await t.runAsync(() => store.people()), hasLength(2));
+    });
+
+    group('split editor rows follow the person', () {
+      late String txn;
+      late Txn shown;
+
+      Future<void> settle(WidgetTester t) async {
+        for (var i = 0; i < 3; i++) {
+          await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 60)));
+          await t.pumpAndSettle();
+        }
+      }
+
+      Future<void> openEditor(WidgetTester t) async {
+        await t.runAsync(() async {
+          final o = reading(amount: 1000, at: DateTime(2026, 12, 14, 20), payee: 'Dinner Place');
+          await store.record(message('sms:1', o), o);
+          txn = (await store.observation('sms:1'))!.txnId!;
+          await store.personNamed('Asha');
+          await store.personNamed('Ravi');
+          shown = (await source.load()).txns.single;
+        });
+        t.view.physicalSize = const Size(412 * 2, 915 * 2);
+        t.view.devicePixelRatio = 2;
+        addTearDown(t.view.reset);
+        await t.pumpWidget(
+          MaterialApp(
+            theme: buildTheme(Brightness.dark),
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => TextButton(
+                  onPressed: () =>
+                      showSplitEditor(context, shown, actions: source, knownPeople: const ['Asha', 'Ravi']),
+                  child: const Text('open'),
+                ),
+              ),
+            ),
+          ),
+        );
+        await t.tap(find.text('open'));
+        await settle(t);
+        await t.tap(find.widgetWithText(ActionChip, 'Asha'));
+        await settle(t);
+        expect(find.byTooltip('Remove Asha'), findsOneWidget);
+        // Her sheet, from her row.
+        await t.tap(find.descendant(of: find.byType(SplitEditor), matching: find.text('Asha')));
+        await settle(t);
+        expect(find.byType(PersonSheet), findsOneWidget);
+      }
+
+      Future<void> save(WidgetTester t) async {
+        await t.tap(find.text('Save split'));
+        await settle(t);
+      }
+
+      testWidgets('renamed from the sheet: the row follows; saved as her, no new person', (t) async {
+        await openEditor(t);
+        await t.enterText(find.byKey(const ValueKey('person-name')), 'Asha Rao');
+        await settle(t);
+        await t.tap(find.text('Rename'));
+        await settle(t);
+        Navigator.of(t.element(find.byType(PersonSheet))).pop();
+        await settle(t);
+        expect(find.byTooltip('Remove Asha Rao'), findsOneWidget);
+        await save(t);
+        final people = await t.runAsync(() => store.people());
+        expect([for (final p in people!) p.name], ['Asha Rao', 'Ravi']);
+        final split = await t.runAsync(() => store.split(txn));
+        expect([for (final x in split!.shares) (x.person.id, x.person.name)], [(people.first.id, 'Asha Rao')]);
+      });
+
+      testWidgets('merged into Ravi from the sheet: the row shows Ravi; saved, no new person', (t) async {
+        await openEditor(t);
+        await t.tap(find.descendant(of: find.byType(PersonSheet), matching: find.widgetWithText(ActionChip, 'Ravi')));
+        await settle(t);
+        await t.tap(find.widgetWithText(TextButton, 'Merge'));
+        await settle(t);
+        expect(find.byType(PersonSheet), findsNothing);
+        expect(find.byTooltip('Remove Ravi'), findsOneWidget);
+        expect(find.byTooltip('Remove Asha'), findsNothing);
+        await save(t);
+        final people = await t.runAsync(() => store.people());
+        expect([for (final p in people!) p.name], ['Ravi']);
+        final split = await t.runAsync(() => store.split(txn));
+        expect([for (final x in split!.shares) x.person.name], ['Ravi']);
+      });
     });
 
     test('rename, UPI ids and merge go through the ledger', () async {

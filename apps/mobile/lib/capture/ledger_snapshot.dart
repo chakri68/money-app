@@ -387,7 +387,13 @@ TxnSplit? txnSplitOf(StoredSplit? s) => s == null
         yourMinor: s.yourMinor,
         yourWeight: s.yourWeight,
         shares: [
-          for (final x in s.shares) SplitShare(x.person.name, x.amountMinor, weight: x.weight, settled: x.settled),
+          for (final x in s.shares) SplitShare(
+            x.person.name,
+            x.amountMinor,
+            weight: x.weight,
+            settled: x.settled,
+            personId: x.person.id,
+          ),
         ],
       );
 
@@ -869,7 +875,7 @@ class LedgerMoneySource extends ChangeNotifier
         method: split.method,
         yourMinor: split.yourMinor,
         yourWeight: split.yourWeight,
-        shares: [for (final x in split.shares) ShareInput(x.name, x.amountMinor, weight: x.weight)],
+        shares: [for (final x in split.shares) ShareInput(x.name, x.amountMinor, weight: x.weight, personId: x.personId)],
       ),
     );
     changed();

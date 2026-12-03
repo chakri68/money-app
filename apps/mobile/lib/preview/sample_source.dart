@@ -469,7 +469,9 @@ class SampleMoneySource extends ChangeNotifier
       yourWeight: current.yourWeight,
       shares: [
         for (final x in current.shares)
-          x.name == person ? SplitShare(x.name, x.amountMinor, weight: x.weight, settled: settled) : x,
+          x.name == person
+              ? SplitShare(x.name, x.amountMinor, weight: x.weight, settled: settled, personId: x.personId)
+              : x,
       ],
     );
     notifyListeners();

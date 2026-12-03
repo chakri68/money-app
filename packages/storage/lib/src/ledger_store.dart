@@ -1554,8 +1554,13 @@ final class LedgerStore {
     await _writeLock();
     final t = await txn(txnId);
     if (t == null || t.state != TxnState.posted) throw StateError('only a posted payment can be split');
+    // Each share's person: by id when remembered, else by name.
+    final byId = <int?>[
+      for (final s in shares) s.personId != null && await person(s.personId!) != null ? s.personId : null,
+    ];
     final keys = <String>{};
-    for (final s in shares) {
+    for (final (i, s) in shares.indexed) {
+      if (byId[i] != null) continue;
       final k = personKey(s.name);
       if (k.isEmpty) throw const InvalidSplit('a name is blank');
       if (!keys.add(k)) throw const InvalidSplit('a person is named twice');
@@ -1563,7 +1568,8 @@ final class LedgerStore {
     checkSplit(t.amountMinor, SplitParts(yourMinor, [for (final s in shares) s.amountMinor]));
     final now = _clock().millisecondsSinceEpoch;
 
-    final personIds = [for (final s in shares) (await _named(s.name, now)).id];
+    final personIds = [for (final (i, s) in shares.indexed) byId[i] ?? (await _named(s.name, now)).id];
+    if (personIds.toSet().length != personIds.length) throw const InvalidSplit('a person is named twice');
 
     final old = await (_db.select(_db.splits)..where((r) => r.txnId.equals(txnId))).getSingleOrNull();
     final int splitId;

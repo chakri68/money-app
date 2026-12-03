@@ -116,6 +116,40 @@ void main() {
       expect((await store.person(a.id))!.name, 'Asha Rao');
     });
 
+    test('a share by person id wins over its name: a stale name never makes a new person', () async {
+      final txn = await post(store, 'sms:1', reading(amount: 1000));
+      final a = await store.personNamed('Asha');
+      await store.renamePerson(a.id, 'Asha Rao');
+      final s = await store.saveSplit(
+        txn,
+        method: SplitMethod.equal,
+        yourMinor: 500,
+        shares: [ShareInput('Asha', 500, personId: a.id)],
+      );
+      expect((s.shares.single.person.id, s.shares.single.person.name), (a.id, 'Asha Rao'));
+      expect((await store.people()).map((p) => p.name), ['Asha Rao']);
+      // An id no longer remembered (merged away) falls back to the name.
+      final again = await store.saveSplit(
+        txn,
+        method: SplitMethod.equal,
+        yourMinor: 500,
+        shares: const [ShareInput('Asha Rao', 500, personId: 999)],
+      );
+      expect(again.shares.single.person.id, a.id);
+      await expectLater(
+        store.saveSplit(
+          txn,
+          method: SplitMethod.amounts,
+          yourMinor: 400,
+          shares: [
+            ShareInput('X', 300, personId: a.id),
+            const ShareInput('asha rao', 300),
+          ],
+        ),
+        throwsA(isA<InvalidSplit>()),
+      );
+    });
+
     test('a split\'s people carry their phone and UPI ids', () async {
       final txn = await post(store, 'sms:1', reading(amount: 1000));
       final a = await store.personWithPhone('9876543210', name: 'Asha');

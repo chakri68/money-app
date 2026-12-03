@@ -4,7 +4,8 @@ import 'package:money_domain/money_domain.dart'
     show AmountOutOfRange, InvalidSplit, Money, formatInr, splitByAmounts, splitByShares, splitEqually;
 
 import '../../app/amount.dart';
-import '../../app/people.dart' show ContactPick;
+import '../../app/people.dart' show ContactPick, KnownPerson;
+import '../../app/person_sheet.dart' show PersonChange, showPersonSheet;
 import '../../app/person_chooser.dart';
 import '../../app/snapshot.dart';
 import '../../app/split_actions.dart';
@@ -44,9 +45,15 @@ Future<SplitEdit?> showSplitEditor(
 
 /// One other person in the editor.
 class _Entry {
-  _Entry(this.name, {int amountMinor = 0, this.weight = 1})
+  _Entry(this.name, {int amountMinor = 0, this.weight = 1, this.personId})
     : amount = TextEditingController(text: amountMinor == 0 ? '' : _rupees(amountMinor));
-  final String name;
+
+  /// As shown; follows a rename or merge from a person sheet.
+  String name;
+
+  /// The remembered person (null: someone new, remembered on save). Saved
+  /// by it, so a person renamed while the editor is open stays them.
+  int? personId;
   final TextEditingController amount;
   int weight;
 
@@ -84,7 +91,7 @@ class _SplitEditorState extends State<SplitEditor> {
   late int _yourWeight = widget.txn.split?.yourWeight ?? 1;
   late final List<_Entry> _people = [
     for (final x in widget.txn.split?.shares ?? const <SplitShare>[])
-      _Entry(x.name, amountMinor: x.amountMinor, weight: x.weight ?? 1),
+      _Entry(x.name, amountMinor: x.amountMinor, weight: x.weight ?? 1, personId: x.personId),
   ];
   var _busy = false;
   String? _error;
@@ -103,12 +110,43 @@ class _SplitEditorState extends State<SplitEditor> {
     super.dispose();
   }
 
-  void _add(String name) {
+  void _add(String name, KnownPerson? person) {
     setState(() {
-      if (_people.any((p) => p.name.toLowerCase() == name.toLowerCase())) return;
+      if (_people.any(
+        (p) => p.name.toLowerCase() == name.toLowerCase() || (person != null && p.personId == person.id),
+      )) {
+        return;
+      }
       // In amounts mode a newcomer starts at 0: yours absorbs it.
-      _people.add(_Entry(name));
+      _people.add(_Entry(name, personId: person?.id));
     });
+  }
+
+  /// A person sheet renamed or merged [c]: their row follows (by id, else by
+  /// the name it had). Merged into someone already in the split: one row
+  /// for them stays (the survivor's), the other goes.
+  void _changed(PersonChange c) => setState(() {
+    final key = c.name.toLowerCase();
+    for (final e in _people.toList()) {
+      if (!(e.personId == c.id || (e.personId == null && e.name.toLowerCase() == key))) continue;
+      if (_people.any((o) => o != e && o.personId == c.now.id)) {
+        _people.remove(e);
+        e.amount.dispose();
+        continue;
+      }
+      e
+        ..personId = c.now.id
+        ..name = c.now.name;
+    }
+  });
+
+  /// The person's sheet from their row: rename, phone, merge; the row
+  /// follows what changed.
+  Future<void> _openSheet(_Entry e) async {
+    final people = widget.actions.people;
+    if (people == null) return;
+    final change = await showPersonSheet(context, people: people, name: e.name);
+    if (change != null && mounted) _changed(change);
   }
 
   void _remove(_Entry e) => setState(() {
@@ -201,7 +239,12 @@ class _SplitEditorState extends State<SplitEditor> {
           yourWeight: _method == SplitMethod.shares ? _yourWeight : null,
           shares: [
             for (final (i, p) in _people.indexed)
-              SplitShare(p.name, parts.othersMinor[i], weight: _method == SplitMethod.shares ? p.weight : null),
+              SplitShare(
+                p.name,
+                parts.othersMinor[i],
+                weight: _method == SplitMethod.shares ? p.weight : null,
+                personId: p.personId,
+              ),
           ],
         ),
       );
@@ -300,7 +343,8 @@ class _SplitEditorState extends State<SplitEditor> {
                       chosen: [for (final p in _people) p.name],
                       people: widget.actions.people,
                       question: widget.contactQuestion,
-                      onChosen: (name, _) => _add(name),
+                      onChosen: _add,
+                      onChanged: _changed,
                     ),
                     const SectionTitle('How'),
                     SegmentedButton<SplitMethod>(
@@ -338,6 +382,7 @@ class _SplitEditorState extends State<SplitEditor> {
                               // In amounts mode the field shows it.
                               minor: _method == SplitMethod.amounts ? null : parts?.othersMinor[i],
                               onRemove: () => _remove(p),
+                              onOpen: widget.actions.people == null ? null : () => _openSheet(p),
                               trailing: switch (_method) {
                                 SplitMethod.amounts => SizedBox(
                                   width: 112,
@@ -431,11 +476,14 @@ class _SplitEditorState extends State<SplitEditor> {
 
 /// A person's part: name, the part, and how it is set ([trailing]).
 class _PartRow extends StatelessWidget {
-  const _PartRow({required this.name, required this.minor, this.trailing, this.onRemove});
+  const _PartRow({required this.name, required this.minor, this.trailing, this.onRemove, this.onOpen});
   final String name;
   final int? minor;
   final Widget? trailing;
   final VoidCallback? onRemove;
+
+  /// Opens the person's sheet (tap on the name).
+  final VoidCallback? onOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -447,12 +495,16 @@ class _PartRow extends StatelessWidget {
       child: Row(
         children: [
           Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(name, style: t.bodyLarge?.copyWith(fontWeight: FontWeight.w500)),
-                if (part != null) Amount(part, style: t.bodySmall?.copyWith(color: c.muted)),
-              ],
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: onOpen,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(name, style: t.bodyLarge?.copyWith(fontWeight: FontWeight.w500)),
+                  if (part != null) Amount(part, style: t.bodySmall?.copyWith(color: c.muted)),
+                ],
+              ),
             ),
           ),
           ?trailing,

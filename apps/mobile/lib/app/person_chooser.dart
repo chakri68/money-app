@@ -25,6 +25,7 @@ class PersonChooser extends StatefulWidget {
     this.people,
     this.hint = 'Add a person by name',
     this.question,
+    this.onChanged,
   });
 
   final PersonChosen onChosen;
@@ -43,6 +44,10 @@ class PersonChooser extends StatefulWidget {
 
   /// A contact picked earlier, asked about at once (preview screenshots).
   final ContactPick? question;
+
+  /// A person sheet opened here renamed or merged someone: a screen holding
+  /// them (the split editor's rows) follows.
+  final ValueChanged<PersonChange>? onChanged;
 
   @override
   State<PersonChooser> createState() => _PersonChooserState();
@@ -68,7 +73,8 @@ class _PersonChooserState extends State<PersonChooser> {
   }
 
   Future<void> _openSheet(People people, String name) async {
-    await showPersonSheet(context, people: people, name: name);
+    final change = await showPersonSheet(context, people: people, name: name);
+    if (change != null) widget.onChanged?.call(change);
     try {
       final all = await people.actions.allPeople();
       if (mounted) setState(() => _known = [for (final p in all) p.name]);
@@ -83,14 +89,26 @@ class _PersonChooserState extends State<PersonChooser> {
     super.dispose();
   }
 
-  void _add(String raw) {
+  /// A name typed or tapped: given with the remembered person of that name
+  /// when there is one (read only; someone new is remembered when the
+  /// feature saves).
+  Future<void> _add(String raw) async {
     final name = raw.trim().replaceAll(RegExp(r'\s+'), ' ');
     if (name.isEmpty) return;
     setState(() {
       _name.clear();
       _error = null;
     });
-    widget.onChosen(name, null);
+    KnownPerson? person;
+    if (widget.people case final people?) {
+      try {
+        final key = name.toLowerCase();
+        person = (await people.actions.allPeople()).where((p) => p.name.toLowerCase() == key).firstOrNull;
+      } on Object catch (e) {
+        debugPrint('People not read: ${e.runtimeType}');
+      }
+    }
+    if (mounted) widget.onChosen(person?.name ?? name, person);
   }
 
   Future<void> _fromContacts(People people) async {

@@ -269,8 +269,12 @@ class TxnSplit {
 
 /// One other person's part of a split.
 class SplitShare {
-  const SplitShare(this.name, this.amountMinor, {this.weight, this.settled = false});
+  const SplitShare(this.name, this.amountMinor, {this.weight, this.settled = false, this.personId});
   final String name;
+
+  /// The remembered person's id, when known (saved by it: a renamed person
+  /// stays them).
+  final int? personId;
   final int amountMinor;
 
   /// [SplitMethod.shares] only.

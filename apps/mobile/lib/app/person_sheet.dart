@@ -11,22 +11,48 @@ import 'theme.dart';
 /// them into someone else (one person entered twice); a refused merge names
 /// the payments it waits on. Opened from the Splits tab and the person
 /// chooser; reused by groups and reminders. Each change is one small write
-/// through [People.actions] (the screens reload after it).
-Future<void> showPersonSheet(BuildContext context, {required People people, required String name}) =>
-    showModalBottomSheet<void>(
-      context: context,
-      routeSettings: keepOnLink,
-      isScrollControlled: true,
-      useSafeArea: true,
-      elevation: 0,
-      builder: (_) => PersonSheet(people: people, name: name),
-    );
+/// through [People.actions] (the screens reload after it). Completes with
+/// what changed (null: nothing), so a screen holding the person (the split
+/// editor's rows) follows them.
+Future<PersonChange?> showPersonSheet(BuildContext context, {required People people, required String name}) async {
+  final change = _Change();
+  await showModalBottomSheet<void>(
+    context: context,
+    routeSettings: keepOnLink,
+    isScrollControlled: true,
+    useSafeArea: true,
+    elevation: 0,
+    builder: (_) => PersonSheet(people: people, name: name, onChanged: change.set),
+  );
+  return change.value;
+}
+
+/// A person the sheet changed: [id] and [name] as they were when it opened,
+/// [now] who they are after (renamed, or the person they were merged into:
+/// then `now.id != id`).
+final class PersonChange {
+  const PersonChange({required this.id, required this.name, required this.now});
+  final int id;
+  final String name;
+  final KnownPerson now;
+
+  /// They were merged into [now].
+  bool get merged => now.id != id;
+}
+
+class _Change {
+  PersonChange? value;
+  void set(PersonChange c) => value = c;
+}
 
 /// The person sheet ([showPersonSheet]).
 class PersonSheet extends StatefulWidget {
-  const PersonSheet({super.key, required this.people, required this.name});
+  const PersonSheet({super.key, required this.people, required this.name, this.onChanged});
   final People people;
   final String name;
+
+  /// After each change: who the person opened is now.
+  final ValueChanged<PersonChange>? onChanged;
 
   @override
   State<PersonSheet> createState() => _PersonSheetState();
@@ -36,6 +62,9 @@ String _key(String name) => name.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerC
 
 class _PersonSheetState extends State<PersonSheet> {
   KnownPerson? _person;
+
+  /// The person as the sheet opened on them.
+  KnownPerson? _opened;
   List<KnownPerson> _others = const [];
   var _loaded = false;
   var _busy = false;
@@ -94,6 +123,8 @@ class _PersonSheetState extends State<PersonSheet> {
     String? error;
     try {
       final now = await write(p);
+      final first = _opened ??= p;
+      widget.onChanged?.call(PersonChange(id: first.id, name: first.name, now: now));
       if (mounted) setState(() => _show(now));
       if (done != null && mounted) ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(done)));
     } on PeopleConflict catch (e) {

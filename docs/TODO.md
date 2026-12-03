@@ -61,7 +61,7 @@ Then:
 ## Done
 
 Branch `track-from`:
-- Track from a date: import, read, record and count only from it; default start of this month, saved once; Activity row with three choices (commit "Track from a date: import, read and count only from it")
+- Track from a date: import, read, record and count only from it; default start of this month, saved once; Activity row with three choices (`baddd09`)
 
 Branch `multi-institution` ([ADR-004](architecture/adr-004-multi-institution-ledger.md)):
 - Region pack and institution registry; HDFC literals in data, signatures unchanged (golden test) (`38bf304`, `22cad9d`, `e6aa7ff`)

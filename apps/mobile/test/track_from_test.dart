@@ -2,6 +2,7 @@
 import 'dart:convert';
 
 import 'package:drift/native.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:money_app/capture/ai_read.dart';
 import 'package:money_app/capture/capture_api.dart';
@@ -43,6 +44,7 @@ class TrackApi extends WiringApi {
 }
 
 void main() {
+  moreTests();
   final now = DateTime(2026, 12, 3, 12);
   final dec1 = DateTime(2026, 12);
   final old = DateTime(2026, 11, 20, 9);
@@ -175,5 +177,41 @@ void main() {
     expect(a.sinces, isEmpty);
     await runApplyJob(a, ledger: ledger);
     expect(await ledger.observation('sms:1'), isNotNull);
+  });
+}
+
+/// The capture store answers everything but the key-value reads.
+class NoSettingsApi extends TrackApi {
+  @override
+  Future<Map<String, String>> aiGet(String prefix) async => throw PlatformException(code: 'STATE');
+}
+
+void moreTests() {
+  final now = DateTime(2026, 12, 3, 12);
+  final dec1 = DateTime(2026, 12);
+
+  test('the formats card lists only formats seen from the track-from date', () async {
+    final a = TrackApi()
+      ..store[trackFromKey] = trackFromJson(dec1)
+      ..arrive(1, upiA, DateTime(2026, 11, 20, 9))
+      ..arrive(2, smallDebit, DateTime(2026, 12, 2, 9));
+    await processPendingQueue(a, now: () => now);
+    final events = await a.events();
+    final book = await loadRuleBook(a);
+    expect(unconfirmedFormats(events, book).length, 2, reason: 'both formats are stored');
+    final shown = formatsToConfirm(events, book, from: dec1);
+    expect(shown.single.events.single.id, 2);
+  });
+
+  test('if the date cannot be read, the queue job still completes every row and records nothing', () async {
+    final ledger = LedgerStore.open(NativeDatabase.memory(), clock: () => now);
+    addTearDown(ledger.close);
+    final a = NoSettingsApi()
+      ..arrive(1, upiA, DateTime(2026, 11, 20, 9))
+      ..arrive(2, upiB, DateTime(2026, 12, 2, 9));
+    expect(await processPendingQueue(a, now: () => now, ledger: ledger), 2);
+    expect(a.completed.keys, unorderedEquals([1, 2]));
+    expect(await ledger.txns(), isEmpty);
+    expect(await ledger.observation('sms:2'), isNull);
   });
 }

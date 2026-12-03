@@ -95,7 +95,7 @@ class _ActivityPageState extends State<ActivityPage> {
           (e, Observation.fromJson(jsonDecode(e.resultJson) as Map<String, Object?>)),
       ];
       if (!mounted) return;
-      final formats = unconfirmedFormats(events, book);
+      final formats = formatsToConfirm(events, book, from: trackFrom);
       setState(() {
         _status = status;
         _items = items;

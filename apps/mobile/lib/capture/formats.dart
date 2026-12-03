@@ -44,6 +44,12 @@ bool isLegacyReading(String resultJson) {
   }
 }
 
+/// The formats the Activity screen offers to confirm: [unconfirmedFormats]
+/// over messages from the track-from date [from] on only. (The apply job
+/// still uses every stored message when it drops stale readings.)
+List<FormatCluster> formatsToConfirm(List<StoredEvent> events, RuleBook book, {required DateTime from}) =>
+    unconfirmedFormats([for (final e in events) if (isTracked(e.message, from)) e], book);
+
 /// Formats with no confirmed rule, largest first. Messages the generic parser
 /// already ignores (OTPs, no amount) are left out.
 List<FormatCluster> unconfirmedFormats(List<StoredEvent> events, RuleBook book) {

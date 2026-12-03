@@ -4,6 +4,7 @@ import 'package:money_domain/money_domain.dart' show formatInr;
 import '../../app/amount.dart';
 import '../../app/categories.dart';
 import '../../app/entry_actions.dart';
+import '../../app/payee_memory.dart';
 import '../../app/snapshot.dart';
 import '../../app/surfaces.dart';
 import '../../app/theme.dart';
@@ -25,8 +26,9 @@ enum EntryEdit { added, inReview, saved, savedLooksRecorded }
 /// the amount on a keypad first, then optionally spent or received, payee,
 /// category, when, account and a note. A quick cash expense is the amount
 /// and Save. With [editing] (a `Txn.byHand` payment) the sheet changes it.
-/// [accounts] are offered (cash first); [txns] give payee suggestions and
-/// each payee's category as last shown; the date is between [trackedFrom]
+/// [accounts] are offered (cash first); [txns] give payee suggestions;
+/// [payees] (payee memory) the category the user chose for a payee, else
+/// the payee's category as last shown on [txns]; the date is between [trackedFrom]
 /// (a payment before it would never be counted or shown) and now. Shows a
 /// snackbar for the outcome
 /// (Undo deletes a payment just added).
@@ -36,6 +38,7 @@ Future<EntryEdit?> showEntrySheet(
   List<AccountChoice> accounts = const [],
   DateTime? trackedFrom,
   List<Txn> txns = const [],
+  PayeeMemory? payees,
   Txn? editing,
   DateTime Function()? now,
 }) async {
@@ -52,6 +55,7 @@ Future<EntryEdit?> showEntrySheet(
         accounts: accounts,
         trackedFrom: trackedFrom,
         txns: txns,
+        payees: payees,
         editing: editing,
         now: now,
       );
@@ -104,6 +108,7 @@ class EntrySheet extends StatefulWidget {
     this.accounts = const [],
     this.trackedFrom,
     this.txns = const [],
+    this.payees,
     this.editing,
     this.now,
   });
@@ -111,6 +116,9 @@ class EntrySheet extends StatefulWidget {
   final List<AccountChoice> accounts;
   final DateTime? trackedFrom;
   final List<Txn> txns;
+
+  /// Payee memory (null: nothing chosen).
+  final PayeeMemory? payees;
   final Txn? editing;
   final DateTime Function()? now;
 
@@ -196,14 +204,16 @@ class _EntrySheetState extends State<EntrySheet> {
     return dot < 0 ? grouped : '$grouped${_typed.substring(dot)}';
   }
 
-  /// The category the payee had last (as shown on a payment to them), else
-  /// the keyword table's.
+  /// The category the user chose for the payee (payee memory), else the one
+  /// it had last (as shown on a payment to them: the model's), else the
+  /// keyword table's.
   Category get _auto {
     if (_credit) return Category.income;
-    final key = payeeCategoryKey(_payee.text, credit: _credit);
-    if (key != null) {
+    final payee = PayeeRef.named(_payee.text, credit: _credit);
+    if (payee != null) {
+      if (widget.payees?.of(payee).category case final chosen?) return chosen;
       for (final t in widget.txns) {
-        if (t.categoryKey == key && t.credit == _credit) return t.category;
+        if (t.payeeRef == payee) return t.category;
       }
     }
     return categoryOf(_payee.text, credit: _credit);
@@ -293,8 +303,7 @@ class _EntrySheetState extends State<EntrySheet> {
     final seen = <String>{};
     return [
       for (final t in widget.txns)
-        if (t.categoryKey != null &&
-            t.categoryKey == payeeCategoryKey(t.title, credit: t.credit) &&
+        if (t.payeeRef != null &&
             t.title.toLowerCase() != typed &&
             (typed.isEmpty || t.title.toLowerCase().contains(typed)) &&
             seen.add(t.title.toLowerCase()))
@@ -554,7 +563,7 @@ Future<(Category?,)?> showCategoryPicker(BuildContext context, Txn txn) => showM
   builder: (context) {
     final t = Theme.of(context).textTheme;
     final c = AppColors.of(context);
-    final everyPayment = txn.categoryKey?.startsWith('payee:') ?? false;
+    final everyPayment = txn.payeeRef != null;
     return SheetFrame(
       child: ListView(
         shrinkWrap: true,

@@ -140,8 +140,9 @@ void main() {
     final swiggy = s.txns.where((t) => t.title == 'Swiggy').toList();
     expect(swiggy, hasLength(2));
     expect(swiggy.first.category, Category.food);
-    expect(swiggy.first.categoryKey, 'payee:debit:swiggy');
-    await source.chooseCategory('payee:debit:swiggy', Category.groceries);
+    final payee = swiggy.first.payeeRef!;
+    expect((payee.credit, payee.key), (false, 'swiggy'));
+    await source.chooseCategory(payee, Category.groceries);
     await source.addEntry(cash(30000, payee: 'Swiggy', at: DateTime(2026, 12, 13, 9)));
     s = await source.load();
     final all = s.txns.where((t) => t.title == 'Swiggy').toList();
@@ -149,7 +150,9 @@ void main() {
     expect(all.map((t) => t.category).toSet(), {Category.groceries});
     expect(all.every((t) => t.categoryChosen), isTrue);
     expect(s.spendByCategory[Category.groceries], 64800 + 50000 + 30000);
-    await source.chooseCategory('payee:debit:swiggy', null);
+    expect(s.payees.of(payee).category, Category.groceries);
+    expect(s.payees.of(payee).count, 3);
+    await source.chooseCategory(payee, null);
     s = await source.load();
     expect(s.txns.where((t) => t.title == 'Swiggy').map((t) => t.category).toSet(), {Category.food});
   });
@@ -161,8 +164,29 @@ void main() {
     expect(s.txns.firstWhere((t) => t.title == 'Corner Store').category, Category.groceries);
     final unnamed = s.txns.firstWhere((t) => t.amountMinor == 2000);
     expect(unnamed.category, Category.bills);
-    expect(unnamed.categoryKey, 'txn:${unnamed.id}');
-    expect((await store.categoryChoices())['payee:debit:corner store'], 'groceries');
+    expect(unnamed.payeeRef, isNull);
+    expect((await store.categoryChoices())[unnamed.entry!.id], 'bills', reason: 'kept by the entry');
+    expect((await store.payeeProfile(const PayeeKey(Direction.debit, 'corner store')))!.category, 'groceries');
+  });
+
+  test('a payee renamed on screen keeps its category (found by its raw counterparty); a new choice follows', () async {
+    final o = reading(amount: 9900, at: DateTime(2026, 12, 10, 12), payee: 'acmefoods.4471@okbank');
+    await rec('sms:7', o);
+    var s = await source.load();
+    final before = s.txns.firstWhere((t) => t.amountMinor == 9900);
+    await source.chooseCategory(before.payeeRef!, Category.shopping);
+    // The model names it differently on a re-read: another display name.
+    final renamed = Observation.fromJson({...o.toJson(), 'merchantSuggestion': 'Acme Foods'});
+    await rec('sms:7', renamed);
+    s = await source.load();
+    final after = s.txns.firstWhere((t) => t.amountMinor == 9900);
+    expect(after.title, 'Acme Foods');
+    expect(after.payeeRef, isNot(before.payeeRef));
+    expect((after.category, after.categoryChosen), (Category.shopping, true));
+    expect(s.payees.of(after.payeeRef!).category, Category.shopping);
+    await source.chooseCategory(after.payeeRef!, Category.food);
+    s = await source.load();
+    expect(s.txns.firstWhere((t) => t.amountMinor == 9900).category, Category.food);
   });
 
   test('a payee category is kept per direction: a refund from Swiggy is not Swiggy spend', () async {
@@ -172,8 +196,8 @@ void main() {
     );
     var s = await source.load();
     final refund = s.txns.firstWhere((t) => t.credit && t.title == 'Swiggy');
-    expect(refund.categoryKey, 'payee:credit:swiggy');
-    await source.chooseCategory(refund.categoryKey!, Category.transfers);
+    expect((refund.payeeRef!.credit, refund.payeeRef!.key), (true, 'swiggy'));
+    await source.chooseCategory(refund.payeeRef!, Category.transfers);
     s = await source.load();
     expect(s.txns.where((t) => !t.credit && t.title == 'Swiggy').map((t) => t.category).toSet(), {Category.food});
     expect(s.txns.firstWhere((t) => t.credit && t.title == 'Swiggy').category, Category.transfers);

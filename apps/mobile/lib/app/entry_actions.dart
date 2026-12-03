@@ -8,7 +8,8 @@ import 'snapshot.dart';
 /// tells the screens to reload.
 abstract interface class EntryActions {
   /// Records a payment the user entered. With [EntryInput.category] the
-  /// category is remembered for its payee (or for the payment, without one).
+  /// category is remembered for its payee in payee memory (`PayeeRef.entered`),
+  /// in the same write, or for the payment without one.
   Future<EntrySaved> addEntry(EntryInput input);
 
   /// Changes the entry [entryId] (`TxnEntry.id`) to [input].
@@ -29,9 +30,11 @@ abstract interface class EntryActions {
 
   Future<void> restoreEntry(String entryId);
 
-  /// Remembers [category] for [key] (`Txn.categoryKey`); null forgets it,
-  /// so the model's or the keyword table's category shows again.
-  Future<void> chooseCategory(String key, Category? category);
+  /// Remembers [category] for the payment [txnId] alone (one with no payee:
+  /// a payee's category is payee memory's, `PayeeActions.chooseCategory`);
+  /// null forgets it, so the model's or the keyword table's category shows
+  /// again.
+  Future<void> choosePaymentCategory(String txnId, Category? category);
 }
 
 /// What the user entered for a payment.

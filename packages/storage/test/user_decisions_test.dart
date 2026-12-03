@@ -234,7 +234,15 @@ void main() {
       }
       await store.close();
       final raw = sqlite3.open(path);
-      for (final t in ['user_decisions', 'split_shares', 'splits', 'people', 'manual_entries', 'category_choices']) {
+      for (final t in [
+        'user_decisions',
+        'split_shares',
+        'splits',
+        'people',
+        'manual_entries',
+        'category_choices',
+        'payee_profiles',
+      ]) {
         raw.execute('DROP TABLE $t');
       }
       raw.execute('PRAGMA user_version = 1');
@@ -264,7 +272,7 @@ void main() {
 
       final after = sqlite3.open(path);
       // Upgraded to the current version (2 → 3 adds the split tables).
-      expect(after.select('PRAGMA user_version').single.values.single, 4);
+      expect(after.select('PRAGMA user_version').single.values.single, 5);
       for (final t in ['accounts', 'txns', 'evidence', 'upcoming']) {
         expect(after.select('SELECT * FROM "$t" ORDER BY 1').map((r) => r.values.toString()).toList(), before[t]);
       }

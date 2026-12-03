@@ -1203,10 +1203,356 @@ i1.GeneratedColumn<String> _column_52(String aliasedName) =>
       type: i1.DriftSqlType.string,
       $customConstraints: 'NOT NULL',
     );
+
+final class Schema5 extends i0.VersionedSchema {
+  Schema5({required super.database}) : super(version: 5);
+  @override
+  late final List<i1.DatabaseSchemaEntity> entities = [
+    observations,
+    accounts,
+    txns,
+    evidence,
+    upcoming,
+    userDecisions,
+    people,
+    splits,
+    splitShares,
+    manualEntries,
+    categoryChoices,
+    payeeProfiles,
+    evidenceMessage,
+    evidenceTxn,
+    evidenceReference,
+    evidenceTime,
+    splitSharesPerson,
+  ];
+  late final Shape0 observations = Shape0(
+    source: i0.VersionedTable(
+      entityName: 'observations',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(message_id)'],
+      columns: [
+        _column_0,
+        _column_1,
+        _column_2,
+        _column_3,
+        _column_4,
+        _column_5,
+        _column_6,
+        _column_7,
+        _column_8,
+        _column_9,
+        _column_10,
+        _column_11,
+        _column_12,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape1 accounts = Shape1(
+    source: i0.VersionedTable(
+      entityName: 'accounts',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(id)'],
+      columns: [_column_13, _column_14, _column_15, _column_16],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape2 txns = Shape2(
+    source: i0.VersionedTable(
+      entityName: 'txns',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(n)'],
+      columns: [
+        _column_17,
+        _column_18,
+        _column_19,
+        _column_20,
+        _column_21,
+        _column_22,
+        _column_23,
+        _column_24,
+        _column_7,
+        _column_25,
+        _column_26,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape3 evidence = Shape3(
+    source: i0.VersionedTable(
+      entityName: 'evidence',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: [],
+      columns: [
+        _column_27,
+        _column_0,
+        _column_28,
+        _column_29,
+        _column_1,
+        _column_30,
+        _column_31,
+        _column_32,
+        _column_5,
+        _column_33,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape4 upcoming = Shape4(
+    source: i0.VersionedTable(
+      entityName: 'upcoming',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(message_id)'],
+      columns: [_column_0, _column_19, _column_5, _column_24, _column_14],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape5 userDecisions = Shape5(
+    source: i0.VersionedTable(
+      entityName: 'user_decisions',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(message_id)'],
+      columns: [_column_0, _column_8, _column_9, _column_34],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape6 people = Shape6(
+    source: i0.VersionedTable(
+      entityName: 'people',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: [],
+      columns: [_column_27, _column_35, _column_36, _column_37],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape7 splits = Shape7(
+    source: i0.VersionedTable(
+      entityName: 'splits',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: [],
+      columns: [
+        _column_27,
+        _column_38,
+        _column_39,
+        _column_21,
+        _column_40,
+        _column_41,
+        _column_42,
+        _column_37,
+        _column_12,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape8 splitShares = Shape8(
+    source: i0.VersionedTable(
+      entityName: 'split_shares',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(split_id, person_id)'],
+      columns: [
+        _column_43,
+        _column_44,
+        _column_45,
+        _column_19,
+        _column_46,
+        _column_47,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape9 manualEntries = Shape9(
+    source: i0.VersionedTable(
+      entityName: 'manual_entries',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: [],
+      columns: [
+        _column_27,
+        _column_19,
+        _column_21,
+        _column_48,
+        _column_22,
+        _column_23,
+        _column_49,
+        _column_9,
+        _column_37,
+        _column_12,
+        _column_50,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape10 categoryChoices = Shape10(
+    source: i0.VersionedTable(
+      entityName: 'category_choices',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY("key")'],
+      columns: [_column_51, _column_52, _column_12],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape11 payeeProfiles = Shape11(
+    source: i0.VersionedTable(
+      entityName: 'payee_profiles',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(direction, payee_key)'],
+      columns: [
+        _column_21,
+        _column_53,
+        _column_54,
+        _column_55,
+        _column_56,
+        _column_57,
+        _column_58,
+        _column_59,
+        _column_60,
+        _column_37,
+        _column_12,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  final i1.Index evidenceMessage = i1.Index(
+    'evidence_message',
+    'CREATE INDEX evidence_message ON evidence (message_id)',
+  );
+  final i1.Index evidenceTxn = i1.Index(
+    'evidence_txn',
+    'CREATE INDEX evidence_txn ON evidence (txn_id)',
+  );
+  final i1.Index evidenceReference = i1.Index(
+    'evidence_reference',
+    'CREATE INDEX evidence_reference ON evidence (reference_key)',
+  );
+  final i1.Index evidenceTime = i1.Index(
+    'evidence_time',
+    'CREATE INDEX evidence_time ON evidence (occurred_at)',
+  );
+  final i1.Index splitSharesPerson = i1.Index(
+    'split_shares_person',
+    'CREATE INDEX split_shares_person ON split_shares (person_id)',
+  );
+}
+
+class Shape11 extends i0.VersionedTable {
+  Shape11({required super.source, required super.alias}) : super.aliased();
+  i1.GeneratedColumn<String> get direction =>
+      columnsByName['direction']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get payeeKey =>
+      columnsByName['payee_key']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get rawKey =>
+      columnsByName['raw_key']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get category =>
+      columnsByName['category']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<int> get categoryAt =>
+      columnsByName['category_at']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<int> get usualMinor =>
+      columnsByName['usual_minor']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<String> get displayName =>
+      columnsByName['display_name']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<int> get askedCategoryAt =>
+      columnsByName['asked_category_at']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<String> get fine =>
+      columnsByName['fine']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<int> get createdAt =>
+      columnsByName['created_at']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<int> get updatedAt =>
+      columnsByName['updated_at']! as i1.GeneratedColumn<int>;
+}
+
+i1.GeneratedColumn<String> _column_53(String aliasedName) =>
+    i1.GeneratedColumn<String>(
+      'payee_key',
+      aliasedName,
+      false,
+      type: i1.DriftSqlType.string,
+      $customConstraints: 'NOT NULL',
+    );
+i1.GeneratedColumn<String> _column_54(String aliasedName) =>
+    i1.GeneratedColumn<String>(
+      'raw_key',
+      aliasedName,
+      true,
+      type: i1.DriftSqlType.string,
+      $customConstraints: 'NULL',
+    );
+i1.GeneratedColumn<String> _column_55(String aliasedName) =>
+    i1.GeneratedColumn<String>(
+      'category',
+      aliasedName,
+      true,
+      type: i1.DriftSqlType.string,
+      $customConstraints: 'NULL',
+    );
+i1.GeneratedColumn<int> _column_56(String aliasedName) =>
+    i1.GeneratedColumn<int>(
+      'category_at',
+      aliasedName,
+      true,
+      type: i1.DriftSqlType.int,
+      $customConstraints: 'NULL',
+    );
+i1.GeneratedColumn<int> _column_57(String aliasedName) =>
+    i1.GeneratedColumn<int>(
+      'usual_minor',
+      aliasedName,
+      true,
+      type: i1.DriftSqlType.int,
+      $customConstraints: 'NULL',
+    );
+i1.GeneratedColumn<String> _column_58(String aliasedName) =>
+    i1.GeneratedColumn<String>(
+      'display_name',
+      aliasedName,
+      true,
+      type: i1.DriftSqlType.string,
+      $customConstraints: 'NULL',
+    );
+i1.GeneratedColumn<int> _column_59(String aliasedName) =>
+    i1.GeneratedColumn<int>(
+      'asked_category_at',
+      aliasedName,
+      true,
+      type: i1.DriftSqlType.int,
+      $customConstraints: 'NULL',
+    );
+i1.GeneratedColumn<String> _column_60(String aliasedName) =>
+    i1.GeneratedColumn<String>(
+      'fine',
+      aliasedName,
+      true,
+      type: i1.DriftSqlType.string,
+      $customConstraints: 'NULL',
+    );
 i0.MigrationStepWithVersion migrationSteps({
   required Future<void> Function(i1.Migrator m, Schema2 schema) from1To2,
   required Future<void> Function(i1.Migrator m, Schema3 schema) from2To3,
   required Future<void> Function(i1.Migrator m, Schema4 schema) from3To4,
+  required Future<void> Function(i1.Migrator m, Schema5 schema) from4To5,
 }) {
   return (currentVersion, database) async {
     switch (currentVersion) {
@@ -1225,6 +1571,11 @@ i0.MigrationStepWithVersion migrationSteps({
         final migrator = i1.Migrator(database, schema);
         await from3To4(migrator, schema);
         return 4;
+      case 4:
+        final schema = Schema5(database: database);
+        final migrator = i1.Migrator(database, schema);
+        await from4To5(migrator, schema);
+        return 5;
       default:
         throw ArgumentError.value('Unknown migration from $currentVersion');
     }
@@ -1235,10 +1586,12 @@ i1.OnUpgrade stepByStep({
   required Future<void> Function(i1.Migrator m, Schema2 schema) from1To2,
   required Future<void> Function(i1.Migrator m, Schema3 schema) from2To3,
   required Future<void> Function(i1.Migrator m, Schema4 schema) from3To4,
+  required Future<void> Function(i1.Migrator m, Schema5 schema) from4To5,
 }) => i0.VersionedSchema.stepByStepHelper(
   step: migrationSteps(
     from1To2: from1To2,
     from2To3: from2To3,
     from3To4: from3To4,
+    from4To5: from4To5,
   ),
 );

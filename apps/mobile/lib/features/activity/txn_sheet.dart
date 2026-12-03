@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
 import '../../app/entry_actions.dart';
+import '../../app/payee_memory.dart';
 import '../../app/review_actions.dart';
 import '../../app/snapshot.dart';
 import '../../app/split_actions.dart';
@@ -33,9 +34,10 @@ typedef TxnActionsBuilder = List<Widget> Function(BuildContext context, TxnDetai
 /// the sheet once the detail is loaded. With [decisions], the user's
 /// decisions behind the transaction show with Undo ([undoDecisions]). With
 /// [splits], it can be split with people ([knownPeople] are suggested), and
-/// its split edited or deleted. With [entries], its category can be changed
-/// (remembered for its payee), and a payment entered by hand edited
-/// ([accounts] and [txns] feed the entry sheet) or deleted (with Undo).
+/// its split edited or deleted. Its category can be changed: with [payees]
+/// (payee memory) for its payee, with [entries] for a payment with no payee.
+/// With [entries] a payment entered by hand can be edited ([accounts],
+/// [txns] and [payeeMemory] feed the entry sheet) or deleted (with Undo).
 Future<void> showTxnSheet(
   BuildContext context,
   Txn txn, {
@@ -45,6 +47,8 @@ Future<void> showTxnSheet(
   SplitActions? splits,
   List<String> knownPeople = const [],
   EntryActions? entries,
+  PayeeActions? payees,
+  PayeeMemory? payeeMemory,
   List<AccountChoice> accounts = const [],
   DateTime? trackedFrom,
   List<Txn> txns = const [],
@@ -65,6 +69,8 @@ Future<void> showTxnSheet(
         splits: splits,
         knownPeople: knownPeople,
         entries: entries,
+        payees: payees,
+        payeeMemory: payeeMemory,
         accounts: accounts,
         trackedFrom: trackedFrom,
         txns: txns,
@@ -85,6 +91,8 @@ class TxnSheet extends StatefulWidget {
     this.splits,
     this.knownPeople = const [],
     this.entries,
+    this.payees,
+    this.payeeMemory,
     this.accounts = const [],
     this.trackedFrom,
     this.txns = const [],
@@ -99,6 +107,10 @@ class TxnSheet extends StatefulWidget {
 
   /// Change the category; edit or delete a payment entered by hand.
   final EntryActions? entries;
+
+  /// Change the category of its payee (payee memory).
+  final PayeeActions? payees;
+  final PayeeMemory? payeeMemory;
   final List<AccountChoice> accounts;
   final DateTime? trackedFrom;
   final List<Txn> txns;
@@ -115,19 +127,28 @@ class _TxnSheetState extends State<TxnSheet> {
   late bool _chosen = widget.txn.categoryChosen;
   var _busy = false;
 
+  /// Where a category picked here is remembered: payee memory for its payee,
+  /// else the payment alone; null when neither can be written.
+  Future<void> Function(Category?)? get _remember {
+    final payee = widget.txn.payeeRef;
+    final payees = widget.payees;
+    if (payee != null) return payees == null ? null : (c) => payees.chooseCategory(payee, c);
+    final (entries, id) = (widget.entries, widget.txn.id);
+    return entries == null || id == null ? null : (c) => entries.choosePaymentCategory(id, c);
+  }
+
   /// Picks a category for the payment (remembered for its payee); Undo puts
   /// back the user's earlier choice, or the app's pick.
   Future<void> _changeCategory(BuildContext context) async {
-    final key = widget.txn.categoryKey;
-    final entries = widget.entries;
-    if (key == null || entries == null) return;
+    final remember = _remember;
+    if (remember == null) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
     final picked = await showCategoryPicker(context, widget.txn.copyWith(category: _category, categoryChosen: _chosen));
     if (picked == null || !mounted) return;
     final (category,) = picked;
     final before = _chosen ? _category : null;
     try {
-      await entries.chooseCategory(key, category);
+      await remember(category);
     } on Object catch (e) {
       debugPrint('Category change failed: ${e.runtimeType}');
       messenger?.showSnackBar(const SnackBar(content: Text("Couldn't change the category. Try again.")));
@@ -139,7 +160,7 @@ class _TxnSheetState extends State<TxnSheet> {
       if (category != null) _category = category;
       _chosen = category != null;
     });
-    final who = key.startsWith('payee:')
+    final who = widget.txn.payeeRef != null
         ? ' for every payment ${widget.txn.credit ? 'from' : 'to'} ${widget.txn.title}'
         : '';
     messenger?.showSnackBar(
@@ -152,7 +173,7 @@ class _TxnSheetState extends State<TxnSheet> {
           label: 'Undo',
           onPressed: () async {
             try {
-              await entries.chooseCategory(key, before);
+              await remember(before);
             } on Object catch (e) {
               debugPrint('Category undo failed: ${e.runtimeType}');
             }
@@ -172,6 +193,7 @@ class _TxnSheetState extends State<TxnSheet> {
       accounts: widget.accounts,
       trackedFrom: widget.trackedFrom,
       txns: widget.txns,
+      payees: widget.payeeMemory,
       editing: widget.txn.copyWith(category: _category, categoryChosen: _chosen),
     );
     if (done != null && navigator.mounted) navigator.pop();
@@ -352,7 +374,7 @@ class _TxnSheetState extends State<TxnSheet> {
                     _category.label,
                     detail: _chosen ? 'Your choice' : null,
                     key: const ValueKey('txn-category'),
-                    onTap: widget.entries == null || txn.categoryKey == null ? null : () => _changeCategory(context),
+                    onTap: _remember == null ? null : () => _changeCategory(context),
                   ),
                   if (txn.entry?.note case final note?) _Field(Icons.notes, 'Note', note),
                   _Field(Icons.auto_awesome_outlined, 'Read by', readerLabel(txn.source)),

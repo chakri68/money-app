@@ -10,7 +10,6 @@ export 'package:money_insights/money_insights.dart' hide balancesOf;
 /// `packages/insights`, never from ad hoc sums in a screen or loader).
 /// Pure Dart, so the web preview uses it too.
 Payment paymentOf(Txn t, {int index = 0}) {
-  final key = t.categoryKey;
   return Payment(
     // Sample transactions have no id: their position keeps ids unique.
     id: t.id ?? 'sample:$index',
@@ -18,8 +17,8 @@ Payment paymentOf(Txn t, {int index = 0}) {
     amountMinor: t.amountMinor,
     flow: t.credit ? MoneyFlow.income : MoneyFlow.spend,
     category: t.category.name,
-    // `payee:<direction>:<name>`; `txn:<id>` (no payee) is not a payee.
-    payeeKey: key != null && key.startsWith('payee:') ? key.substring(key.indexOf(':', 'payee:'.length) + 1) : null,
+    // Payee memory's key (the flow tells the direction).
+    payeeKey: t.payeeRef?.key,
     payee: t.title,
     account: t.account,
     shares: [

@@ -1,0 +1,74 @@
+/// Payee memory as the ledger stores it (foundation F2, ADR-005): one profile
+/// per payee and direction holding what the user chose or confirmed about
+/// them. Facts that follow from the payments (first and last seen, how many,
+/// the usual amount) are not stored: insights derives them from history.
+library;
+
+import 'package:money_ingestion/money_ingestion.dart' show Direction;
+
+/// A payee in one direction, as the app keys it: [name] is the payee's
+/// display-name key (the app normalises it), [raw] the raw counterparty's key
+/// of the payment it was seen on, if any. A profile is found by [name], else
+/// (the display name changed, e.g. a cleanup rule or the model renamed it) by
+/// [raw]. Equal by all three.
+final class PayeeKey {
+  const PayeeKey(this.direction, this.name, {this.raw});
+  final Direction direction;
+  final String name;
+  final String? raw;
+
+  @override
+  bool operator ==(Object o) => o is PayeeKey && o.direction == direction && o.name == name && o.raw == raw;
+  @override
+  int get hashCode => Object.hash(direction, name, raw);
+  @override
+  String toString() => 'PayeeKey(${direction.name}, $name${raw == null ? '' : ', raw $raw'})';
+}
+
+/// What the user chose or confirmed about one payee in one direction. Every
+/// field is optional: a cleared choice is null (the row stays).
+final class PayeeProfile {
+  const PayeeProfile({
+    required this.direction,
+    required this.key,
+    this.rawKey,
+    this.category,
+    this.categoryAt,
+    this.usualMinor,
+    this.displayName,
+    this.askedCategoryAt,
+    this.fine = const {},
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  final Direction direction;
+
+  /// The display-name key it is stored under.
+  final String key;
+
+  /// The raw counterparty key last given with a write, if any.
+  final String? rawKey;
+
+  /// The category the user chose for every payment with this payee in this
+  /// direction (`Category.name`), and when.
+  final String? category;
+  final DateTime? categoryAt;
+
+  /// An amount the user chose or confirmed as usual (paise, above zero). The
+  /// usual amount from history is insights' (the median); this is only what
+  /// the user said.
+  final int? usualMinor;
+
+  /// A name the user gave the payee, shown instead of the derived one.
+  final String? displayName;
+
+  /// When the user was last asked to pick its category (ask once).
+  final DateTime? askedCategoryAt;
+
+  /// Unusual-charge reasons (insights' `AnomalyReason.name`) the user said
+  /// are fine for this payee, and when.
+  final Map<String, DateTime> fine;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+}

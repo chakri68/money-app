@@ -5,6 +5,8 @@ library;
 import 'package:money_ingestion/money_ingestion.dart' show Direction;
 import 'package:money_reconciliation/money_reconciliation.dart' show Decision, manualMessageId;
 
+import 'payee_records.dart';
+
 /// What the user typed for a payment entered by hand.
 final class ManualInput {
   const ManualInput({
@@ -15,7 +17,7 @@ final class ManualInput {
     this.accountId,
     this.note,
     this.category,
-    this.payeeCategoryKey,
+    this.categoryPayee,
   });
 
   /// Above zero.
@@ -33,10 +35,11 @@ final class ManualInput {
   final String? note;
 
   /// A category the user picked (`Category.name`), remembered in the same
-  /// database transaction: for [payeeCategoryKey], or without one for the
-  /// entry itself (its message id, a key that survives delete and Undo).
+  /// database transaction: in payee memory for [categoryPayee], or without
+  /// one for the entry itself (its message id, a key that survives delete
+  /// and Undo).
   final String? category;
-  final String? payeeCategoryKey;
+  final PayeeKey? categoryPayee;
 }
 
 /// A stored payment entered by hand.

@@ -148,20 +148,14 @@ void main() {
     expect((await store.posted()).map((t) => t.id).toSet(), {saved.txnId, id});
   });
 
-  test('category choices: set, replace, forget', () async {
-    await store.chooseCategory('payee:debit:corner shop', 'food');
-    await store.chooseCategory('payee:debit:corner shop', 'groceries');
+  test('payment category choices: set, replace, forget; payee keys are refused (payee memory)', () async {
+    await store.chooseCategory('txn:txn:9', 'food');
     await store.chooseCategory('txn:txn:9', 'bills');
-    expect(await store.categoryChoices(), {'payee:debit:corner shop': 'groceries', 'txn:txn:9': 'bills'});
-    await store.chooseCategory('payee:debit:corner shop', null);
-    expect(await store.categoryChoices(), {'txn:txn:9': 'bills'});
-  });
-
-  test('a payee key from before directions reads as both, and splits on the first change', () async {
-    await store.chooseCategory('payee:swiggy', 'groceries'); // as stored by the first build
-    expect(await store.categoryChoices(), {'payee:debit:swiggy': 'groceries', 'payee:credit:swiggy': 'groceries'});
-    await store.chooseCategory('payee:credit:swiggy', null);
-    expect(await store.categoryChoices(), {'payee:debit:swiggy': 'groceries'});
+    await store.chooseCategory('manual:3', 'food');
+    expect(await store.categoryChoices(), {'txn:txn:9': 'bills', 'manual:3': 'food'});
+    await store.chooseCategory('txn:txn:9', null);
+    expect(await store.categoryChoices(), {'manual:3': 'food'});
+    expect(() => store.chooseCategory('payee:debit:corner shop', 'food'), throwsArgumentError);
   });
 
   test('two ₹200 payments: an entry with no account and an unrelated SMS stay two (review, Not the same)', () async {
@@ -308,13 +302,15 @@ void main() {
         direction: Direction.debit,
         occurredAt: _at,
         payee: 'X',
-      ).withCategory('food', 'payee:debit:x'),
+      ).withCategory('food', const PayeeKey(Direction.debit, 'x', raw: 'x')),
     );
     final b = await store.addManual(
       ManualInput(amountMinor: 200, direction: Direction.debit, occurredAt: _at).withCategory('bills', null),
     );
     expect(a.txnId, isNotNull);
-    expect(await store.categoryChoices(), {'payee:debit:x': 'food', b.entry.messageId: 'bills'});
+    expect(await store.categoryChoices(), {b.entry.messageId: 'bills'});
+    final p = (await store.payeeProfile(const PayeeKey(Direction.debit, 'x')))!;
+    expect((p.category, p.rawKey, p.categoryAt), ('food', 'x', fixedClock));
   });
 
   test('an edit that now looks like a recorded payment says so', () async {
@@ -350,7 +346,7 @@ void main() {
       await s.saveSplit(id, method: SplitMethod.equal, yourMinor: 500, shares: const [ShareInput('Asha', 500)]);
       await s.close();
       final raw = sqlite3.open(path);
-      for (final t in ['manual_entries', 'category_choices']) {
+      for (final t in ['manual_entries', 'category_choices', 'payee_profiles']) {
         raw.execute('DROP TABLE $t');
       }
       raw.execute('PRAGMA user_version = 3');
@@ -372,10 +368,10 @@ void main() {
 
       s = LedgerStore.open(NativeDatabase(File(path)), clock: () => fixedClock);
       expect(await s.categoryChoices(), isEmpty);
-      await s.chooseCategory('payee:asha', 'food');
+      await s.chooseCategory('txn:txn:1', 'food');
       await s.close();
       final after = sqlite3.open(path);
-      expect(after.select('PRAGMA user_version').single.values.single, 4);
+      expect(after.select('PRAGMA user_version').single.values.single, 5);
       for (final t in tables) {
         expect(
           after.select('SELECT * FROM "$t" ORDER BY 1').map((r) => r.values.toString()).toList(),
@@ -400,7 +396,7 @@ void main() {
       raw.close();
       s = LedgerStore.open(NativeDatabase(File(path)), clock: () => fixedClock);
       expect((await s.manualEntry(1))!.payee, 'Corner shop');
-      await s.chooseCategory('payee:corner shop', 'food');
+      await s.chooseCategory('manual:1', 'food');
       await s.close();
     });
   });
@@ -415,7 +411,7 @@ void main() {
       await s.record(message('sms:1', o), o);
       await s.close();
       final raw = sqlite3.open(path);
-      for (final t in ['manual_entries', 'category_choices']) {
+      for (final t in ['manual_entries', 'category_choices', 'payee_profiles']) {
         raw.execute('DROP TABLE $t');
       }
       raw.execute('PRAGMA user_version = 3');
@@ -424,8 +420,8 @@ void main() {
         for (var i = 0; i < 2; i++)
           LedgerStore.openReady(() => NativeDatabase.createInBackground(File(path), setup: _plainForTests)),
       ]);
-      await Future.wait([stores[0].addManual(input()), stores[1].chooseCategory('payee:debit:a', 'food')]);
-      expect(await stores[1].categoryChoices(), {'payee:debit:a': 'food'}, reason: 'round $round');
+      await Future.wait([stores[0].addManual(input()), stores[1].chooseCategory('txn:txn:1', 'food')]);
+      expect(await stores[1].categoryChoices(), {'txn:txn:1': 'food'}, reason: 'round $round');
       expect((await stores[0].posted()), hasLength(2), reason: 'round $round');
       for (final x in stores) {
         await x.close();
@@ -448,7 +444,7 @@ void main() {
 final _at = DateTime.utc(2026, 11, 20, 10);
 
 extension on ManualInput {
-  ManualInput withCategory(String category, String? payeeKey) => ManualInput(
+  ManualInput withCategory(String category, PayeeKey? key) => ManualInput(
     amountMinor: amountMinor,
     direction: direction,
     occurredAt: occurredAt,
@@ -456,7 +452,7 @@ extension on ManualInput {
     accountId: accountId,
     note: note,
     category: category,
-    payeeCategoryKey: payeeKey,
+    categoryPayee: key,
   );
 }
 

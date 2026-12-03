@@ -1,0 +1,319 @@
+// All payees, readings and amounts in this file are synthetic test data.
+import 'dart:io';
+
+import 'package:drift/drift.dart' show driftRuntimeOptions, QueryExecutor;
+import 'package:drift/native.dart';
+import 'package:drift_dev/api/migrations_native.dart';
+import 'package:money_ingestion/money_ingestion.dart';
+import 'package:money_domain/money_domain.dart' show SplitMethod;
+import 'package:money_storage/money_storage.dart';
+import 'package:sqlite3/sqlite3.dart';
+import 'package:test/test.dart';
+
+import 'drift/ledger/generated/schema.dart';
+import 'drift/ledger/generated/schema_v4.dart' show DatabaseAtV4;
+import 'ledger_store_test.dart' show fixedClock, message, reading, t0;
+
+const shop = PayeeKey(Direction.debit, 'corner shop', raw: 'cornershop.123@okbank');
+
+void main() {
+  driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+
+  group('payee memory', () {
+    late LedgerStore store;
+    var now = fixedClock;
+    setUp(() {
+      now = fixedClock;
+      store = LedgerStore.open(NativeDatabase.memory(), clock: () => now);
+    });
+    tearDown(() => store.close());
+
+    test('nothing chosen: no profile', () async {
+      expect(await store.payeeProfile(shop), isNull);
+      expect(await store.payeeProfiles([shop]), isEmpty);
+      expect(await store.payeeProfiles(), isEmpty);
+    });
+
+    test('each typed write sets its field and keeps the others', () async {
+      await store.setPayeeCategory(shop, 'groceries');
+      now = fixedClock.add(const Duration(hours: 1));
+      await store.setPayeeUsualAmount(shop, 25000);
+      await store.setPayeeDisplayName(shop, '  Corner Store ');
+      await store.markPayeeAsked(shop);
+      await store.setPayeeFine(shop, 'farAboveUsual', fine: true);
+      await store.setPayeeFine(shop, 'oddHour', fine: true);
+      await store.setPayeeFine(shop, 'oddHour', fine: false);
+      final p = (await store.payeeProfile(shop))!;
+      expect(p.direction, Direction.debit);
+      expect(p.key, 'corner shop');
+      expect(p.rawKey, 'cornershop.123@okbank');
+      expect(p.category, 'groceries');
+      expect(p.categoryAt, fixedClock);
+      expect(p.usualMinor, 25000);
+      expect(p.displayName, 'Corner Store');
+      expect(p.askedCategoryAt, now);
+      expect(p.fine, {'farAboveUsual': now});
+      expect(p.createdAt, fixedClock);
+      expect(p.updatedAt, now);
+
+      await store.setPayeeCategory(shop, null);
+      await store.setPayeeUsualAmount(shop, null);
+      await store.setPayeeDisplayName(shop, ' ');
+      final cleared = (await store.payeeProfile(shop))!;
+      expect((cleared.category, cleared.categoryAt, cleared.usualMinor, cleared.displayName), (null, null, null, null));
+      expect(cleared.fine, {'farAboveUsual': now}, reason: 'other fields stay');
+    });
+
+    test('directions are apart: a refund from a shop does not move its spend', () async {
+      await store.setPayeeCategory(shop, 'groceries');
+      const refund = PayeeKey(Direction.credit, 'corner shop');
+      expect(await store.payeeProfile(refund), isNull);
+      await store.setPayeeCategory(refund, 'transfers');
+      expect((await store.payeeProfile(shop))!.category, 'groceries');
+      expect((await store.payeeProfile(refund))!.category, 'transfers');
+    });
+
+    test('a renamed payee is found by its raw key; a write copies the profile to the new name', () async {
+      await store.setPayeeCategory(shop, 'groceries');
+      const renamed = PayeeKey(Direction.debit, 'corner store', raw: 'cornershop.123@okbank');
+      expect((await store.payeeProfile(renamed))!.category, 'groceries');
+      expect(await store.payeeProfile(const PayeeKey(Direction.debit, 'corner store')), isNull);
+      expect(
+        await store.payeeProfile(const PayeeKey(Direction.credit, 'corner store', raw: 'cornershop.123@okbank')),
+        isNull,
+      );
+
+      await store.setPayeeUsualAmount(renamed, 9900);
+      final all = await store.payeeProfiles();
+      final now = all[const PayeeKey(Direction.debit, 'corner store', raw: 'cornershop.123@okbank')]!;
+      expect((now.category, now.categoryAt, now.usualMinor), ('groceries', fixedClock, 9900));
+      // The old one stays: another payee may still show under that name.
+      final old = all[const PayeeKey(Direction.debit, 'corner shop', raw: 'cornershop.123@okbank')]!;
+      expect((old.category, old.usualMinor), ('groceries', null));
+      expect(all, hasLength(2));
+    });
+
+    test('the name key wins over a raw match; a raw match picks the newest', () async {
+      await store.setPayeeCategory(const PayeeKey(Direction.debit, 'a', raw: 'r'), 'food');
+      now = now.add(const Duration(minutes: 1));
+      await store.setPayeeCategory(const PayeeKey(Direction.debit, 'b', raw: 'r'), 'bills');
+      expect((await store.payeeProfile(const PayeeKey(Direction.debit, 'a', raw: 'r')))!.category, 'food');
+      expect((await store.payeeProfile(const PayeeKey(Direction.debit, 'c', raw: 'r')))!.category, 'bills');
+    });
+
+    test('a usual amount must be above zero', () async {
+      expect(() => store.setPayeeUsualAmount(shop, 0), throwsArgumentError);
+      expect(await store.payeeProfile(shop), isNull);
+    });
+  });
+
+  group('schema version 5 (payee memory) on a file', () {
+    late Directory dir;
+    late String path;
+    setUp(() {
+      dir = Directory.systemTemp.createTempSync('payee_test');
+      path = '${dir.path}/ledger.db';
+    });
+    tearDown(() => dir.deleteSync(recursive: true));
+
+    /// A ledger with data and Task 9's category choices, at schema 4: its
+    /// tables, indexes and version are exactly those of a v4 file (checked
+    /// against one created from the v4 schema).
+    Future<void> v4File() async {
+      final s = LedgerStore.open(NativeDatabase(File(path)), clock: () => fixedClock);
+      final o = reading(amount: 1000);
+      await s.record(message('sms:1', o), o);
+      final id = (await s.observation('sms:1'))!.txnId!;
+      await s.saveSplit(id, method: SplitMethod.equal, yourMinor: 500, shares: const [ShareInput('Asha', 500)]);
+      await s.addManual(
+        ManualInput(amountMinor: 700, direction: Direction.debit, occurredAt: t0, payee: 'Chai stall', note: 'n'),
+      );
+      await s.close();
+      final raw = sqlite3.open(path);
+      raw.execute('DROP TABLE payee_profiles');
+      raw.execute('PRAGMA user_version = 4');
+      final rows = {
+        'payee:debit:corner shop': ('groceries', 1),
+        'payee:credit:corner shop': ('transfers', 2),
+        'payee:swiggy': ('food', 3), // the first build's, both directions
+        'payee:debit:swiggy': ('groceries', 4), // its own choice wins for debits
+        'txn:$id': ('bills', 5),
+        'manual:1': ('food', 6),
+      };
+      for (final MapEntry(:key, value: (c, at)) in rows.entries) {
+        raw.execute('INSERT INTO category_choices (key, category, updated_at) VALUES (?, ?, ?)', [key, c, at]);
+      }
+      raw.close();
+    }
+
+    /// Tables (columns: name, type, not null, primary key) and indexes
+    /// (columns), compared by structure: drift words the DDL text of its
+    /// schema snapshots differently from a live create.
+    Set<String> schemaOf(String file) {
+      final db = sqlite3.open(file);
+      try {
+        final out = <String>{};
+        for (final r in db.select("SELECT type, name, tbl_name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'")) {
+          final name = r['name'] as String;
+          if (r['type'] == 'table') {
+            final cols = db
+                .select('PRAGMA table_info("$name")')
+                .map((c) => '${c['name']} ${c['type']} ${c['notnull']} ${c['pk']}');
+            out.add('table $name ${cols.join(', ')}');
+          } else {
+            final cols = db.select('PRAGMA index_info("$name")').map((c) => c['name']);
+            out.add('${r['type']} $name on ${r['tbl_name']} (${cols.join(', ')})');
+          }
+        }
+        return out;
+      } finally {
+        db.close();
+      }
+    }
+
+    test('the test file is a real v4 file', () async {
+      await v4File();
+      final reference = '${dir.path}/v4.db';
+      final v4 = DatabaseAtV4(NativeDatabase(File(reference)));
+      await v4.customSelect('SELECT 1').get();
+      await v4.close();
+      expect(schemaOf(path), schemaOf(reference));
+      final raw = sqlite3.open(reference);
+      expect(raw.select('PRAGMA user_version').single.values.single, 4);
+      raw.close();
+    });
+
+    const tables = [
+      'observations',
+      'accounts',
+      'txns',
+      'evidence',
+      'upcoming',
+      'user_decisions',
+      'people',
+      'splits',
+      'split_shares',
+      'manual_entries',
+      'category_choices',
+    ];
+
+    Map<String, List<String>> dump(String file) {
+      final db = sqlite3.open(file);
+      try {
+        return {
+          for (final t in tables)
+            t: db.select('SELECT * FROM "$t" ORDER BY 1').map((r) => r.values.toString()).toList(),
+        };
+      } finally {
+        db.close();
+      }
+    }
+
+    Future<void> expectMoved(LedgerStore s, {bool written = false}) async {
+      final all = await s.payeeProfiles();
+      String? cat(Direction d, String k) => all[PayeeKey(d, k)]?.category;
+      expect(all, hasLength(4));
+      expect(cat(Direction.debit, 'corner shop'), 'groceries');
+      expect(cat(Direction.credit, 'corner shop'), 'transfers');
+      expect(cat(Direction.debit, 'swiggy'), 'groceries');
+      expect(cat(Direction.credit, 'swiggy'), 'food');
+      final p = all[const PayeeKey(Direction.debit, 'corner shop')]!;
+      expect((p.categoryAt, p.createdAt), (_ms(1), _ms(1)));
+      if (!written) expect(p.updatedAt, _ms(1));
+      // Per-payment choices stay where they were; payee rows are no longer read.
+      final txnId = (await s.observation('sms:1'))!.txnId!;
+      expect(await s.categoryChoices(), {'txn:$txnId': 'bills', 'manual:1': 'food'});
+    }
+
+    test('a v4 ledger upgrades in place: data kept, payee choices moved, old rows kept', () async {
+      await v4File();
+      final before = dump(path);
+      var s = LedgerStore.open(NativeDatabase(File(path)), clock: () => fixedClock);
+      await expectMoved(s);
+      await s.close();
+      final raw = sqlite3.open(path);
+      expect(raw.select('PRAGMA user_version').single.values.single, 5);
+      raw.close();
+      expect(dump(path), before, reason: 'no row of the v4 tables changed, category_choices included');
+      s = LedgerStore.open(NativeDatabase(File(path)), clock: () => fixedClock);
+      await s.setPayeeCategory(const PayeeKey(Direction.debit, 'swiggy'), 'shopping');
+      expect((await s.payeeProfile(const PayeeKey(Direction.debit, 'swiggy')))!.category, 'shopping');
+      expect((await s.payeeProfile(const PayeeKey(Direction.credit, 'swiggy')))!.category, 'food');
+      await s.close();
+    });
+
+    test(
+      'a 4 → 5 upgrade cut short (table made, rows partly copied, version 4) completes; nothing overwritten',
+      () async {
+        await v4File();
+        final raw = sqlite3.open(path);
+        raw.execute(
+          'CREATE TABLE payee_profiles (direction TEXT NOT NULL, payee_key TEXT NOT NULL, raw_key TEXT NULL, '
+          'category TEXT NULL, category_at INTEGER NULL, usual_minor INTEGER NULL, display_name TEXT NULL, '
+          'asked_category_at INTEGER NULL, fine TEXT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, '
+          'PRIMARY KEY (direction, payee_key))',
+        );
+        raw.execute(
+          "INSERT INTO payee_profiles (direction, payee_key, category, category_at, created_at, updated_at) "
+          "VALUES ('debit', 'corner shop', 'groceries', 1, 1, 1)",
+        );
+        raw.close();
+        final s = LedgerStore.open(NativeDatabase(File(path)), clock: () => fixedClock);
+        await expectMoved(s);
+        await s.close();
+      },
+    );
+
+    test('the copy is idempotent: running it again changes nothing', () async {
+      await v4File();
+      var s = LedgerStore.open(NativeDatabase(File(path)), clock: () => fixedClock);
+      await s.setPayeeCategory(const PayeeKey(Direction.debit, 'corner shop'), null); // forgotten after the upgrade
+      await s.close();
+      final raw = sqlite3.open(path);
+      raw.execute('PRAGMA user_version = 4');
+      raw.close();
+      s = LedgerStore.open(NativeDatabase(File(path)), clock: () => fixedClock);
+      expect((await s.payeeProfile(const PayeeKey(Direction.debit, 'corner shop')))!.category, isNull);
+      await s.close();
+    });
+
+    test('two engines opening a v4 ledger at once both upgrade it', () async {
+      for (var round = 0; round < 5; round++) {
+        await v4File();
+        QueryExecutor connect() => NativeDatabase.createInBackground(File(path), setup: _plainForTests);
+        final stores = await Future.wait([LedgerStore.openReady(connect), LedgerStore.openReady(connect)]);
+        await Future.wait([
+          stores[0].setPayeeUsualAmount(const PayeeKey(Direction.debit, 'corner shop'), 100),
+          stores[1].payeeProfiles(),
+        ]);
+        await expectMoved(stores[1], written: true);
+        expect((await stores[1].payeeProfile(const PayeeKey(Direction.debit, 'corner shop')))!.usualMinor, 100);
+        for (final x in stores) {
+          await x.close();
+        }
+        File(path).deleteSync();
+        for (final f in dir.listSync()) {
+          f.deleteSync();
+        }
+      }
+    });
+  });
+
+  test('migrations 4 → 5 (and from 1, 2, 3) give exactly the version-5 schema', () async {
+    final verifier = SchemaVerifier(GeneratedHelper());
+    for (final from in [1, 2, 3, 4]) {
+      final schema = await verifier.schemaAt(from);
+      final db = LedgerDatabase(schema.newConnection());
+      await verifier.migrateAndValidate(db, 5);
+      await db.close();
+    }
+  });
+}
+
+DateTime _ms(int ms) => DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true);
+
+/// Test-only plaintext connection (production code always passes a key).
+void _plainForTests(Database db) {
+  db.execute('PRAGMA busy_timeout = 5000');
+  db.execute('PRAGMA journal_mode = WAL');
+}

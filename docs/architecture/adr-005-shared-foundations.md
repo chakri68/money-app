@@ -20,7 +20,7 @@ Features depend on foundations, never on each other.
 | # | Foundation | Owner module | What it owns |
 |---|---|---|---|
 | F1 | **Insights** | `packages/insights` (pure Dart) | Every money computation over posted payments: `Period` (day/week/month/quarter/year/custom, local midnight, like for like), `SpendQuery` → `evaluate` (measures, group-by, filters, exclusions, amount bounds), `monthToDate` (the Overview's figures), budget state, recurrences, anomaly reasons, digests, split balances (`balancesOf`, `netBalances`) and settlement transfers |
-| F2 | **Payee memory** | `packages/storage` + `lib/app/payee_memory.dart` | One profile per (direction, payee key): category choice, usual amount, display name, first/last seen |
+| F2 | **Payee memory** | `packages/storage` + `lib/app/payee_memory.dart` | One profile per (direction, payee key) of what the user chose: category, a confirmed usual amount, display name, asked-about-category, "this is fine" reasons; first/last seen, count and median from insights (`payeeFacts`) |
 | F3 | **Nudges** | `lib/app/nudges/` + Kotlin `Notifier` | The only path to a notification: dedupe, rate limit, quiet hours, per-kind toggles, lock-screen redaction |
 | F4 | **Routes** | `lib/app/routes.dart` | The only way to open a screen from outside (widget, tile, shortcut, notification, share) |
 | F5 | **Prefs** | `lib/app/prefs.dart` | Typed, versioned settings with defaults, readable by headless jobs |

@@ -5,9 +5,10 @@ import 'package:money_domain/money_domain.dart' show checkSplit;
 
 import '../app/categories.dart';
 import '../app/entry_actions.dart';
-import '../app/insights.dart' show monthToDate, paymentsOf;
+import '../app/insights.dart' show AnomalyReason, monthToDate, paymentsOf;
 import '../app/money_source.dart';
 import '../app/payee.dart';
+import '../app/payee_memory.dart';
 import '../app/review_actions.dart';
 import '../app/split_actions.dart';
 import '../app/snapshot.dart';
@@ -24,7 +25,7 @@ enum SampleState { data, empty, loading, unavailable }
 /// (until the preview reloads), and it notifies so the screens reload, as
 /// the ledger source does.
 class SampleMoneySource extends ChangeNotifier
-    implements MoneySource, TxnDetailSource, ReviewActions, MessageReader, SplitActions, EntryActions {
+    implements MoneySource, TxnDetailSource, ReviewActions, MessageReader, SplitActions, EntryActions, PayeeActions {
   SampleMoneySource([this.state = SampleState.data]) {
     // One payment entered by hand (cash, with a note), so its sheet shows
     // Edit and Delete.
@@ -56,8 +57,11 @@ class SampleMoneySource extends ChangeNotifier
   /// is deleted.
   final _entries = <String, (EntryInput, bool)>{};
 
-  /// Categories the user chose, by `Txn.categoryKey`.
-  final _choices = <String, Category>{};
+  /// Categories the user chose for one payment (no payee), by transaction id.
+  final _paymentChoices = <String, Category>{};
+
+  /// Payee memory: what the user chose per payee.
+  final _payees = <PayeeRef, PayeeChoices>{};
 
   /// The user's decisions, by review item id.
   final _decisions = <String, Settlement>{};
@@ -144,13 +148,20 @@ class SampleMoneySource extends ChangeNotifier
       ],
       trackedFrom: s.trackedFrom,
       accounts: sampleAccounts,
+      payeeChoices: Map.unmodifiable(_payees),
     );
   }
 
   /// [t] with the category the user chose for it (or its payee).
   Txn _chosen(Txn t) {
-    final chosen = _choices[t.categoryKey];
-    return chosen == null ? t : t.copyWith(category: chosen, categoryChosen: true);
+    final payee = t.payeeRef;
+    final (category, chosen) = shownCategory(
+      forPayment: t.id == null ? null : _paymentChoices[t.id],
+      payee: payee == null ? null : _payees[payee],
+      text: null,
+      credit: t.credit,
+    );
+    return chosen ? t.copyWith(category: category, categoryChosen: true) : t;
   }
 
   static Txn _entryTxn(String id, EntryInput i) {
@@ -167,7 +178,7 @@ class SampleMoneySource extends ChangeNotifier
       source: TxnSource.manual,
       verified: false,
       entry: TxnEntry(id: id, payee: i.payee, accountId: i.accountId, note: i.note),
-      categoryKey: payeeCategoryKey(name, credit: i.credit) ?? 'txn:entry-$id',
+      named: name != null,
     );
   }
 
@@ -199,8 +210,12 @@ class SampleMoneySource extends ChangeNotifier
   void _remember(EntryInput input, String id) {
     final category = input.category;
     if (category == null) return;
-    final key = _entryTxn(id, input).categoryKey;
-    if (key != null) _choices[key] = category;
+    final t = _entryTxn(id, input);
+    if (t.payeeRef case final payee?) {
+      _update(payee, (c) => _with(c, category: () => category));
+    } else {
+      _paymentChoices[t.id!] = category;
+    }
   }
 
   @override
@@ -220,14 +235,60 @@ class SampleMoneySource extends ChangeNotifier
   }
 
   @override
-  Future<void> chooseCategory(String key, Category? category) async {
+  Future<void> choosePaymentCategory(String txnId, Category? category) async {
     if (category == null) {
-      _choices.remove(key);
+      _paymentChoices.remove(txnId);
     } else {
-      _choices[key] = category;
+      _paymentChoices[txnId] = category;
     }
     notifyListeners();
   }
+
+  // Payee memory, in memory (found by name only; the ledger also finds a
+  // renamed payee by its raw counterparty).
+
+  @override
+  Future<void> chooseCategory(PayeeRef payee, Category? category) async =>
+      _update(payee, (c) => _with(c, category: () => category));
+
+  @override
+  Future<void> setUsualAmount(PayeeRef payee, int? amountMinor) async {
+    if (amountMinor != null && amountMinor <= 0) throw ArgumentError.value(amountMinor, 'amountMinor');
+    _update(payee, (c) => _with(c, usualMinor: () => amountMinor));
+  }
+
+  @override
+  Future<void> rename(PayeeRef payee, String? name) async {
+    final n = name?.trim();
+    _update(payee, (c) => _with(c, displayName: () => n == null || n.isEmpty ? null : n));
+  }
+
+  @override
+  Future<void> markAsked(PayeeRef payee) async => _update(payee, (c) => _with(c, askedCategoryAt: DateTime.now));
+
+  @override
+  Future<void> setFine(PayeeRef payee, AnomalyReason reason, {required bool fine}) async =>
+      _update(payee, (c) => _with(c, fine: fine ? {...c.fine, reason} : ({...c.fine}..remove(reason))));
+
+  void _update(PayeeRef payee, PayeeChoices Function(PayeeChoices) change) {
+    _payees[payee] = change(_payees[payee] ?? PayeeChoices.none);
+    notifyListeners();
+  }
+
+  static PayeeChoices _with(
+    PayeeChoices c, {
+    Category? Function()? category,
+    int? Function()? usualMinor,
+    String? Function()? displayName,
+    DateTime? Function()? askedCategoryAt,
+    Set<AnomalyReason>? fine,
+  }) => PayeeChoices(
+    category: category == null ? c.category : category(),
+    usualMinor: usualMinor == null ? c.usualMinor : usualMinor(),
+    displayName: displayName == null ? c.displayName : displayName(),
+    askedCategoryAt: askedCategoryAt == null ? c.askedCategoryAt : askedCategoryAt(),
+    fine: fine ?? c.fine,
+  );
 
   static Txn _paymentTxn(String itemId, ReviewItem item) => Txn(
     id: 'decided-$itemId',

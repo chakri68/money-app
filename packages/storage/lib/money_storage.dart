@@ -6,4 +6,5 @@ export 'src/connection.dart';
 export 'src/database.dart' show LedgerDatabase;
 export 'src/ledger_store.dart';
 export 'src/manual_records.dart';
+export 'src/payee_records.dart';
 export 'src/split_records.dart';

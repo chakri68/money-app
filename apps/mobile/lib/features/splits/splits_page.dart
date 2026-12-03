@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
 import '../../app/entry_actions.dart';
+import '../../app/payee_memory.dart';
 import '../../app/money_view.dart';
 import '../../app/review_actions.dart';
 import '../../app/snapshot.dart';
@@ -26,6 +27,8 @@ class SplitsPage extends StatelessWidget {
     this.decisions,
     this.knownPeople = const [],
     this.entries,
+    this.payees,
+    this.payeeMemory,
     this.accounts = const [],
     this.trackedFrom,
   });
@@ -42,6 +45,10 @@ class SplitsPage extends StatelessWidget {
 
   /// Change a category, edit or delete a payment entered by hand (its sheet).
   final EntryActions? entries;
+
+  /// Change a payee's category (payee memory), from a payment's sheet.
+  final PayeeActions? payees;
+  final PayeeMemory? payeeMemory;
   final List<AccountChoice> accounts;
 
   /// The first day counted: payments entered by hand start there.
@@ -153,6 +160,8 @@ class SplitsPage extends StatelessWidget {
         splits: actions,
         knownPeople: knownPeople,
         entries: entries,
+        payees: payees,
+        payeeMemory: payeeMemory,
         accounts: accounts,
         trackedFrom: trackedFrom,
         txns: txns,

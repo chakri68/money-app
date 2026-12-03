@@ -4,11 +4,11 @@ import 'package:money_ingestion/money_ingestion.dart';
 import 'package:money_reconciliation/money_reconciliation.dart';
 import 'package:money_storage/money_storage.dart';
 
-import '../app/categories.dart';
 import '../app/entry_actions.dart';
-import '../app/insights.dart' show monthToDate, paymentsOf;
+import '../app/insights.dart' show AnomalyReason, monthToDate, paymentsOf;
 import '../app/money_source.dart';
 import '../app/payee.dart';
+import '../app/payee_memory.dart' hide PayeeProfile;
 import '../app/review_actions.dart';
 import '../app/snapshot.dart';
 import '../app/split_actions.dart';
@@ -50,35 +50,46 @@ Future<MoneySnapshot> snapshotFromLedger(
   final today = DateTime(now.year, now.month, now.day);
   final posted = await ledger.postedBetween(since: trackFrom);
   final stored = {for (final x in await ledger.splits()) x.txnId: x};
+  // Categories chosen for one payment (no payee), and payee memory for the
+  // payees of the payments listed.
   final choices = await ledger.categoryChoices();
+  String? nameOf(PostedTxn p) => displayPayee(p.txn.counterparty, merchant: p.merchant);
+  final payeeChoices = await payeeChoicesOf(ledger, [
+    for (final p in posted)
+      ?PayeeRef.named(nameOf(p), credit: p.txn.direction == Direction.credit, raw: p.txn.counterparty),
+  ]);
 
   final txns = <Txn>[];
   for (final p in posted) {
     final t = p.txn;
     final at = t.occurredAt.toLocal();
     final credit = t.direction == Direction.credit;
-    final name = displayPayee(t.counterparty, merchant: p.merchant);
-    // The user's choice (for this payment, else for its payee) wins; then
-    // the model's category; the keyword table is the fallback.
-    final key = payeeCategoryKey(name, credit: credit) ?? txnCategoryKey(t.id);
+    final name = nameOf(p);
+    final payee = PayeeRef.named(name, credit: credit, raw: t.counterparty);
     final entry = p.manual;
-    // An entry's own choice (made without a payee) is keyed by the entry, so
-    // it survives review and Undo.
-    final chosen = categoryNamed(
-      choices[txnCategoryKey(t.id)] ?? (entry == null ? null : choices[entry.messageId]) ?? choices[key],
+    // The user's choice (for this payment, else for its payee) wins; then
+    // the model's category; the keyword table is the fallback. An entry's
+    // own choice (made without a payee) is keyed by the entry, so it
+    // survives review and Undo.
+    final (category, chosen) = shownCategory(
+      forPayment: categoryNamed(choices[txnCategoryKey(t.id)] ?? (entry == null ? null : choices[entry.messageId])),
+      payee: payee == null ? null : payeeChoices[payee],
+      suggested: p.category,
+      text: [?p.merchant, ?t.counterparty].join(' '),
+      credit: credit,
     );
     txns.add(
       Txn(
         id: t.id,
         at: at,
         title: name ?? (credit ? 'Money received' : 'Payment'),
+        named: name != null,
         payee: t.counterparty,
         merchant: p.merchant,
         amountMinor: t.amountMinor,
         credit: credit,
-        category: chosen ?? categoryOf([?p.merchant, ?t.counterparty].join(' '), credit: credit, suggested: p.category),
-        categoryKey: key,
-        categoryChosen: chosen != null,
+        category: category,
+        categoryChosen: chosen,
         account: accountLabel(p.account) ?? (entry?.accountId == cashAccountId ? 'Cash' : null),
         source: sourceOf(p.readers),
         verified: t.verified,
@@ -200,6 +211,7 @@ Future<MoneySnapshot> snapshotFromLedger(
     review: review,
     settled: settled,
     trackedFrom: trackFrom,
+    payeeChoices: payeeChoices,
     accounts: [
       const AccountChoice(cashAccountId, 'Cash'),
       for (final a in known)
@@ -211,11 +223,33 @@ Future<MoneySnapshot> snapshotFromLedger(
 /// The category stored as [name] (`Category.name`), if this build knows it.
 Category? categoryNamed(String? name) => Category.values.where((c) => c.name == name).firstOrNull;
 
-/// The payee category key of a payment entered with [payee] (as its
-/// `Txn.categoryKey` will be); null without a payee (the store then keys the
-/// choice by the entry).
-String? entryCategoryKey(String? payee, {required bool credit}) =>
-    payeeCategoryKey(displayPayee(payee, merchant: payee), credit: credit);
+/// Payee memory's stored choices for [payees] (one read): each found by its
+/// name, else by its raw counterparty (the display name changed).
+Future<Map<PayeeRef, PayeeChoices>> payeeChoicesOf(LedgerStore ledger, Iterable<PayeeRef> payees) async {
+  final keys = {for (final p in payees) payeeKeyOf(p): p};
+  final found = await ledger.payeeProfiles(keys.keys);
+  final out = <PayeeRef, PayeeChoices>{};
+  for (final MapEntry(:key, value: profile) in found.entries) {
+    out.putIfAbsent(keys[key]!, () => payeeChoicesFrom(profile));
+  }
+  return out;
+}
+
+/// [p] as the ledger keys it.
+PayeeKey payeeKeyOf(PayeeRef p) => PayeeKey(p.credit ? Direction.credit : Direction.debit, p.key, raw: p.raw);
+
+/// A stored profile as payee memory reads it (a category or reason this
+/// build does not know is left out).
+PayeeChoices payeeChoicesFrom(PayeeProfile p) => PayeeChoices(
+  category: categoryNamed(p.category),
+  usualMinor: p.usualMinor,
+  displayName: p.displayName,
+  askedCategoryAt: p.askedCategoryAt?.toLocal(),
+  fine: {
+    for (final r in AnomalyReason.values)
+      if (p.fine.containsKey(r.name)) r,
+  },
+);
 
 /// A stored split as the screens show it.
 TxnSplit? txnSplitOf(StoredSplit? s) => s == null
@@ -427,7 +461,7 @@ SettleKind settleKindOf(UserDecision d) => switch (d) {
 /// reads it and closes it, so the headless jobs' writes are always seen.
 /// [changed] tells the screens to load again.
 class LedgerMoneySource extends ChangeNotifier
-    implements MoneySource, TxnDetailSource, ReviewActions, MessageReader, SplitActions, EntryActions {
+    implements MoneySource, TxnDetailSource, ReviewActions, MessageReader, SplitActions, EntryActions, PayeeActions {
   LedgerMoneySource(this.api, {this.now = DateTime.now, this.ledger});
   final CaptureApi api;
   final DateTime Function() now;
@@ -625,8 +659,34 @@ class LedgerMoneySource extends ChangeNotifier
   }
 
   @override
-  Future<void> chooseCategory(String key, Category? category) async {
-    await _read((store) => store.chooseCategory(key, category?.name));
+  Future<void> choosePaymentCategory(String txnId, Category? category) async {
+    await _read((store) => store.chooseCategory(txnCategoryKey(txnId), category?.name));
+    changed();
+  }
+
+  // Payee memory (PayeeActions): one small write each, then the screens reload.
+
+  @override
+  Future<void> chooseCategory(PayeeRef payee, Category? category) =>
+      _payeeWrite((store) => store.setPayeeCategory(payeeKeyOf(payee), category?.name));
+
+  @override
+  Future<void> setUsualAmount(PayeeRef payee, int? amountMinor) =>
+      _payeeWrite((store) => store.setPayeeUsualAmount(payeeKeyOf(payee), amountMinor));
+
+  @override
+  Future<void> rename(PayeeRef payee, String? name) =>
+      _payeeWrite((store) => store.setPayeeDisplayName(payeeKeyOf(payee), name));
+
+  @override
+  Future<void> markAsked(PayeeRef payee) => _payeeWrite((store) => store.markPayeeAsked(payeeKeyOf(payee)));
+
+  @override
+  Future<void> setFine(PayeeRef payee, AnomalyReason reason, {required bool fine}) =>
+      _payeeWrite((store) => store.setPayeeFine(payeeKeyOf(payee), reason.name, fine: fine));
+
+  Future<void> _payeeWrite(Future<void> Function(LedgerStore) write) async {
+    await _read(write);
     changed();
   }
 
@@ -641,7 +701,10 @@ class LedgerMoneySource extends ChangeNotifier
     note: i.note,
     // Remembered in the same write: for its payee, else for the entry.
     category: i.category?.name,
-    payeeCategoryKey: entryCategoryKey(i.payee, credit: i.credit),
+    categoryPayee: switch (PayeeRef.entered(i.payee, credit: i.credit)) {
+      final p? => payeeKeyOf(p),
+      null => null,
+    },
   );
 
   /// The notes of the payments entered by hand among [evidence], by message id.

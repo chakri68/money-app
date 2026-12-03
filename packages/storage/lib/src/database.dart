@@ -216,10 +216,13 @@ class ManualEntries extends Table {
   IntColumn get deletedAt => integer().nullable()();
 }
 
-/// The category the user chose (correction memory): by payee
-/// (`payee:<name key>`) or for one transaction (`txn:<id>`). The app's keys;
-/// kept apart from the ledger's own tables, so no re-read or reconcile pass
-/// touches them.
+/// The category the user chose for one payment: `txn:<id>`, or a hand
+/// entry's message id (`manual:<id>`). The app's keys; kept apart from the
+/// ledger's own tables, so no re-read or reconcile pass touches them. Up to
+/// schema 4 it also held payee choices (`payee:debit:<name key>`,
+/// `payee:credit:<name key>`, before that `payee:<name key>` for both); the
+/// 4 → 5 step copied them to [PayeeProfiles], and those rows are kept but no
+/// longer read.
 @DataClassName('CategoryChoiceRow')
 class CategoryChoices extends Table {
   TextColumn get key => text()();
@@ -228,6 +231,38 @@ class CategoryChoices extends Table {
 
   @override
   Set<Column> get primaryKey => {key};
+}
+
+/// Payee memory (foundation F2): what the user chose or confirmed about a
+/// payee in one direction (`debit`: payments to them, `credit`: from them).
+/// [payeeKey] is the app's display-name key; [rawKey] the raw counterparty's
+/// key of the payment last written with, to find the profile again when the
+/// display name changes. Kept apart from the ledger's own tables, so no
+/// re-read or reconcile pass touches it. Since schema 5; the payee keys of
+/// [CategoryChoices] were moved here.
+@DataClassName('PayeeProfileRow')
+class PayeeProfiles extends Table {
+  /// `Direction.name`.
+  TextColumn get direction => text()();
+  TextColumn get payeeKey => text()();
+  TextColumn get rawKey => text().nullable()();
+
+  /// `Category.name`, and when it was chosen.
+  TextColumn get category => text().nullable()();
+  IntColumn get categoryAt => integer().nullable()();
+
+  /// An amount the user chose or confirmed as usual (paise).
+  IntColumn get usualMinor => integer().nullable()();
+  TextColumn get displayName => text().nullable()();
+  IntColumn get askedCategoryAt => integer().nullable()();
+
+  /// JSON object: anomaly reason name → when the user said it is fine (ms).
+  TextColumn get fine => text().nullable()();
+  IntColumn get createdAt => integer()();
+  IntColumn get updatedAt => integer()();
+
+  @override
+  Set<Column> get primaryKey => {direction, payeeKey};
 }
 
 @DriftDatabase(
@@ -243,15 +278,17 @@ class CategoryChoices extends Table {
     SplitShares,
     ManualEntries,
     CategoryChoices,
+    PayeeProfiles,
   ],
 )
 class LedgerDatabase extends _$LedgerDatabase {
   LedgerDatabase(super.e);
 
   /// 1: the first ledger. 2: `user_decisions`. 3: `people`, `splits`,
-  /// `split_shares`. 4: `manual_entries`, `category_choices`.
+  /// `split_shares`. 4: `manual_entries`, `category_choices`. 5:
+  /// `payee_profiles`, with the payee keys of `category_choices` moved in.
   @override
-  int get schemaVersion => 4;
+  int get schemaVersion => 5;
 
   /// Creating the schema is idempotent (`IF NOT EXISTS` for tables and
   /// indexes): another engine may be creating it in the same file right now.
@@ -282,8 +319,34 @@ class LedgerDatabase extends _$LedgerDatabase {
         await m.create(schema.manualEntries);
         await m.create(schema.categoryChoices);
       },
+      from4To5: (m, schema) async {
+        await m.create(schema.payeeProfiles);
+        await movePayeeChoices(m.database);
+      },
     ),
   );
+}
+
+/// Copies the payee choices of `category_choices` (schema 4) into
+/// `payee_profiles`: `payee:debit:<k>` and `payee:credit:<k>` to their
+/// direction, then a direction-less `payee:<k>` (the first build's) to both
+/// directions where that direction has none. `INSERT OR IGNORE`, so running
+/// it again (an upgrade cut short, or a second engine upgrading the same file
+/// at the same moment) changes nothing and never overwrites a profile. The
+/// old rows are kept (user data is never deleted by a migration).
+Future<void> movePayeeChoices(DatabaseConnectionUser db) async {
+  Future<void> copy(String direction, String prefix, {String where = ''}) => db.customStatement(
+    'INSERT OR IGNORE INTO payee_profiles '
+    '(direction, payee_key, category, category_at, created_at, updated_at) '
+    "SELECT '$direction', substr(key, ${prefix.length + 1}), category, updated_at, updated_at, updated_at "
+    "FROM category_choices WHERE substr(key, 1, ${prefix.length}) = '$prefix' "
+    'AND length(key) > ${prefix.length}$where',
+  );
+  await copy('debit', 'payee:debit:');
+  await copy('credit', 'payee:credit:');
+  const legacy = " AND substr(key, 1, 12) <> 'payee:debit:' AND substr(key, 1, 13) <> 'payee:credit:'";
+  await copy('debit', 'payee:', where: legacy);
+  await copy('credit', 'payee:', where: legacy);
 }
 
 /// [e] created with `IF NOT EXISTS` (tables are already: drift's `create`).

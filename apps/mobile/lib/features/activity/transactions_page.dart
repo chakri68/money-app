@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
 import '../../app/entry_actions.dart';
+import '../../app/payee_memory.dart';
 import '../../app/insights.dart' show Period, SpendQuery, evaluate, paymentsOf;
 import '../../app/money_view.dart' show PageHeader, StateCard, StateTone;
 import '../../app/review_actions.dart';
@@ -27,6 +28,8 @@ class TransactionsPage extends StatefulWidget {
     this.splits,
     this.knownPeople = const [],
     this.entries,
+    this.payees,
+    this.payeeMemory,
     this.accounts = const [],
     this.trackedFrom,
   });
@@ -48,6 +51,11 @@ class TransactionsPage extends StatefulWidget {
   /// Adding payments by hand ("+"), editing or deleting them, and changing
   /// a category from a payment's sheet. Without it there is no "+".
   final EntryActions? entries;
+
+  /// Changing a payee's category from a payment's sheet, and what the user
+  /// chose per payee (the add sheet's category).
+  final PayeeActions? payees;
+  final PayeeMemory? payeeMemory;
 
   /// What a payment entered by hand can name (cash first).
   final List<AccountChoice> accounts;
@@ -76,8 +84,7 @@ class _TransactionsPageState extends State<TransactionsPage> {
     final q = _query.trim().toLowerCase();
     // The name shown, its category, and the payee as the message wrote it
     // (a UPI id or bank name) and the suggested name.
-    if (q.isNotEmpty &&
-        ![t.title, t.category.label, ?t.payee, ?t.merchant].any((s) => s.toLowerCase().contains(q))) {
+    if (q.isNotEmpty && ![t.title, t.category.label, ?t.payee, ?t.merchant].any((s) => s.toLowerCase().contains(q))) {
       return false;
     }
     return switch (_filter) {
@@ -95,6 +102,7 @@ class _TransactionsPageState extends State<TransactionsPage> {
     accounts: widget.accounts,
     trackedFrom: widget.trackedFrom,
     txns: widget.txns,
+    payees: widget.payeeMemory,
     now: widget.now == null ? null : () => widget.now!,
   );
 
@@ -124,9 +132,7 @@ class _TransactionsPageState extends State<TransactionsPage> {
     final c = AppColors.of(context);
     final days = <DateTime, List<Txn>>{};
     for (final tx in widget.txns.where(_keep)) {
-      days
-          .putIfAbsent(DateTime(tx.at.year, tx.at.month, tx.at.day), () => [])
-          .add(tx);
+      days.putIfAbsent(DateTime(tx.at.year, tx.at.month, tx.at.day), () => []).add(tx);
     }
     final pad = pagePadding(context);
 
@@ -248,6 +254,8 @@ class _TransactionsPageState extends State<TransactionsPage> {
                               splits: widget.splits,
                               knownPeople: widget.knownPeople,
                               entries: widget.entries,
+                              payees: widget.payees,
+                              payeeMemory: widget.payeeMemory,
                               accounts: widget.accounts,
                               trackedFrom: widget.trackedFrom,
                               txns: widget.txns,

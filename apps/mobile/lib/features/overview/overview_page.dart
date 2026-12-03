@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/amount.dart';
 import '../../app/entry_actions.dart';
 import '../../app/money_view.dart';
+import '../../app/payee_memory.dart';
 import '../../app/review_actions.dart';
 import '../../app/snapshot.dart';
 import '../../app/split_actions.dart';
@@ -43,6 +44,7 @@ class OverviewPage extends StatelessWidget {
     this.splits,
     this.onSplits,
     this.entries,
+    this.payees,
     this.now,
   });
   final MoneySnapshot data;
@@ -67,6 +69,9 @@ class OverviewPage extends StatelessWidget {
   /// Adding a payment by hand ("+"), and editing payments from their sheet.
   final EntryActions? entries;
 
+  /// Changing a payee's category from a payment's sheet (payee memory).
+  final PayeeActions? payees;
+
   /// "Now" for a payment added by hand (the preview's sample date); else
   /// the clock.
   final DateTime? now;
@@ -77,6 +82,7 @@ class OverviewPage extends StatelessWidget {
     accounts: data.accounts,
     trackedFrom: data.trackedFrom,
     txns: data.txns,
+    payees: data.payees,
     now: now == null ? null : () => now!,
   );
 
@@ -213,6 +219,8 @@ class OverviewPage extends StatelessWidget {
                           splits: splits,
                           knownPeople: data.knownPeople,
                           entries: entries,
+                          payees: payees,
+                          payeeMemory: data.payees,
                           accounts: data.accounts,
                           trackedFrom: data.trackedFrom,
                           txns: data.txns,

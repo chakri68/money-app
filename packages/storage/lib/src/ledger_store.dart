@@ -12,6 +12,7 @@ import 'package:money_reconciliation/money_reconciliation.dart';
 
 import 'database.dart';
 import 'manual_records.dart';
+import 'payee_records.dart';
 import 'split_records.dart';
 
 /// Counts for the home screen.
@@ -807,7 +808,11 @@ final class LedgerStore {
     final txnId = await _followEntry(entryId);
     entry = _manual(await (_db.select(_db.manualEntries)..where((m) => m.id.equals(entryId))).getSingle());
     if (input?.category case final category?) {
-      await _choose(input!.payeeCategoryKey ?? messageId, category);
+      if (input!.categoryPayee case final payee?) {
+        await _payeeUpdate(payee, _categoryChange(category));
+      } else {
+        await _choose(messageId, category);
+      }
     }
     // An edit keeps its transaction whatever changed: say when a payment
     // like it is already recorded (it may be counted twice).
@@ -907,59 +912,27 @@ final class LedgerStore {
     return r == null ? null : _manual(r);
   }
 
-  // --- Categories the user chose (correction memory) -----------------------
+  // --- Categories the user chose for one payment ------------------------
 
-  /// The categories the user chose, by key (the app's keys:
-  /// `payee:debit:<name key>`, `payee:credit:<name key>`, `txn:<id>`, or a
-  /// hand entry's message id). A key stored before payee keys had a
-  /// direction (`payee:<name key>`) is read as both directions, unless that
-  /// direction has its own choice.
-  Future<Map<String, String>> categoryChoices() async {
-    final out = <String, String>{};
-    final legacy = <String, String>{};
-    for (final r in await _db.select(_db.categoryChoices).get()) {
-      if (legacyPayeeKey(r.key) case final name?) {
-        legacy[name] = r.category;
-      } else {
-        out[r.key] = r.category;
-      }
-    }
-    for (final MapEntry(key: name, value: c) in legacy.entries) {
-      out.putIfAbsent('payee:debit:$name', () => c);
-      out.putIfAbsent('payee:credit:$name', () => c);
-    }
-    return out;
-  }
+  /// The categories the user chose for single payments, by key (the app's:
+  /// `txn:<id>`, or a hand entry's message id for one entered without a
+  /// payee). Choices for a payee are payee memory's ([payeeProfiles]); the
+  /// payee keys this table held up to schema 4 are not read.
+  Future<Map<String, String>> categoryChoices() async => {
+    for (final r in await _db.select(_db.categoryChoices).get())
+      if (!r.key.startsWith('payee:')) r.key: r.category,
+  };
 
-  /// Remembers [category] for [key] (null forgets it: undo).
+  /// Remembers [category] for the payment [key] (null forgets it: undo).
+  /// Throws [ArgumentError] for a payee key: those go to payee memory
+  /// ([setPayeeCategory]).
   Future<void> chooseCategory(String key, String? category) => _db.transaction(() async {
     await _writeLock();
     await _choose(key, category);
   });
 
   Future<void> _choose(String key, String? category) async {
-    // A key from before directions: it becomes one per direction first, so
-    // this choice (or forgetting it) touches only [key]'s direction.
-    final m = RegExp(r'^payee:(debit|credit):(.*)$').firstMatch(key);
-    if (m != null) {
-      final legacyKey = 'payee:${m.group(2)}';
-      final old = await (_db.select(_db.categoryChoices)..where((r) => r.key.equals(legacyKey))).getSingleOrNull();
-      if (old != null) {
-        for (final d in ['debit', 'credit']) {
-          await _db
-              .into(_db.categoryChoices)
-              .insert(
-                CategoryChoicesCompanion.insert(
-                  key: 'payee:$d:${m.group(2)}',
-                  category: old.category,
-                  updatedAt: old.updatedAt,
-                ),
-                mode: InsertMode.insertOrIgnore,
-              );
-        }
-        await (_db.delete(_db.categoryChoices)..where((r) => r.key.equals(legacyKey))).go();
-      }
-    }
+    if (key.startsWith('payee:')) throw ArgumentError.value(key, 'key', 'a payee choice goes to payee memory');
     if (category == null) {
       await (_db.delete(_db.categoryChoices)..where((r) => r.key.equals(key))).go();
     } else {
@@ -969,6 +942,155 @@ final class LedgerStore {
             CategoryChoicesCompanion.insert(key: key, category: category, updatedAt: _clock().millisecondsSinceEpoch),
           );
     }
+  }
+
+  // --- Payee memory (foundation F2): what the user chose per payee ---------
+
+  /// The profile of [payee]: the one stored under its name key, else one in
+  /// its direction stored with its raw key (the display name changed; the
+  /// most recently updated wins). Null when the user chose nothing for it.
+  Future<PayeeProfile?> payeeProfile(PayeeKey payee) async => (await payeeProfiles([payee]))[payee];
+
+  /// [payeeProfile] for each of [payees] (one read), only those found; with
+  /// no [payees], every stored profile under its own key.
+  Future<Map<PayeeKey, PayeeProfile>> payeeProfiles([Iterable<PayeeKey>? payees]) async {
+    final rows = await _db.select(_db.payeeProfiles).get();
+    if (payees == null) {
+      return {
+        for (final r in rows) PayeeKey(Direction.values.byName(r.direction), r.payeeKey, raw: r.rawKey): _payee(r),
+      };
+    }
+    final out = <PayeeKey, PayeeProfile>{};
+    for (final p in payees) {
+      if (_find(rows, p) case final r?) out[p] = _payee(r);
+    }
+    return out;
+  }
+
+  /// The user's category for every payment with [payee] in its direction
+  /// (`Category.name`); null forgets it.
+  Future<void> setPayeeCategory(PayeeKey payee, String? category) => _payeeWrite(payee, _categoryChange(category));
+
+  static PayeeProfilesCompanion Function(int now) _categoryChange(String? category) =>
+      (now) => PayeeProfilesCompanion(category: Value(category), categoryAt: Value(category == null ? null : now));
+
+  /// An amount the user chose or confirmed as usual for [payee] (above zero);
+  /// null forgets it. Throws [ArgumentError] for an amount not above zero.
+  Future<void> setPayeeUsualAmount(PayeeKey payee, int? amountMinor) {
+    if (amountMinor != null && amountMinor <= 0) {
+      throw ArgumentError.value(amountMinor, 'amountMinor', 'must be above zero');
+    }
+    return _payeeWrite(payee, (_) => PayeeProfilesCompanion(usualMinor: Value(amountMinor)));
+  }
+
+  /// A name the user gave [payee] (blank or null forgets it).
+  Future<void> setPayeeDisplayName(PayeeKey payee, String? name) =>
+      _payeeWrite(payee, (_) => PayeeProfilesCompanion(displayName: Value(_blankNull(name))));
+
+  /// Notes that the user was asked to pick [payee]'s category now (ask once).
+  Future<void> markPayeeAsked(PayeeKey payee) =>
+      _payeeWrite(payee, (now) => PayeeProfilesCompanion(askedCategoryAt: Value(now)));
+
+  /// Whether the unusual-charge [reason] (`AnomalyReason.name`) is fine for
+  /// [payee] ("This is fine"); false takes it back.
+  Future<void> setPayeeFine(PayeeKey payee, String reason, {required bool fine}) => _payeeWrite(
+    payee,
+    (_) => const PayeeProfilesCompanion(),
+    fine: (old) {
+      final m = {...old};
+      if (fine) {
+        m[reason] = _clock().toUtc();
+      } else {
+        m.remove(reason);
+      }
+      return m;
+    },
+  );
+
+  /// One write to [payee]'s profile, in one database transaction: the row
+  /// under its name key, else a new one. A new row starts from the profile
+  /// found by its raw key, if any (the display name changed: the choices
+  /// carry over), which stays as it was: another payee may still show that
+  /// way (a raw counterparty is not always one payee). The raw key is updated
+  /// when [payee] has one.
+  Future<void> _payeeWrite(
+    PayeeKey payee,
+    PayeeProfilesCompanion Function(int now) change, {
+    Map<String, DateTime> Function(Map<String, DateTime> old)? fine,
+  }) => _db.transaction(() async {
+    await _writeLock();
+    await _payeeUpdate(payee, change, fine: fine);
+  });
+
+  /// [_payeeWrite] inside the caller's database transaction.
+  Future<void> _payeeUpdate(
+    PayeeKey payee,
+    PayeeProfilesCompanion Function(int now) change, {
+    Map<String, DateTime> Function(Map<String, DateTime> old)? fine,
+  }) async {
+    final now = _clock().millisecondsSinceEpoch;
+    final direction = payee.direction.name;
+    final rows = await (_db.select(_db.payeeProfiles)..where((r) => r.direction.equals(direction))).get();
+    final found = _find(rows, payee);
+    var c = change(now).copyWith(updatedAt: Value(now));
+    if (payee.raw case final raw?) c = c.copyWith(rawKey: Value(raw));
+    if (fine != null) {
+      final m = fine(found == null ? const {} : _fineOf(found.fine));
+      c = c.copyWith(
+        fine: Value(m.isEmpty ? null : jsonEncode({for (final e in m.entries) e.key: e.value.millisecondsSinceEpoch})),
+      );
+    }
+    if (found == null || found.payeeKey != payee.name) {
+      final seed = found == null
+          ? const PayeeProfilesCompanion()
+          : found.toCompanion(false).copyWith(rawKey: Value(found.rawKey));
+      await _db
+          .into(_db.payeeProfiles)
+          .insert(
+            _merge(seed, c).copyWith(direction: Value(direction), payeeKey: Value(payee.name), createdAt: Value(now)),
+          );
+      return;
+    }
+    await (_db.update(
+      _db.payeeProfiles,
+    )..where((r) => r.direction.equals(direction) & r.payeeKey.equals(found.payeeKey))).write(c);
+  }
+
+  /// [base] with the values present in [over].
+  static PayeeProfilesCompanion _merge(PayeeProfilesCompanion base, PayeeProfilesCompanion over) {
+    Value<T> pick<T>(Value<T> a, Value<T> b) => b.present ? b : a;
+    return PayeeProfilesCompanion(
+      direction: pick(base.direction, over.direction),
+      payeeKey: pick(base.payeeKey, over.payeeKey),
+      rawKey: pick(base.rawKey, over.rawKey),
+      category: pick(base.category, over.category),
+      categoryAt: pick(base.categoryAt, over.categoryAt),
+      usualMinor: pick(base.usualMinor, over.usualMinor),
+      displayName: pick(base.displayName, over.displayName),
+      askedCategoryAt: pick(base.askedCategoryAt, over.askedCategoryAt),
+      fine: pick(base.fine, over.fine),
+      createdAt: pick(base.createdAt, over.createdAt),
+      updatedAt: pick(base.updatedAt, over.updatedAt),
+    );
+  }
+
+  /// The row of [payee] among [rows]: by name key, else by raw key (newest
+  /// first, ties by key) when no row has the name key.
+  static PayeeProfileRow? _find(List<PayeeProfileRow> rows, PayeeKey payee) {
+    final direction = payee.direction.name;
+    PayeeProfileRow? byRaw;
+    for (final r in rows) {
+      if (r.direction != direction) continue;
+      if (r.payeeKey == payee.name) return r;
+      if (payee.raw != null && r.rawKey == payee.raw) {
+        if (byRaw == null ||
+            r.updatedAt > byRaw.updatedAt ||
+            (r.updatedAt == byRaw.updatedAt && r.payeeKey.compareTo(byRaw.payeeKey) < 0)) {
+          byRaw = r;
+        }
+      }
+    }
+    return byRaw;
   }
 
   // --- Splits (the user's own records; no record or reconcile pass touches
@@ -1189,12 +1311,28 @@ Evidence _evidence(EvidenceRow r) => Evidence(
 /// app's.
 String txnCategoryKey(String txnId) => 'txn:$txnId';
 
-/// The payee name key in a category key stored before payee keys had a
-/// direction (`payee:<name key>`), else null.
-String? legacyPayeeKey(String key) {
-  if (!key.startsWith('payee:')) return null;
-  final rest = key.substring('payee:'.length);
-  return rest.startsWith('debit:') || rest.startsWith('credit:') ? null : rest;
+PayeeProfile _payee(PayeeProfileRow r) => PayeeProfile(
+  direction: Direction.values.byName(r.direction),
+  key: r.payeeKey,
+  rawKey: r.rawKey,
+  category: r.category,
+  categoryAt: _time(r.categoryAt),
+  usualMinor: r.usualMinor,
+  displayName: r.displayName,
+  askedCategoryAt: _time(r.askedCategoryAt),
+  fine: _fineOf(r.fine),
+  createdAt: _time(r.createdAt)!,
+  updatedAt: _time(r.updatedAt)!,
+);
+
+Map<String, DateTime> _fineOf(String? json) {
+  if (json == null) return const {};
+  final m = jsonDecode(json);
+  if (m is! Map<String, Object?>) return const {};
+  return {
+    for (final MapEntry(:key, :value) in m.entries)
+      if (value is int) key: DateTime.fromMillisecondsSinceEpoch(value, isUtc: true),
+  };
 }
 
 String? _blankNull(String? s) {

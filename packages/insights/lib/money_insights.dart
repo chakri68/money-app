@@ -9,6 +9,7 @@ export 'src/balances.dart';
 export 'src/budget.dart';
 export 'src/digest.dart';
 export 'src/month_to_date.dart';
+export 'src/payee_facts.dart';
 export 'src/payment.dart';
 export 'src/period.dart';
 export 'src/recurrence.dart';

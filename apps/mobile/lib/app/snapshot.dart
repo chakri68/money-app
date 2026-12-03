@@ -4,6 +4,7 @@ import 'package:money_domain/money_domain.dart' show SplitMethod, SplitParts;
 import 'package:money_insights/money_insights.dart' as insights show balancesOf, balanceTotals;
 
 import 'insights.dart';
+import 'payee_memory.dart';
 import 'theme.dart';
 
 export 'package:money_domain/money_domain.dart' show SplitMethod, SplitParts;
@@ -55,7 +56,7 @@ class Txn {
     this.payee,
     this.merchant,
     this.entry,
-    this._categoryKey,
+    this.named = true,
     this.categoryChosen = false,
   });
 
@@ -91,13 +92,13 @@ class Txn {
   /// payment" splits them apart.
   bool get merged => entry != null && source != TxnSource.manual;
 
-  final String? _categoryKey;
+  /// [title] names its payee (false: a fallback such as "Payment").
+  final bool named;
 
-  /// Where a category the user picks for it is remembered: its payee
-  /// in this direction (`payee:debit:<name>`, every payment to them, or
-  /// `payee:credit:<name>`, every payment from them), or this payment alone
-  /// (`txn:<id>`) when it has no payee. Null when it can be neither.
-  String? get categoryKey => _categoryKey ?? payeeCategoryKey(title, credit: credit);
+  /// Its payee in its direction, where payee memory keeps what the user
+  /// chose for them (`payee_memory.dart`); null when it has none (a category
+  /// is then chosen for this payment alone, by its id).
+  PayeeRef? get payeeRef => named ? PayeeRef.named(title, credit: credit, raw: payee) : null;
 
   /// [category] is the user's choice (not the model's or the keyword table's).
   final bool categoryChosen;
@@ -121,7 +122,7 @@ class Txn {
     payee: payee,
     merchant: merchant,
     entry: entry,
-    categoryKey: _categoryKey,
+    named: named,
     categoryChosen: categoryChosen ?? this.categoryChosen,
   );
 
@@ -167,14 +168,6 @@ class AccountChoice {
   const AccountChoice(this.id, this.label);
   final String id;
   final String label; // "Cash", "HDFC Bank ••1234"
-}
-
-/// The category key of a payee in one direction (see [Txn.categoryKey]):
-/// its name trimmed, spaces collapsed, lower case; null when blank. A refund
-/// from a shop and a payment to it are keyed apart.
-String? payeeCategoryKey(String? payee, {required bool credit}) {
-  final k = payee?.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
-  return k == null || k.isEmpty ? null : 'payee:${credit ? 'credit' : 'debit'}:$k';
 }
 
 class UpcomingCharge {
@@ -443,6 +436,7 @@ class MoneySnapshot {
     this.trackedFrom,
     this.knownPeople = const [],
     this.accounts = const [],
+    this.payeeChoices = const {},
   });
 
   /// Nothing recorded: no transactions, upcoming charges or review items.
@@ -458,7 +452,8 @@ class MoneySnapshot {
       review = const [],
       settled = const [],
       knownPeople = const [],
-      accounts = const [];
+      accounts = const [],
+      payeeChoices = const {};
 
   final DateTime month;
   final int spentMinor;
@@ -496,6 +491,13 @@ class MoneySnapshot {
   /// The Track-from date: nothing before it is counted (null in sample data).
   final DateTime? trackedFrom;
 
+  /// What the user chose per payee, for the payees of [txns] (and any other
+  /// the source knows); read through [payees].
+  final Map<PayeeRef, PayeeChoices> payeeChoices;
+
+  /// Payee memory over this snapshot (computed once per snapshot).
+  PayeeMemory get payees => _payees[this] ??= PayeeMemory(payeeChoices, paymentsOf(txns));
+
   bool get isEmpty => txns.isEmpty && upcoming.isEmpty && review.isEmpty && people.isEmpty;
 
   /// Spend by category in [month] (insights over [txns]; computed once per
@@ -527,3 +529,4 @@ class MoneySnapshot {
 }
 
 final _byCategory = Expando<SpendResult>('spendByCategory');
+final _payees = Expando<PayeeMemory>('payees');

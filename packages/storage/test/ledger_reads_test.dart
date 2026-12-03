@@ -65,4 +65,36 @@ void main() {
     expect([for (final u in await store.upcoming(since: h(1))) u.amountMinor], [200]);
     expect([for (final u in await store.upcoming(since: h(-1))) u.amountMinor], [200, 100]);
   });
+
+  group('evidenceOf', () {
+    test("a transaction's live evidence, oldest message first", () async {
+      // Recorded out of time order: the email (later) first, then the SMS.
+      await rec('email:1', reading(source: MessageSource.email, reference: 'R1', parser: 'ai:g', at: h(1)));
+      await rec('sms:1', reading(reference: 'R1', at: h(0)));
+      await rec('sms:2', reading(amount: 700, at: h(3)));
+      final txn = (await store.postedBetween()).firstWhere((p) => p.txn.amountMinor == 50000).txn;
+
+      final e = await store.evidenceOf(txn.id);
+      expect([for (final x in e) x.messageId], ['sms:1', 'email:1']);
+      expect([for (final x in e) x.source], [MessageSource.sms, MessageSource.email]);
+      expect([for (final x in e) x.reader], ['rule:r1', 'ai:g']);
+      expect(e.first.observation.occurredAt?.isAtSameMomentAs(h(0)), isTrue);
+      expect(e.every((x) => x.isLive), isTrue);
+    });
+
+    test('a message detached from the transaction is not listed', () async {
+      await rec('sms:1', reading(reference: 'R1', at: h(0)));
+      await rec('email:1', reading(source: MessageSource.email, at: h(0).add(const Duration(minutes: 2))));
+      // Re-read with another amount: detached (it becomes its own payment);
+      // the SMS keeps the transaction.
+      await rec('email:1', reading(source: MessageSource.email, amount: 1, at: h(0).add(const Duration(minutes: 2))));
+      final txn = (await store.postedBetween()).firstWhere((p) => p.txn.amountMinor == 50000).txn;
+      expect((await store.evidence()).where((x) => x.txnId == txn.id), hasLength(2));
+      expect([for (final x in await store.evidenceOf(txn.id)) x.messageId], ['sms:1']);
+    });
+
+    test('an unknown transaction has none', () async {
+      expect(await store.evidenceOf('nope'), isEmpty);
+    });
+  });
 }

@@ -6,7 +6,9 @@ import '../../app/amount.dart';
 import '../../app/glass.dart';
 import '../../app/money_view.dart';
 import '../../app/snapshot.dart';
+import '../../app/txn_detail.dart';
 import '../activity/txn_row.dart';
+import '../activity/txn_sheet.dart';
 
 const _months = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -25,13 +27,16 @@ Widget settingsButton(VoidCallback? onSettings) =>
 /// Overview (spec §7): this month's spend vs last, upcoming charges,
 /// coverage, people balances, recent activity.
 class OverviewPage extends StatelessWidget {
-  const OverviewPage({super.key, required this.data, this.onSeeAll, this.onReview, this.onSettings});
+  const OverviewPage({super.key, required this.data, this.onSeeAll, this.onReview, this.onSettings, this.details});
   final MoneySnapshot data;
   final VoidCallback? onSeeAll;
   final VoidCallback? onReview;
 
   /// Opens Settings (the gear). The caller owns the Settings page.
   final VoidCallback? onSettings;
+
+  /// Loads a tapped transaction's linked messages for its detail sheet.
+  final TxnDetailSource? details;
 
   @override
   Widget build(BuildContext context) {
@@ -121,7 +126,12 @@ class OverviewPage extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(vertical: 12),
                   child: Text('No payments yet.', style: t.bodyMedium),
                 )
-              : Column(children: [for (final tx in data.txns.take(5)) TxnRow(tx)]),
+              : Column(
+                  children: [
+                    for (final tx in data.txns.take(5))
+                      TxnRow(tx, onTap: () => showTxnSheet(context, tx, details: details)),
+                  ],
+                ),
         ),
       ],
     );

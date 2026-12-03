@@ -1,4 +1,7 @@
+import 'package:money_domain/money_domain.dart' show formatInr;
+
 import '../app/snapshot.dart';
+import '../app/txn_detail.dart';
 
 /// Made-up data for the web preview. Never real messages or people.
 MoneySnapshot sampleSnapshot() {
@@ -6,33 +9,34 @@ MoneySnapshot sampleSnapshot() {
   DateTime ago(int days, int h, int m) => DateTime(now.year, now.month, now.day - days, h, m);
 
   final txns = <Txn>[
-    Txn(at: ago(0, 19, 42), title: 'Swiggy', amountMinor: 64800, category: Category.food,
+    Txn(id: 'sample-1', at: ago(0, 19, 42), title: 'Swiggy', amountMinor: 64800, category: Category.food,
         account: 'Card ••2391', splitWith: ['Asha', 'Ravi']),
-    Txn(at: ago(0, 9, 5), title: 'Rapido', amountMinor: 11200, category: Category.transport, account: 'UPI ••2539'),
-    Txn(at: ago(0, 8, 30), title: 'Blue Tokai Coffee', amountMinor: 32000, category: Category.food,
+    Txn(id: 'sample-2', at: ago(0, 9, 5), title: 'Rapido', amountMinor: 11200, category: Category.transport,
         account: 'UPI ••2539'),
-    Txn(at: ago(1, 21, 10), title: 'Zepto', amountMinor: 118650, category: Category.groceries,
+    Txn(id: 'sample-3', at: ago(0, 8, 30), title: 'Blue Tokai Coffee', amountMinor: 32000, category: Category.food,
+        account: 'UPI ••2539'),
+    Txn(id: 'sample-4', at: ago(1, 21, 10), title: 'Zepto', amountMinor: 118650, category: Category.groceries,
         account: 'Card ••2391'),
-    Txn(at: ago(1, 13, 0), title: 'Asha', amountMinor: 50000, credit: true, category: Category.transfers,
+    Txn(id: 'sample-5', at: ago(1, 13, 0), title: 'Asha', amountMinor: 50000, credit: true, category: Category.transfers,
         account: 'UPI ••2539'),
-    Txn(at: ago(2, 18, 25), title: 'Uber', amountMinor: 38700, category: Category.transport, account: 'Card ••2391'),
-    Txn(at: ago(2, 10, 0), title: 'Index fund SIP', amountMinor: 500000, category: Category.investments,
+    Txn(id: 'sample-6', at: ago(2, 18, 25), title: 'Uber', amountMinor: 38700, category: Category.transport, account: 'Card ••2391'),
+    Txn(id: 'sample-7', at: ago(2, 10, 0), title: 'Index fund SIP', amountMinor: 500000, category: Category.investments,
         account: 'A/c ••2539', source: TxnSource.rule),
-    Txn(at: ago(3, 20, 55), title: 'Amazon', amountMinor: 249900, category: Category.shopping,
+    Txn(id: 'sample-8', at: ago(3, 20, 55), title: 'Amazon', amountMinor: 249900, category: Category.shopping,
         account: 'Card ••2391'),
-    Txn(at: ago(4, 12, 40), title: 'Electricity bill', amountMinor: 186000, category: Category.bills,
+    Txn(id: 'sample-9', at: ago(4, 12, 40), title: 'Electricity bill', amountMinor: 186000, category: Category.bills,
         account: 'UPI ••2539'),
-    Txn(at: ago(5, 9, 0), title: 'Music streaming', amountMinor: 11900, category: Category.subscriptions,
+    Txn(id: 'sample-10', at: ago(5, 9, 0), title: 'Music streaming', amountMinor: 11900, category: Category.subscriptions,
         account: 'Card ••4492', source: TxnSource.rule),
-    Txn(at: ago(6, 22, 5), title: 'Zomato', amountMinor: 56300, category: Category.food, account: 'Card ••2391'),
-    Txn(at: ago(7, 19, 30), title: 'PVR Cinemas', amountMinor: 92000, category: Category.other,
+    Txn(id: 'sample-11', at: ago(6, 22, 5), title: 'Zomato', amountMinor: 56300, category: Category.food, account: 'Card ••2391'),
+    Txn(id: 'sample-12', at: ago(7, 19, 30), title: 'PVR Cinemas', amountMinor: 92000, category: Category.other,
         account: 'Card ••2391', splitWith: ['Ravi']),
-    Txn(at: ago(8, 11, 15), title: 'DMart', amountMinor: 213400, category: Category.groceries,
+    Txn(id: 'sample-13', at: ago(8, 11, 15), title: 'DMart', amountMinor: 213400, category: Category.groceries,
         account: 'UPI ••2539', source: TxnSource.statement),
-    Txn(at: ago(9, 8, 45), title: 'Metro card top-up', amountMinor: 50000, category: Category.transport,
+    Txn(id: 'sample-14', at: ago(9, 8, 45), title: 'Metro card top-up', amountMinor: 50000, category: Category.transport,
         account: 'UPI ••2539'),
-    Txn(at: ago(10, 14, 0), title: 'Cash', amountMinor: 200000, category: Category.other, source: TxnSource.manual),
-    Txn(at: ago(23, 10, 0), title: 'Salary', amountMinor: 18500000, credit: true, category: Category.income,
+    Txn(id: 'sample-15', at: ago(10, 14, 0), title: 'Cash', amountMinor: 200000, category: Category.other, source: TxnSource.manual),
+    Txn(id: 'sample-16', at: ago(23, 10, 0), title: 'Salary', amountMinor: 18500000, credit: true, category: Category.income,
         account: 'A/c ••2539', source: TxnSource.rule),
   ];
 
@@ -81,5 +85,51 @@ MoneySnapshot sampleSnapshot() {
         detail: '“Will be deducted” notices. Shown under Upcoming, not spent.',
       ),
     ],
+  );
+}
+
+/// Made-up linked messages for a sample transaction's detail sheet: an SMS
+/// worded from its fields (a statement row for a statement transaction, none
+/// for one entered by hand), plus an email receipt for split ones.
+TxnDetail sampleDetail(Txn t) {
+  final rs = 'Rs.${formatInr(t.amountMinor, symbol: false).replaceAll(',', '')}';
+  final mask = t.account?.split('••').last ?? '0000';
+  final payee = t.title.toUpperCase();
+  final date = '${t.at.day.toString().padLeft(2, '0')}-${t.at.month.toString().padLeft(2, '0')}-${t.at.year % 100}';
+  final card = t.account?.startsWith('Card') ?? false;
+  return TxnDetail(
+    messages: switch (t.source) {
+      TxnSource.manual => const [],
+      TxnSource.statement => [
+        LinkedMessage(
+          at: t.at,
+          sender: 'Account statement',
+          kind: MessageKind.statement,
+          reader: TxnSource.statement,
+          body: '$date  $payee  $rs Dr (sample row)',
+        ),
+      ],
+      _ => [
+        LinkedMessage(
+          at: t.at,
+          sender: 'VM-MYBANK',
+          kind: MessageKind.sms,
+          reader: t.source,
+          body: t.credit
+              ? '$rs credited to a/c **$mask from $payee on $date. (sample message)'
+              : card
+              ? '$rs spent on card ending $mask at $payee on $date. Not you? Call your bank. (sample message)'
+              : '$rs debited from a/c **$mask to $payee on $date. UPI ref 000000000000. (sample message)',
+        ),
+        if (t.splitWith.isNotEmpty)
+          LinkedMessage(
+            at: t.at.add(const Duration(minutes: 3)),
+            sender: 'Order receipts',
+            kind: MessageKind.email,
+            reader: TxnSource.ai,
+            body: 'Your $payee order: total ${formatInr(t.amountMinor)}. (sample receipt)',
+          ),
+      ],
+    },
   );
 }

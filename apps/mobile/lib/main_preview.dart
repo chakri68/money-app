@@ -38,15 +38,15 @@ class _PreviewAppState extends State<PreviewApp> {
 
   void _toggleTheme() => _mode.value = _mode.value == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;
 
-  late final _money = MoneyModel(
-    SampleMoneySource(
-      widget.state ?? SampleState.values.asNameMap()[Uri.base.queryParameters['state']] ?? SampleState.data,
-    ),
+  late final _source = SampleMoneySource(
+    widget.state ?? SampleState.values.asNameMap()[Uri.base.queryParameters['state']] ?? SampleState.data,
   );
+  late final _money = MoneyModel(_source);
 
   @override
   void dispose() {
     _money.dispose();
+    _source.dispose();
     _mode.dispose();
     super.dispose();
   }
@@ -105,13 +105,14 @@ class _PreviewAppState extends State<PreviewApp> {
                 onSeeAll: () => go(1),
                 onReview: () => go(3),
                 onSettings: () => _openSettings(context),
+                details: _source,
               ),
             ),
           ),
           MoneyView(
             model: _money,
             title: 'Activity',
-            builder: (_, data) => TransactionsPage(txns: data.txns, now: DateTime(2026, 11, 24, 21)),
+            builder: (_, data) => TransactionsPage(txns: data.txns, now: DateTime(2026, 11, 24, 21), details: _source),
           ),
           MoneyView(
             model: _money,

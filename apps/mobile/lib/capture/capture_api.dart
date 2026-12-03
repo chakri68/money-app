@@ -62,6 +62,15 @@ class CaptureApi {
     return [for (final m in l ?? const <Map>[]) StoredEvent.fromMap(m)];
   }
 
+  /// The stored messages with these queue ids (at most 100), any status: the
+  /// messages linked to one transaction, for its detail sheet. Missing ids
+  /// are left out.
+  Future<List<QueuedMessage>> messages(List<int> ids) async {
+    if (ids.isEmpty) return const [];
+    final l = await _ch.invokeListMethod<Map>('messages', {'ids': ids});
+    return [for (final m in l ?? const <Map>[]) QueuedMessage.fromMap(m)];
+  }
+
   // --- Ledger -----------------------------------------------------------
 
   /// The ledger database key: 32 random bytes made once on this device and
@@ -232,6 +241,27 @@ class StoredEvent {
         resultJson = m['result'] as String;
 
   SourceMessage get message => _sms(id, sender, sentAt, receivedAt, body);
+}
+
+/// A stored message's text and when and from whom it came.
+class QueuedMessage {
+  final int id;
+  final DateTime sentAt;
+  final String sender;
+  final String body;
+
+  const QueuedMessage({
+    required this.id,
+    required this.sentAt,
+    required this.sender,
+    required this.body,
+  });
+
+  QueuedMessage.fromMap(Map m)
+      : id = m['id'] as int,
+        sentAt = _sentAt(m),
+        sender = m['sender'] as String,
+        body = m['body'] as String;
 }
 
 class LlmModel {

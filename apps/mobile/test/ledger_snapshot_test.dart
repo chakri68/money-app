@@ -1,9 +1,12 @@
 // All messages and observations in this file are synthetic test data, not real messages.
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:money_app/app/money_source.dart';
 import 'package:money_app/app/snapshot.dart';
+import 'package:money_app/app/txn_detail.dart';
 import 'package:money_app/capture/capture_api.dart';
 import 'package:money_app/capture/ledger_snapshot.dart';
 import 'package:money_app/capture/track_from.dart';
@@ -230,6 +233,65 @@ void main() {
       expect(told, 1);
     });
 
+    group('detail', () {
+      Future<String> swiggyId() async =>
+          (await store.postedBetween()).firstWhere((p) => p.txn.counterparty == 'SWIGGY').txn.id;
+      QueuedMessage queued(int id, int minute) => QueuedMessage(
+        id: id,
+        sentAt: DateTime(2026, 12, 3, 13, minute),
+        sender: 'XX-TESTBK',
+        body: 'Synthetic message $id',
+      );
+
+      test("a transaction's linked messages, oldest first, with their stored text", () async {
+        final api = _Api(supported: true)..stored.addAll([queued(3, 0), queued(4, 1)]);
+        final source = LedgerMoneySource(api, now: () => now, ledger: store);
+        final d = await source.detail(await swiggyId());
+        expect(api.asked, [
+          [3, 4],
+        ]);
+        expect([for (final m in d.messages) m.body], ['Synthetic message 3', 'Synthetic message 4']);
+        expect([for (final m in d.messages) m.reader], [TxnSource.rule, TxnSource.ai]);
+        expect([for (final m in d.messages) m.kind], [MessageKind.sms, MessageKind.sms]);
+        expect(d.messages.first.sender, 'XX-TESTBK');
+        expect(d.messages.last.at, DateTime(2026, 12, 3, 13, 1));
+      });
+
+      test('a message no longer stored keeps its time and institution, without text', () async {
+        final api = _Api(supported: true)..stored.add(queued(3, 0));
+        final source = LedgerMoneySource(api, now: () => now, ledger: store);
+        final d = await source.detail(await swiggyId());
+        expect(d.messages, hasLength(2));
+        expect(d.messages.last.body, isNull);
+        expect(d.messages.last.sender, institutionName('hdfc'));
+        expect(d.messages.last.at, DateTime(2026, 12, 3, 13, 1));
+      });
+
+      test('unreadable stored messages are still listed; only the error type is logged', () async {
+        final api = _Api(supported: true, messagesFail: true)..stored.add(queued(3, 0));
+        final source = LedgerMoneySource(api, now: () => now, ledger: store);
+        final logs = <String>[];
+        final saved = debugPrint;
+        debugPrint = (m, {wrapWidth}) => logs.add(m ?? '');
+        try {
+          final d = await source.detail(await swiggyId());
+          expect([for (final m in d.messages) m.body], [null, null]);
+        } finally {
+          debugPrint = saved;
+        }
+        expect(logs, isNotEmpty);
+        expect(logs.join(), isNot(contains('Synthetic')));
+        expect(logs.join(), isNot(contains('XX-TESTBK')));
+      });
+
+      test('an unknown transaction has no messages and asks for none', () async {
+        final api = _Api(supported: true);
+        final d = await LedgerMoneySource(api, now: () => now, ledger: store).detail('nope');
+        expect(d.messages, isEmpty);
+        expect(api.asked, isEmpty);
+      });
+    });
+
     test('the core build has no ledger', () async {
       final source = LedgerMoneySource(_Api(supported: false), now: () => now);
       await expectLater(source.load(), throwsA(isA<MoneyUnavailable>().having((e) => e.canRetry, 'canRetry', false)));
@@ -238,9 +300,20 @@ void main() {
 }
 
 class _Api extends CaptureApi {
-  _Api({required this.supported});
+  _Api({required this.supported, this.messagesFail = false});
   final bool supported;
+  final bool messagesFail;
   final kv = <String, String>{};
+  final stored = <QueuedMessage>[];
+  final asked = <List<int>>[];
+
+  @override
+  Future<List<QueuedMessage>> messages(List<int> ids) async {
+    if (ids.isEmpty) return const [];
+    asked.add(ids);
+    if (messagesFail) throw PlatformException(code: 'ERROR', message: 'Synthetic message 3 from XX-TESTBK');
+    return [for (final m in stored) if (ids.contains(m.id)) m];
+  }
 
   @override
   Future<CaptureStatus> capabilities() async => CaptureStatus(supported: supported);

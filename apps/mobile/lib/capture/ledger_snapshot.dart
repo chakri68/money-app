@@ -7,6 +7,7 @@ import 'package:money_storage/money_storage.dart';
 import '../app/categories.dart';
 import '../app/money_source.dart';
 import '../app/snapshot.dart';
+import '../app/txn_detail.dart';
 import 'capture_api.dart';
 import 'ledger.dart';
 import 'track_from.dart';
@@ -154,7 +155,7 @@ ReviewItem _reviewItem(ObservationRecord r) {
 /// The ledger behind the screens (device only). Each [load] opens the ledger,
 /// reads it and closes it, so the headless jobs' writes are always seen.
 /// [changed] tells the screens to load again.
-class LedgerMoneySource extends ChangeNotifier implements MoneySource {
+class LedgerMoneySource extends ChangeNotifier implements MoneySource, TxnDetailSource {
   LedgerMoneySource(this.api, {this.now = DateTime.now, this.ledger});
   final CaptureApi api;
   final DateTime Function() now;
@@ -184,32 +185,74 @@ class LedgerMoneySource extends ChangeNotifier implements MoneySource {
     }
     if (!status.supported) throw coreBuild;
     final trackFrom = await loadTrackFrom(api, now: now);
+    return _read((store) => snapshotFromLedger(store, trackFrom: trackFrom, now: now()));
+  }
+
+  /// The messages linked to transaction [txnId]: the ledger's live evidence,
+  /// with each message's sender and text from the capture queue (saved state
+  /// only). A message whose text cannot be read is still listed, without it.
+  @override
+  Future<TxnDetail> detail(String txnId) async {
+    final evidence = await _read((store) => store.evidenceOf(txnId));
+    return TxnDetail(messages: await linkedMessages(api, evidence));
+  }
+
+  /// Runs [body] on the given ledger, or on one opened for it and closed
+  /// after.
+  Future<T> _read<T>(Future<T> Function(LedgerStore) body) async {
     final given = ledger;
+    if (given != null) return body(given);
     final LedgerStore store;
-    if (given != null) {
-      store = given;
-    } else {
-      try {
-        store = await openLedger(api);
-      } on PlatformException catch (e) {
-        if (e.code == 'UNSUPPORTED') throw coreBuild;
-        debugPrint('MoneyLedger open failed: ${e.code}');
-        throw cannotOpen;
-      } on Object catch (e) {
-        debugPrint('MoneyLedger open failed: ${e.runtimeType}');
-        throw cannotOpen;
-      }
+    try {
+      store = await openLedger(api);
+    } on PlatformException catch (e) {
+      if (e.code == 'UNSUPPORTED') throw coreBuild;
+      debugPrint('MoneyLedger open failed: ${e.code}');
+      throw cannotOpen;
+    } on Object catch (e) {
+      debugPrint('MoneyLedger open failed: ${e.runtimeType}');
+      throw cannotOpen;
     }
     try {
-      return await snapshotFromLedger(store, trackFrom: trackFrom, now: now());
+      return await body(store);
     } finally {
-      if (given == null) {
-        try {
-          await store.close();
-        } on Object catch (e) {
-          debugPrint('MoneyLedger close failed: ${e.runtimeType}');
-        }
+      try {
+        await store.close();
+      } on Object catch (e) {
+        debugPrint('MoneyLedger close failed: ${e.runtimeType}');
       }
     }
   }
 }
+
+/// [evidence] (one transaction's) as the detail sheet lists it: the sender,
+/// text and sent time of each SMS from the capture queue; without the stored
+/// message (gone, or not an SMS), the reading's time and institution. Logs
+/// no content.
+Future<List<LinkedMessage>> linkedMessages(CaptureApi api, List<Evidence> evidence) async {
+  int? smsId(String messageId) => messageId.startsWith('sms:') ? int.tryParse(messageId.substring(4)) : null;
+  final ids = [for (final e in evidence) ?smsId(e.messageId)];
+  var stored = <int, QueuedMessage>{};
+  try {
+    stored = {for (final m in await api.messages(ids.take(maxLinkedMessages).toList())) m.id: m};
+  } on Object catch (e) {
+    debugPrint('Linked messages read failed: ${e.runtimeType}');
+  }
+  return [for (final e in evidence) _linked(e, stored[smsId(e.messageId)])];
+}
+
+LinkedMessage _linked(Evidence e, QueuedMessage? q) => LinkedMessage(
+  at: q?.sentAt ?? e.observation.occurredAt?.toLocal(),
+  sender: q?.sender ?? institutionName(e.observation.institutionId) ?? 'Unknown sender',
+  kind: switch (e.source) {
+    MessageSource.sms => MessageKind.sms,
+    MessageSource.email => MessageKind.email,
+    MessageSource.statement => MessageKind.statement,
+    MessageSource.notification => MessageKind.notification,
+  },
+  reader: sourceOf([e.reader]),
+  body: q?.body,
+);
+
+/// The most messages whose text is fetched for one sheet (the queue's limit).
+const maxLinkedMessages = 100;

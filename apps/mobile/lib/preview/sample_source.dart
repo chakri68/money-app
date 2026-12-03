@@ -4,13 +4,15 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app/money_source.dart';
 import '../app/snapshot.dart';
+import '../app/txn_detail.dart';
 import 'sample_snapshot.dart';
 
 /// Which state the preview shows (`?state=` in the preview URL).
 enum SampleState { data, empty, loading, unavailable }
 
 /// Sample data for the web preview. Never changes, so it never notifies.
-class SampleMoneySource extends ChangeNotifier implements MoneySource {
+/// Its transactions' detail sheets show made-up messages.
+class SampleMoneySource extends ChangeNotifier implements MoneySource, TxnDetailSource {
   SampleMoneySource([this.state = SampleState.data]);
   final SampleState state;
 
@@ -28,4 +30,10 @@ class SampleMoneySource extends ChangeNotifier implements MoneySource {
       ),
     ),
   };
+
+  @override
+  Future<TxnDetail> detail(String txnId) async {
+    final txn = sampleSnapshot().txns.where((t) => t.id == txnId).firstOrNull;
+    return txn == null ? const TxnDetail() : sampleDetail(txn);
+  }
 }

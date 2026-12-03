@@ -9,6 +9,7 @@ import 'package:money_app/capture/capture_api.dart';
 import 'package:money_app/capture/ledger_snapshot.dart';
 import 'package:money_app/capture/session.dart';
 import 'package:money_app/capture/track_from.dart';
+import 'package:money_app/features/activity/txn_sheet.dart';
 import 'package:money_storage/money_storage.dart';
 
 import 'ledger_snapshot_test.dart' show message, now, reading;
@@ -17,6 +18,12 @@ import 'ledger_snapshot_test.dart' show message, now, reading;
 class _Api extends CaptureApi {
   final kv = <String, String>{trackFromKey: trackFromJson(DateTime(2026, 12))};
   final started = <String>[];
+
+  @override
+  Future<List<QueuedMessage>> messages(List<int> ids) async => [
+    for (final id in ids)
+      QueuedMessage(id: id, sentAt: DateTime(2026, 12, 14, 9), sender: 'XX-TESTBK', body: 'Synthetic text $id'),
+  ];
 
   @override
   Future<CaptureStatus> capabilities() async => const CaptureStatus(supported: true, smsGranted: true);
@@ -86,6 +93,17 @@ void main() {
     await t.tap(find.text('Activity'));
     await t.pumpAndSettle();
     expect(find.text('Uber'), findsOneWidget);
+
+    // Tapping it opens its detail sheet, with the linked message's text.
+    await t.tap(find.text('Uber'));
+    for (var i = 0; i < 3; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await t.pumpAndSettle();
+    }
+    expect(find.descendant(of: find.byType(TxnSheet), matching: find.text('Synthetic text 2')), findsOneWidget);
+    await t.tapAt(const Offset(200, 40));
+    await t.pumpAndSettle();
+    expect(find.byType(TxnSheet), findsNothing);
 
     // In the background, a job ending refreshes nothing; resuming does.
     session.foreground = false;

@@ -4,14 +4,19 @@ import '../../app/amount.dart';
 import '../../app/glass.dart';
 import '../../app/money_view.dart' show StateCard;
 import '../../app/snapshot.dart';
+import '../../app/txn_detail.dart';
 import '../overview/overview_page.dart' show shortDate;
 import 'txn_row.dart';
+import 'txn_sheet.dart';
 
 /// Activity (spec §7): search, filter chips, transactions grouped by day.
 class TransactionsPage extends StatefulWidget {
-  const TransactionsPage({super.key, required this.txns, this.now});
+  const TransactionsPage({super.key, required this.txns, this.now, this.details});
   final List<Txn> txns;
   final DateTime? now;
+
+  /// Loads a tapped transaction's linked messages for its detail sheet.
+  final TxnDetailSource? details;
 
   @override
   State<TransactionsPage> createState() => _TransactionsPageState();
@@ -198,7 +203,10 @@ class _TransactionsPageState extends State<TransactionsPage> {
                       vertical: 2,
                     ),
                     child: Column(
-                      children: [for (final tx in txns) TxnRow(tx)],
+                      children: [
+                        for (final tx in txns)
+                          TxnRow(tx, onTap: () => showTxnSheet(context, tx, details: widget.details)),
+                      ],
                     ),
                   ),
                 ],

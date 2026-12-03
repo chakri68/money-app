@@ -1,0 +1,58 @@
+import 'package:material_ui/material_ui.dart';
+
+import 'snapshot.dart';
+
+/// What a transaction's detail sheet loads on demand (not part of the
+/// [MoneySnapshot]): the messages linked to it. From saved state only
+/// (ADR-002): the ledger's evidence and the stored messages on the phone
+/// (`LedgerMoneySource`), sample data in the web preview.
+abstract interface class TxnDetailSource {
+  /// The detail of the ledger transaction [txnId] (`Txn.id`). Throws when it
+  /// cannot be read now.
+  Future<TxnDetail> detail(String txnId);
+}
+
+class TxnDetail {
+  const TxnDetail({this.messages = const []});
+
+  /// The messages linked to the transaction now, oldest first.
+  final List<LinkedMessage> messages;
+}
+
+/// Where a linked message came from.
+enum MessageKind {
+  sms('SMS', Icons.sms_outlined),
+  email('Email', Icons.mail_outline),
+  statement('Statement', Icons.description_outlined),
+  notification('Notification', Icons.notifications_none);
+
+  const MessageKind(this.label, this.icon);
+  final String label;
+  final IconData icon;
+}
+
+/// One message linked to a transaction.
+class LinkedMessage {
+  const LinkedMessage({required this.sender, required this.kind, required this.reader, this.at, this.body});
+
+  /// When it was sent.
+  final DateTime? at;
+  final String sender;
+  final MessageKind kind;
+
+  /// Who read this message for the ledger.
+  final TxnSource reader;
+
+  /// The message text, shown to the owner on screen only (never logged).
+  /// Null when it is no longer stored.
+  final String? body;
+}
+
+/// How a reader is named on screen.
+String readerLabel(TxnSource s) => switch (s) {
+  TxnSource.ai => 'AI',
+  TxnSource.rule => 'Your format',
+  TxnSource.parser => 'Parser',
+  TxnSource.manual => 'Entered by you',
+  TxnSource.statement => 'Statement',
+};

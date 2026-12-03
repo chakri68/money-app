@@ -309,6 +309,17 @@ final class LedgerStore {
       _evidence(r),
   ];
 
+  /// The live evidence of transaction [txnId] (the messages linked to it
+  /// now), oldest message first. Reads only.
+  Future<List<Evidence>> evidenceOf(String txnId) async => [
+    for (final r
+        in await (_db.select(_db.evidenceRows)
+              ..where((e) => e.txnId.equals(txnId) & e.removedAt.isNull())
+              ..orderBy([(e) => OrderingTerm.asc(e.occurredAt), (e) => OrderingTerm.asc(e.id)]))
+            .get())
+      _evidence(r),
+  ];
+
   Future<List<Account>> accounts() async => [for (final r in await _db.select(_db.accounts).get()) _account(r)];
 
   /// Upcoming items. With [since], only those whose message time is at or

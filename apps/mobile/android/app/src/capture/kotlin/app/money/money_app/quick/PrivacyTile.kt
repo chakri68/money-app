@@ -7,6 +7,7 @@ import app.money.money_app.AppLock
 import app.money.money_app.capture.AiJobWorker
 import app.money.money_app.capture.CaptureQueue
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 
 /**
  * Quick-settings tile "Privacy mode" (T15): a toggle of `Prefs.privacyMode`.
@@ -35,7 +36,7 @@ class PrivacyTile : TileService() {
     override fun onStartListening() {
         super.onStartListening()
         val at = clicks
-        io.execute {
+        background {
             val on = settings()?.let { PrivacyPref.decode(it[PrivacyPref.KEY]) }
             if (at == clicks) show(on)
         }
@@ -44,12 +45,12 @@ class PrivacyTile : TileService() {
     override fun onClick() {
         super.onClick()
         clicks++
-        io.execute {
-            val stored = settings() ?: return@execute show(null)
+        background {
+            val stored = settings() ?: return@background show(null)
             when {
                 !PrivacyPref.decode(stored[PrivacyPref.KEY]) -> write(true)
                 PrivacyPref.lockOn(stored[PrivacyPref.LOCK_KEY]) -> mainThread { openSecurity() }
-                else -> mainThread { if (isLocked) unlockAndRun { io.execute { write(false) } } else io.execute { write(false) } }
+                else -> mainThread { if (isLocked) unlockAndRun { background { write(false) } } else background { write(false) } }
             }
         }
     }
@@ -62,6 +63,18 @@ class PrivacyTile : TileService() {
     private fun openSecurity() {
         val open = { QuickLinks.openFromTile(this, QuickLinks.SECURITY) }
         if (isLocked) unlockAndRun(open) else open()
+    }
+
+    /**
+     * Runs [block] on the tile's one I/O thread; after [onDestroy] (an
+     * unlock answered late) on a thread of its own.
+     */
+    private fun background(block: () -> Unit) {
+        try {
+            io.execute(block)
+        } catch (e: RejectedExecutionException) {
+            Thread(block).start()
+        }
     }
 
     private fun mainThread(block: () -> Unit) = android.os.Handler(mainLooper).post(block)

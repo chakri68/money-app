@@ -216,6 +216,71 @@ void main() {
       expect(lock.state, AppLockState.open);
     });
 
+    test('a cancelled unlock whose screen stopped the app (Back on the PIN screen) stays locked, asked once', () async {
+      await lockOn(timeout: Duration.zero);
+      final lock = lockOf();
+      await lock.start();
+      // API 24–29: the PIN screen stops Money (onStop), Back starts it
+      // (onStart) before the answer (onActivityResult).
+      platform.trip(const Duration(seconds: 4));
+      platform.answer(LockAuthResult.cancelled);
+      await settle();
+      expect(lock.state, AppLockState.locked);
+      expect(platform.asked, isEmpty, reason: 'no prompt loop after a cancel');
+      // Left during the prompt and not back yet: the next return asks.
+      final again = lock.unlock();
+      platform.wentAway();
+      platform.answer(LockAuthResult.cancelled);
+      await again;
+      platform.cameBack(const Duration(minutes: 1));
+      expect(platform.asked, hasLength(1));
+    });
+
+    for (final (name, backDuringPrompt) in [('back after the answer', false), ('back before the answer', true)]) {
+      test('leaving during the turn-off prompt is a trip away: cancelled, an hour later it locks ($name)', () async {
+        await lockOn(timeout: const Duration(minutes: 5));
+        final lock = lockOf();
+        await lock.start();
+        platform.answer(LockAuthResult.success);
+        await settle();
+        expect(lock.state, AppLockState.open);
+
+        final off = lock.turnOff();
+        await settle();
+        platform.wentAway(); // Home, with the prompt up.
+        if (backDuringPrompt) platform.cameBack(const Duration(hours: 1));
+        platform.answer(LockAuthResult.cancelled);
+        expect(await off, isFalse);
+        if (!backDuringPrompt) {
+          expect(lock.state, AppLockState.covered, reason: 'away: covered, as any trip');
+          platform.cameBack(const Duration(hours: 1));
+        }
+        expect(lock.state, AppLockState.locked);
+        expect((await prefs.read(Prefs.lock)).on, isTrue, reason: 'a cancelled turn-off never unlocks');
+      });
+    }
+
+    test('the turn-off prompt cancelled with Back on the PIN screen: decided by the time it was up', () async {
+      await lockOn(timeout: const Duration(minutes: 5));
+      final lock = lockOf();
+      await lock.start();
+      platform.answer(LockAuthResult.success);
+      await settle();
+      final quick = lock.turnOff();
+      await settle();
+      platform.trip(const Duration(seconds: 3));
+      platform.answer(LockAuthResult.cancelled);
+      expect(await quick, isFalse);
+      expect(lock.state, AppLockState.open, reason: '3 s is under the timeout');
+
+      final slow = lock.turnOff();
+      await settle();
+      platform.trip(const Duration(hours: 3));
+      platform.answer(LockAuthResult.cancelled);
+      expect(await slow, isFalse);
+      expect(lock.state, AppLockState.locked, reason: 'the PIN screen left up for 3 h, then Back');
+    });
+
     test('switching the lock off while locked keeps it locked', () async {
       await lockOn();
       final lock = lockOf();
@@ -412,6 +477,38 @@ void main() {
       expect(lock.state, AppLockState.locked);
     });
 
+    testWidgets('the real lifecycle: turn-off prompt, PIN screen left up, Back: locked', (t) async {
+      final (lock, pressed) = await pumpLocked(t, timeout: const Duration(minutes: 5));
+      addTearDown(lock.dispose);
+      await lock.start();
+      platform.answer(LockAuthResult.success);
+      await t.pumpAndSettle();
+      Future<void> lifecycle(AppLifecycleState s) => t.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'flutter/lifecycle',
+        const StringCodec().encodeMessage(s.toString()),
+        (_) {},
+      );
+      final off = lock.turnOff();
+      await t.pump();
+      // The keyguard's PIN screen over Money: onPause, onStop (Kotlin
+      // records it and says so even while prompting).
+      await lifecycle(AppLifecycleState.inactive);
+      await lifecycle(AppLifecycleState.paused);
+      platform.wentAway();
+      await t.pump();
+      // Hours later, opened from Recents: Back on the PIN screen. Money's
+      // onStart (cameBack), the answer (onActivityResult), then onResume.
+      platform.cameBack(const Duration(hours: 2));
+      platform.answer(LockAuthResult.cancelled);
+      expect(await off, isFalse);
+      await lifecycle(AppLifecycleState.resumed);
+      await t.pumpAndSettle();
+      expect(find.text('Money is locked'), findsOneWidget);
+      expect(lock.state, AppLockState.locked);
+      expect(platform.asked, hasLength(1), reason: 'asks for the unlock');
+      expect(pressed, isEmpty);
+    });
+
     testWidgets('"At once": the real lifecycle around the unlock prompt does not lock again', (t) async {
       final (lock, _) = await pumpLocked(t, timeout: Duration.zero);
       addTearDown(lock.dispose);
@@ -419,7 +516,8 @@ void main() {
       expect(platform.asked, hasLength(1));
       // The keyguard confirm screen (API 24–28) or Android 10's PIN screen
       // is an activity over the app: Flutter hears inactive, hidden, paused;
-      // Kotlin sends nothing while the prompt is pending (onStop/onStart).
+      // Kotlin says wentAway (onStop) and cameBack (onStart, before the
+      // answer); Dart holds them while it asks.
       // As the engine sends it (`flutter/lifecycle`); Flutter fills in the
       // states between.
       Future<void> lifecycle(AppLifecycleState s) => t.binding.defaultBinaryMessenger.handlePlatformMessage(
@@ -429,7 +527,9 @@ void main() {
       );
       await lifecycle(AppLifecycleState.inactive);
       await lifecycle(AppLifecycleState.paused);
+      platform.wentAway();
       await t.pump();
+      platform.cameBack(const Duration(seconds: 5));
       // onActivityResult (the answer) comes before onResume.
       platform.answer(LockAuthResult.success);
       await t.pump();

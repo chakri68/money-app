@@ -10,6 +10,9 @@ decode	{"v":false}	false
 decode	{ "v" : true }	true
 decode	{"v":true,"x":1}	true
 decode	{"v":"true"}	false
+decode	{v:true}	false
+decode	{'v':true}	false
+decode	{"v"=true}	false
 decode	{"v":1}	false
 decode	true	false
 decode	not json	false
@@ -22,3 +25,5 @@ lockon	-	false
 lockon	{"on":false}	true
 lockon	{"on":false,"timeoutSeconds":-1}	true
 lockon	not json	true
+lockon	{on:false,timeoutSeconds:60}	true
+lockon	{"on"=false;"timeoutSeconds"=60}	true

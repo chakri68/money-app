@@ -24,14 +24,33 @@ object PrivacyPref {
     fun encode(on: Boolean): String = "{\"v\":$on}"
 
     /** Whether [stored] says on; missing or unreadable is off (the default). */
-    fun decode(stored: String?): Boolean =
-        stored != null && runCatching { JSONObject(stored).opt("v") == true }.getOrDefault(false)
+    fun decode(stored: String?): Boolean = objectOf(stored)?.opt("v") == true
+
+    /**
+     * [stored] as a JSON object, only if it is strict JSON as Dart's
+     * `jsonDecode` reads it: Android's runtime org.json also takes unquoted
+     * or single-quoted keys and `=`/`;` separators, which Dart refuses.
+     */
+    private fun objectOf(stored: String?): JSONObject? {
+        if (stored == null || !strict(stored)) return null
+        return runCatching { JSONObject(stored) }.getOrNull()
+    }
+
+    private val STRINGS = Regex(""""(?:[^"\\]|\\.)*"""")
+    private val LENIENT = Regex("""[='#;]|//|/\*""")
+    private val BARE_KEY = Regex("""[{,]\s*[^\s"}]""")
+
+    /** No lenient syntax outside strings, and every key quoted. */
+    private fun strict(text: String): Boolean {
+        val outside = STRINGS.replace(text, "\"\"")
+        return !LENIENT.containsMatchIn(outside) && !BARE_KEY.containsMatchIn(outside)
+    }
 
     /** Whether the app lock is on in [stored]. */
     fun lockOn(stored: String?): Boolean {
         if (stored == null) return false
+        val o = objectOf(stored) ?: return true
         return runCatching {
-            val o = JSONObject(stored)
             val on = o.opt("on")
             val timeout = o.opt("timeoutSeconds")
             if (on !is Boolean || timeout !is Int || timeout < 0) true else on

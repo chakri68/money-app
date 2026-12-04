@@ -99,6 +99,11 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   path) unlocks once, no loop; Back on the lock screen leaves the app and
   never closes a sheet under it; with a Bluetooth keyboard Tab/Enter on the
   lock screen do nothing in the app; App lock off asks for the fingerprint.
+  Re-review: start "App lock" off, press Home with the prompt up, come back
+  after the timeout: locked (Android 9/10: open from Recents, Back on the
+  PIN screen: locked, not open); with "At once" an unlock never prompts
+  twice; the prompt shows on the first return (record any phone that
+  cancels it at once).
   Note: a phone whose screen lock is cleared without its credential (MDM,
   some OEM recovery paths) opens Money and turns the lock off (M4).
 - **A UPI QR image with a reminder** (T12 review I2): send a QR of the same

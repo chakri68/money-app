@@ -23,8 +23,8 @@ import io.flutter.plugin.common.MethodChannel
  *
  * Also tells Dart when the app leaves and comes back ([onStop]/[onStart],
  * the time away by `SystemClock.elapsedRealtime`, which the user cannot set
- * and which counts deep sleep; never while the prompt is up, whose own
- * screen stops the app), and that a setting was written outside Dart (the
+ * and which counts deep sleep; also while the prompt is up, which Dart
+ * holds until it answers), and that a setting was written outside Dart (the
  * privacy tile: [prefsChanged]). While locked, system Back is the phone's
  * ([locked], `MainActivity`), so it never pops a page under the lock.
  */
@@ -85,26 +85,45 @@ class AppLock(private val activity: Activity, private val onLockedChanged: () ->
     fun onDestroy() {
         cancel?.cancel()
         cancel = null
+        deferredPrompt = null
         reply(AppLockPolicy.CANCELLED)
         channel?.setMethodCallHandler(null)
         channel = null
         if (attached === this) attached = null
     }
 
-    fun onPause() = window.paused(activity, true)
+    /** Resumed: a prompt is only shown to a resumed activity. */
+    private var resumed = false
 
-    fun onResume() = window.paused(activity, false)
+    /** A prompt asked for while not resumed (`cameBack` comes at onStart). */
+    private var deferredPrompt: (() -> Unit)? = null
 
-    fun onStop() {
-        if (away.stopped(SystemClock.elapsedRealtime(), prompting = pending != null)) {
-            channel?.invokeMethod("wentAway", null)
+    fun onPause() {
+        resumed = false
+        window.paused(activity, true)
+    }
+
+    fun onResume() {
+        resumed = true
+        window.paused(activity, false)
+        deferredPrompt?.let {
+            deferredPrompt = null
+            it()
         }
     }
 
+    /**
+     * Every stop and start is said, also while a prompt is up: Dart holds
+     * them until it answers and decides there whether it was a trip away
+     * (the prompt's own screen, or the owner leaving a turn-off prompt).
+     */
+    fun onStop() {
+        away.stopped(SystemClock.elapsedRealtime())
+        channel?.invokeMethod("wentAway", null)
+    }
+
     fun onStart() {
-        away.started(SystemClock.elapsedRealtime(), prompting = pending != null)?.let {
-            channel?.invokeMethod("cameBack", it)
-        }
+        away.started(SystemClock.elapsedRealtime())?.let { channel?.invokeMethod("cameBack", it) }
     }
 
     /** The keyguard's confirm screen answered; true when it was ours. */
@@ -134,6 +153,11 @@ class AppLock(private val activity: Activity, private val onLockedChanged: () ->
             return
         }
         pending = result
+        if (resumed) show() else deferredPrompt = ::show
+    }
+
+    private fun show() {
+        if (pending == null) return
         val title = activity.getString(R.string.lock_title)
         val subtitle = activity.getString(R.string.lock_subtitle)
         try {
@@ -192,27 +216,24 @@ class AppLock(private val activity: Activity, private val onLockedChanged: () ->
 }
 
 /**
- * Time away, on the monotonic clock (pure, unit-tested). The prompt's own
- * screen stops and starts the app: not a trip away, so nothing is recorded
- * or sent while it is up.
+ * Time away, on the monotonic clock (pure, unit-tested). Every stop is
+ * recorded, also while the unlock prompt is up: whether that was a trip
+ * away is Dart's call once the prompt answers.
  */
 class AwayTracker {
     private var stoppedAt: Long? = null
 
-    /** `onStop` at [now]: true when Dart is to hear "wentAway". */
-    fun stopped(now: Long, prompting: Boolean): Boolean {
-        if (prompting) return false
+    /** `onStop` at [now] (Dart hears "wentAway"). */
+    fun stopped(now: Long) {
         stoppedAt = now
-        return true
     }
 
     /**
      * `onStart` at [now]: the millis away to send with "cameBack" (-1 when it
      * cannot be known), or null to send nothing (no recorded stop: a cold
-     * start, or one during the prompt).
+     * start).
      */
-    fun started(now: Long, prompting: Boolean): Long? {
-        if (prompting) return null
+    fun started(now: Long): Long? {
         val at = stoppedAt ?: return null
         stoppedAt = null
         val ms = now - at
@@ -247,10 +268,10 @@ object AppLockPolicy {
     /** Dart's `LockAvailability` name: any screen lock will do (the credential is allowed). */
     fun availability(deviceSecure: Boolean): String = if (deviceSecure) "available" else "noScreenLock"
 
-    /** A BiometricPrompt error as an outcome: the user backing out is a cancel, no lock is unavailable. */
     /** Whether the framework may take system Back: never while locked. */
     fun frameworkHandlesBack(frameworkWants: Boolean, locked: Boolean): Boolean = frameworkWants && !locked
 
+    /** A BiometricPrompt error as an outcome: the user backing out is a cancel, no lock is unavailable. */
     fun outcomeOf(errorCode: Int): String = when (errorCode) {
         BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED, BiometricPrompt.BIOMETRIC_ERROR_CANCELED -> CANCELLED
         BiometricPrompt.BIOMETRIC_ERROR_NO_DEVICE_CREDENTIAL -> UNAVAILABLE

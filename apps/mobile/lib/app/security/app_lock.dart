@@ -136,6 +136,13 @@ class AppLock extends ChangeNotifier {
   var _started = false;
   LockAuthResult? _lastResult;
   var _away = false;
+
+  /// What happened while the prompt was up: the app left ([WentAway]),
+  /// and came back ([CameBack], with its time away). Applied after the
+  /// answer (see [_ask]).
+  var _promptLeft = false;
+  var _promptCameBack = false;
+  Duration? _promptAway;
   StreamSubscription<LockPresence>? _presence;
   Completer<bool>? _waiting;
   WindowPrivacy? _window;
@@ -176,7 +183,11 @@ class AppLock extends ChangeNotifier {
   /// The app left the screen ([WentAway]).
   @visibleForTesting
   void background() {
-    if (_authenticating || !_started) return;
+    if (!_started) return;
+    if (_authenticating) {
+      _promptLeft = true;
+      return;
+    }
     _away = true;
     if (_pref.on && _state == AppLockState.open) _set(AppLockState.covered);
   }
@@ -186,7 +197,15 @@ class AppLock extends ChangeNotifier {
   /// opens; on a lock screen left in the background, asks again.
   @visibleForTesting
   void foreground({required Duration? away}) {
-    if (_authenticating || !_started || !_away) return;
+    if (!_started) return;
+    if (_authenticating) {
+      if (_promptLeft) {
+        _promptCameBack = true;
+        _promptAway = away;
+      }
+      return;
+    }
+    if (!_away) return;
     _away = false;
     switch (_state) {
       case AppLockState.open:
@@ -271,20 +290,47 @@ class AppLock extends ChangeNotifier {
     }
   }
 
+  /// Asks for the phone's unlock. Leaving and coming back while it is up
+  /// are recorded, then applied once it answers, if it was cancelled or
+  /// failed:
+  /// - asked from the lock screen ([unlock]): the prompt's own screen (an
+  ///   activity over the app on API 24–29) is not a trip away; but a prompt
+  ///   left and not yet back makes the next return ask again;
+  /// - asked from the open app (turning the lock off or on): a real trip
+  ///   away, decided by its time like any other (a cancelled or abandoned
+  ///   prompt never leaves the app open past the timeout).
   Future<LockAuthResult> _ask() async {
+    final fromOpen = _state == AppLockState.open;
     _authenticating = true;
+    _promptLeft = false;
+    _promptCameBack = false;
+    _promptAway = null;
+    _away = false;
     notifyListeners();
+    LockAuthResult r;
     try {
-      return await platform.authenticate();
+      r = await platform.authenticate();
     } on Object catch (e) {
       debugPrint('Unlock failed: ${e.runtimeType}');
-      return LockAuthResult.failed;
-    } finally {
-      _authenticating = false;
-      // Leaving for the prompt's own screen is not a trip away.
-      _away = false;
-      notifyListeners();
+      r = LockAuthResult.failed;
     }
+    _authenticating = false;
+    final left = _promptLeft;
+    final back = _promptCameBack;
+    final away = _promptAway;
+    _promptLeft = false;
+    _promptCameBack = false;
+    _promptAway = null;
+    notifyListeners();
+    if ((r == LockAuthResult.cancelled || r == LockAuthResult.failed) && left) {
+      if (fromOpen) {
+        background();
+        if (back) foreground(away: away);
+      } else if (!back) {
+        _away = true;
+      }
+    }
+    return r;
   }
 
   Future<void> _writeLock(LockPref value) async {

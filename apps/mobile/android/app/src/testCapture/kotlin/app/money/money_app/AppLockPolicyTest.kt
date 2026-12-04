@@ -72,19 +72,20 @@ class AppLockPolicyTest {
     }
 
     @Test
-    fun timeAwayIsMonotonicAndNeverCountsThePrompt() {
+    fun timeAwayIsMonotonicAndRecordedEvenDuringThePrompt() {
         val t = AwayTracker()
         // Cold start: onStart with no stop recorded sends nothing.
-        assertEquals(null, t.started(1_000, prompting = false))
-        assertTrue(t.stopped(10_000, prompting = false))
-        assertEquals(65_000L, t.started(75_000, prompting = false))
-        // The prompt's own screen stops and starts the app: nothing sent.
-        assertFalse(t.stopped(80_000, prompting = true))
-        assertEquals(null, t.started(81_000, prompting = true))
-        assertEquals(null, t.started(82_000, prompting = false))
+        assertEquals(null, t.started(1_000))
+        t.stopped(10_000)
+        assertEquals(65_000L, t.started(75_000))
+        assertEquals("one start per stop", null, t.started(76_000))
+        // A stop while a prompt is up counts the same (Dart decides): the
+        // PIN screen left up 3 h, then Back.
+        t.stopped(80_000)
+        assertEquals(3 * 3_600_000L, t.started(80_000 + 3 * 3_600_000L))
         // A clock that went backwards (cannot happen with elapsedRealtime): unknown.
-        assertTrue(t.stopped(90_000, prompting = false))
-        assertEquals(-1L, t.started(89_000, prompting = false))
+        t.stopped(90_000)
+        assertEquals(-1L, t.started(89_000))
     }
 
     @Test

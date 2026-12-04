@@ -210,7 +210,6 @@ final class AskRun {
   AskRun byRules(AskVocabulary vocab, AskNote note) {
     final spec = askByRules(question, vocab);
     if (spec != null) return answered(spec, AskReader.rules, note: note);
-    if (note == AskNote.modelStopped) return _with(status: AskStatus.stopped, note: note);
     return _with(status: note == AskNote.modelBusy ? AskStatus.busy : AskStatus.unreadable, note: note);
   }
 
@@ -218,7 +217,10 @@ final class AskRun {
   AskRun stopped() => _with(status: AskStatus.stopped, note: AskNote.modelStopped);
 
   /// The owner changed the query: answered with [spec], no model involved.
-  AskRun edited(QuerySpec spec) => _with(status: AskStatus.answered, spec: spec, reader: AskReader.edited);
+  /// Normalised as it is saved (a direction its measure does not take is
+  /// dropped), so the run held in memory equals the saved one.
+  AskRun edited(QuerySpec spec) =>
+      _with(status: AskStatus.answered, spec: QuerySpec.read(spec.toJson()).spec ?? spec, reader: AskReader.edited);
 
   Map<String, Object?> toJson() => {
     'id': id,

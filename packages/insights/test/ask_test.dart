@@ -465,6 +465,34 @@ void main() {
       expect(t.transfers.count, 0);
     });
 
+    test('the transfers view adds the Transfers category, which other answers count as spent', () {
+      final more = [...ps, pay('t', DateTime(2026, 12, 3, 9), 70000, payee: 'own savings', category: 'transfers')];
+      final spent = answerAsk(
+        resolved({
+          'period': {'last_days': 30},
+        }, now),
+        more,
+      );
+      final base = answerAsk(
+        resolved({
+          'period': {'last_days': 30},
+        }, now),
+        ps,
+      );
+      expect(spent.value, base.value! + 70000, reason: 'as Overview counts it');
+      expect(spent.transfers.count, 1, reason: 'only what the ledger counts as a transfer is left out');
+      final t = answerAsk(
+        resolved({
+          'measure': 'list',
+          'direction': 'transfer',
+          'period': {'last_days': 30},
+        }, now),
+        more,
+      );
+      expect((t.count, t.value), (2, 5070000));
+      expect([for (final p in t.payments) p.id], ['t', 'e']);
+    });
+
     test('a group counts only its payments in the ledger (members\' own entries are not payments)', () {
       expect(answerAsk(resolved({'group': 'Goa trip'}, now), ps).value, 25000);
     });

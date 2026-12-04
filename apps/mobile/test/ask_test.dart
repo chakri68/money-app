@@ -309,6 +309,22 @@ void main() {
       expect(stopped.reader, AskReader.rules, reason: 'not the saved run: what is saved');
     });
 
+    test('"Use simple rules" on a question the rules cannot read: unreadable, not stopped', () async {
+      final run = await service.ask('???', vocab);
+      final next = await service.useRules(run, vocab);
+      expect((next.status, next.note), (AskStatus.unreadable, AskNote.modelStopped));
+      expect((await service.last())!.status, AskStatus.unreadable);
+      await service.jobEnded();
+      expect((await service.last())!.status, AskStatus.unreadable);
+    });
+
+    test('an edited run in memory equals its saved copy', () async {
+      final run = await service.ask('food this month', vocab);
+      final edited = await service.edit(run, const QuerySpec(direction: AskDirection.transfer));
+      expect(edited.spec!.direction, isNull, reason: 'spent takes no direction');
+      expect(await service.last(), edited);
+    });
+
     test("suggestions are the app's own queries: answered at once, no model", () async {
       final suggestions = askSuggestions(data);
       expect(suggestions.map((s) => s.question), containsAll(['Spent last month', 'Top 5 payees this year']));
@@ -567,7 +583,7 @@ void main() {
       await t.pumpAndSettle();
       final saved = (await service.last())!;
       expect((saved.spec!.flow, saved.spec!.measure), (AskDirection.transfer, AskMeasure.list));
-      final transfers = data.txns.where((x) => x.transfer).length;
+      final transfers = data.txns.where((x) => x.transfer || x.category == Category.transfers).length;
       expect(find.text(transfers == 1 ? '1 payment' : '$transfers payments'), findsWidgets);
       expect(find.byKey(const ValueKey('ask-transfers')), findsNothing);
     });

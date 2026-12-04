@@ -448,11 +448,39 @@ final class AskAnswer {
 }
 
 /// Answers [query] over [payments] (the payments as the screens list them).
+///
+/// Transfers asked for ([AskDirection.transfer]) are what the ledger counts
+/// as transfers ([MoneyFlow.transfer]: today card bill payments) and the
+/// payments in the Transfers category ([askTransfersCategory]), which the
+/// other answers count as spent or received as the screens do.
 AskAnswer answerAsk(AskQuery query, Iterable<Payment> payments) {
   final list = payments.toList();
+  final asked = query.query.flow == MoneyFlow.transfer
+      ? [for (final p in list) p.category == askTransfersCategory && p.flow != MoneyFlow.transfer ? _asTransfer(p) : p]
+      : list;
   return AskAnswer(
     query,
-    evaluate(query.query, list),
+    evaluate(query.query, asked),
     transfers: query.transfersQuery == null ? const Aggregate() : evaluate(query.transfersQuery!, list).all,
   );
 }
+
+/// The category key of the app's Transfers category.
+const askTransfersCategory = 'transfers';
+
+Payment _asTransfer(Payment p) => Payment(
+  id: p.id,
+  at: p.at,
+  amountMinor: p.amountMinor,
+  flow: MoneyFlow.transfer,
+  category: p.category,
+  payeeKey: p.payeeKey,
+  payee: p.payee,
+  account: p.account,
+  shares: p.shares,
+  paidBy: p.paidBy,
+  ownSettled: p.ownSettled,
+  mandate: p.mandate,
+  timeKnown: p.timeKnown,
+  paysCard: p.paysCard,
+);

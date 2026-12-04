@@ -483,8 +483,8 @@ class _Note extends StatelessWidget {
   }
 }
 
-/// Card bills paid and moves between the owner's own accounts are
-/// transfers: never spent or received. Said when a question asks about
+/// Card bill payments are transfers: never spent or received (moves
+/// between own accounts will be too, once the ledger tells them). Said when a question asks about
 /// them, or when its filters match some ([onShow]: the transfers view).
 class _TransfersNote extends StatelessWidget {
   const _TransfersNote({this.onShow, this.matched});
@@ -510,8 +510,8 @@ class _TransfersNote extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Card bill payments and moves between your own accounts count as transfers, '
-                'never as spent or received.',
+                'Card bill payments count as transfers, never as spent or received. '
+                'Transfers lists them with the Transfers category.',
                 style: muted,
               ),
               if (m != null && m.count > 0)

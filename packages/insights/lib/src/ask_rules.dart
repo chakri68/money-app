@@ -154,8 +154,8 @@ QuerySpec? askByRules(String question, AskVocabulary vocab) {
   }
 
   var transfers = false;
-  // Card bills paid and moves between own accounts are transfers, never
-  // spent: "card bill payments", "transfers last month".
+  // Card bill payments and the Transfers category are the transfers view:
+  // "card bill payments", "transfers last month".
   for (var i = 0; i < words.length; i++) {
     final w = words[i];
     final n = w == 'card' && isWord(i + 1, const {'bill', 'bills', 'payment', 'payments'})

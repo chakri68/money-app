@@ -208,6 +208,8 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   Overview counts **every credit as income** today (refunds, friends'
   transfers and own-account transfers included); classify credits with the
   same work.
+  Ask's transfer view and its note ("Card bill payments count as
+  transfers") widen to own-account moves when this lands (T18 re-review R1).
 - **Card payments without a card number** (T11): "credit card bill payment
   via BillDesk" with no last 4 stays spend (the card cannot be told). If the
   user has one card in the ledger, it could be taken as that card.

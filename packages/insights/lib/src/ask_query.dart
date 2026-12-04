@@ -39,8 +39,8 @@ enum AskDirection {
   /// Received.
   received('in'),
 
-  /// Moved between the owner's own accounts, or a card bill paid from the
-  /// bank: never spent or received, listed only when asked for.
+  /// Transfers: what the ledger counts as one (today card bill payments,
+  /// never spent or received) and payments in the Transfers category.
   transfer('transfer');
 
   const AskDirection(this.json);

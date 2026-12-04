@@ -14,6 +14,15 @@ import '../subscriptions/subscriptions_page.dart' show OpenPayment;
 /// The most payments an answer lists (the rest are counted).
 const askPaymentsShown = 30;
 
+/// A recent question's row: its icon and the gap after it.
+const _recentIndent = 18.0 + Space.md;
+
+/// A category row's icon disc and the gap after it.
+const _categoryIndent = 32.0 + Space.md;
+
+/// A payment row's (`TxnRow`) icon and the gap after it.
+const _paymentIndent = 52.0;
+
 /// Opens Ask over [context] (Overview's Ask card, `money://ask`): a question
 /// field, suggestions from the owner's payments, and the last answer.
 Future<void> showAsk(
@@ -90,6 +99,19 @@ class _AskSheetState extends State<AskSheet> {
     await _reload();
   }
 
+  Future<void> _suggested(AskSuggestion s) async {
+    final run = await widget.ask.askSuggested(s);
+    if (mounted) setState(() => _run = run);
+    await _reload();
+  }
+
+  Future<void> _useRules(MoneySnapshot data) async {
+    final run = _run;
+    if (run == null) return;
+    final next = await widget.ask.useRules(run, askVocabularyOf(data));
+    if (mounted) setState(() => _run = next);
+  }
+
   Future<void> _edit(QuerySpec spec) async {
     final run = _run;
     if (run == null) return;
@@ -107,6 +129,8 @@ class _AskSheetState extends State<AskSheet> {
         recent: _recent,
         loaded: _loaded,
         onAsk: (q) => _ask(data, q),
+        onSuggest: _suggested,
+        onUseRules: () => _useRules(data),
         onEdit: _edit,
         onOpen: (txn) => widget.openPayment(context, txn),
       ),
@@ -131,6 +155,8 @@ class AskView extends StatefulWidget {
     required this.onAsk,
     required this.onEdit,
     required this.onOpen,
+    required this.onSuggest,
+    required this.onUseRules,
     this.recent = const [],
     this.loaded = true,
   });
@@ -139,6 +165,12 @@ class AskView extends StatefulWidget {
   final List<String> recent;
   final bool loaded;
   final ValueChanged<String> onAsk;
+
+  /// A suggestion the app wrote: answered from its query, no model.
+  final ValueChanged<AskSuggestion> onSuggest;
+
+  /// "Use simple rules" while the model reads (or after it stopped).
+  final VoidCallback onUseRules;
   final ValueChanged<QuerySpec> onEdit;
   final ValueChanged<Txn> onOpen;
 
@@ -153,6 +185,12 @@ class _AskViewState extends State<AskView> {
   void dispose() {
     _field.dispose();
     super.dispose();
+  }
+
+  void _suggest(AskSuggestion s) {
+    _field.text = s.question;
+    FocusScope.of(context).unfocus();
+    widget.onSuggest(s);
   }
 
   void _submit([String? text]) {
@@ -195,6 +233,11 @@ class _AskViewState extends State<AskView> {
             key: const ValueKey('ask-field'),
             controller: _field,
             enabled: !waiting,
+            // The model reads this much of a question: nothing after it is lost.
+            maxLength: askFieldMaxChars,
+            // The count only near the end.
+            buildCounter: (_, {required currentLength, required isFocused, required maxLength}) =>
+                currentLength < askFieldMaxChars - 20 ? null : Text('$currentLength/$maxLength'),
             textInputAction: TextInputAction.search,
             onSubmitted: _submit,
             decoration: InputDecoration(
@@ -212,9 +255,20 @@ class _AskViewState extends State<AskView> {
           if (!widget.loaded)
             const SizedBox.shrink()
           else if (run == null)
-            _Suggestions(suggestions: askSuggestions(widget.data), recent: widget.recent, onPick: _submit)
+            _Suggestions(
+              suggestions: askSuggestions(widget.data),
+              recent: widget.recent,
+              onSuggest: _suggest,
+              onPick: _submit,
+            )
           else
-            _RunView(data: widget.data, run: run, onEdit: widget.onEdit, onOpen: widget.onOpen, onPick: _submit),
+            _RunView(
+              data: widget.data,
+              run: run,
+              onEdit: widget.onEdit,
+              onOpen: widget.onOpen,
+              onUseRules: widget.onUseRules,
+            ),
         ],
       ),
     );
@@ -223,9 +277,10 @@ class _AskViewState extends State<AskView> {
 
 /// Questions to start from: the owner's own, then recent ones.
 class _Suggestions extends StatelessWidget {
-  const _Suggestions({required this.suggestions, required this.recent, required this.onPick});
-  final List<String> suggestions;
+  const _Suggestions({required this.suggestions, required this.recent, required this.onSuggest, required this.onPick});
+  final List<AskSuggestion> suggestions;
   final List<String> recent;
+  final ValueChanged<AskSuggestion> onSuggest;
   final ValueChanged<String> onPick;
 
   @override
@@ -243,10 +298,10 @@ class _Suggestions extends StatelessWidget {
           children: [
             for (final s in suggestions)
               ActionChip(
-                key: ValueKey('ask-suggestion-$s'),
+                key: ValueKey('ask-suggestion-${s.question}'),
                 avatar: Icon(Icons.auto_awesome_outlined, size: 16, color: c.accent),
-                label: Text(s),
-                onPressed: () => onPick(s),
+                label: Text(s.question),
+                onPressed: () => onSuggest(s),
               ),
           ],
         ),
@@ -256,10 +311,10 @@ class _Suggestions extends StatelessWidget {
           const SizedBox(height: Space.sm),
           Surface(
             level: SurfaceLevel.raised,
-            radius: Radii.tile + 4,
+            radius: Radii.card,
             padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.xs),
             child: RowGroup(
-              indent: 30,
+              indent: _recentIndent,
               children: [
                 for (final q in recent.take(5))
                   InkWell(
@@ -295,25 +350,40 @@ class _RunView extends StatelessWidget {
     required this.run,
     required this.onEdit,
     required this.onOpen,
-    required this.onPick,
+    required this.onUseRules,
   });
   final MoneySnapshot data;
   final AskRun run;
   final ValueChanged<QuerySpec> onEdit;
   final ValueChanged<Txn> onOpen;
-  final ValueChanged<String> onPick;
+  final VoidCallback onUseRules;
 
   @override
   Widget build(BuildContext context) {
     final c = AppColors.of(context);
+    final useRules = TextButton(
+      key: const ValueKey('ask-use-rules'),
+      onPressed: onUseRules,
+      child: const Text('Use simple rules'),
+    );
     switch (run.status) {
       case AskStatus.waiting:
         return _Note(
           key: const ValueKey('ask-waiting'),
           question: run.question,
-          leading: const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+          leading: const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2)),
           title: 'Reading your question…',
           detail: 'The local model picks the query; the figures come from your payments.',
+          action: useRules,
+        );
+      case AskStatus.stopped:
+        return _Note(
+          key: const ValueKey('ask-stopped'),
+          question: run.question,
+          leading: Icon(Icons.stop_circle_outlined, color: c.muted),
+          title: 'The model stopped before reading it',
+          detail: 'Ask again, or read it with simple rules.',
+          action: useRules,
         );
       case AskStatus.busy:
         return _Note(
@@ -337,7 +407,17 @@ class _RunView extends StatelessWidget {
     final vocab = _vocabularies[data] ??= askVocabularyOf(data);
     switch (resolveAsk(run.spec!, vocab, now: data.asOf)) {
       case AskUnresolved(:final spec, :final unknowns):
-        return _Unknowns(run: run, spec: spec, unknowns: unknowns, onEdit: onEdit);
+        final unknown = _Unknowns(run: run, spec: spec, unknowns: unknowns, onEdit: onEdit);
+        if (!asksAboutTransfers(run.question) || spec.flow == AskDirection.transfer) return unknown;
+        // "card bill": not a payee; transfers are their own view.
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            unknown,
+            const SizedBox(height: Space.md),
+            _TransfersNote(onShow: () => onEdit(transfersSpec(spec.period))),
+          ],
+        );
       case final AskQuery q:
         final answer = answerAsk(q, _payments[data] ??= paymentsOf(data.txns));
         return _Answer(data: data, run: run, answer: answer, vocab: vocab, onEdit: onEdit, onOpen: onOpen);
@@ -362,11 +442,19 @@ class _Question extends StatelessWidget {
 
 /// A state for a run without an answer.
 class _Note extends StatelessWidget {
-  const _Note({super.key, required this.question, required this.leading, required this.title, required this.detail});
+  const _Note({
+    super.key,
+    required this.question,
+    required this.leading,
+    required this.title,
+    required this.detail,
+    this.action,
+  });
   final String question;
   final Widget leading;
   final String title;
   final String detail;
+  final Widget? action;
 
   @override
   Widget build(BuildContext context) {
@@ -388,8 +476,57 @@ class _Note extends StatelessWidget {
           ),
           const SizedBox(height: Space.xs),
           Text(detail, style: t.bodyMedium?.copyWith(color: c.muted, height: 1.4)),
+          if (action case final a?) Align(alignment: Alignment.centerLeft, child: a),
         ],
       ),
+    );
+  }
+}
+
+/// Card bills paid and moves between the owner's own accounts are
+/// transfers: never spent or received. Said when a question asks about
+/// them, or when its filters match some ([onShow]: the transfers view).
+class _TransfersNote extends StatelessWidget {
+  const _TransfersNote({this.onShow, this.matched});
+  final VoidCallback? onShow;
+
+  /// The transfers the same filters match, left out of the answer.
+  final Aggregate? matched;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = AppColors.of(context);
+    final muted = t.bodySmall?.copyWith(color: c.muted);
+    final m = matched;
+    return Row(
+      key: const ValueKey('ask-transfers-note'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(Icons.swap_horiz, size: 16, color: c.muted),
+        const SizedBox(width: Space.sm),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Card bill payments and moves between your own accounts count as transfers, '
+                'never as spent or received.',
+                style: muted,
+              ),
+              if (m != null && m.count > 0)
+                Wrap(
+                  children: [
+                    Text(m.count == 1 ? '1 transfer matches: ' : '${m.count} transfers match: ', style: muted),
+                    Amount(m.totalMinor, paiseIfAny: true, style: muted),
+                  ],
+                ),
+              if (onShow case final show?)
+                TextButton(key: const ValueKey('ask-transfers'), onPressed: show, child: const Text('Show transfers')),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }
@@ -509,20 +646,45 @@ class _Answer extends StatelessWidget {
 
   QuerySpec get spec => answer.query.spec;
 
-  String get _countLine {
+  /// The line under the figure; a count's total is an [Amount], so privacy
+  /// mode hides it.
+  Widget _countLine(TextStyle? style) {
     final n = answer.count;
     final noun = n == 1 ? 'payment' : 'payments';
-    return switch (spec.measure) {
-      AskMeasure.count => n == 0 ? 'Nothing in this period' : '${askRupees(answer.result.all.totalMinor)} in all',
+    final text = switch (spec.measure) {
+      AskMeasure.count when n > 0 => null,
+      AskMeasure.count => 'Nothing in this period',
       AskMeasure.average => n == 0 ? 'No payments in this period' : 'Over $n $noun',
       _ => n == 0 ? 'No payments in this period' : '$n $noun',
     };
+    if (text != null) return Text(text, key: const ValueKey('ask-count-line'), style: style);
+    return Wrap(
+      key: const ValueKey('ask-count-line'),
+      children: [
+        Amount(answer.result.all.totalMinor, paiseIfAny: true, style: style),
+        Text(' in all', style: style),
+      ],
+    );
+  }
+
+  /// Transfers are explained when the question is about them, when it
+  /// asks for them, or when a narrowed question (a payee, category or
+  /// account) left some out.
+  Widget? _transfers() {
+    if (spec.flow == AskDirection.transfer) return const _TransfersNote();
+    final narrowed = spec.payees.isNotEmpty || spec.categories.isNotEmpty || spec.account != null;
+    if (!asksAboutTransfers(run.question) && !(narrowed && answer.transfers.count > 0)) return null;
+    return _TransfersNote(
+      matched: answer.transfers,
+      onShow: () => onEdit(spec.copyWith(measure: AskMeasure.list, direction: () => AskDirection.transfer)),
+    );
   }
 
   String? get _readBy => switch ((run.reader, run.note)) {
     (AskReader.rules, AskNote.noModel) => 'Read with simple rules: no local model here.',
     (AskReader.rules, AskNote.modelBusy) => 'Read with simple rules: the model is busy reading messages.',
     (AskReader.rules, AskNote.modelUnusable) => "Read with simple rules: the model's reading wasn't usable.",
+    (AskReader.rules, AskNote.modelStopped) => "Read with simple rules: the model didn't read it.",
     (AskReader.rules, _) => 'Read with simple rules.',
     (AskReader.model, _) => 'The local model picked the query; the figures come from your payments.',
     _ => null,
@@ -569,7 +731,7 @@ class _Answer extends StatelessWidget {
                 },
               ),
               const SizedBox(height: Space.xs),
-              Text(_countLine, style: t.bodyMedium?.copyWith(color: c.muted)),
+              _countLine(t.bodyMedium?.copyWith(color: c.muted)),
               const SizedBox(height: Space.lg),
               _Chips(spec: spec, query: answer.query, vocab: vocab, now: data.asOf, onEdit: onEdit),
               if (_readBy case final note?) ...[
@@ -593,6 +755,7 @@ class _Answer extends StatelessWidget {
                   ],
                 ),
               ],
+              if (_transfers() case final note?) ...[const SizedBox(height: Space.md), note],
             ],
           ),
         ),
@@ -601,7 +764,7 @@ class _Answer extends StatelessWidget {
           Surface(
             padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.xs),
             child: RowGroup(
-              indent: spec.groupBy == AskGroupBy.category ? 44 : 0,
+              indent: spec.groupBy == AskGroupBy.category ? _categoryIndent : 0,
               children: [
                 for (final g in groups)
                   _GroupRow(group: g, spec: spec, vocab: vocab, measure: answer.query.query.measure),
@@ -613,7 +776,10 @@ class _Answer extends StatelessWidget {
           SectionTitle(answer.count == 1 ? '1 payment' : '${answer.count} payments'),
           Surface(
             padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.xs),
-            child: RowGroup(indent: 52, children: [for (final x in shown) TxnRow(x, onTap: () => onOpen(x))]),
+            child: RowGroup(
+              indent: _paymentIndent,
+              children: [for (final x in shown) TxnRow(x, onTap: () => onOpen(x))],
+            ),
           ),
           if (answer.count > shown.length) ...[
             const SizedBox(height: Space.sm),

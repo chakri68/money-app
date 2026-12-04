@@ -14,7 +14,8 @@ library;
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show ChangeNotifier, debugPrint, immutable;
-import 'package:money_ingestion/money_ingestion.dart' show askMessage, askSystemPrompt, parseModelJson;
+import 'package:money_ingestion/money_ingestion.dart'
+    show askMessage, askQuestionMaxChars, askSystemPrompt, parseModelJson;
 
 import 'insights.dart';
 import 'kv.dart';
@@ -97,9 +98,24 @@ String askModelMessage(String question, AskVocabulary vocab, {required DateTime 
 );
 
 /// The model's answer as a spec, or null when it is not one (no JSON, a
-/// value this version does not allow): the rule reader answers instead.
-/// Tolerant of the small slips the SMS reader tolerates.
-QuerySpec? readModelSpec(String raw) => QuerySpec.read(parseModelJson(raw)).spec;
+/// value this version does not allow, a field it does not know such as a
+/// misnamed `payee`, or no field at all): the rule reader answers instead,
+/// so a slip never widens the answer. Tolerant of the small JSON slips the
+/// SMS reader tolerates.
+QuerySpec? readModelSpec(String raw) => QuerySpec.read(parseModelJson(raw), strict: true).spec;
+
+/// The longest question the field takes: what the model reads of it.
+const askFieldMaxChars = askQuestionMaxChars;
+
+final _transferWords = RegExp(r'\b(card\s*bills?|credit\s*card\s*(bills?|payments?)|transfers?|transferred)\b');
+
+/// [question] asks about card bills paid or transfers, which are never
+/// spent or received: the answer says so and offers the transfers.
+bool asksAboutTransfers(String question) => _transferWords.hasMatch(question.toLowerCase());
+
+/// The transfers over [period], newest first.
+QuerySpec transfersSpec(PeriodSpec period) =>
+    QuerySpec(measure: AskMeasure.list, direction: AskDirection.transfer, period: period);
 
 /// Where an answer's query came from.
 enum AskReader {
@@ -125,6 +141,9 @@ enum AskNote {
 
   /// The model's answer was not a query the app can use.
   modelUnusable,
+
+  /// The model did not read it (stopped, or the owner chose the rules).
+  modelStopped,
 }
 
 enum AskStatus {
@@ -139,6 +158,10 @@ enum AskStatus {
 
   /// The model was busy and the rules understood nothing: ask again later.
   busy,
+
+  /// The model's job ended without reading it (stopped from its
+  /// notification, or its engine failed): not started again by itself.
+  stopped,
 }
 
 /// One question and what was made of it: saved (`ask:run`), so the sheet
@@ -187,8 +210,12 @@ final class AskRun {
   AskRun byRules(AskVocabulary vocab, AskNote note) {
     final spec = askByRules(question, vocab);
     if (spec != null) return answered(spec, AskReader.rules, note: note);
+    if (note == AskNote.modelStopped) return _with(status: AskStatus.stopped, note: note);
     return _with(status: note == AskNote.modelBusy ? AskStatus.busy : AskStatus.unreadable, note: note);
   }
+
+  /// The model's job ended without reading it.
+  AskRun stopped() => _with(status: AskStatus.stopped, note: AskNote.modelStopped);
 
   /// The owner changed the query: answered with [spec], no model involved.
   AskRun edited(QuerySpec spec) => _with(status: AskStatus.answered, spec: spec, reader: AskReader.edited);
@@ -259,13 +286,14 @@ class AskLog {
 
   Future<void> save(AskRun run) => store.write(runKey, jsonEncode(run.toJson()));
 
-  /// Saves [next] only while [run] is still the saved run (a question asked
-  /// meanwhile wins). False when it was not.
+  /// Saves [next] only while [run] is still the saved run, as it was (a
+  /// question asked meanwhile, or the owner choosing the rules, wins). False
+  /// when it was not.
   Future<bool> replace(AskRun run, AskRun next) async {
     final raw = await _raw(runKey);
     if (raw == null) return false;
     try {
-      if (AskRun.fromJson(jsonDecode(raw))?.id != run.id) return false;
+      if (AskRun.fromJson(jsonDecode(raw)) != run) return false;
     } on FormatException {
       return false;
     }
@@ -310,6 +338,9 @@ abstract interface class AskModel {
 
   /// The question job is running now.
   Future<bool> running();
+
+  /// Stops the question job (the owner chose the rules).
+  Future<void> cancel();
 }
 
 /// The model's job body (pure; the device runs it in the model lane): the
@@ -371,19 +402,68 @@ class AskService extends ChangeNotifier {
   /// [spec] (insights only, no model).
   Future<AskRun> edit(AskRun run, QuerySpec spec) => _save(run.edited(spec));
 
+  /// A suggestion the app wrote itself, with its query: answered at once,
+  /// no model involved.
+  Future<AskRun> askSuggested(AskSuggestion suggestion) async {
+    final before = await log.current();
+    final run = AskRun.waiting(suggestion.question, clock(), after: before?.id ?? 0);
+    return _save(run.answered(suggestion.spec, AskReader.rules));
+  }
+
   /// A question still waiting when the sheet opens (its job was cut and
-  /// not run again yet): starts the job again. Null when nothing waits.
+  /// not run again yet): starts the job again, or answers with the rules
+  /// when the model is busy or cannot start. The saved run (null: none).
   Future<AskRun?> resume(AskVocabulary vocab) async {
     final run = await log.current();
     final m = model;
     if (run == null || run.status != AskStatus.waiting) return run;
-    if (m == null || !await _available(m)) return _save(run.byRules(vocab, AskNote.noModel));
+    if (m == null || !await _available(m)) return _settle(run, run.byRules(vocab, AskNote.noModel));
     try {
-      if (!await m.running()) await _start(m);
+      if (await m.running()) return run;
     } on Object catch (e) {
       debugPrint('Ask: job state not read: ${e.runtimeType}');
     }
-    return run;
+    return switch (await _start(m)) {
+      true => run,
+      false => _settle(run, run.byRules(vocab, AskNote.modelBusy)),
+      null => _settle(run, run.byRules(vocab, AskNote.noModel)),
+    };
+  }
+
+  /// The owner tapped "Use simple rules" while the model read [run] (or
+  /// after it stopped): the rules answer, and the job is stopped.
+  Future<AskRun> useRules(AskRun run, AskVocabulary vocab) async {
+    final next = await _settle(run, run.byRules(vocab, AskNote.modelStopped));
+    if (run.status == AskStatus.waiting && model != null) {
+      try {
+        await model!.cancel();
+      } on Object catch (e) {
+        debugPrint('Ask: model job not stopped: ${e.runtimeType}');
+      }
+    }
+    return next;
+  }
+
+  /// The question job ended: a question still waiting (the job was stopped
+  /// from its notification, or its engine failed) is marked stopped, so the
+  /// sheet leaves waiting and does not start the job again by itself.
+  Future<void> jobEnded() async {
+    try {
+      final run = await log.current();
+      if (run != null && run.status == AskStatus.waiting && !await (model?.running() ?? Future.value(false))) {
+        await log.replace(run, run.stopped());
+      }
+    } on Object catch (e) {
+      debugPrint('Ask: question job end not saved: ${e.runtimeType}');
+    }
+    notifyListeners();
+  }
+
+  /// [next] when [run] is still the saved run, else what is saved.
+  Future<AskRun> _settle(AskRun run, AskRun next) async {
+    final saved = await log.replace(run, next);
+    notifyListeners();
+    return saved ? next : (await log.current() ?? next);
   }
 
   /// Starts the model's job: false when busy, null when it cannot start
@@ -416,18 +496,31 @@ class AskService extends ChangeNotifier {
   void changed() => notifyListeners();
 }
 
+/// A question the app suggests, with its query: written by code, so it is
+/// answered at once without the model.
+@immutable
+final class AskSuggestion {
+  const AskSuggestion(this.question, this.spec);
+  final String question;
+  final QuerySpec spec;
+}
+
 /// A few questions from the owner's own payments: the top payee this
 /// month, the top category, last month, the top payees.
-List<String> askSuggestions(MoneySnapshot data) {
+List<AskSuggestion> askSuggestions(MoneySnapshot data) {
   final payments = paymentsOf(data.txns);
   final month = Period.month(data.asOf);
   final byPayee = evaluate(SpendQuery(period: month, groupBy: GroupBy.payee, top: 1), payments).groups;
   final byCategory = data.monthByCategory.groups.where((g) => g.key != Category.other.name);
   return [
-    if (byPayee.firstOrNull?.name case final name?) '$name this month',
-    if (byCategory.firstOrNull case final g?) '${categoryOfKey(g.key).label} this month',
-    'Spent last month',
-    'Top 5 payees this year',
+    if (byPayee.firstOrNull?.name case final name?) AskSuggestion('$name this month', QuerySpec(payees: [name])),
+    if (byCategory.firstOrNull case final g?)
+      AskSuggestion('${categoryOfKey(g.key).label} this month', QuerySpec(categories: [g.key])),
+    const AskSuggestion('Spent last month', QuerySpec(period: NamedSpec(NamedPeriod.lastMonth))),
+    const AskSuggestion(
+      'Top 5 payees this year',
+      QuerySpec(period: NamedSpec(NamedPeriod.thisYear), groupBy: AskGroupBy.payee, limit: 5),
+    ),
   ];
 }
 
@@ -474,12 +567,17 @@ final class AskCase {
   /// The model's message for this case.
   String get message => askModelMessage(question, vocab, today: today);
 
-  /// [raw] (the model's answer) against [expected], both resolved.
+  /// [raw] (the model's answer) against [expected], both resolved: right
+  /// when they run the same query (the same measure, filters, period and
+  /// limit), however the JSON says it (`{"month":10}` or with its year, an
+  /// explicit default direction).
   AskCaseOutcome score(String raw) {
     final got = readModelSpec(raw);
     if (got == null) return AskCaseOutcome.unusable;
     final a = resolveAsk(got, vocab, now: today);
     final b = resolveAsk(expected, vocab, now: today);
-    return a is AskQuery && b is AskQuery && a.spec == b.spec ? AskCaseOutcome.right : AskCaseOutcome.wrong;
+    if (a is! AskQuery || b is! AskQuery) return AskCaseOutcome.wrong;
+    final same = a.spec.measure == b.spec.measure && a.query == b.query && a.spec.limit == b.spec.limit;
+    return same ? AskCaseOutcome.right : AskCaseOutcome.wrong;
   }
 }

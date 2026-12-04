@@ -502,8 +502,16 @@ class SelfTestReport {
   /// Ask's cases (T18): questions turned into the expected query, of all.
   final int askRight;
   final int askTotal;
+
+  /// Ask's median time per question (the model's read only), in ms.
+  final int askMedianMs;
   const SelfTestReport(this.counts, this.medianMs, this.total,
-      {this.fieldMisses = 0, this.tolerated = 0, this.details = const [], this.askRight = 0, this.askTotal = 0});
+      {this.fieldMisses = 0,
+      this.tolerated = 0,
+      this.details = const [],
+      this.askRight = 0,
+      this.askTotal = 0,
+      this.askMedianMs = 0});
 
   String get summary {
     final c = counts;
@@ -513,7 +521,7 @@ class SelfTestReport {
         '${c[EvalOutcome.invalidJson]} bad JSON${tolerated > 0 ? ' ($tolerated more with slips)' : ''} · '
         '$fieldMisses with a wrong detail · '
         '~${(medianMs / 1000).toStringAsFixed(1)} s each'
-        '${askTotal > 0 ? ' · Ask $askRight/$askTotal right' : ''}';
+        '${askTotal > 0 ? ' · Ask $askRight/$askTotal right, ~${(askMedianMs / 1000).toStringAsFixed(1)} s each' : ''}';
   }
 }
 
@@ -556,17 +564,25 @@ Future<SelfTestReport?> runSelfTest(
   ms.sort();
   // Ask's cases (T18): each question to the Ask prompt, scored on the query.
   var askRight = 0;
+  final askMs = <int>[];
   for (var i = 0; i < asks.length; i++) {
     if (cancelled != null && await cancelled()) return null;
     progress?.call(cases.length + i, cases.length + asks.length);
     final r = await api.llmPropose(askSystemPrompt, asks[i].message);
+    askMs.add(r.ms);
     final outcome = asks[i].score(r.raw);
     if (outcome == AskCaseOutcome.right) askRight++;
-    final d = '${asks[i].id} ${outcome.name}';
+    final d = '${asks[i].id} ${outcome.name} ${r.ms} ms';
     details.add(d);
     // Synthetic questions, so the model's answer may be logged.
     debugPrint('MoneyLlm selftest $d raw=${r.raw.replaceAll('\n', ' ')}');
   }
+  askMs.sort();
   return SelfTestReport(counts, ms[ms.length ~/ 2], cases.length,
-      fieldMisses: misses, tolerated: tolerated, details: details, askRight: askRight, askTotal: asks.length);
+      fieldMisses: misses,
+      tolerated: tolerated,
+      details: details,
+      askRight: askRight,
+      askTotal: asks.length,
+      askMedianMs: askMs.isEmpty ? 0 : askMs[askMs.length ~/ 2]);
 }

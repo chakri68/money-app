@@ -37,7 +37,11 @@ enum AskDirection {
   paid('out'),
 
   /// Received.
-  received('in');
+  received('in'),
+
+  /// Moved between the owner's own accounts, or a card bill paid from the
+  /// bank: never spent or received, listed only when asked for.
+  transfer('transfer');
 
   const AskDirection(this.json);
 
@@ -110,6 +114,19 @@ sealed class PeriodSpec {
 
   /// [json] as a period, or null when it is not one this version knows.
   static PeriodSpec? read(Object? json) {
+    // One shape per period: a map naming two (a month and a range) or with
+    // a key no shape has is not a period this version knows.
+    if (json is Map) {
+      final keys = json.keys.toSet();
+      final shapes = [
+        {'last_days'},
+        {'lastDays'},
+        {'month', 'year'},
+        {'from', 'to'},
+        {'name'},
+      ];
+      if (!shapes.any((s) => keys.isNotEmpty && s.containsAll(keys))) return null;
+    }
     switch (json) {
       case final String s:
         final w = s.trim().toLowerCase().replaceAll(RegExp(r'[\s-]+'), '_');
@@ -402,12 +419,20 @@ final class QuerySpec {
   /// (and listed in [SpecRead.ignored]); a known field with a value this
   /// version does not allow makes the whole spec unusable (a filter is never
   /// dropped, which would widen the answer). Never throws.
-  static SpecRead read(Object? json) {
+  ///
+  /// [strict] (the model's answers): a field this version does not know
+  /// (a misnamed filter such as `payee` would otherwise widen the answer),
+  /// or no field but `v`, makes it unusable too.
+  static SpecRead read(Object? json, {bool strict = false}) {
     if (json is! Map) return const SpecRead.unusable('not an object');
     final ignored = <String>[
       for (final k in json.keys)
         if (!_fields.contains(k)) '$k',
     ];
+    if (strict && ignored.isNotEmpty) return const SpecRead.unusable('unknown field');
+    if (strict && !json.keys.any((k) => k != 'v' && _fields.contains(k))) {
+      return const SpecRead.unusable('no field');
+    }
     SpecRead bad(String field) => SpecRead.unusable('bad $field');
     final v = json['v'];
     if (v != null && _int(v) != version) return const SpecRead.unusable('version');
@@ -453,6 +478,9 @@ final class QuerySpec {
 
     final limit = json['limit'] == null ? null : _int(json['limit']);
     if (json['limit'] != null && (limit == null || limit < 1 || limit > askMaxLimit)) return bad('limit');
+    // A limit cuts a breakdown by payee or category; anything else is a
+    // query this version cannot say.
+    if (limit != null && groupBy != AskGroupBy.payee && groupBy != AskGroupBy.category) return bad('limit');
 
     return SpecRead(
       QuerySpec(

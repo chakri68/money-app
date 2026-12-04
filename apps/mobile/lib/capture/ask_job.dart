@@ -33,6 +33,9 @@ class DeviceAskModel implements AskModel {
   Future<bool> start() => jobs.start(questionJob);
 
   @override
+  Future<void> cancel() => jobs.cancel(questionJob);
+
+  @override
   Future<bool> running() async {
     await jobs.reload();
     return jobs.runningKind(questionJob);

@@ -34,6 +34,9 @@ class SampleAskModel implements AskModel {
   Future<bool> running() async => false;
 
   @override
+  Future<void> cancel() async {}
+
+  @override
   Future<bool> start() async {
     final log = AskLog(store);
     final run = await log.current();

@@ -156,8 +156,15 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   and the category by their chips (instant, no notification). Misspell a
   payee: "I don't know the payee …, did you mean …". Ask while a backlog
   read runs ("Read now"): the answer says the model was busy (simple
-  rules). Close and reopen the sheet: the last answer is there. Note how
-  long the model takes per question.
+  rules). Close and reopen the sheet: the last answer is there. The
+  self-test summary gives Ask's time per question ("~n s each"); if a
+  question takes much over 10 s, consider skipping the foreground
+  notification for `question` or keeping the engine warm for a minute
+  (T18 review M5). Press Stop on "Reading your question": the sheet says
+  the model stopped (not restarted on reopening); "Use simple rules" there
+  and while waiting answers at once. Tap a suggestion: answered at once, no
+  notification. Ask "card bill last month": the transfers note and "Show
+  transfers" list the card payments.
 - **A UPI QR image with a reminder** (T12 review I2): send a QR of the same
   `upi://pay` link as an image with the text (`ACTION_SEND` image/png with
   `EXTRA_TEXT`, a `FileProvider` URI with a read grant), since GPay,

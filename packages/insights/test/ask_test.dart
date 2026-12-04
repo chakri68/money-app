@@ -122,7 +122,34 @@ void main() {
       expect(spec({'measure': 'spent', 'direction': 'in'}).direction, isNull);
       expect(spec({'measure': 'spent', 'direction': 'in'}).flow, AskDirection.paid);
       expect(spec({'measure': 'list', 'direction': 'in'}).flow, AskDirection.received);
-      expect(spec({'group_by': 'month', 'limit': 3}).limit, isNull);
+      expect(QuerySpec.read({'group_by': 'month', 'limit': 3}).usable, isFalse, reason: 'a limit only cuts key groups');
+      expect(QuerySpec.read({'limit': 3}).usable, isFalse);
+    });
+
+    test('strict (the model): a misnamed or unknown field, or no field at all, is unusable', () {
+      for (final json in <Map<String, Object?>>[
+        {'measure': 'spent', 'period': 'last_month', 'payee': 'Swiggy'},
+        {'category': 'food'},
+        {},
+        {'v': 1},
+        {'answer': 0, 'note': 'you spent 0'},
+      ]) {
+        expect(QuerySpec.read(json, strict: true).usable, isFalse, reason: '$json');
+      }
+      expect(QuerySpec.read({'measure': 'spent'}, strict: true).usable, isTrue);
+      expect(QuerySpec.read({'payee': 'Swiggy', 'period': 'today'}).usable, isTrue, reason: 'lenient: listed');
+    });
+
+    test('a period map with two shapes or a stray key is not a period', () {
+      for (final p in <Object>[
+        {'month': 3, 'from': '2026-03-01', 'to': '2026-03-05'},
+        {'last_days': 7, 'month': 3},
+        {'month': 3, 'day': 5},
+        {'from': '2026-03-01'},
+        <String, Object?>{},
+      ]) {
+        expect(PeriodSpec.read(p), isNull, reason: '$p');
+      }
     });
 
     test('amounts in rupees to paise exactly', () {
@@ -417,6 +444,27 @@ void main() {
       );
     });
 
+    test('transfers the filters match are counted apart, and can be asked for', () {
+      final a = answerAsk(
+        resolved({
+          'period': {'last_days': 30},
+        }, now),
+        ps,
+      );
+      expect((a.transfers.count, a.transfers.totalMinor), (1, 5000000));
+      final t = answerAsk(
+        resolved({
+          'measure': 'list',
+          'direction': 'transfer',
+          'period': {'last_days': 30},
+        }, now),
+        ps,
+      );
+      expect(t.value, 5000000);
+      expect(t.query.chips.first.label, 'Transfers');
+      expect(t.transfers.count, 0);
+    });
+
     test('a group counts only its payments in the ledger (members\' own entries are not payments)', () {
       expect(answerAsk(resolved({'group': 'Goa trip'}, now), ps).value, 25000);
     });
@@ -451,6 +499,32 @@ void main() {
         const QuerySpec(period: NamedSpec(NamedPeriod.yesterday), groupBy: AskGroupBy.category),
       );
       expect(read('dinner split with asha this month'), const QuerySpec(payees: ['dinner'], person: 'Asha'));
+    });
+
+    test('card bills and transfers ask for transfers', () {
+      expect(
+        read('card bill payments last month'),
+        const QuerySpec(
+          measure: AskMeasure.list,
+          direction: AskDirection.transfer,
+          period: NamedSpec(NamedPeriod.lastMonth),
+        ),
+      );
+      expect(read('how many transfers this year')?.flow, AskDirection.transfer);
+    });
+
+    test('an amount after "rs" or "inr" is kept; a month inside a payee name is not the period', () {
+      expect(read('over rs 500 on swiggy'), const QuerySpec(payees: ['Swiggy'], minMinor: 50000));
+      expect(
+        read('under inr 2,000 this week'),
+        const QuerySpec(period: NamedSpec(NamedPeriod.thisWeek), maxMinor: 200000),
+      );
+      const v = AskVocabulary(payees: [AskName('august bakers', 'August Bakers')]);
+      expect(
+        askByRules('August Bakers last month', v),
+        const QuerySpec(period: NamedSpec(NamedPeriod.lastMonth), payees: ['August Bakers']),
+      );
+      expect(read('since november'), const QuerySpec(period: MonthSpec(11)));
     });
 
     test('a name it does not know is kept, so it is asked back', () {

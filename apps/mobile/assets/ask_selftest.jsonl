@@ -1,6 +1,6 @@
-{"id": "ask-payee-last-month", "today": "2026-12-04", "question": "How much did I spend on Acme Foods last month?", "expect": {"measure": "spent", "period": "last_month", "payees": ["Acme Foods"]}}
-{"id": "ask-category-month", "today": "2026-12-04", "question": "groceries in october", "expect": {"measure": "spent", "period": {"month": 10}, "categories": ["groceries"]}}
-{"id": "ask-count-week", "today": "2026-12-04", "question": "how many cab rides this week", "expect": {"measure": "count", "period": "this_week", "categories": ["transport"]}}
-{"id": "ask-top-year", "today": "2026-12-04", "question": "top 3 places I spent at this year", "expect": {"measure": "spent", "period": "this_year", "group_by": "payee", "limit": 3}}
-{"id": "ask-received-days", "today": "2026-12-04", "question": "what did Ravi Kumar send me in the last 30 days", "expect": {"measure": "received", "period": {"last_days": 30}, "payees": ["Ravi Kumar"]}}
-{"id": "ask-min-yesterday", "today": "2026-12-04", "question": "payments over 500 yesterday", "expect": {"measure": "list", "period": "yesterday", "min": 500}}
+{"id": "ask-payee-month", "today": "2026-12-04", "question": "what did Bright Grocers cost me in september", "expect": {"measure": "spent", "period": {"month": 9}, "payees": ["Bright Grocers"]}}
+{"id": "ask-average-days", "today": "2026-12-04", "question": "average metro fare over the past 14 days", "expect": {"measure": "average", "period": {"last_days": 14}, "payees": ["Metro Rail"]}}
+{"id": "ask-count-year", "today": "2026-12-04", "question": "number of times I went to Cafe Del since january", "expect": {"measure": "count", "period": "this_year", "payees": ["Cafe Del"]}}
+{"id": "ask-received-month", "today": "2026-12-04", "question": "money that came in during november", "expect": {"measure": "received", "period": {"month": 11}}}
+{"id": "ask-by-category", "today": "2026-12-04", "question": "break down my spending by category for last week", "expect": {"measure": "spent", "period": "last_week", "group_by": "category"}}
+{"id": "ask-range-min", "today": "2026-12-04", "question": "show bills above 1,200 rupees between 1 and 15 november", "expect": {"measure": "list", "period": {"from": "2026-11-01", "to": "2026-11-15"}, "categories": ["bills"], "min": 1200}}

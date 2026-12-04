@@ -128,6 +128,8 @@ const _filler = {
   'split',
   'splits',
   'shared',
+  'since',
+  'rupees',
 };
 
 /// Reads [question] into a spec with [vocab]'s names (payees by their whole
@@ -151,11 +153,59 @@ QuerySpec? askByRules(String question, AskVocabulary vocab) {
     understood = true;
   }
 
+  var transfers = false;
+  // Card bills paid and moves between own accounts are transfers, never
+  // spent: "card bill payments", "transfers last month".
+  for (var i = 0; i < words.length; i++) {
+    final w = words[i];
+    final n = w == 'card' && isWord(i + 1, const {'bill', 'bills', 'payment', 'payments'})
+        ? 2
+        : const {'transfer', 'transfers', 'transferred'}.contains(w)
+        ? 1
+        : 0;
+    if (n == 0) continue;
+    transfers = true;
+    use(i, n);
+    if (isWord(i + n, const {'payment', 'payments', 'paid'})) use(i + n, 1);
+  }
+
+  // Who first: "with Asha" (a split), then whole payee and category names,
+  // so a month in a name ("August Bakers") is not read as the period.
+  String? person;
+  for (var i = 0; i + 1 < words.length && person == null; i++) {
+    if (words[i] != 'with') continue;
+    for (var n = 3; n >= 1 && person == null; n--) {
+      if (i + 1 + n > words.length) continue;
+      final phrase = words.sublist(i + 1, i + 1 + n).join(' ');
+      if (matchName(phrase, vocab.people) case NameFound(:final name) when _exact(phrase, name)) {
+        person = name.name;
+        use(i, n + 1);
+      }
+    }
+  }
+  final payees = <String>[];
+  final categories = <String>[];
+  for (var n = 4; n >= 1; n--) {
+    for (var i = 0; i + n <= words.length; i++) {
+      if (used.sublist(i, i + n).any((u) => u)) continue;
+      final phrase = words.sublist(i, i + n).join(' ');
+      if (n == 1 && _filler.contains(phrase)) continue;
+      if (_whole(phrase, vocab.categories) case final c?) {
+        if (!categories.contains(c.key)) categories.add(c.key);
+        use(i, n);
+      } else if (_whole(phrase, vocab.payees) case final p?) {
+        if (!payees.contains(p.name)) payees.add(p.name);
+        use(i, n);
+      }
+    }
+  }
+
   // When.
   PeriodSpec? period;
   for (var i = 0; i < words.length && period == null; i++) {
+    if (used[i]) continue;
     final w = words[i];
-    final next = i + 1 < words.length ? words[i + 1] : null;
+    final next = i + 1 < words.length && !used[i + 1] ? words[i + 1] : null;
     final named = switch ((w, next)) {
       ('today', _) => (NamedPeriod.today, 1),
       ('yesterday', _) => (NamedPeriod.yesterday, 1),
@@ -215,6 +265,11 @@ QuerySpec? askByRules(String question, AskVocabulary vocab) {
   }
   if (measure != AskMeasure.spent || incoming || says('spent') || says('spend')) understood = true;
 
+  if (transfers) {
+    direction = AskDirection.transfer;
+    if (measure == AskMeasure.spent || measure == AskMeasure.received) measure = AskMeasure.list;
+  }
+
   // Broken down how.
   var groupBy = AskGroupBy.none;
   int? limit;
@@ -258,7 +313,9 @@ QuerySpec? askByRules(String question, AskVocabulary vocab) {
     final isMin = w == 'over' || w == 'above' || (w == 'more' && isWord(i + 1, const {'than'}));
     final isMax = w == 'under' || w == 'below' || (w == 'less' && isWord(i + 1, const {'than'}));
     if (!isMin && !isMax) continue;
-    final at = (w == 'more' || w == 'less') ? i + 2 : i + 1;
+    var at = (w == 'more' || w == 'less') ? i + 2 : i + 1;
+    // "over rs 500", "under inr 2,000"
+    if (isWord(at, const {'rs', 'inr', 'rupees'})) at++;
     if (at >= words.length) continue;
     final minor = rupeesToMinor(words[at]);
     if (minor == null) continue;
@@ -270,36 +327,6 @@ QuerySpec? askByRules(String question, AskVocabulary vocab) {
     use(i, at - i + 1);
   }
   if (min != null && max != null && min > max) (min, max) = (max, min);
-
-  // Who: "with Asha" (a split), then payees and categories by their names.
-  String? person;
-  for (var i = 0; i + 1 < words.length && person == null; i++) {
-    if (words[i] != 'with') continue;
-    for (var n = 3; n >= 1 && person == null; n--) {
-      if (i + 1 + n > words.length) continue;
-      final phrase = words.sublist(i + 1, i + 1 + n).join(' ');
-      if (matchName(phrase, vocab.people) case NameFound(:final name) when _exact(phrase, name)) {
-        person = name.name;
-        use(i, n + 1);
-      }
-    }
-  }
-  final payees = <String>[];
-  final categories = <String>[];
-  for (var n = 4; n >= 1; n--) {
-    for (var i = 0; i + n <= words.length; i++) {
-      if (used.sublist(i, i + n).any((u) => u)) continue;
-      final phrase = words.sublist(i, i + n).join(' ');
-      if (n == 1 && _filler.contains(phrase)) continue;
-      if (_whole(phrase, vocab.categories) case final c?) {
-        if (!categories.contains(c.key)) categories.add(c.key);
-        use(i, n);
-      } else if (_whole(phrase, vocab.payees) case final p?) {
-        if (!payees.contains(p.name)) payees.add(p.name);
-        use(i, n);
-      }
-    }
-  }
 
   // Anything left is a name the ledger may not know: asked back.
   final left = [

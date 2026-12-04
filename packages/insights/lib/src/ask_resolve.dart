@@ -115,10 +115,13 @@ sealed class AskResolution {
 
 /// A spec every name of which the ledger knows: the only way to an answer.
 final class AskQuery extends AskResolution {
-  const AskQuery._(super.spec, this.query, this.chips);
+  const AskQuery._(super.spec, this.query, this.chips, this.transfersQuery);
 
   /// The insights query it runs.
   final SpendQuery query;
+
+  /// The same filters over transfers (null when it asks for transfers).
+  final SpendQuery? transfersQuery;
 
   /// The query in words, in order: what it measures, when, over what.
   final List<AskChip> chips;
@@ -196,22 +199,30 @@ AskResolution resolveAsk(QuerySpec spec, AskVocabulary vocab, {required DateTime
     group: () => group?.name,
   );
   final period = spec.period.resolve(now);
-  final flow = canonical.flow == AskDirection.received ? MoneyFlow.income : MoneyFlow.spend;
-  final query = SpendQuery(
+  final flow = switch (canonical.flow) {
+    AskDirection.paid => MoneyFlow.spend,
+    AskDirection.received => MoneyFlow.income,
+    AskDirection.transfer => MoneyFlow.transfer,
+  };
+  SpendQuery build(MoneyFlow flow, {bool plain = false}) => SpendQuery(
     period: period,
     flow: flow,
-    measure: switch (spec.measure) {
-      AskMeasure.count => Measure.count,
-      AskMeasure.average => Measure.average,
-      _ => Measure.total,
-    },
-    groupBy: switch (spec.groupBy) {
-      AskGroupBy.none => GroupBy.none,
-      AskGroupBy.payee => GroupBy.payee,
-      AskGroupBy.category => GroupBy.category,
-      AskGroupBy.month => GroupBy.month,
-      AskGroupBy.day => GroupBy.day,
-    },
+    measure: plain
+        ? Measure.total
+        : switch (spec.measure) {
+            AskMeasure.count => Measure.count,
+            AskMeasure.average => Measure.average,
+            _ => Measure.total,
+          },
+    groupBy: plain
+        ? GroupBy.none
+        : switch (spec.groupBy) {
+            AskGroupBy.none => GroupBy.none,
+            AskGroupBy.payee => GroupBy.payee,
+            AskGroupBy.category => GroupBy.category,
+            AskGroupBy.month => GroupBy.month,
+            AskGroupBy.day => GroupBy.day,
+          },
     payees: payees.isEmpty ? null : {for (final p in payees) p.key},
     categories: categories.isEmpty ? null : {for (final c in categories) c.key},
     person: person?.key,
@@ -219,8 +230,13 @@ AskResolution resolveAsk(QuerySpec spec, AskVocabulary vocab, {required DateTime
     ids: group?.ids,
     minMinor: spec.minMinor,
     maxMinor: spec.maxMinor,
-    top: canonical.limit,
+    top: plain ? null : canonical.limit,
   );
+  final query = build(flow);
+  // The transfers the same filters match (card bills paid, money moved
+  // between own accounts): never spent or received, so the answer can say
+  // what it left out.
+  final transfers = flow == MoneyFlow.transfer ? null : build(MoneyFlow.transfer, plain: true);
   final chips = <AskChip>[
     AskChip(AskPart.measure, measureLabel(canonical.measure, canonical.flow)),
     AskChip(AskPart.period, spec.period.label(now)),
@@ -232,7 +248,7 @@ AskResolution resolveAsk(QuerySpec spec, AskVocabulary vocab, {required DateTime
     if (amountLabel(spec.minMinor, spec.maxMinor) case final a?) AskChip(AskPart.amount, a),
     if (spec.groupBy != AskGroupBy.none) AskChip(AskPart.groupBy, groupByLabel(spec.groupBy, canonical.limit)),
   ];
-  return AskQuery._(canonical, query, List.unmodifiable(chips));
+  return AskQuery._(canonical, query, List.unmodifiable(chips), transfers);
 }
 
 List<AskName>? _accounts(String text, List<AskName> accounts, List<AskUnknown> unknowns) {
@@ -261,6 +277,11 @@ List<AskName>? _accounts(String text, List<AskName> accounts, List<AskUnknown> u
 String measureLabel(AskMeasure m, AskDirection flow) => switch (m) {
   AskMeasure.spent => 'Spent',
   AskMeasure.received => 'Received',
+  _ when flow == AskDirection.transfer => switch (m) {
+    AskMeasure.count => 'Transfers made',
+    AskMeasure.average => 'Average transfer',
+    _ => 'Transfers',
+  },
   AskMeasure.count => flow == AskDirection.received ? 'Times received' : 'Times paid',
   AskMeasure.average => flow == AskDirection.received ? 'Average received' : 'Average payment',
   AskMeasure.list => flow == AskDirection.received ? 'Money received' : 'Payments',
@@ -400,9 +421,13 @@ int _distance(String a, String b, int cap) {
 
 /// An answer: insights' result for a resolved query.
 final class AskAnswer {
-  const AskAnswer(this.query, this.result);
+  const AskAnswer(this.query, this.result, {this.transfers = const Aggregate()});
   final AskQuery query;
   final SpendResult result;
+
+  /// Transfers the same filters match, which the answer leaves out (card
+  /// bills paid, money moved between own accounts).
+  final Aggregate transfers;
 
   /// The headline is money (else a count).
   bool get isMoney => query.spec.measure != AskMeasure.count;
@@ -423,4 +448,11 @@ final class AskAnswer {
 }
 
 /// Answers [query] over [payments] (the payments as the screens list them).
-AskAnswer answerAsk(AskQuery query, Iterable<Payment> payments) => AskAnswer(query, evaluate(query.query, payments));
+AskAnswer answerAsk(AskQuery query, Iterable<Payment> payments) {
+  final list = payments.toList();
+  return AskAnswer(
+    query,
+    evaluate(query.query, list),
+    transfers: query.transfersQuery == null ? const Aggregate() : evaluate(query.transfersQuery!, list).all,
+  );
+}

@@ -22,7 +22,7 @@ Fields (leave out what the question does not say):
 - period: "today", "yesterday", "this_week", "last_week", "this_month", "last_month", "this_year", "last_year"; or {"month": 1-12, "year": 2026} (year only if said); or {"last_days": N}; or {"from": "YYYY-MM-DD", "to": "YYYY-MM-DD"}. Default "this_month".
 - payees: names from the Payees line, written as listed; a name not listed as the user wrote it.
 - categories: keys from the Categories line.
-- direction: "out" or "in", only for count, average or list.
+- direction: "out", "in" or "transfer" (card bills paid, moves between own accounts), only for count, average or list.
 - person: who a payment was split with.
 - account: a card's or account's last digits.
 - min, max: rupee amounts the question gives ("over 500" is min 500).

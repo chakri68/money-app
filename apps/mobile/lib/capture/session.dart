@@ -163,8 +163,9 @@ class DeviceSession {
   @visibleForTesting
   void jobFinished(String kind) {
     // The sheet shows the question's answer (it may be open in the
-    // background too: it reads the saved run when it shows again).
-    if (kind == questionJob) ask.changed();
+    // background too: it reads the saved run when it shows again); a
+    // question the job did not read (stopped, engine failed) leaves waiting.
+    if (kind == questionJob) unawaited(ask.jobEnded());
     if (!foreground) return;
     // These jobs change stored readings and the ledger; the insights job
     // saves what Upcoming and Subscriptions show.

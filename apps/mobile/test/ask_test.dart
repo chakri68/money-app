@@ -18,6 +18,9 @@ import 'package:money_app/app/snapshot.dart';
 import 'package:money_app/app/theme.dart';
 import 'package:money_app/capture/ask_job.dart';
 import 'package:money_app/capture/capture_api.dart';
+import 'package:money_app/app/amount.dart';
+import 'package:money_app/features/activity/txn_row.dart';
+import 'package:money_app/features/activity/txn_sheet.dart';
 import 'package:money_app/features/ask/ask_sheet.dart';
 import 'package:money_app/features/overview/overview_page.dart';
 import 'package:money_app/preview/sample_ask.dart';
@@ -46,6 +49,10 @@ class _Model implements AskModel {
 
   @override
   Future<bool> running() async => isRunning;
+
+  var cancels = 0;
+  @override
+  Future<void> cancel() async => cancels++;
 }
 
 class _Throwing extends _Model {
@@ -220,6 +227,22 @@ void main() {
         expect((bad.reader, bad.note), (AskReader.rules, AskNote.modelUnusable), reason: raw);
         expect(bad.spec!.categories, ['food']);
       }
+      // A misnamed or unknown field would drop a filter (a wider answer); no
+      // field at all is not a reading: the rules answer, never "spent this
+      // month".
+      for (final raw in [
+        '{"measure":"spent","period":"last_month","payee":"Swiggy"}',
+        '{}',
+        '{"answer":0,"note":"you spent 0"}',
+      ]) {
+        final bad = await answerQuestion(waiting, vocab, now: now, propose: (_, _) async => raw);
+        expect((bad.reader, bad.note), (AskReader.rules, AskNote.modelUnusable), reason: raw);
+        expect(
+          bad.spec,
+          const QuerySpec(period: NamedSpec(NamedPeriod.lastMonth), categories: ['food']),
+          reason: raw,
+        );
+      }
       final failed = await answerQuestion(waiting, vocab, now: now, propose: (_, _) => throw StateError('engine'));
       expect(failed.note, AskNote.modelUnusable);
     });
@@ -241,6 +264,66 @@ void main() {
       model.isRunning = false;
       await service.resume(vocab);
       expect(model.starts, 2);
+    });
+
+    test('reopened while a read holds the model: the rules answer; no job system: as no model', () async {
+      await service.ask('food this month', vocab);
+      model.free = false;
+      final busy = (await service.resume(vocab))!;
+      expect((busy.status, busy.reader, busy.note), (AskStatus.answered, AskReader.rules, AskNote.modelBusy));
+      await service.ask('Uber this month', vocab);
+      expect(model.starts, 3);
+      final throwing = AskService(store: kv, model: _Throwing(), clock: () => now);
+      model.free = true;
+      await service.ask('Swiggy this month', vocab);
+      final none = (await throwing.resume(vocab))!;
+      expect((none.reader, none.note), (AskReader.rules, AskNote.noModel));
+    });
+
+    test('the job ending with the question unread: stopped, and not started again by itself', () async {
+      final run = await service.ask('food this month', vocab);
+      model.isRunning = true;
+      await service.jobEnded();
+      expect((await service.last())!.status, AskStatus.waiting, reason: 'a question job still runs');
+      model.isRunning = false;
+      await service.jobEnded();
+      final stopped = (await service.last())!;
+      expect((stopped.id, stopped.status), (run.id, AskStatus.stopped));
+      await service.resume(vocab);
+      expect(model.starts, 1, reason: 'the owner stopped it');
+      // An answer the job saved first stays.
+      final next = await service.ask('Uber this month', vocab);
+      await service.log.replace(next, next.answered(const QuerySpec(), AskReader.model));
+      await service.jobEnded();
+      expect((await service.last())!.status, AskStatus.answered);
+    });
+
+    test('"Use simple rules": the rules answer, the job stops, a late model answer is dropped', () async {
+      final run = await service.ask('food this month', vocab);
+      final ruled = await service.useRules(run, vocab);
+      expect((ruled.status, ruled.reader, ruled.note), (AskStatus.answered, AskReader.rules, AskNote.modelStopped));
+      expect(model.cancels, 1);
+      expect(await service.log.replace(run, run.answered(const QuerySpec(), AskReader.model)), isFalse);
+      expect((await service.last())!.reader, AskReader.rules);
+      final stopped = await service.useRules(AskRun.waiting('???', now, after: ruled.id).stopped(), vocab);
+      expect(stopped.reader, AskReader.rules, reason: 'not the saved run: what is saved');
+    });
+
+    test("suggestions are the app's own queries: answered at once, no model", () async {
+      final suggestions = askSuggestions(data);
+      expect(suggestions.map((s) => s.question), containsAll(['Spent last month', 'Top 5 payees this year']));
+      for (final s in suggestions) {
+        expect(resolveAsk(s.spec, vocab, now: now), isA<AskQuery>(), reason: s.question);
+      }
+      final run = await service.askSuggested(suggestions.last);
+      expect((run.status, run.reader, run.spec), (AskStatus.answered, AskReader.rules, suggestions.last.spec));
+      expect(model.starts, 0);
+    });
+
+    test('card bills and transfers: asked about, never counted as spent', () {
+      expect(asksAboutTransfers('what did I pay on my card bill'), isTrue);
+      expect(asksAboutTransfers('Transfers last month'), isTrue);
+      expect(asksAboutTransfers('food last month'), isFalse);
     });
 
     test('recent questions: newest first, once each, at most 20', () async {
@@ -319,6 +402,21 @@ void main() {
         if (l.trim().isNotEmpty) AskCase.fromJson(jsonDecode(l)),
     ];
 
+    test('unlike the prompt\'s own examples', () {
+      for (final c in cases) {
+        expect(askSystemPrompt, isNot(contains(c!.question)), reason: c.id);
+      }
+    });
+
+    test('scored on the query it runs, not its JSON', () {
+      final c = AskCase('m', 'q', DateTime(2026, 12, 4), const QuerySpec(period: MonthSpec(10)));
+      expect(c.score('{"period":{"month":10,"year":2026}}'), AskCaseOutcome.right);
+      final list = AskCase('l', 'q', DateTime(2026, 12, 4), const QuerySpec(measure: AskMeasure.list));
+      expect(list.score('{"measure":"list","direction":"out"}'), AskCaseOutcome.right);
+      expect(list.score('{"measure":"list","direction":"in"}'), AskCaseOutcome.wrong);
+      expect(list.score('{"measure":"spent"}'), AskCaseOutcome.wrong);
+    });
+
     test('six readable cases; the expected answer scores right', () {
       expect(cases, hasLength(6));
       for (final c in cases) {
@@ -332,7 +430,7 @@ void main() {
 
     test('names are compared after resolving (case and spacing aside)', () {
       final c = cases.first!;
-      expect(c.score('{"measure":"spent","period":"last_month","payees":["acme  FOODS"]}'), AskCaseOutcome.right);
+      expect(c.score('{"measure":"spent","period":{"month":9},"payees":["bright  GROCERS"]}'), AskCaseOutcome.right);
     });
   });
 
@@ -355,20 +453,30 @@ void main() {
       await t.runAsync(money.refresh);
     }
 
-    Future<void> open(WidgetTester t, {Brightness brightness = Brightness.dark}) async {
+    Future<void> open(
+      WidgetTester t, {
+      Brightness brightness = Brightness.dark,
+      bool hidden = false,
+      bool settle = true,
+    }) async {
       t.view.physicalSize = const Size(412 * 2, 1800 * 2);
       t.view.devicePixelRatio = 2;
       addTearDown(t.view.reset);
       await load(t);
+      final privacy = ValueNotifier(hidden);
+      addTearDown(privacy.dispose);
       await t.pumpWidget(
         MaterialApp(
           theme: buildTheme(brightness),
           home: Scaffold(
-            body: AskSheet(money: money, ask: service, openPayment: (_, _) async {}),
+            body: PrivacyMode(
+              notifier: privacy,
+              child: AskSheet(money: money, ask: service, openPayment: (_, _) async {}),
+            ),
           ),
         ),
       );
-      await t.pumpAndSettle();
+      if (settle) await t.pumpAndSettle();
     }
 
     String figure(WidgetTester t) => (t.widget<Text>(
@@ -417,9 +525,8 @@ void main() {
       expect(model.starts, 0);
     });
 
-    testWidgets('no answer yet: suggestions from the payments; tapping one asks it', (t) async {
+    testWidgets('no answer yet: suggestions from the payments; tapping one answers it without the model', (t) async {
       kv.entries.remove(AskLog.runKey);
-      model.installed = false;
       await open(t);
       expect(find.text('Try'), findsOneWidget);
       expect(find.text('Spent last month'), findsOneWidget);
@@ -427,7 +534,61 @@ void main() {
       await t.pumpAndSettle();
       expect(find.byKey(const ValueKey('ask-answer')), findsOneWidget);
       expect(find.byKey(const ValueKey('ask-read-by')), findsOneWidget);
-      expect(find.textContaining('no local model'), findsOneWidget);
+      expect(model.starts, 0);
+    });
+
+    testWidgets('the field takes what the model reads: 200 characters', (t) async {
+      await open(t);
+      await t.enterText(find.byKey(const ValueKey('ask-field')), 'x' * 300);
+      expect(t.widget<TextField>(find.byKey(const ValueKey('ask-field'))).controller!.text, hasLength(200));
+    });
+
+    testWidgets("privacy mode hides a count's total", (t) async {
+      final run = AskRun.waiting('how many swiggy orders', now).answered(
+        const QuerySpec(measure: AskMeasure.count, payees: ['Swiggy'], period: LastDaysSpec(365)),
+        AskReader.model,
+      );
+      kv.entries[AskLog.runKey] = jsonEncode(run.toJson());
+      await open(t, hidden: true);
+      final line = find.byKey(const ValueKey('ask-count-line'));
+      expect(find.descendant(of: line, matching: find.byType(Amount)), findsOneWidget);
+      expect(find.descendant(of: line, matching: find.byType(ImageFiltered)), findsOneWidget);
+    });
+
+    testWidgets('a card bill question says transfers are not spent and shows them', (t) async {
+      final run = AskRun.waiting(
+        'how much did I spend on my card bill',
+        now,
+      ).answered(const QuerySpec(period: LastDaysSpec(365)), AskReader.model);
+      kv.entries[AskLog.runKey] = jsonEncode(run.toJson());
+      await open(t);
+      expect(find.byKey(const ValueKey('ask-transfers-note')), findsOneWidget);
+      await t.tap(find.byKey(const ValueKey('ask-transfers')));
+      await t.pumpAndSettle();
+      final saved = (await service.last())!;
+      expect((saved.spec!.flow, saved.spec!.measure), (AskDirection.transfer, AskMeasure.list));
+      final transfers = data.txns.where((x) => x.transfer).length;
+      expect(find.text(transfers == 1 ? '1 payment' : '$transfers payments'), findsWidgets);
+      expect(find.byKey(const ValueKey('ask-transfers')), findsNothing);
+    });
+
+    testWidgets('waiting: "Use simple rules" answers; a stopped job leaves waiting', (t) async {
+      kv.entries[AskLog.runKey] = jsonEncode(AskRun.waiting('food this month', now).toJson());
+      model.isRunning = true;
+      await open(t, settle: false);
+      for (var i = 0; i < 5; i++) {
+        await t.pump(const Duration(milliseconds: 100));
+      }
+      expect(find.byKey(const ValueKey('ask-waiting')), findsOneWidget);
+      model.isRunning = false;
+      await t.runAsync(service.jobEnded);
+      await t.pumpAndSettle();
+      expect(find.byKey(const ValueKey('ask-stopped')), findsOneWidget);
+      expect(model.starts, 0);
+      await t.tap(find.byKey(const ValueKey('ask-use-rules')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const ValueKey('ask-answer')), findsOneWidget);
+      expect(find.textContaining("the model didn't read it"), findsOneWidget);
     });
 
     testWidgets('waiting for the model: says so; the job ending shows the answer', (t) async {
@@ -487,6 +648,13 @@ void main() {
       await t.pumpAndSettle();
       expect(asked, 1);
       expect(find.byType(AskSheet), findsOneWidget);
+
+      // A payment in the answer opens its sheet through the opener.
+      final row = find.descendant(of: find.byType(AskSheet), matching: find.byType(TxnRow)).first;
+      await t.ensureVisible(row);
+      await t.tap(row);
+      await t.pumpAndSettle();
+      expect(find.byType(TxnSheet), findsOneWidget);
     });
   });
 }

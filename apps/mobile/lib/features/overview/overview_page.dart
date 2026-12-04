@@ -202,13 +202,13 @@ class OverviewPage extends StatelessWidget {
           const SizedBox(width: Space.md),
           Expanded(child: _NetTile(netMinor: data.figures.leftShownMinor)),
         ]),
-        if (onAsk != null) ...[
-          const SizedBox(height: Space.md),
-          AskCard(onTap: onAsk!),
-        ],
         if (data.review.where(toCheck).isNotEmpty) ...[
           const SizedBox(height: Space.md),
           _ReviewNudge(count: data.review.where(toCheck).length, onTap: onReview),
+        ],
+        if (onAsk != null) ...[
+          const SizedBox(height: Space.md),
+          AskCard(onTap: onAsk!),
         ],
         SectionTitle(
           'Upcoming',

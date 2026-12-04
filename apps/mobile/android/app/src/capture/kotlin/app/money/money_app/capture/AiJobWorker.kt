@@ -113,6 +113,7 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
             "nudgeFlush" to "nudgeFlush",
             "ask" to "ask",
             "nudgeAction" to "nudgeAction",
+            "unusual" to "unusual",
             "widget" to "widget",
             "backup" to "backup",
             "restore" to "restore",
@@ -120,7 +121,7 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
         val KINDS = LANES.keys
 
         /** Light jobs: no foreground notification, no model, run at a time. */
-        val LIGHT = setOf("insights", "digest", "reminders", "nudgeFlush", "ask", "nudgeAction", "widget", "backup", "restore")
+        val LIGHT = setOf("insights", "digest", "reminders", "nudgeFlush", "ask", "nudgeAction", "unusual", "widget", "backup", "restore")
 
         /** A chained insights run waits this long, so a burst of passes makes one run. */
         const val CHAIN_DELAY_SECONDS = 10L

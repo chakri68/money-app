@@ -188,17 +188,20 @@ UnusualCharge scoreUnusual(
           for (final p in history)
             if (p.payeeKey == key && p.flow == payment.flow && p.id != payment.id && byTime(p, payment) < 0) p,
         ]..sort(byTime));
-  // A refund of the amount from them between two equal charges: a retry.
-  bool refundedBetween(Payment first) =>
-      key != null &&
-      history.any(
-        (p) =>
-            p.payeeKey == key &&
-            p.flow == MoneyFlow.income &&
-            p.amountMinor == payment.amountMinor &&
-            byTime(first, p) < 0 &&
-            byTime(p, payment) < 0,
-      );
+  // Refunds of the amount from them after [first] and before this one: each
+  // takes back one earlier equal charge (a charge, its refund, a retry).
+  int refundsSince(Payment first) => key == null
+      ? 0
+      : history
+            .where(
+              (p) =>
+                  p.payeeKey == key &&
+                  p.flow == MoneyFlow.income &&
+                  p.amountMinor == payment.amountMinor &&
+                  byTime(first, p) < 0 &&
+                  byTime(p, payment) < 0,
+            )
+            .length;
   final amount = payment.amountMinor;
   final usual = earlier.isEmpty ? null : medianOf(earlier.map((p) => p.amountMinor));
   final found = <AnomalyReason>{};
@@ -215,13 +218,15 @@ UnusualCharge scoreUnusual(
   }
   String? duplicateOf;
   if (payment.timeKnown && amount >= rules.duplicateMinMinor) {
-    for (final p in earlier.reversed) {
-      if (payment.at.difference(p.at) > rules.duplicateWindow) break;
-      if (p.amountMinor == amount && p.timeKnown && !refundedBetween(p)) {
-        duplicateOf = p.id;
-        found.add(AnomalyReason.duplicate);
-        break;
-      }
+    // Equal charges within the window, newest first; more of them than
+    // refunds since the oldest: this one is a repeat of the newest.
+    final same = [
+      for (final p in earlier.reversed.takeWhile((p) => payment.at.difference(p.at) <= rules.duplicateWindow))
+        if (p.amountMinor == amount && p.timeKnown) p,
+    ];
+    if (same.isNotEmpty && same.length > refundsSince(same.last)) {
+      duplicateOf = same.first.id;
+      found.add(AnomalyReason.duplicate);
     }
   }
   if (rules.oddHour && amount >= rules.oddHourMinMinor && rules._odd(payment)) {

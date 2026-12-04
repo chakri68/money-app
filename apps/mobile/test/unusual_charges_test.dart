@@ -325,21 +325,42 @@ void main() {
       expect(await run([t, pay('m', clock, 1840000, 'Other Merchant')]), 1);
     });
 
-    test('a provisional reading younger than an hour waits, unrecorded; settled or older, it is scored', () async {
-      Txn reading(String id, Duration age, {bool verified = false}) => Txn(
+    test('a parser-only reading waits up to an hour for the model, unrecorded, with the unusual job scheduled', () async {
+      Txn reading(String id, Duration age, {bool verified = false, TxnSource source = TxnSource.parser}) => Txn(
         id: id,
         at: now.subtract(age),
         title: 'New Merchant',
         amountMinor: 1840000,
         category: Category.shopping,
+        source: source,
         verified: verified,
       );
-      expect(unusualCandidate(reading('a', const Duration(minutes: 59)), now), isFalse);
-      expect(unusualCandidate(reading('a', const Duration(minutes: 59), verified: true), now), isTrue);
-      expect(unusualCandidate(reading('a', const Duration(hours: 1)), now), isTrue);
-      expect(await run([reading('a', const Duration(minutes: 5))]), 0);
-      expect(await log.all(), isEmpty, reason: 'no record: scored when it settles');
-      expect(await run([reading('a', const Duration(minutes: 5), verified: true)]), 1);
+      bool settling(Txn t) => unusualSettling(t, now, modelInstalled: true);
+      expect(settling(reading('a', const Duration(minutes: 59))), isTrue);
+      expect(settling(reading('a', const Duration(minutes: 59), verified: true)), isFalse);
+      expect(settling(reading('a', const Duration(minutes: 59), source: TxnSource.ai)), isFalse, reason: 'the model read it');
+      expect(settling(reading('a', const Duration(hours: 1))), isFalse);
+      expect(unusualSettling(reading('a', const Duration(minutes: 5)), now, modelInstalled: false), isFalse);
+
+      final jobs = MemoryJobScheduler();
+      Future<int> runWith(List<Txn> txns, {required bool model}) => UnusualAlerts(log: log, center: center, jobs: jobs)
+          .run(txns, const {}, rules: const UnusualRules(), modelInstalled: model, now: clock);
+
+      // No model: nothing will change the reading, scored at once.
+      expect(await runWith([reading('x', const Duration(minutes: 5))], model: false), 1);
+      expect(jobs.scheduled.containsKey(JobKind.unusual), isFalse);
+
+      // A model: held, no record, the follow-up at the earliest one's hour.
+      final held = [reading('a', const Duration(minutes: 5)), reading('b', const Duration(minutes: 20))];
+      expect(await runWith(held, model: true), 0);
+      expect((await log.all()).keys, ['x'], reason: 'no record for the held ones');
+      expect(jobs.scheduled[JobKind.unusual], now.subtract(const Duration(minutes: 20)).add(unusualSettleWait));
+      // The model read one (verified): the chained run scores it at once.
+      expect(await runWith([reading('a', const Duration(minutes: 5), verified: true)], model: true), 1);
+      // The other never verifies: the follow-up an hour on scores it as it stands.
+      clock = now.add(const Duration(minutes: 40));
+      expect(await runWith([reading('b', const Duration(minutes: 20))], model: true), 1);
+      expect((await log.all())['b']!.state, UnusualState.sent);
     });
 
     test('a record about another payment (a txn id reused after a restore) does not count', () async {

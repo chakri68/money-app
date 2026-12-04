@@ -29,6 +29,10 @@ enum JobKind {
   /// started by Kotlin's `NudgeActionReceiver`.
   nudgeAction(label: 'Notification answers'),
 
+  /// Unusual charges (T17): scores payments the insights job held back
+  /// while the model might still read them, once their wait is over.
+  unusual(label: 'Unusual charge check'),
+
   /// Writes the home-screen widget's figure from saved state
   /// (`HomeWidget.publish`): started by the privacy tile (T15), whose
   /// setting it reads, when no app is open to do it.

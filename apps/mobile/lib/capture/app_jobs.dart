@@ -79,7 +79,7 @@ Future<void> runAppJob(
           nudges: center,
         ).run(const InsightsEntry(), await _context(prefs, log, clock(), paymentsOf(s.txns)));
         // Unusual charges (T17): new payments scored once, alerts posted.
-        await _unusual(api, s, prefs: prefs, log: log, center: center, now: clock());
+        await _unusual(api, s, prefs: prefs, log: log, center: center, jobs: jobs, now: clock());
         // Ask once: a question about the newest new payee in Other.
         await _ask(api, store, s, center: center, jobs: jobs, now: clock());
         // A bill payment that posted takes its reminder back (T11).
@@ -89,6 +89,14 @@ Future<void> runAppJob(
       });
       // The widget's figure from what insights saved (chained update).
       await homeWidgetOf(api, prefs: prefs).publish();
+    case JobKind.unusual:
+      await _withSnapshot(
+        api,
+        ledger,
+        clock,
+        (s, _) => _unusual(api, s, prefs: prefs, log: log, center: center, jobs: jobs, now: clock()),
+      );
+      await _saveRun(log, kind, clock());
     case JobKind.ask:
       await _withSnapshot(
         api,
@@ -308,15 +316,17 @@ Future<void> _unusual(
   required Prefs prefs,
   required JobLog log,
   required NudgeCenter center,
+  required JobScheduler jobs,
   required DateTime now,
 }) async {
   try {
     final saved = await log.insights();
-    await UnusualAlerts(log: UnusualLog(CaptureKeyValueStore(api)), center: center).run(
+    await UnusualAlerts(log: UnusualLog(CaptureKeyValueStore(api)), center: center, jobs: jobs).run(
       s.txns,
       s.payeeChoices,
       rules: unusualRulesOf(await prefs.readAll()),
       priceSteps: priceStepsOf(saved?.recurrences ?? const []),
+      modelInstalled: await modelInstalled(api),
       now: now,
     );
   } on Object catch (e) {

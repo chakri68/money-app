@@ -233,6 +233,19 @@ void main() {
       expect(scoreUnusual(retry, [a, before], knownPayee: true).reasons, [AnomalyReason.duplicate]);
     });
 
+    test('one refund takes back one charge: two charges, a refund, then a third is a duplicate', () {
+      final a = pay('a', DateTime(2026, 12, 1, 12), 60000, payee: 'shop');
+      final b = pay('b', DateTime(2026, 12, 1, 12, 1), 60000, payee: 'shop');
+      final refund = pay('r', DateTime(2026, 12, 1, 12, 3), 60000, payee: 'shop', flow: MoneyFlow.income);
+      final c = pay('c', DateTime(2026, 12, 1, 12, 5), 60000, payee: 'shop');
+      final scored = scoreUnusual(c, [a, b, refund], knownPayee: true);
+      expect(scored.reasons, [AnomalyReason.duplicate]);
+      expect(scored.duplicateOf, 'b');
+      // A charge refunded, then a new one, then a repeat of the new one.
+      final refundA = pay('r', DateTime(2026, 12, 1, 12, 0, 30), 60000, payee: 'shop', flow: MoneyFlow.income);
+      expect(scoreUnusual(c, [a, refundA, b], knownPayee: true).reasons, [AnomalyReason.duplicate]);
+    });
+
     test('date-only payments are never duplicates', () {
       Payment dated(String id) => Payment(
         id: id,

@@ -24,6 +24,7 @@ import 'package:money_domain/money_domain.dart' show formatInr;
 
 import 'insights.dart';
 import 'jobs/saved_insights.dart';
+import 'jobs/job_kind.dart';
 import 'kv.dart';
 import 'nudges/nudge.dart';
 import 'nudges/nudge_actions.dart';
@@ -43,10 +44,11 @@ const unusualKeptFor = Duration(days: 35);
 /// The id of the "This is fine" button.
 const unusualFineAction = 'fine';
 
-/// An unverified payment this young is not scored yet: the model's live
-/// read (within the capture's live window, `ai_read.dart`'s `liveWindow`)
-/// may still change its payee or amount, and it chains the insights job,
-/// which then scores the settled reading.
+/// A payment still waiting for the model's read ([unusualSettling]) is not
+/// scored until it is this old (by its paid time): the live read (within
+/// the capture's live window, `ai_read.dart`'s `liveWindow`) may still
+/// change its payee or amount, and it chains the insights job, which then
+/// scores the settled reading; else the `unusual` job scores it then.
 const unusualSettleWait = Duration(hours: 1);
 
 /// A nudge's tag: one per payment (its dedupe key adds the payment's time,
@@ -65,16 +67,22 @@ UnusualRules unusualRulesOf(PrefValues values) => UnusualRules(
 /// Whether [t] is a payment that may be scored at [now]: money the owner
 /// paid (never received, never a transfer such as a card bill), with an id,
 /// made in the last [unusualWindow] (a little ahead of [now] is a clock
-/// skew), not entered or changed by hand (the owner knows about it: cash,
-/// an entry merged with a message), and not a provisional reading younger
-/// than [unusualSettleWait] (not yet: no record is saved, a later run
-/// scores it).
+/// skew), and not entered or changed by hand (the owner knows about it:
+/// cash, an entry merged with a message).
 bool unusualCandidate(Txn t, DateTime now) {
   if (t.id == null || t.credit || t.transfer || t.entry != null) return false;
   final age = now.difference(t.at);
-  if (!t.verified && age < unusualSettleWait) return false;
   return age < unusualWindow && age > const Duration(minutes: -10);
 }
+
+/// Whether [t] is not scored yet at [now]: a model is installed
+/// ([modelInstalled]) and the payment rests on the generic parser's
+/// provisional reading alone (unverified, no rule or model reading), made
+/// less than [unusualSettleWait] ago. No record is saved; the model's read
+/// or the `unusual` job ([UnusualAlerts.run] schedules it) scores it. With
+/// no model, nothing would change the reading: scored at once.
+bool unusualSettling(Txn t, DateTime now, {required bool modelInstalled}) =>
+    modelInstalled && !t.verified && t.source == TxnSource.parser && now.difference(t.at) < unusualSettleWait;
 
 /// How far a record got.
 enum UnusualState {
@@ -282,13 +290,20 @@ FineReasons fineReasonsOf(PayeeChoices? choices) =>
 /// first import would alert about two days of "new" payees), and a price
 /// rise alone (the renewal reminder's price-rise message tells it, T10). A
 /// record left `sending` (a cut run, a rate limit) is posted again until it
-/// leaves the window; `NudgeCenter` shows it once. Oldest first, so of two
+/// leaves the window; `NudgeCenter` shows it once. A payment still settling
+/// ([unusualSettling]) is skipped, and [jobs] gets the `unusual` job at the
+/// earliest one's end of wait (never a later insights run: a pending one
+/// would hold back the chained runs). Oldest first, so of two
 /// equal charges the later is the duplicate. A post that fails is logged
 /// (type only) and tried at the next run; the others go on.
 class UnusualAlerts {
-  const UnusualAlerts({required this.log, required this.center});
+  const UnusualAlerts({required this.log, required this.center, this.jobs});
   final UnusualLog log;
   final NudgeCenter center;
+
+  /// Schedules the follow-up for payments still settling; null: none (the
+  /// preview, tests that do not need it).
+  final JobScheduler? jobs;
 
   /// Returns how many alerts were handed to `NudgeCenter`.
   Future<int> run(
@@ -296,16 +311,32 @@ class UnusualAlerts {
     Map<PayeeRef, PayeeChoices> choices, {
     required UnusualRules rules,
     Map<String, int> priceSteps = const {},
+    bool modelInstalled = false,
     required DateTime now,
   }) async {
     final first = await log.since() == null;
     final records = await log.all();
     final payments = paymentsOf(txns);
     final byId = {for (final p in payments) p.id: p};
-    final candidates = [
-      for (final t in txns)
-        if (unusualCandidate(t, now)) t,
-    ]..sort((a, b) => byTime(byId[a.id]!, byId[b.id]!));
+    DateTime? settled;
+    final candidates = <Txn>[];
+    for (final t in txns) {
+      if (!unusualCandidate(t, now)) continue;
+      if (unusualSettling(t, now, modelInstalled: modelInstalled)) {
+        final at = t.at.add(unusualSettleWait);
+        if (settled == null || at.isBefore(settled)) settled = at;
+      } else {
+        candidates.add(t);
+      }
+    }
+    candidates.sort((a, b) => byTime(byId[a.id]!, byId[b.id]!));
+    if (settled != null) {
+      try {
+        await jobs?.schedule(JobKind.unusual, settled);
+      } on Object catch (e) {
+        debugPrint('Unusual check not scheduled: ${e.runtimeType}');
+      }
+    }
     var posted = 0;
     for (final t in candidates) {
       final id = t.id!;

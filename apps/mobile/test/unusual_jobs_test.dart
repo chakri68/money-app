@@ -3,6 +3,7 @@ import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:money_app/app/jobs/job_kind.dart';
+import 'package:money_app/app/jobs/job_runner.dart' show JobLog;
 import 'package:money_app/app/kv.dart';
 import 'package:money_app/app/nudges/nudge.dart';
 import 'package:money_app/app/nudges/nudge_actions.dart';
@@ -37,6 +38,13 @@ class _Api extends CaptureApi {
   Future<List<QueuedMessage>> messages(List<int> ids) async => const [];
   @override
   Future<CaptureStatus> capabilities() async => const CaptureStatus(supported: true);
+
+  /// A model installed and selected, or none.
+  bool model = false;
+  @override
+  Future<List<LlmModel>> llmModels() async => [
+    if (model) LlmModel.fromMap({'name': 'test', 'bytes': 1, 'active': true, 'loaded': false}),
+  ];
 }
 
 void main() {
@@ -91,6 +99,38 @@ void main() {
     final p = (await store.payeeProfile(shop))!;
     expect(p.fine.keys, {'newPayee'});
     expect(notifier.cancelled, contains(NudgeCenter.notificationId(NudgeKind.unusual, alert.tag!)));
+  });
+
+  test('a parser-only reading: with a model it waits for the read, and the unusual job scores it an hour on', () async {
+    Observation parsed(String counterparty, DateTime at) => Observation(
+      status: ObservationStatus.parsed,
+      parser: genericParserId,
+      kind: ObservationKind.transaction,
+      amountMinor: 1840000,
+      direction: Direction.debit,
+      accountLast4: '1234',
+      counterparty: counterparty,
+      occurredAt: at,
+      institutionId: 'hdfc',
+      source: MessageSource.sms,
+    );
+    api.model = true;
+    await rec('sms:1', parsed('biggadget@okbank', DateTime(2026, 12, 15, 11, 50)));
+    await run(JobKind.insights);
+    expect(alerts(), isEmpty);
+    expect(await UnusualLog(api.kv).all(), isEmpty);
+    expect(jobs.scheduled[JobKind.unusual], DateTime(2026, 12, 15, 12, 50));
+    // The model never verifies it: the follow-up scores it as it stands.
+    now = DateTime(2026, 12, 15, 12, 50);
+    await run(JobKind.unusual);
+    expect(alerts().single.title, startsWith('₹18,400'));
+    expect((await JobLog(api.kv).last(JobKind.unusual))?.finished, isTrue);
+
+    // No model: scored at once.
+    api.model = false;
+    await rec('sms:2', parsed('othershop@okbank', DateTime(2026, 12, 15, 12, 45)));
+    await run(JobKind.insights);
+    expect(alerts(), hasLength(2));
   });
 
   test('a card bill payment (a transfer) and income never alert', () async {

@@ -5,56 +5,36 @@ import '../theme.dart';
 import 'app_lock.dart';
 
 /// Puts the lock screen over the whole app (the Navigator, so every page,
-/// sheet and dialog) while [lock] is not open, and tells it when the app
-/// goes to the background and comes back. Placed in `MaterialApp.builder`.
-/// Descendants find the lock with [AppLockScope.maybeOf] (the shell's route
-/// gate, Settings → Security).
-class LockGate extends StatefulWidget {
+/// sheet and dialog) while [lock] is not open. Placed in
+/// `MaterialApp.builder`. The app stays mounted under it (nothing typed is
+/// lost) but takes no touch, no keyboard focus (a focused field loses focus,
+/// which also drops the soft keyboard) and says nothing to accessibility.
+/// System Back while locked is the phone's (Kotlin, `MainActivity`), so it
+/// never pops a page under the lock. Leaving and coming back are reported
+/// by the platform ([LockPlatform.presence]), not here. Descendants find
+/// the lock with [AppLockScope.maybeOf] (the shell's route gate, Settings →
+/// Security).
+class LockGate extends StatelessWidget {
   const LockGate({super.key, required this.lock, required this.child});
   final AppLock lock;
   final Widget child;
 
   @override
-  State<LockGate> createState() => _LockGateState();
-}
-
-class _LockGateState extends State<LockGate> {
-  late final AppLifecycleListener _lifecycle;
-
-  @override
-  void initState() {
-    super.initState();
-    _lifecycle = AppLifecycleListener(
-      onStateChange: (s) => switch (s) {
-        AppLifecycleState.hidden || AppLifecycleState.paused => widget.lock.background(),
-        AppLifecycleState.resumed => widget.lock.foreground(),
-        // The shade pulled down, a system dialog: still on screen.
-        AppLifecycleState.inactive || AppLifecycleState.detached => null,
-      },
-    );
-  }
-
-  @override
-  void dispose() {
-    _lifecycle.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) => AppLockScope(
-    lock: widget.lock,
+    lock: lock,
     child: ListenableBuilder(
-      listenable: widget.lock,
-      // The app stays mounted under the lock (nothing typed is lost) but
-      // takes no input and says nothing to accessibility.
-      child: widget.child,
+      listenable: lock,
+      child: child,
       builder: (context, app) {
-        final locked = widget.lock.locked;
+        final locked = lock.locked;
         return Stack(
           fit: StackFit.expand,
           children: [
-            ExcludeSemantics(excluding: locked, child: AbsorbPointer(absorbing: locked, child: app)),
-            if (locked) LockScreen(lock: widget.lock),
+            ExcludeFocus(
+              excluding: locked,
+              child: ExcludeSemantics(excluding: locked, child: AbsorbPointer(absorbing: locked, child: app)),
+            ),
+            if (locked) LockScreen(lock: lock),
           ],
         );
       },
@@ -131,6 +111,8 @@ class LockScreen extends StatelessWidget {
                     SizedBox(
                       width: double.infinity,
                       child: FilledButton.icon(
+                        // A keyboard's focus lands here, never in the app.
+                        autofocus: true,
                         onPressed: lock.authenticating ? null : lock.unlock,
                         icon: const Icon(Icons.fingerprint),
                         label: const Text('Unlock'),

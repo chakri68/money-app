@@ -33,6 +33,23 @@ class PrivacyPrefTest {
     }
 
     @Test
+    fun readsTheAppLockAsDartDoesFailingClosed() {
+        assertEquals(PrivacyPref.LOCK_KEY, rows.single { it[0] == "lockkey" }[1])
+        val lockOn = rows.filter { it[0] == "lockon" }
+        assertTrue(lockOn.size >= 5)
+        for ((_, stored, on) in lockOn) {
+            assertEquals(stored, on.toBooleanStrict(), PrivacyPref.lockOn(stored.takeUnless { it == "-" }))
+        }
+    }
+
+    @Test
+    fun theTileOpensSettingsSecurityThroughTheLinkIntent() {
+        // Dart: SettingsRoute(section: SettingsRoute.security) (routes_test.dart).
+        assertEquals("money://settings/security", QuickLinks.SECURITY)
+        assertTrue(app.money.money_app.Links.isAppLink(QuickLinks.SECURITY))
+    }
+
+    @Test
     fun theWidgetHidesTodaysAmountInPrivacyMode() {
         val today = TodayFigure("2026-12-03", "₹1,250")
         assertEquals(TodayFigure.HIDDEN, TodayFigure.shown(today, "2026-12-03", privacy = true))

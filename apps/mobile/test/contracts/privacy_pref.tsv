@@ -1,5 +1,6 @@
 # Privacy mode as stored by Dart Prefs (Prefs.privacyMode) and by the
-# privacy tile (Kotlin PrivacyPref). Tab-separated. Read by
+# privacy tile (Kotlin PrivacyPref), and the app lock's "on" (Prefs.lock),
+# which the tile reads. Tab-separated; "-" is nothing stored. Read by
 # test/privacy_test.dart and android PrivacyPrefTest: change both sides together.
 key	settings:privacyMode
 encode	true	{"v":true}
@@ -7,8 +8,17 @@ encode	false	{"v":false}
 decode	{"v":true}	true
 decode	{"v":false}	false
 decode	{ "v" : true }	true
+decode	{"v":true,"x":1}	true
 decode	{"v":"true"}	false
 decode	{"v":1}	false
 decode	true	false
 decode	not json	false
 decode	-	false
+lockkey	settings:lock
+lockon	{"on":true,"timeoutSeconds":60}	true
+lockon	{"on":false,"timeoutSeconds":60}	false
+lockon	{"on":false,"timeoutSeconds":0,"x":1}	false
+lockon	-	false
+lockon	{"on":false}	true
+lockon	{"on":false,"timeoutSeconds":-1}	true
+lockon	not json	true

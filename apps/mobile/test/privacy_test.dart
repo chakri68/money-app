@@ -31,6 +31,15 @@ void main() {
       }
     });
 
+    test("the app lock's on, as the tile reads it (fails closed)", () {
+      expect(Prefs.lock.key, rows.singleWhere((r) => r[0] == 'lockkey')[1]);
+      final rowsOn = rows.where((r) => r[0] == 'lockon').toList();
+      expect(rowsOn.length, greaterThanOrEqualTo(5));
+      for (final r in rowsOn) {
+        expect(Prefs.lock.decode(r[1] == '-' ? null : r[1]).on, r[2] == 'true', reason: r[1]);
+      }
+    });
+
     test('decoding', () {
       final decodes = rows.where((r) => r[0] == 'decode').toList();
       expect(decodes.length, greaterThanOrEqualTo(5));

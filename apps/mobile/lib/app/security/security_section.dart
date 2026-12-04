@@ -79,8 +79,8 @@ class _SecuritySectionState extends State<SecuritySection> {
         LockEnableResult.unsupported => "App lock isn't available on this phone.",
         LockEnableResult.notConfirmed => 'App lock stays off: the phone was not unlocked.',
       };
-    } else {
-      await widget.lock.turnOff();
+    } else if (!await widget.lock.turnOff()) {
+      note = 'App lock stays on: the phone was not unlocked.';
     }
     if (mounted) {
       setState(() {
@@ -154,7 +154,7 @@ class _SecuritySectionState extends State<SecuritySection> {
           title: const Text('Hide in Recents and screenshots'),
           subtitle: Text(
             lock.on
-                ? 'Always blank in Recents and no screenshots. With app lock on, Recents is blank anyway.'
+                ? 'Always blank in Recents and no screenshots. App lock also blanks Recents on most phones; this is the sure way.'
                 : 'Always blank in Recents and no screenshots.',
             style: t.bodySmall?.copyWith(color: muted),
           ),

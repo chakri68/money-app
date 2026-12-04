@@ -11,7 +11,9 @@ import '../prefs.dart';
 /// home-screen widget follows the same setting (`HomeWidget.publish` on any
 /// Prefs change in the UI engine).
 class PrivacySwitch extends ValueNotifier<bool> {
-  PrivacySwitch(this._prefs) : super(false) {
+  /// Starts hidden until the setting is read, so amounts never show for a
+  /// frame on a phone where privacy mode is on.
+  PrivacySwitch(this._prefs) : super(true) {
     _prefs.addListener(_load);
     _load();
   }
@@ -45,7 +47,9 @@ class PrivacySwitch extends ValueNotifier<bool> {
       final on = await _prefs.read(Prefs.privacyMode);
       if (!_disposed && generation == _generation) super.value = on;
     } on Object catch (e) {
+      // No store (the core build): nothing saved, so the default (off).
       debugPrint('Privacy mode unreadable: ${e.runtimeType}');
+      if (!_disposed && generation == _generation) super.value = false;
     }
   }
 

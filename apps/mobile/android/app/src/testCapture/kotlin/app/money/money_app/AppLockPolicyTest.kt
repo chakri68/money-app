@@ -70,4 +70,27 @@ class AppLockPolicyTest {
             assertFalse(p.recentsScreenshot)
         }
     }
+
+    @Test
+    fun timeAwayIsMonotonicAndNeverCountsThePrompt() {
+        val t = AwayTracker()
+        // Cold start: onStart with no stop recorded sends nothing.
+        assertEquals(null, t.started(1_000, prompting = false))
+        assertTrue(t.stopped(10_000, prompting = false))
+        assertEquals(65_000L, t.started(75_000, prompting = false))
+        // The prompt's own screen stops and starts the app: nothing sent.
+        assertFalse(t.stopped(80_000, prompting = true))
+        assertEquals(null, t.started(81_000, prompting = true))
+        assertEquals(null, t.started(82_000, prompting = false))
+        // A clock that went backwards (cannot happen with elapsedRealtime): unknown.
+        assertTrue(t.stopped(90_000, prompting = false))
+        assertEquals(-1L, t.started(89_000, prompting = false))
+    }
+
+    @Test
+    fun backNeverReachesFlutterWhileLocked() {
+        assertTrue(AppLockPolicy.frameworkHandlesBack(frameworkWants = true, locked = false))
+        assertFalse(AppLockPolicy.frameworkHandlesBack(frameworkWants = true, locked = true))
+        assertFalse(AppLockPolicy.frameworkHandlesBack(frameworkWants = false, locked = false))
+    }
 }

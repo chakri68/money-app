@@ -134,15 +134,19 @@ class Prefs extends ChangeNotifier {
     },
   );
 
-  /// App lock (T15): off by default.
+  /// App lock (T15): off by default (nothing stored). A stored value that
+  /// cannot be read counts as **on** (fails closed; the phone's own unlock
+  /// still opens it). Kotlin's privacy tile reads `on` too (`LockSetting`;
+  /// contract: `test/contracts/privacy_pref.tsv`).
   static final lock = Pref<LockPref>(
     'lock',
     const LockPref(),
     (v) => {'on': v.on, 'timeoutSeconds': v.timeout.inSeconds},
     (j) => switch (j) {
       {'on': final bool on, 'timeoutSeconds': final int s} when s >= 0 => LockPref(on: on, timeout: Duration(seconds: s)),
-      _ => const LockPref(),
+      _ => const LockPref(on: true),
     },
+    unreadable: const LockPref(on: true),
   );
 
   /// Privacy mode (amounts hidden) remembered across starts (T15). The

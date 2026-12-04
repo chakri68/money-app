@@ -259,7 +259,7 @@ class _NotificationsSectionState extends State<NotificationsSection> {
           const Divider(height: Space.xxl),
           Text('Background checks', style: t.titleSmall),
           const SizedBox(height: Space.sm),
-          for (final kind in JobKind.values)
+          for (final kind in JobKind.values.where((k) => k.listed))
             Padding(
               padding: const EdgeInsets.symmetric(vertical: Space.xs),
               child: Row(

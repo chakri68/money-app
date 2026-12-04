@@ -15,6 +15,10 @@ class SampleLockPlatform implements LockPlatform {
 
   @override
   Future<void> setWindow(WindowPrivacy privacy) async {}
+
+  /// The preview never leaves the screen.
+  @override
+  Stream<LockPresence> get presence => const Stream.empty();
 }
 
 /// The app lock turned on in the preview's settings when [locked]

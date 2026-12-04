@@ -52,6 +52,9 @@ void main() {
       expect(AppRoute.parseString('money://add?dir=out&cash'), cash);
       expect(AppRoute.parseString('money://add?cash=1'), const AddRoute(cash: true));
       expect(AppRoute.parseString('money://review/m1'), const ReviewRoute(id: 'm1'));
+      // The privacy tile's link (Kotlin QuickLinks.SECURITY), with the app lock on.
+      expect(AppRoute.parseString('money://settings/security'), const SettingsRoute(section: SettingsRoute.security));
+      expect(const SettingsRoute(section: SettingsRoute.security).toString(), 'money://settings/security');
       expect(AppRoute.parseString('money://splits'), const SplitsRoute());
       expect(AppRoute.parseString('money://splits/group/12'), const GroupRoute(12));
       // Not a group id: refused (a person's link is one segment).

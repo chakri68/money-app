@@ -6,7 +6,9 @@
 /// encrypted. Values are JSON, under 20 000 characters.
 ///
 /// Only the foundations use it directly: settings through `Prefs` (F5,
-/// `settings:`), the nudge log through `NudgeCenter` (F3, `nudge:`), job
+/// `settings:`; outside Dart, only Kotlin's privacy tile writes one,
+/// `settings:privacyMode`, and reads `settings:lock`, and the widget reads
+/// `settings:privacyMode`, in the format a shared contract file fixes), the nudge log through `NudgeCenter` (F3, `nudge:`), job
 /// runs through `JobLog` (F6, `job:`), the home-screen widget's figure
 /// through `HomeWidget` (`widget:today`, from saved insights), taps on
 /// notification buttons through `NudgeActionInbox` (`nudgeAction:`, written

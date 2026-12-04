@@ -75,4 +75,7 @@ dependencies {
     "captureImplementation"("com.google.ai.edge.litertlm:litertlm-android:0.20.0")
     // JVM unit tests for the pure capture code (SmsFilter).
     "testCaptureImplementation"("junit:junit:4.13.2")
+    // The real org.json for JVM tests (android.jar's is a stub): the privacy
+    // tile's settings are read with it, checked against Dart's contract.
+    "testCaptureImplementation"("org.json:json:20240303")
 }

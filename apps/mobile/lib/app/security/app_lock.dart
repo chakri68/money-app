@@ -62,7 +62,29 @@ class WindowPrivacy {
   int get hashCode => Object.hash(lockOn, locked, hideInRecents);
 }
 
-/// The phone's side of the lock: the unlock prompt and the window flags.
+/// The app leaving or coming back, as the phone measures it (Kotlin
+/// `onStop`/`onStart`, `SystemClock.elapsedRealtime`: monotonic, counting
+/// deep sleep, not settable by the user). Not Flutter's lifecycle: that
+/// replays hidden/resumed around the unlock prompt's own activity and has
+/// no trustworthy clock.
+sealed class LockPresence {
+  const LockPresence();
+}
+
+/// The app left the screen (`onStop`).
+class WentAway extends LockPresence {
+  const WentAway();
+}
+
+/// The app is back (`onStart`) after [away]; null when unknown (counts as
+/// past any timeout, as does a negative time).
+class CameBack extends LockPresence {
+  const CameBack(this.away);
+  final Duration? away;
+}
+
+/// The phone's side of the lock: the unlock prompt, the window flags, and
+/// when the app leaves and comes back.
 abstract interface class LockPlatform {
   Future<LockAvailability> availability();
 
@@ -70,6 +92,9 @@ abstract interface class LockPlatform {
   Future<LockAuthResult> authenticate();
 
   Future<void> setWindow(WindowPrivacy privacy);
+
+  /// [WentAway] and [CameBack], never while the unlock prompt shows.
+  Stream<LockPresence> get presence;
 }
 
 /// Where the app lock stands.
@@ -88,19 +113,17 @@ enum AppLockState {
 /// Why turning the lock on did not happen.
 enum LockEnableResult { done, noScreenLock, unsupported, notConfirmed }
 
-/// The app lock (T15). [start] once at app start; [background] and
-/// [foreground] from the app's lifecycle (hidden or paused; resumed); [gate]
-/// for every route from outside. Locks at start when on, and on coming back
-/// after `Prefs.lock.timeout` in the background (zero: every time). While
-/// it asks, lifecycle changes are ignored (the screen-lock prompt is an
-/// activity of its own over the app).
+/// The app lock (T15). [start] once at app start; [gate] for every route
+/// from outside. Locks at start when on, and on coming back after
+/// `Prefs.lock.timeout` away (zero: every time), the time away measured by
+/// the phone ([LockPlatform.presence]). While it asks, leaving and coming
+/// back are ignored (the screen-lock prompt is an activity of its own over
+/// the app). Only an unlock opens a locked app: no setting change does.
 class AppLock extends ChangeNotifier {
-  AppLock({required this.prefs, required this.platform, DateTime Function()? clock, this.autoPrompt = true})
-    : _clock = clock ?? DateTime.now;
+  AppLock({required this.prefs, required this.platform, this.autoPrompt = true});
 
   final Prefs prefs;
   final LockPlatform platform;
-  final DateTime Function() _clock;
 
   /// Ask for the unlock as soon as the app locks (the preview does not: it
   /// waits for "Unlock").
@@ -112,7 +135,8 @@ class AppLock extends ChangeNotifier {
   var _authenticating = false;
   var _started = false;
   LockAuthResult? _lastResult;
-  DateTime? _backgroundAt;
+  var _away = false;
+  StreamSubscription<LockPresence>? _presence;
   Completer<bool>? _waiting;
   WindowPrivacy? _window;
 
@@ -135,6 +159,12 @@ class AppLock extends ChangeNotifier {
     _started = true;
     await _read();
     prefs.addListener(_prefsChanged);
+    _presence = platform.presence.listen(
+      (p) => switch (p) {
+        WentAway() => background(),
+        CameBack(:final away) => foreground(away: away),
+      },
+    );
     if (_pref.on) {
       _set(AppLockState.locked);
       if (autoPrompt) unawaited(unlock());
@@ -143,25 +173,26 @@ class AppLock extends ChangeNotifier {
     }
   }
 
-  /// The app went to the background (hidden or paused).
+  /// The app left the screen ([WentAway]).
+  @visibleForTesting
   void background() {
     if (_authenticating || !_started) return;
-    _backgroundAt ??= _clock();
+    _away = true;
     if (_pref.on && _state == AppLockState.open) _set(AppLockState.covered);
   }
 
-  /// The app is back. Locks (and asks) after the timeout, else opens; on a
-  /// lock screen left in the background, asks again.
-  void foreground() {
-    if (_authenticating || !_started) return;
-    final since = _backgroundAt;
-    _backgroundAt = null;
-    if (since == null) return;
+  /// The app is back after [away] ([CameBack]). Locks (and asks) when that
+  /// is unknown, negative (a clock gone wrong) or at least the timeout, else
+  /// opens; on a lock screen left in the background, asks again.
+  @visibleForTesting
+  void foreground({required Duration? away}) {
+    if (_authenticating || !_started || !_away) return;
+    _away = false;
     switch (_state) {
       case AppLockState.open:
         return;
       case AppLockState.covered:
-        if (_clock().difference(since) >= _pref.timeout) {
+        if (away == null || away.isNegative || away >= _pref.timeout) {
           _set(AppLockState.locked);
           if (autoPrompt) unawaited(unlock());
         } else {
@@ -218,7 +249,14 @@ class AppLock extends ChangeNotifier {
     return LockEnableResult.done;
   }
 
-  Future<void> turnOff() => _writeLock(_pref.copyWith(on: false));
+  /// Turns the lock off, only after the phone's unlock now (or on a phone
+  /// with no screen lock left to ask with). False: it stays on.
+  Future<bool> turnOff() async {
+    final r = await _ask();
+    if (r != LockAuthResult.success && r != LockAuthResult.unavailable) return false;
+    await _writeLock(_pref.copyWith(on: false));
+    return true;
+  }
 
   Future<void> setTimeout(Duration timeout) => _writeLock(_pref.copyWith(timeout: timeout));
 
@@ -243,8 +281,8 @@ class AppLock extends ChangeNotifier {
       return LockAuthResult.failed;
     } finally {
       _authenticating = false;
-      // A background/foreground pair the prompt caused is not a return.
-      _backgroundAt = null;
+      // Leaving for the prompt's own screen is not a trip away.
+      _away = false;
       notifyListeners();
     }
   }
@@ -268,15 +306,12 @@ class AppLock extends ChangeNotifier {
     }
   }
 
+  /// A setting changed: the window and Settings follow. Never opens a
+  /// locked or covered app: only [unlock] (or a short time away) does.
   Future<void> _prefsChanged() async {
     await _read();
-    // Turned off while covered (another engine cannot, but be safe): open.
-    if (!_pref.on && _state != AppLockState.open) {
-      _set(AppLockState.open);
-    } else {
-      _pushWindow();
-      notifyListeners();
-    }
+    _pushWindow();
+    notifyListeners();
   }
 
   void _set(AppLockState s) {
@@ -294,17 +329,24 @@ class AppLock extends ChangeNotifier {
   void _pushWindow() {
     final w = WindowPrivacy(lockOn: _pref.on, locked: locked, hideInRecents: _hideInRecents);
     if (w == _window) return;
-    _window = w;
-    unawaited(
-      platform.setWindow(w).catchError((Object e) {
-        debugPrint('Window privacy not set: ${e.runtimeType}');
-      }),
-    );
+    unawaited(_sendWindow(w));
+  }
+
+  /// Remembered only once the platform took it, so a failed push is sent
+  /// again at the next change.
+  Future<void> _sendWindow(WindowPrivacy w) async {
+    try {
+      await platform.setWindow(w);
+      _window = w;
+    } on Object catch (e) {
+      debugPrint('Window privacy not set: ${e.runtimeType}');
+    }
   }
 
   @override
   void dispose() {
     if (_started) prefs.removeListener(_prefsChanged);
+    _presence?.cancel();
     _waiting?.complete(false);
     _waiting = null;
     super.dispose();

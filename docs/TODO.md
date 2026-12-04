@@ -89,10 +89,18 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   `am start -d money://budget` cold and warm the same. Notification buttons
   (Ask once, Undo) still work from the lock screen without opening the
   app. Add the "Privacy mode" tile: on hides the widget's amount at once
-  and the app's amounts (warm and on next open); off from the lock screen
-  asks to unlock the phone first; the tile shows the state after a reboot
-  (before the first unlock it is unavailable). The eye on Overview is
-  remembered across restarts.
+  and the app's amounts (warm and on next open); off with the app lock on
+  opens Settings → Security behind the lock (unlock, then turn it off
+  there); off without the app lock from the lock screen asks to unlock the
+  phone first; the tile shows the state after a reboot (before the first
+  unlock it is unavailable). The eye on Overview is remembered across
+  restarts. Fix wave: set the clock back a few minutes while away (lock
+  on, 5 min): it asks; "At once" on an Android 9/10 phone (or the PIN
+  path) unlocks once, no loop; Back on the lock screen leaves the app and
+  never closes a sheet under it; with a Bluetooth keyboard Tab/Enter on the
+  lock screen do nothing in the app; App lock off asks for the fingerprint.
+  Note: a phone whose screen lock is cleared without its credential (MDM,
+  some OEM recovery paths) opens Money and turns the lock off (M4).
 - **A UPI QR image with a reminder** (T12 review I2): send a QR of the same
   `upi://pay` link as an image with the text (`ACTION_SEND` image/png with
   `EXTRA_TEXT`, a `FileProvider` URI with a read grant), since GPay,

@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.WindowManager
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
@@ -20,10 +21,14 @@ import io.flutter.plugin.common.MethodChannel
  * BiometricPrompt (API 29+) or the keyguard's confirm screen (API 24–28):
  * no androidx.biometric dependency (it needs a FragmentActivity).
  *
- * Also tells the running UI that a setting was written outside Dart (the
- * privacy tile: [prefsChanged]).
+ * Also tells Dart when the app leaves and comes back ([onStop]/[onStart],
+ * the time away by `SystemClock.elapsedRealtime`, which the user cannot set
+ * and which counts deep sleep; never while the prompt is up, whose own
+ * screen stops the app), and that a setting was written outside Dart (the
+ * privacy tile: [prefsChanged]). While locked, system Back is the phone's
+ * ([locked], `MainActivity`), so it never pops a page under the lock.
  */
-class AppLock(private val activity: Activity) {
+class AppLock(private val activity: Activity, private val onLockedChanged: () -> Unit = {}) {
 
     companion object {
         const val CHANNEL = "money/security"
@@ -42,7 +47,12 @@ class AppLock(private val activity: Activity) {
     private var channel: MethodChannel? = null
     private var pending: MethodChannel.Result? = null
     private var cancel: CancellationSignal? = null
+    private val away = AwayTracker()
     val window = SecureWindow()
+
+    /** The lock screen (or its cover) shows, as Dart last said. */
+    var locked = false
+        private set
 
     fun attach(messenger: BinaryMessenger) {
         channel = MethodChannel(messenger, CHANNEL).apply {
@@ -51,12 +61,17 @@ class AppLock(private val activity: Activity) {
                     "availability" -> result.success(AppLockPolicy.availability(deviceSecure()))
                     "authenticate" -> authenticate(result)
                     "window" -> {
+                        val nowLocked = call.argument<Boolean>("locked") == true
                         window.set(
                             activity,
                             lockOn = call.argument<Boolean>("lockOn") == true,
-                            locked = call.argument<Boolean>("locked") == true,
+                            locked = nowLocked,
                             hideInRecents = call.argument<Boolean>("hideInRecents") == true,
                         )
+                        if (nowLocked != locked) {
+                            locked = nowLocked
+                            onLockedChanged()
+                        }
                         result.success(null)
                     }
                     else -> result.notImplemented()
@@ -79,6 +94,18 @@ class AppLock(private val activity: Activity) {
     fun onPause() = window.paused(activity, true)
 
     fun onResume() = window.paused(activity, false)
+
+    fun onStop() {
+        if (away.stopped(SystemClock.elapsedRealtime(), prompting = pending != null)) {
+            channel?.invokeMethod("wentAway", null)
+        }
+    }
+
+    fun onStart() {
+        away.started(SystemClock.elapsedRealtime(), prompting = pending != null)?.let {
+            channel?.invokeMethod("cameBack", it)
+        }
+    }
 
     /** The keyguard's confirm screen answered; true when it was ours. */
     fun onActivityResult(requestCode: Int, resultCode: Int): Boolean {
@@ -164,6 +191,35 @@ class AppLock(private val activity: Activity) {
     }
 }
 
+/**
+ * Time away, on the monotonic clock (pure, unit-tested). The prompt's own
+ * screen stops and starts the app: not a trip away, so nothing is recorded
+ * or sent while it is up.
+ */
+class AwayTracker {
+    private var stoppedAt: Long? = null
+
+    /** `onStop` at [now]: true when Dart is to hear "wentAway". */
+    fun stopped(now: Long, prompting: Boolean): Boolean {
+        if (prompting) return false
+        stoppedAt = now
+        return true
+    }
+
+    /**
+     * `onStart` at [now]: the millis away to send with "cameBack" (-1 when it
+     * cannot be known), or null to send nothing (no recorded stop: a cold
+     * start, or one during the prompt).
+     */
+    fun started(now: Long, prompting: Boolean): Long? {
+        if (prompting) return null
+        val at = stoppedAt ?: return null
+        stoppedAt = null
+        val ms = now - at
+        return if (ms < 0) -1 else ms
+    }
+}
+
 /** The app lock's decisions, pure (unit-tested). Outcomes are Dart's `LockAuthResult` names. */
 object AppLockPolicy {
     const val SUCCESS = "success"
@@ -192,6 +248,9 @@ object AppLockPolicy {
     fun availability(deviceSecure: Boolean): String = if (deviceSecure) "available" else "noScreenLock"
 
     /** A BiometricPrompt error as an outcome: the user backing out is a cancel, no lock is unavailable. */
+    /** Whether the framework may take system Back: never while locked. */
+    fun frameworkHandlesBack(frameworkWants: Boolean, locked: Boolean): Boolean = frameworkWants && !locked
+
     fun outcomeOf(errorCode: Int): String = when (errorCode) {
         BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED, BiometricPrompt.BIOMETRIC_ERROR_CANCELED -> CANCELLED
         BiometricPrompt.BIOMETRIC_ERROR_NO_DEVICE_CREDENTIAL -> UNAVAILABLE

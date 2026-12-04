@@ -18,6 +18,9 @@ class MainActivity : FlutterActivity() {
     /** The app lock's prompt and window flags (T15). */
     private var lock: AppLock? = null
 
+    /** What Flutter last asked for system Back (its Navigator can pop). */
+    private var frameworkWantsBack = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // A recreated activity (rotation, process restore) does not open its
         // launching link again.
@@ -30,7 +33,8 @@ class MainActivity : FlutterActivity() {
         // Flavor-specific: core answers "unsupported", capture wires SMS capture.
         CaptureBridge.attach(this, flutterEngine.dartExecutor.binaryMessenger)
         // The app lock and window privacy, both flavors (T15).
-        lock = AppLock(this).apply { attach(flutterEngine.dartExecutor.binaryMessenger) }
+        lock = AppLock(this) { setFrameworkHandlesBack(frameworkWantsBack) }
+            .apply { attach(flutterEngine.dartExecutor.binaryMessenger) }
         // People from contacts, both flavors (no contacts permission).
         ContactPicker.attach(this, flutterEngine.dartExecutor.binaryMessenger)
         // money:// links, both flavors: Dart parses them (AppRoute).
@@ -53,6 +57,32 @@ class MainActivity : FlutterActivity() {
         setIntent(intent)
         val link = Links.from(intent) ?: return
         if (dartReady) links?.invokeMethod("open", link) else pendingLink = link
+    }
+
+    /** While locked, Back never reaches Flutter (it would pop a page under the lock). */
+    override fun setFrameworkHandlesBack(frameworkHandlesBack: Boolean) {
+        frameworkWantsBack = frameworkHandlesBack
+        super.setFrameworkHandlesBack(AppLockPolicy.frameworkHandlesBack(frameworkHandlesBack, lock?.locked == true))
+    }
+
+    @Deprecated("Back before API 33 (and API 33's callback): locked, it leaves the app")
+    override fun onBackPressed() {
+        if (lock?.locked == true) {
+            moveTaskToBack(true)
+            return
+        }
+        @Suppress("DEPRECATION")
+        super.onBackPressed()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        lock?.onStart()
+    }
+
+    override fun onStop() {
+        lock?.onStop()
+        super.onStop()
     }
 
     override fun onPause() {

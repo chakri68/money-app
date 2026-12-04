@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/services.dart' show LogicalKeyboardKey, StringCodec;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:money_app/app/kv.dart';
@@ -32,22 +33,35 @@ class FakeLockPlatform implements LockPlatform {
 
   @override
   Future<void> setWindow(WindowPrivacy privacy) async => windows.add(privacy);
+
+  /// Kotlin's onStop/onStart, with elapsedRealtime's time away.
+  final presenceEvents = StreamController<LockPresence>.broadcast(sync: true);
+
+  @override
+  Stream<LockPresence> get presence => presenceEvents.stream;
+
+  void wentAway() => presenceEvents.add(const WentAway());
+  void cameBack(Duration? away) => presenceEvents.add(CameBack(away));
+
+  /// Away for [away] (null: unknown) and back.
+  void trip(Duration? away) {
+    wentAway();
+    cameBack(away);
+  }
 }
 
 void main() {
   late MemoryKeyValueStore kv;
   late Prefs prefs;
   late FakeLockPlatform platform;
-  late DateTime now;
 
   setUp(() {
     kv = MemoryKeyValueStore();
     prefs = Prefs(kv);
     platform = FakeLockPlatform();
-    now = DateTime(2026, 12, 4, 10);
   });
 
-  AppLock lockOf() => AppLock(prefs: prefs, platform: platform, clock: () => now);
+  AppLock lockOf() => AppLock(prefs: prefs, platform: platform);
 
   Future<void> lockOn({Duration timeout = const Duration(minutes: 1)}) =>
       prefs.write(Prefs.lock, LockPref(on: true, timeout: timeout));
@@ -62,10 +76,8 @@ void main() {
       expect(lock.state, AppLockState.open);
       expect(await lock.gate(const ReviewRoute()), isTrue);
       expect(platform.asked, isEmpty);
-      // Background and back: still open, nothing asked.
-      lock.background();
-      now = now.add(const Duration(hours: 1));
-      lock.foreground();
+      // Away an hour and back: still open, nothing asked.
+      platform.trip(const Duration(hours: 1));
       expect(lock.state, AppLockState.open);
       expect(platform.asked, isEmpty);
     });
@@ -124,7 +136,7 @@ void main() {
       expect(lock.lastResult, isNull);
     });
 
-    test('locks again only after the timeout in the background (injected clock)', () async {
+    test("locks again only after the timeout away (the phone's elapsed time)", () async {
       await lockOn(timeout: const Duration(minutes: 5));
       final lock = lockOf();
       await lock.start();
@@ -133,21 +145,45 @@ void main() {
       expect(lock.state, AppLockState.open);
 
       // Away 4:59: covered while away, open again on return, nothing asked.
-      lock.background();
+      platform.wentAway();
       expect(lock.state, AppLockState.covered);
-      now = now.add(const Duration(minutes: 4, seconds: 59));
-      lock.foreground();
+      platform.cameBack(const Duration(minutes: 4, seconds: 59));
       expect(lock.state, AppLockState.open);
       expect(platform.asked, isEmpty);
 
       // Away exactly 5:00: locked and asked.
-      lock.background();
-      now = now.add(const Duration(minutes: 5));
-      lock.foreground();
+      platform.trip(const Duration(minutes: 5));
       expect(lock.state, AppLockState.locked);
       expect(platform.asked, hasLength(1));
       platform.answer(LockAuthResult.success);
       await settle();
+      expect(lock.state, AppLockState.open);
+    });
+
+    for (final timeout in [Duration.zero, const Duration(minutes: 5)]) {
+      test('a clock set back, or an unknown time away, locks (timeout $timeout)', () async {
+        await lockOn(timeout: timeout);
+        final lock = lockOf();
+        await lock.start();
+        platform.answer(LockAuthResult.success);
+        await settle();
+        // The wall clock moved back a minute while away: negative time.
+        platform.trip(const Duration(minutes: -1));
+        expect(lock.state, AppLockState.locked);
+        platform.answer(LockAuthResult.success);
+        await settle();
+        platform.trip(null);
+        expect(lock.state, AppLockState.locked);
+      });
+    }
+
+    test("back without having left (a cold start's onStart) changes nothing", () async {
+      await lockOn();
+      final lock = lockOf();
+      await lock.start();
+      platform.answer(LockAuthResult.success);
+      await settle();
+      platform.cameBack(null);
       expect(lock.state, AppLockState.open);
     });
 
@@ -158,29 +194,46 @@ void main() {
       platform.answer(LockAuthResult.cancelled);
       await settle();
       // Left on the lock screen and back: asked again.
-      lock.background();
-      lock.foreground();
+      platform.trip(const Duration(seconds: 3));
       expect(platform.asked, hasLength(1));
       platform.answer(LockAuthResult.success);
       await settle();
-      lock.background();
-      lock.foreground();
+      platform.trip(const Duration(seconds: 1));
       expect(lock.state, AppLockState.locked);
     });
 
-    test('the prompt going over the app is not a trip to the background', () async {
+    test('the prompt going over the app is not a trip away', () async {
       await lockOn(timeout: Duration.zero);
       final lock = lockOf();
       await lock.start();
-      // The screen-lock prompt is an activity of its own: hidden, then back.
-      lock.background();
-      lock.foreground();
+      // Should a stop/start reach Dart while it asks: ignored.
+      platform.trip(Duration.zero);
       expect(platform.asked, hasLength(1), reason: 'no second prompt');
       platform.answer(LockAuthResult.success);
       await settle();
-      // A resume arriving after the answer does not lock again.
-      lock.foreground();
+      // A late "back" after the answer does not lock again.
+      platform.cameBack(Duration.zero);
       expect(lock.state, AppLockState.open);
+    });
+
+    test('switching the lock off while locked keeps it locked', () async {
+      await lockOn();
+      final lock = lockOf();
+      await lock.start();
+      platform.answer(LockAuthResult.cancelled);
+      await settle();
+      await prefs.write(Prefs.lock, const LockPref());
+      await settle();
+      expect(lock.state, AppLockState.locked, reason: 'only an unlock opens it');
+    });
+
+    test('an unreadable lock setting counts as on', () async {
+      kv.entries[Prefs.lock.key] = 'not json';
+      final lock = lockOf();
+      await lock.start();
+      expect(lock.state, AppLockState.locked);
+      kv.entries[Prefs.lock.key] = '{"on":false}';
+      expect((await prefs.read(Prefs.lock)).on, isTrue, reason: 'not the shape Prefs writes');
     });
 
     test('turning on needs a screen lock and a successful unlock first', () async {
@@ -206,7 +259,16 @@ void main() {
       expect(await prefs.read(Prefs.lock), const LockPref(on: true, timeout: Duration(minutes: 15)));
       expect(lock.state, AppLockState.open, reason: 'turning it on does not lock the open app');
 
-      await lock.turnOff();
+      // Off asks too: cancelled stays on, unlocked turns it off.
+      final notOff = lock.turnOff();
+      await settle();
+      platform.answer(LockAuthResult.cancelled);
+      expect(await notOff, isFalse);
+      expect((await prefs.read(Prefs.lock)).on, isTrue);
+      final off = lock.turnOff();
+      await settle();
+      platform.answer(LockAuthResult.success);
+      expect(await off, isTrue);
       expect((await prefs.read(Prefs.lock)).on, isFalse);
     });
 
@@ -294,6 +356,89 @@ void main() {
       expect(find.text('Money is locked'), findsNothing);
       expect(opened, [const ReviewRoute()], reason: 'the newest link, after the unlock');
       expect(find.text('T3').hitTestable(), findsOneWidget);
+    });
+  });
+
+  group('LockGate guards', () {
+    Future<(AppLock, List<String>)> pumpLocked(WidgetTester t, {Duration timeout = const Duration(minutes: 1)}) async {
+      await lockOn(timeout: timeout);
+      final lock = AppLock(prefs: prefs, platform: platform);
+      final pressed = <String>[];
+      await t.pumpWidget(
+        MaterialApp(
+          theme: buildTheme(Brightness.dark),
+          builder: (context, child) => LockGate(lock: lock, child: child!),
+          home: Scaffold(
+            body: Column(
+              children: [
+                TextButton(onPressed: () => pressed.add('hidden button'), child: const Text('Hidden')),
+                const TextField(key: ValueKey('hidden-field')),
+              ],
+            ),
+          ),
+        ),
+      );
+      return (lock, pressed);
+    }
+
+    testWidgets('a keyboard cannot reach the app under the lock; a focused field loses focus', (t) async {
+      final (lock, pressed) = await pumpLocked(t);
+      addTearDown(lock.dispose);
+      // Open first, a field focused (an add sheet being typed in).
+      platform.available = LockAvailability.available;
+      await lock.start();
+      platform.answer(LockAuthResult.success);
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('hidden-field')));
+      await t.pump();
+      bool fieldFocused() => t.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus;
+      expect(fieldFocused(), isTrue);
+
+      // Away past the timeout: locked (and asking).
+      platform.trip(const Duration(minutes: 2));
+      await t.pump();
+      expect(find.text('Money is locked'), findsOneWidget);
+      expect(fieldFocused(), isFalse, reason: 'unfocused: the soft keyboard goes');
+      platform.answer(LockAuthResult.cancelled);
+      await t.pumpAndSettle();
+
+      for (var i = 0; i < 6; i++) {
+        await t.sendKeyEvent(LogicalKeyboardKey.tab);
+        await t.sendKeyEvent(LogicalKeyboardKey.enter);
+        await t.sendKeyEvent(LogicalKeyboardKey.space);
+        await t.pump();
+      }
+      expect(pressed, isEmpty, reason: 'Tab and Enter never reach the hidden app');
+      expect(lock.state, AppLockState.locked);
+    });
+
+    testWidgets('"At once": the real lifecycle around the unlock prompt does not lock again', (t) async {
+      final (lock, _) = await pumpLocked(t, timeout: Duration.zero);
+      addTearDown(lock.dispose);
+      await lock.start();
+      expect(platform.asked, hasLength(1));
+      // The keyguard confirm screen (API 24–28) or Android 10's PIN screen
+      // is an activity over the app: Flutter hears inactive, hidden, paused;
+      // Kotlin sends nothing while the prompt is pending (onStop/onStart).
+      // As the engine sends it (`flutter/lifecycle`); Flutter fills in the
+      // states between.
+      Future<void> lifecycle(AppLifecycleState s) => t.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'flutter/lifecycle',
+        const StringCodec().encodeMessage(s.toString()),
+        (_) {},
+      );
+      await lifecycle(AppLifecycleState.inactive);
+      await lifecycle(AppLifecycleState.paused);
+      await t.pump();
+      // onActivityResult (the answer) comes before onResume.
+      platform.answer(LockAuthResult.success);
+      await t.pump();
+      // onResume: Flutter replays hidden → inactive → resumed.
+      await lifecycle(AppLifecycleState.resumed);
+      await t.pumpAndSettle();
+      expect(lock.state, AppLockState.open);
+      expect(platform.asked, isEmpty, reason: 'asked once, not again');
+      expect(find.text('Money is locked'), findsNothing);
     });
   });
 

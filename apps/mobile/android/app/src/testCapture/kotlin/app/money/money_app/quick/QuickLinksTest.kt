@@ -31,7 +31,10 @@ class QuickLinksTest {
     @Test
     fun linksAreTheDartRoutesAndOurs() {
         // Dart: AddRoute(), AddRoute(direction: spent, cash: true), ReviewRoute() (routes_test.dart).
-        assertEquals(listOf("money://add", "money://add?dir=out&cash=1", "money://review"), QuickLinks.ALL)
+        assertEquals(
+            listOf("money://add", "money://add?dir=out&cash=1", "money://review", "money://settings/security"),
+            QuickLinks.ALL,
+        )
         for (l in QuickLinks.ALL) assertTrue(l, Links.isAppLink(l))
         assertEquals(QuickLinks.ALL.size, QuickLinks.ALL.map(QuickLinks::requestCode).toSet().size)
     }

@@ -103,10 +103,10 @@ void main() {
     );
     expect(find.textContaining('held until quiet hours end'), findsOneWidget);
     for (final k in JobKind.values) {
-      expect(find.text(k.label), findsOneWidget, reason: k.name);
+      expect(find.text(k.label), k.listed ? findsOneWidget : findsNothing, reason: k.name);
     }
     expect(find.text('Last run Dec 3, 9:00 PM'), findsOneWidget);
-    expect(find.text('Not run yet'), findsNWidgets(JobKind.values.length - 1));
+    expect(find.text('Not run yet'), findsNWidgets(JobKind.values.where((k) => k.listed).length - 1));
     expect(find.byType(ElevatedButton), findsNothing, reason: 'nothing here runs them');
   });
 

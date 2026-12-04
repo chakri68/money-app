@@ -32,14 +32,18 @@ enum JobKind {
   /// Writes the home-screen widget's figure from saved state
   /// (`HomeWidget.publish`): started by the privacy tile (T15), whose
   /// setting it reads, when no app is open to do it.
-  widget(label: 'Home-screen widget');
+  widget(label: 'Home-screen widget', listed: false);
 
   // Never rename a value: the name is the Kotlin job kind and a store key
   // (`job:<name>`).
-  const JobKind({required this.label});
+  const JobKind({required this.label, this.listed = true});
 
   /// Its line in Settings → Notifications.
   final String label;
+
+  /// Shown under Settings → Background checks (the widget's republish is
+  /// plumbing the user cannot act on).
+  final bool listed;
 }
 
 /// The one way to schedule a light job (device: `CaptureJobScheduler` over

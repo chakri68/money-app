@@ -215,9 +215,10 @@ final class UnusualRecord {
 }
 
 /// The scoring records in the shared encrypted store, one per payment
-/// (`alert:<txn id>`). Written only by the insights job (one lane: plain
-/// writes); read by the screens' loader for the sheet's mark. Carried by a
-/// backup, so a restore does not alert again.
+/// (`alert:<txn id>`). Written by the insights job and by the `unusual`
+/// follow-up job (separate lanes, so the two can run at once: harmless, as a
+/// payment's alert is deduped per payment); read by the screens' loader for
+/// the sheet's mark. Carried by a backup, so a restore does not alert again.
 class UnusualLog {
   const UnusualLog(this._store);
   final KeyValueStore _store;

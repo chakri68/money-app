@@ -27,8 +27,10 @@ import '../routes.dart';
 /// lock restored onto a phone without its screen lock set up could not be
 /// opened as the owner expects, so each phone sets its own).
 abstract final class BackupScope {
-  /// Carried: every setting, who was reminded when, what auto-settle did.
-  static const included = ['settings:', 'reminded:', 'payback:'];
+  /// Carried: every setting, who was reminded when, what auto-settle did,
+  /// which payments were scored for unusual charges (so a restore does not
+  /// alert again, T17).
+  static const included = ['settings:', 'reminded:', 'payback:', 'alert:'];
 
   /// Kept on the phone, whatever a backup holds.
   static const deviceOnly = [

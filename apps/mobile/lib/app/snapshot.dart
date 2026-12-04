@@ -9,6 +9,7 @@ import 'insights.dart';
 import 'jobs/saved_insights.dart';
 import 'payee_memory.dart';
 import 'theme.dart';
+import 'unusual_charges.dart' show UnusualMark;
 
 export 'package:money_domain/money_domain.dart' show SplitMethod, SplitParts;
 
@@ -68,6 +69,7 @@ class Txn {
     this.paysCard,
     this.transfer = false,
     this.payback,
+    this.unusual,
   });
 
   /// The ledger's transaction id (null in sample data).
@@ -136,12 +138,22 @@ class Txn {
   /// income, labelled "Paid back · Dinner" in Activity.
   final TxnPayback? payback;
 
+  /// Why it looked unusual when the insights job scored it (T17), the
+  /// reasons the owner has not said are fine since; null: nothing to show.
+  final UnusualMark? unusual;
+
   /// This transaction split as [split] (null: not split).
   Txn withSplit(TxnSplit? split) => copyWith(split: () => split);
 
   /// A copy with the given fields replaced ([split] is a thunk so null can
   /// be given).
-  Txn copyWith({TxnSplit? Function()? split, Category? category, bool? categoryChosen, TxnPayback? payback}) => Txn(
+  Txn copyWith({
+    TxnSplit? Function()? split,
+    Category? category,
+    bool? categoryChosen,
+    TxnPayback? payback,
+    UnusualMark? Function()? unusual,
+  }) => Txn(
     id: id,
     at: at,
     title: title,
@@ -162,6 +174,7 @@ class Txn {
     paysCard: paysCard,
     transfer: transfer,
     payback: payback ?? this.payback,
+    unusual: unusual == null ? this.unusual : unusual(),
   );
 
   /// The split as the Splits tab lists it (null when not split or without

@@ -130,7 +130,7 @@ class _PreviewAppState extends State<PreviewApp> {
   @override
   void initState() {
     super.initState();
-    // ?open=settings|security|backup|restore|restoreconfirm|passphrase|txn|message|split|splitask|person|payback|nudge|remind|add|entry|category|budget|budgetsheet|subscriptions|bill|billpaid
+    // ?open=settings|security|notifications|backup|restore|restoreconfirm|passphrase|txn|unusual|message|split|splitask|person|payback|nudge|remind|add|entry|category|budget|budgetsheet|subscriptions|bill|billpaid
     // |group|groupsettle|groupadd|groupexpense|newgroup
     // opens that page or sheet (screenshots).
     final open = Uri.base.queryParameters['open'];
@@ -163,6 +163,8 @@ class _PreviewAppState extends State<PreviewApp> {
         _openSettings(context);
       case 'security':
         _openSettings(context, section: SettingsRoute.security);
+      case 'notifications':
+        _openSettings(context, section: SettingsRoute.notifications);
       case 'backup':
         _openSettings(context, section: SettingsRoute.backup);
       case 'restore' || 'restoreconfirm':
@@ -185,6 +187,19 @@ class _PreviewAppState extends State<PreviewApp> {
           decisions: _source,
           splits: _source,
           knownPeople: data.knownPeople,
+          groups: data.groups,
+        );
+      case 'unusual' when data.txns.any((t) => t.unusual != null):
+        // A payment the sample marks unusual (T17), with "This is fine".
+        showTxnSheet(
+          context,
+          data.txns.firstWhere((t) => t.unusual != null),
+          details: _source,
+          decisions: _source,
+          splits: _source,
+          knownPeople: data.knownPeople,
+          payees: _source,
+          payeeMemory: data.payees,
           groups: data.groups,
         );
       case 'split' when data.txns.isNotEmpty:

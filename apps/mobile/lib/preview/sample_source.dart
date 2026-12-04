@@ -23,6 +23,7 @@ import '../app/share.dart';
 import '../app/split_actions.dart';
 import '../app/snapshot.dart';
 import '../app/txn_detail.dart';
+import '../app/unusual_charges.dart';
 import 'sample_people.dart';
 import 'sample_snapshot.dart';
 
@@ -264,7 +265,13 @@ class SampleMoneySource extends ChangeNotifier
     final txns = [
       for (final t in [...paid, ...entries, ...s.txns]..sort((a, b) => b.at.compareTo(a.at)))
         _chosen(t.id != null && _splits.containsKey(t.id) ? t.withSplit(_splits[t.id]) : t)
-            .copyWith(payback: t.id == null ? null : marks.paidBack[t.id]),
+            .copyWith(
+              payback: t.id == null ? null : marks.paidBack[t.id],
+              unusual: () => unusualMarkOf(
+                sampleUnusual[t.id],
+                t.payeeRef == null ? null : _payees[t.payeeRef],
+              ),
+            ),
     ];
     // The sample month's figures plus what the preview added (payments
     // settled from review, entries by hand), by insights.
@@ -454,8 +461,29 @@ class SampleMoneySource extends ChangeNotifier
   Future<void> markAsked(PayeeRef payee) async => _update(payee, (c) => _with(c, askedCategoryAt: DateTime.now));
 
   @override
-  Future<void> setFine(PayeeRef payee, AnomalyReason reason, {required bool fine}) async =>
-      _update(payee, (c) => _with(c, fine: fine ? {...c.fine, reason} : ({...c.fine}..remove(reason))));
+  Future<void> setFine(PayeeRef payee, AnomalyReason reason, {required bool fine, int? amountMinor}) async => _update(
+    payee,
+    (c) => _with(
+      c,
+      fine: fine ? {...c.fine, reason} : ({...c.fine}..remove(reason)),
+      fineUpTo: {
+        for (final e in c.fineUpTo.entries)
+          if (e.key != reason) e.key: e.value,
+        if (fine && amountMinor != null) reason: amountMinor,
+      },
+    ),
+  );
+
+  /// "This is fine" in the preview: payee memory in memory (no alert to
+  /// take back).
+  @override
+  Future<Undo> markUnusualFine(Txn txn) async {
+    final (payee, mark) = (txn.payeeRef, txn.unusual);
+    if (payee == null || mark == null) return () async {};
+    final before = _payees[payee] ?? PayeeChoices.none;
+    await acceptUnusual(this, payee, mark.reasons, txn.amountMinor);
+    return () => restoreUnusual(this, payee, mark.reasons, before);
+  }
 
   /// Bills marked paid by hand (by `CardBillView.key`), in memory.
   final _billMarks = <String, DateTime>{};
@@ -487,6 +515,7 @@ class SampleMoneySource extends ChangeNotifier
     String? Function()? displayName,
     DateTime? Function()? askedCategoryAt,
     Set<AnomalyReason>? fine,
+    Map<AnomalyReason, int>? fineUpTo,
     DateTime? Function()? notSubscriptionAt,
   }) => PayeeChoices(
     category: category == null ? c.category : category(),
@@ -494,6 +523,7 @@ class SampleMoneySource extends ChangeNotifier
     displayName: displayName == null ? c.displayName : displayName(),
     askedCategoryAt: askedCategoryAt == null ? c.askedCategoryAt : askedCategoryAt(),
     fine: fine ?? c.fine,
+    fineUpTo: fineUpTo ?? c.fineUpTo,
     notSubscriptionAt: notSubscriptionAt == null ? c.notSubscriptionAt : notSubscriptionAt(),
   );
 

@@ -89,16 +89,18 @@ enum NudgeKind {
     live: true,
   ),
 
-  /// A charge unlike your usual ones (T17).
+  /// A charge unlike your usual ones (T17, `unusual_charges.dart`): once
+  /// per payment, with "This is fine" and "Open". Held in quiet hours (the
+  /// payment's own notification already showed at once).
   unusual(
     label: 'Unusual charges',
-    detail: 'A new payee over your limit, or far above usual.',
+    detail: 'A new payee over a limit, far above usual, a possible duplicate or an odd hour.',
     lockScreen: 'Check a recent charge',
     dedupeFor: Duration(days: 30),
     rateLimit: 10,
     rateWindow: Duration(days: 1),
-    // Possible fraud does not wait for the morning.
-    quietHours: false,
+    staleAfter: Duration(days: 2),
+    live: true,
   ),
 
   /// A split settled by a friend's matching payment, with Undo (T13,
@@ -184,6 +186,16 @@ class NudgeAction {
   NudgeAction(this.id, String label) : label = Nudge._cut(label, maxLabel) {
     if (!_id.hasMatch(id)) throw ArgumentError.value(id, 'id');
   }
+
+  /// A button that opens the nudge's own route, as a tap on it does
+  /// (Kotlin gives it the notification's tap intent: a screen opens, no
+  /// action is stored). [openId] is reserved for it.
+  NudgeAction.open(String label) : this(openId, label);
+
+  static const openId = 'open';
+
+  /// Opens the nudge's route instead of reaching a handler.
+  bool get opens => id == openId;
 
   /// Android shows at most three buttons.
   static const maxActions = 3;

@@ -21,8 +21,9 @@ import '../app/nudges/nudge.dart';
 import '../app/nudges/nudge_actions.dart';
 import '../app/nudges/nudge_center.dart';
 import '../app/paybacks.dart';
-import '../app/snapshot.dart';
 import '../app/prefs.dart';
+import '../app/snapshot.dart';
+import '../app/unusual_charges.dart';
 import 'backup_jobs.dart';
 import 'capture_api.dart';
 import 'capture_kv.dart';
@@ -77,6 +78,8 @@ Future<void> runAppJob(
           log: log,
           nudges: center,
         ).run(const InsightsEntry(), await _context(prefs, log, clock(), paymentsOf(s.txns)));
+        // Unusual charges (T17): new payments scored once, alerts posted.
+        await _unusual(api, s, prefs: prefs, log: log, center: center, now: clock());
         // Ask once: a question about the newest new payee in Other.
         await _ask(api, store, s, center: center, jobs: jobs, now: clock());
         // A bill payment that posted takes its reminder back (T11).
@@ -108,6 +111,7 @@ Future<void> runAppJob(
             handlers: {
               NudgeKind.billDue: BillPaidAnswers(payees),
               NudgeKind.settled: PaybackUndoAnswers(payees.paybacks),
+              NudgeKind.unusual: UnusualFineAnswers(payees, UnusualLog(CaptureKeyValueStore(api))),
               NudgeKind.askCategory: AskCategoryAnswers(
                 payees,
                 choicesOf: (p) async => (await payeeChoicesOf(store, [p]))[p],
@@ -286,6 +290,33 @@ Future<void> _settlePaybacks(
     await source.paybacks.run(s, auto: await prefs.read(Prefs.autoSettle));
   } on Object catch (e) {
     debugPrint('Auto-settle failed: ${e.runtimeType}');
+  }
+}
+
+/// Unusual charges (T17) over [s]: the payments of the last 48 hours not
+/// scored yet, by insights with the thresholds in Prefs, what the owner
+/// accepted (payee memory, in [s]) and the subscriptions' price steps the
+/// insights run just saved. Never fails the insights job; logs no payee or
+/// amount.
+Future<void> _unusual(
+  CaptureApi api,
+  MoneySnapshot s, {
+  required Prefs prefs,
+  required JobLog log,
+  required NudgeCenter center,
+  required DateTime now,
+}) async {
+  try {
+    final saved = await log.insights();
+    await UnusualAlerts(log: UnusualLog(CaptureKeyValueStore(api)), center: center).run(
+      s.txns,
+      s.payeeChoices,
+      rules: unusualRulesOf(await prefs.readAll()),
+      priceSteps: priceStepsOf(saved?.recurrences ?? const []),
+      now: now,
+    );
+  } on Object catch (e) {
+    debugPrint('Unusual charges not scored: ${e.runtimeType}');
   }
 }
 

@@ -38,6 +38,7 @@ final class PayeeRecord {
     this.displayName,
     this.askedCategoryAt,
     this.fine = const {},
+    this.fineAmounts = const {},
     required this.createdAt,
     required this.updatedAt,
   });
@@ -70,6 +71,10 @@ final class PayeeRecord {
   /// are fine for this payee, and when; also the app's other per-payee
   /// flags by name (`notSubscription`, T10), so a flag needs no new column.
   final Map<String, DateTime> fine;
+
+  /// The amount (paise) accepted with a flag in [fine], when one was
+  /// (T17: "this is fine" for a charge far above usual covers up to it).
+  final Map<String, int> fineAmounts;
   final DateTime createdAt;
   final DateTime updatedAt;
 }

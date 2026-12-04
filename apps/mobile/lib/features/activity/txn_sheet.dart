@@ -12,6 +12,7 @@ import '../../app/split_actions.dart';
 import '../../app/surfaces.dart';
 import '../../app/theme.dart';
 import '../../app/txn_detail.dart';
+import '../../app/unusual_charges.dart';
 import '../entry/entry_sheet.dart';
 import '../splits/split_editor.dart';
 import 'txn_row.dart';
@@ -139,6 +140,10 @@ class _TxnSheetState extends State<TxnSheet> {
   late bool _chosen = widget.txn.categoryChosen;
   var _busy = false;
 
+  /// The Undo of "This is fine" on the unusual mark (T17), once tapped:
+  /// the card then says it was noted.
+  Undo? _fineUndo;
+
   /// The name of the group the payment is in (T14), archived ones too.
   String? get _groupName => widget.groups.where((g) => g.id == widget.txn.split?.groupId).firstOrNull?.name;
 
@@ -214,6 +219,41 @@ class _TxnSheetState extends State<TxnSheet> {
         ),
       ),
     );
+  }
+
+  /// "This is fine" for the unusual mark (payee memory learns it, its alert
+  /// goes): the card then says what that means, with Undo, which puts the
+  /// payee's flags back (in the sheet: a snackbar would sit under it).
+  Future<void> _markFine(BuildContext context, UnusualMark mark) async {
+    final payees = widget.payees;
+    if (payees == null) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    setState(() => _busy = true);
+    try {
+      final undo = await payees.markUnusualFine(widget.txn);
+      if (mounted) setState(() => _fineUndo = undo);
+    } on Object catch (e) {
+      debugPrint('Unusual mark not saved: ${e.runtimeType}');
+      messenger?.showSnackBar(const SnackBar(content: Text("Couldn't save that. Try again.")));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _undoFine(BuildContext context) async {
+    final undo = _fineUndo;
+    if (undo == null) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    setState(() => _busy = true);
+    try {
+      await undo();
+      if (mounted) setState(() => _fineUndo = null);
+    } on Object catch (e) {
+      debugPrint('Unusual undo failed: ${e.runtimeType}');
+      messenger?.showSnackBar(const SnackBar(content: Text("Couldn't undo that. Try again.")));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   /// Edits the payment entered by hand; the sheet closes after a save (its
@@ -387,6 +427,17 @@ class _TxnSheetState extends State<TxnSheet> {
               signed: txn.credit,
               style: heroAmountStyle(context, size: 40),
             ),
+            if (txn.unusual case final mark?) ...[
+              const SizedBox(height: Space.lg),
+              UnusualCard(
+                mark,
+                payee: txn.title,
+                fine: _fineUndo != null,
+                busy: _busy,
+                onFine: widget.payees == null || txn.payeeRef == null ? null : () => _markFine(context, mark),
+                onUndo: () => _undoFine(context),
+              ),
+            ],
             const SizedBox(height: Space.xl),
             Surface(
               level: SurfaceLevel.raised,
@@ -563,6 +614,68 @@ Future<void> showMessageSheet(BuildContext context, Future<LinkedMessage?> Funct
       return privacy == null ? sheet : PrivacyMode(notifier: privacy, child: sheet);
     },
   );
+}
+
+/// A payment's unusual mark (T17): "Unusual: new payee", one line per
+/// reason, and "This is fine" ([onFine]; null: not offered). Once [fine],
+/// what that means for [payee] from now on, with Undo ([onUndo]).
+class UnusualCard extends StatelessWidget {
+  const UnusualCard(this.mark, {super.key, this.payee = '', this.fine = false, this.busy = false, this.onFine, this.onUndo});
+  final UnusualMark mark;
+  final String payee;
+  final bool fine;
+  final bool busy;
+  final VoidCallback? onFine;
+  final VoidCallback? onUndo;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = AppColors.of(context);
+    final action = fine
+        ? TextButton(key: const ValueKey('txn-unusual-undo'), onPressed: busy ? null : onUndo, child: const Text('Undo'))
+        : onFine == null
+        ? null
+        : TextButton(
+            key: const ValueKey('txn-unusual-fine'),
+            onPressed: busy ? null : onFine,
+            child: const Text('This is fine'),
+          );
+    return Surface(
+      key: const ValueKey('txn-unusual'),
+      level: SurfaceLevel.raised,
+      radius: Radii.tile + 4,
+      padding: const EdgeInsets.fromLTRB(Space.lg, Space.md, Space.sm, Space.md),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: Space.xxs),
+            child: Icon(
+              fine ? Icons.check_circle_outline : Icons.gpp_maybe_outlined,
+              size: 20,
+              color: fine ? c.accent : c.attention,
+            ),
+          ),
+          const SizedBox(width: Space.md),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(fine ? 'Marked as fine' : mark.label, style: t.titleSmall),
+                const SizedBox(height: Space.xxs),
+                if (fine)
+                  Text(unusualFineNote(mark, payee), style: t.bodySmall?.copyWith(color: c.muted))
+                else
+                  for (final line in mark.lines) Text(line, style: t.bodySmall?.copyWith(color: c.muted)),
+              ],
+            ),
+          ),
+          if (action != null) ...[const SizedBox(width: Space.sm), action],
+        ],
+      ),
+    );
+  }
 }
 
 class _MessageSheet extends StatefulWidget {

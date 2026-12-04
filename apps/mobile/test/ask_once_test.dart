@@ -64,7 +64,10 @@ class FakePayees implements PayeeActions {
   @override
   Future<void> rename(PayeeRef payee, String? name) async {}
   @override
-  Future<void> setFine(PayeeRef payee, AnomalyReason reason, {required bool fine}) async {}
+  Future<void> setFine(PayeeRef payee, AnomalyReason reason, {required bool fine, int? amountMinor}) async {}
+
+  @override
+  Future<Undo> markUnusualFine(Txn txn) async => () async {};
   @override
   Future<void> setUsualAmount(PayeeRef payee, int? amountMinor) async {}
   @override

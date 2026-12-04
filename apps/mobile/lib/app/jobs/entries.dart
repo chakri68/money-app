@@ -21,7 +21,7 @@ import 'saved_insights.dart';
 
 // --- insights ---------------------------------------------------------------
 
-/// Recomputes today's spend and recurrences (and, from T8 and T17, budget state and anomalies)
+/// Recomputes today's spend and recurrences (and, from T8, budget state)
 /// from the ledger's payments. Its period is the saved shape's version, the
 /// day and a fingerprint of what it reads (payments and the settings it
 /// uses), so it reruns exactly when the ledger changed, a day passed
@@ -65,7 +65,10 @@ final class InsightsEntry extends JobEntry<SavedInsights> {
         for (final (r, sub) in kept.take(SavedInsights.maxRecurrences)) SavedRecurrence.of(r, subscription: sub),
       ],
     );
-    return JobStep(next, nudges: [...budgetNudges(c, next), ...unusualNudges(c, next)]);
+    // Unusual charges (T17) are scored after this run, once per payment, by
+    // `UnusualAlerts` (`unusual_charges.dart`): their records must outlive a
+    // period and travel with a backup, which a stateless hook cannot do.
+    return JobStep(next, nudges: budgetNudges(c, next));
   }
 
   /// Budget alerts (T8): each budget in `Prefs.budgets` against this
@@ -84,10 +87,6 @@ final class InsightsEntry extends JobEntry<SavedInsights> {
     final lines = monthlyBudgets(monthToDate(c.payments, now: c.now), budgets, now: c.now, thresholds: thresholds);
     return [for (final l in lines) ?budgetNudge(l, now: c.now, thresholds: thresholds)];
   }
-
-  /// T17: anomaly reasons for new payments and alerts for high scores,
-  /// keyed by payment. Stateless. Empty until then.
-  List<Nudge> unusualNudges(JobContext c, SavedInsights now) => const [];
 
   /// Categories whose recurrences are never subscriptions: a SIP, money
   /// between your accounts, income.

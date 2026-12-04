@@ -28,6 +28,7 @@ import '../app/share.dart';
 import '../app/snapshot.dart';
 import '../app/split_actions.dart';
 import '../app/txn_detail.dart';
+import '../app/unusual_charges.dart';
 import 'capture_api.dart';
 import 'capture_kv.dart' show CaptureJobScheduler, CaptureKeyValueStore, prefsOf;
 import 'ledger.dart';
@@ -68,6 +69,7 @@ Future<MoneySnapshot> snapshotFromLedger(
   bool recurrencesSaved = true,
   Map<int, DateTime> remindedAt = const {},
   Iterable<PaybackRecord> paybacks = const [],
+  Map<String, UnusualRecord> unusual = const {},
 }) async {
   final today = DateTime(now.year, now.month, now.day);
   final posted = await ledger.postedBetween(since: trackFrom);
@@ -126,6 +128,7 @@ Future<MoneySnapshot> snapshotFromLedger(
         transfer: paysCard != null,
         split: txnSplitOf(stored[t.id]),
         payback: paid.paidBack[t.id],
+        unusual: unusualMarkOf(unusual[t.id], payee == null ? null : payeeChoices[payee]),
         entry: entry == null
             ? null
             : TxnEntry(id: entry.messageId, payee: entry.payee, accountId: entry.accountId, note: entry.note),
@@ -393,6 +396,10 @@ PayeeChoices payeeChoicesFrom(PayeeRecord p) => PayeeChoices(
   fine: {
     for (final r in AnomalyReason.values)
       if (p.fine.containsKey(r.name)) r,
+  },
+  fineUpTo: {
+    for (final r in AnomalyReason.values)
+      if (p.fine.containsKey(r.name) && p.fineAmounts[r.name] != null) r: p.fineAmounts[r.name]!,
   },
   notSubscriptionAt: p.fine[notSubscriptionFlag]?.toLocal(),
 );
@@ -747,6 +754,7 @@ class LedgerMoneySource extends ChangeNotifier
     final recurrences = await _recurrences();
     final reminded = await _remindedAt();
     final paid = await _paybackRecords();
+    final unusual = await _unusualRecords();
     return _read((store) async {
       final s = await snapshotFromLedger(
         store,
@@ -760,6 +768,7 @@ class LedgerMoneySource extends ChangeNotifier
         recurrencesSaved: recurrences != null,
         remindedAt: reminded,
         paybacks: paid,
+        unusual: unusual,
       );
       // Upkeep, not long work: notes each listed payee's raw counterparty on
       // its profile, so a later change of display name still finds it
@@ -827,6 +836,17 @@ class LedgerMoneySource extends ChangeNotifier
     } on Object catch (e) {
       debugPrint('Paybacks not read: ${e.runtimeType}');
       return const [];
+    }
+  }
+
+  /// What the insights job found unusual per payment (T17); none when it
+  /// cannot be read (no marks on the sheets then).
+  Future<Map<String, UnusualRecord>> _unusualRecords() async {
+    try {
+      return await UnusualLog(CaptureKeyValueStore(api)).all();
+    } on Object catch (e) {
+      debugPrint('Unusual charges not read: ${e.runtimeType}');
+      return const {};
     }
   }
 
@@ -1413,8 +1433,22 @@ class LedgerMoneySource extends ChangeNotifier
   Future<void> markAsked(PayeeRef payee) => _payeeWrite((store) => store.markPayeeAsked(payeeKeyOf(payee)));
 
   @override
-  Future<void> setFine(PayeeRef payee, AnomalyReason reason, {required bool fine}) =>
-      _payeeWrite((store) => store.setPayeeFine(payeeKeyOf(payee), reason.name, fine: fine));
+  Future<void> setFine(PayeeRef payee, AnomalyReason reason, {required bool fine, int? amountMinor}) => _payeeWrite(
+    (store) => store.setPayeeFine(payeeKeyOf(payee), reason.name, fine: fine, amountMinor: amountMinor),
+  );
+
+  /// "This is fine" from the payment's sheet (T17): payee memory's flags,
+  /// then the alert and any tap on it go; the screens reload. Nothing
+  /// chains: no figure changes, and payments already scored stay scored.
+  @override
+  Future<Undo> markUnusualFine(Txn txn) async {
+    final (payee, mark, id) = (txn.payeeRef, txn.unusual, txn.id);
+    if (payee == null || mark == null || id == null) return () async {};
+    final before = (await _read((store) => payeeChoicesOf(store, [payee])))[payee] ?? PayeeChoices.none;
+    await acceptUnusual(this, payee, mark.reasons, txn.amountMinor);
+    if (nudges case final center?) await unusualAnswered(center, id, taps: taps);
+    return () => restoreUnusual(this, payee, mark.reasons, before);
+  }
 
   /// Not a subscription (T10): a flag in the profile; screens reload. The
   /// reminders job reads it from the snapshot it loads, so nothing chains.

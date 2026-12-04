@@ -6,6 +6,7 @@ import '../jobs/job_runner.dart';
 import '../prefs.dart';
 import '../settings_frame.dart';
 import '../theme.dart';
+import '../unusual_charges.dart' show amountText;
 import 'nudge.dart';
 import 'nudge_center.dart';
 
@@ -198,6 +199,8 @@ class _NotificationsSectionState extends State<NotificationsSection> {
         for (final kind in NudgeKind.values.where((k) => k.live))
           if (kind == NudgeKind.digest)
             _digest(values, quiet, time)
+          else if (kind == NudgeKind.unusual)
+            _unusual(values)
           else
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
@@ -211,7 +214,7 @@ class _NotificationsSectionState extends State<NotificationsSection> {
           contentPadding: EdgeInsets.zero,
           title: const Text('Quiet hours'),
           subtitle: Text(
-            'Other alerts are held until quiet hours end. Payments and unusual charges still show.',
+            'Other alerts are held until quiet hours end. New payments still show.',
             style: t.bodySmall?.copyWith(color: muted),
           ),
           value: quiet.on,
@@ -347,6 +350,99 @@ class _NotificationsSectionState extends State<NotificationsSection> {
         ],
       ),
     );
+  }
+
+  /// Unusual charges (T17): on or off (the kind's toggle) and, when on, the
+  /// new-payee minimum, how far above usual counts, and odd-hour alerts.
+  Widget _unusual(PrefValues values) {
+    final t = Theme.of(context).textTheme;
+    final muted = AppColors.of(context).muted;
+    final on = values.get(Prefs.nudgeOn(NudgeKind.unusual));
+    final min = values.get(Prefs.alertNewPayeeMin);
+    final multiple = values.get(Prefs.alertMultiple);
+    return Column(
+      key: const ValueKey('unusual-settings'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(NudgeKind.unusual.label),
+          subtitle: Text(
+            'A payment unlike your usual ones, within two days of it. "This is fine" teaches it.',
+            style: t.bodySmall?.copyWith(color: muted),
+          ),
+          value: on,
+          onChanged: (v) => _setKind(NudgeKind.unusual, v),
+        ),
+        if (on) ...[
+          Wrap(
+            spacing: Space.sm,
+            runSpacing: Space.sm,
+            children: [
+              ActionChip(
+                key: const ValueKey('unusual-min'),
+                avatar: Icon(Icons.storefront_outlined, size: 18, color: muted),
+                label: Text('New payee: ${amountText(min)}+'),
+                onPressed: () => _pick(
+                  'Alert for a new payee from',
+                  Prefs.alertNewPayeeMin,
+                  [...{...Prefs.alertNewPayeeMins, min}]..sort(),
+                  min,
+                  amountText,
+                ),
+              ),
+              ActionChip(
+                key: const ValueKey('unusual-multiple'),
+                avatar: Icon(Icons.trending_up, size: 18, color: muted),
+                label: Text('Far above: $multiple×'),
+                onPressed: () => _pick(
+                  'Far above usual from',
+                  Prefs.alertMultiple,
+                  [...{...Prefs.alertMultiples, multiple}]..sort(),
+                  multiple,
+                  (m) => '$m× the usual amount',
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: Space.xs),
+          SwitchListTile(
+            key: const ValueKey('unusual-odd-hour'),
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            title: Text('Odd hours', style: t.bodyMedium),
+            subtitle: Text(
+              'Payments from ₹500 between 00:30 and 05:00, unless that payee is usually paid then.',
+              style: t.bodySmall?.copyWith(color: muted),
+            ),
+            value: values.get(Prefs.alertOddHour),
+            onChanged: (v) => _write(Prefs.alertOddHour, v),
+          ),
+        ],
+      ],
+    );
+  }
+
+  /// A choice of [options] for [pref] in a dialog titled [title].
+  Future<void> _pick(String title, Pref<int> pref, List<int> options, int current, String Function(int) label) async {
+    final picked = await showDialog<int>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: Text(title),
+        children: [
+          RadioGroup<int>(
+            groupValue: current,
+            onChanged: (v) => Navigator.of(context).pop(v),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [for (final o in options) RadioListTile<int>(value: o, title: Text(label(o)))],
+            ),
+          ),
+        ],
+      ),
+    );
+    if (picked == null || picked == current) return;
+    await _write(pref, picked);
   }
 
   String _lastRun(JobRun? run, String Function(int minute) time) {

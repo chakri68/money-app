@@ -66,6 +66,41 @@ void main() {
       expect(cleared.fine, {'farAboveUsual': now}, reason: 'other fields stay');
     });
 
+    test('a fine flag keeps the amount accepted with it; older time-only flags still read', () async {
+      await store.setPayeeFine(shop, 'farAboveUsual', fine: true, amountMinor: 450000);
+      await store.setPayeeFine(shop, 'oddHour', fine: true);
+      var p = (await store.payeeProfile(shop))!;
+      expect(p.fine, {'farAboveUsual': fixedClock, 'oddHour': fixedClock});
+      expect(p.fineAmounts, {'farAboveUsual': 450000});
+      // Set again without an amount: the old amount goes.
+      now = fixedClock.add(const Duration(minutes: 1));
+      await store.setPayeeFine(shop, 'farAboveUsual', fine: true);
+      p = (await store.payeeProfile(shop))!;
+      expect(p.fine['farAboveUsual'], now);
+      expect(p.fineAmounts, isEmpty);
+      await store.setPayeeFine(shop, 'farAboveUsual', fine: true, amountMinor: 0);
+      expect((await store.payeeProfile(shop))!.fineAmounts, {'farAboveUsual': 0});
+      // Another write keeps the amounts of the other flags.
+      await store.setPayeeFine(shop, 'notSubscription', fine: true);
+      await store.setPayeeCategory(shop, 'groceries');
+      expect((await store.payeeProfile(shop))!.fineAmounts, {'farAboveUsual': 0});
+      await store.setPayeeFine(shop, 'farAboveUsual', fine: false);
+      p = (await store.payeeProfile(shop))!;
+      expect(p.fineAmounts, isEmpty);
+      expect(p.fine.keys, {'oddHour', 'notSubscription'});
+      expect(() => store.setPayeeFine(shop, 'farAboveUsual', fine: true, amountMinor: -1), throwsArgumentError);
+    });
+
+    test('a renamed payee carries the amounts accepted to the new name', () async {
+      await store.setPayeeFine(shop, 'farAboveUsual', fine: true, amountMinor: 450000);
+      const renamed = PayeeKey(Direction.debit, 'corner store', raw: 'cornershop.123@okbank');
+      await store.setPayeeFine(renamed, 'oddHour', fine: true);
+      final p = (await store.payeeProfile(renamed))!;
+      expect(p.key, 'corner store');
+      expect(p.fineAmounts, {'farAboveUsual': 450000});
+      expect(p.fine.keys, {'farAboveUsual', 'oddHour'});
+    });
+
     test('directions are apart: a refund from a shop does not move its spend', () async {
       await store.setPayeeCategory(shop, 'groceries');
       const refund = PayeeKey(Direction.credit, 'corner shop');

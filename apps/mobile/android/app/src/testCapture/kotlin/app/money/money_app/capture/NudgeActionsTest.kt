@@ -112,6 +112,18 @@ class NudgeActionsTest {
     }
 
     @Test
+    fun onlyTheOpenButtonOpensTheLink() {
+        // Dart's NudgeAction.openId.
+        assertTrue(NudgeActions.opensLink("open"))
+        assertFalse(NudgeActions.opensLink("fine"))
+        assertFalse(NudgeActions.opensLink("open:x"))
+        val r = NudgeRequest.from(
+            args("actions" to listOf(mapOf("id" to "fine", "label" to "This is fine"), mapOf("id" to "open", "label" to "Open"))),
+        )
+        assertEquals(listOf(NudgeButton("fine", "This is fine"), NudgeButton("open", "Open")), r.actions)
+    }
+
+    @Test
     fun keysAreDartsInboxKeysAndHoldNoPayee() {
         val k = NudgeActions.key(1_765_432_100_000, 2)
         assertEquals("nudgeAction:1765432100000-2", k)

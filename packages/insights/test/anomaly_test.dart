@@ -1,76 +1,293 @@
+import 'dart:math';
+
 import 'package:money_insights/money_insights.dart';
 import 'package:test/test.dart';
 
 import 'synthetic.dart';
 
 void main() {
+  // A grocer paid four times at midday, about ₹200 each.
   final history = [
     pay('1', DateTime(2026, 11, 1, 12), 20000, payee: 'grocer'),
     pay('2', DateTime(2026, 11, 8, 12), 22000, payee: 'grocer'),
     pay('3', DateTime(2026, 11, 15, 12), 18000, payee: 'grocer'),
     pay('4', DateTime(2026, 11, 22, 12), 21000, payee: 'grocer'),
   ];
+  final noon = DateTime(2026, 12, 1, 12);
 
-  test('new payee', () {
-    final a = scoreAnomaly(pay('n', DateTime(2026, 12, 1, 12), 100, payee: 'stranger'), history);
-    expect(a.reasons, [AnomalyReason.newPayee]);
-    expect(a.usualMinor, isNull);
+  group('new payee', () {
+    test('from the minimum (₹2,000 by default)', () {
+      final a = scoreUnusual(pay('n', noon, 200000, payee: 'stranger'), history);
+      expect(a.reasons, [AnomalyReason.newPayee]);
+      expect(a.strongest, AnomalyReason.newPayee);
+      expect(a.high, isTrue);
+      expect(a.usualMinor, isNull);
+      expect(scoreUnusual(pay('n', noon, 199999, payee: 'stranger'), history).high, isFalse);
+      expect(
+        scoreUnusual(
+          pay('n', noon, 50000, payee: 'stranger'),
+          history,
+          rules: const UnusualRules(newPayeeMinMinor: 50000),
+        ).reasons,
+        [AnomalyReason.newPayee],
+      );
+    });
+
+    test('a stored profile is never new, even with no history under its key (renamed)', () {
+      expect(scoreUnusual(pay('n', noon, 900000, payee: 'renamed'), history, knownPayee: true).high, isFalse);
+    });
+
+    test('no payee key: never new', () {
+      expect(scoreUnusual(pay('n', noon, 900000), history).high, isFalse);
+    });
+
+    test('only earlier payments are history; income from them does not count', () {
+      final later = scoreUnusual(pay('n', DateTime(2026, 10, 1, 12), 900000, payee: 'grocer'), history);
+      expect(later.reasons, [AnomalyReason.newPayee]);
+      final refund = pay('r', DateTime(2026, 11, 2, 12), 5000, payee: 'shop', flow: MoneyFlow.income);
+      expect(scoreUnusual(pay('n', noon, 300000, payee: 'shop'), [refund]).reasons, [AnomalyReason.newPayee]);
+    });
   });
 
-  test('no payee key: never "new"', () {
-    expect(scoreAnomaly(pay('n', DateTime(2026, 12, 1, 12), 100), history).unusual, isFalse);
+  group('far above usual', () {
+    test('at least 3x the median and ₹1,000 over it', () {
+      // Median 20,500: threshold max(61,500, 1,20,500) = 1,20,500.
+      expect(scoreUnusual(pay('n', noon, 120499, payee: 'grocer'), history).high, isFalse);
+      final far = scoreUnusual(pay('n', noon, 120500, payee: 'grocer'), history);
+      expect(far.reasons, [AnomalyReason.farAboveUsual]);
+      expect(far.usualMinor, 20500);
+      expect(far.history, 4);
+      expect(far.percentOfUsual, 587);
+    });
+
+    test('a small usual needs ₹1,000 over it: ₹150 coffees, ₹1,150 is far above', () {
+      final cafe = [for (var i = 0; i < 3; i++) pay('c$i', DateTime(2026, 11, 1 + i, 9), 15000, payee: 'cafe')];
+      expect(scoreUnusual(pay('n', noon, 114999, payee: 'cafe'), cafe).high, isFalse);
+      expect(scoreUnusual(pay('n', noon, 115000, payee: 'cafe'), cafe).reasons, [AnomalyReason.farAboveUsual]);
+    });
+
+    test('the multiple is a setting', () {
+      final big = [for (var i = 0; i < 3; i++) pay('b$i', DateTime(2026, 11, 1 + i, 12), 1000000, payee: 'big')];
+      expect(scoreUnusual(pay('n', noon, 2000000, payee: 'big'), big).high, isFalse);
+      expect(
+        scoreUnusual(pay('n', noon, 2000000, payee: 'big'), big, rules: const UnusualRules(multiple: 2)).reasons,
+        [AnomalyReason.farAboveUsual],
+      );
+    });
+
+    test('needs 3 earlier payments', () {
+      expect(scoreUnusual(pay('n', noon, 900000, payee: 'grocer'), history.take(2)).high, isFalse);
+    });
+
+    test('accepted up to an amount: only a larger one is unusual again', () {
+      final fine = FineReasons(
+        reasons: {AnomalyReason.farAboveUsual},
+        acceptedMinor: {AnomalyReason.farAboveUsual: 150000},
+      );
+      expect(scoreUnusual(pay('n', noon, 150000, payee: 'grocer'), history, fine: fine).high, isFalse);
+      expect(scoreUnusual(pay('n', noon, 150001, payee: 'grocer'), history, fine: fine).reasons, [
+        AnomalyReason.farAboveUsual,
+      ]);
+      // A flag with no amount covers nothing.
+      final bare = FineReasons(reasons: {AnomalyReason.farAboveUsual});
+      expect(scoreUnusual(pay('n', noon, 150000, payee: 'grocer'), history, fine: bare).high, isTrue);
+    });
   });
 
-  test('far above the usual (median and MAD)', () {
-    final ok = scoreAnomaly(pay('n', DateTime(2026, 12, 1, 12), 25000, payee: 'grocer'), history);
-    expect(ok.reasons, isEmpty);
-    expect(ok.usualMinor, 20500);
-    final far = scoreAnomaly(pay('n', DateTime(2026, 12, 1, 12), 90000, payee: 'grocer'), history);
-    expect(far.reasons, [AnomalyReason.farAboveUsual]);
-    expect(far.history, 4);
-    expect(far.percentOfUsual, 439);
-    expect(far.spreadsAbove, 16, reason: '(90000 - 20500) / max(1.5 x 1500, 20500 / 5)');
-    expect(ok.spreadsAbove, 1);
+  group('price change', () {
+    final plan = [for (var i = 0; i < 4; i++) pay('s$i', DateTime(2026, 8 + i, 5, 12), 14900, payee: 'stream')];
+
+    test('a subscription renewing higher is a price change, not far above usual', () {
+      final a = scoreUnusual(pay('n', DateTime(2026, 12, 5, 12), 149900, payee: 'stream'), plan, priceBeforeMinor: 14900);
+      expect(a.reasons, [AnomalyReason.priceChange]);
+      expect(a.previousMinor, 14900);
+      // Without the subscription fact it is far above usual.
+      expect(scoreUnusual(pay('n', DateTime(2026, 12, 5, 12), 149900, payee: 'stream'), plan).reasons, [
+        AnomalyReason.farAboveUsual,
+      ]);
+    });
+
+    test('a small rise is told too; a drop is not', () {
+      expect(
+        scoreUnusual(pay('n', DateTime(2026, 12, 5, 12), 19900, payee: 'stream'), plan, priceBeforeMinor: 14900).reasons,
+        [AnomalyReason.priceChange],
+      );
+      expect(
+        scoreUnusual(pay('n', DateTime(2026, 12, 5, 12), 9900, payee: 'stream'), plan, priceBeforeMinor: 14900).high,
+        isFalse,
+      );
+    });
+
+    test('accepted at the new price', () {
+      final fine = FineReasons(
+        reasons: {AnomalyReason.priceChange},
+        acceptedMinor: {AnomalyReason.priceChange: 19900},
+      );
+      final a = scoreUnusual(
+        pay('n', DateTime(2026, 12, 5, 12), 19900, payee: 'stream'),
+        plan,
+        priceBeforeMinor: 14900,
+        fine: fine,
+      );
+      expect(a.high, isFalse);
+    });
   });
 
-  test('a steady series (MAD 0) does not flag a small rise', () {
-    final steady = [for (var i = 0; i < 4; i++) pay('s$i', DateTime(2026, 8 + i, 5, 12), 14900, payee: 'stream')];
-    expect(scoreAnomaly(pay('n', DateTime(2026, 12, 5, 12), 19900, payee: 'stream'), steady).unusual, isFalse);
-    expect(scoreAnomaly(pay('n', DateTime(2026, 12, 5, 12), 49900, payee: 'stream'), steady).reasons, [
-      AnomalyReason.farAboveUsual,
-    ]);
+  group('odd hour', () {
+    test('00:30 to 05:00, from ₹500', () {
+      expect(scoreUnusual(pay('n', DateTime(2026, 12, 1, 0, 29), 90000, payee: 'grocer'), history).high, isFalse);
+      expect(scoreUnusual(pay('n', DateTime(2026, 12, 1, 0, 30), 90000, payee: 'grocer'), history).reasons, [
+        AnomalyReason.oddHour,
+      ]);
+      expect(scoreUnusual(pay('n', DateTime(2026, 12, 1, 4, 59), 50000, payee: 'grocer'), history).reasons, [
+        AnomalyReason.oddHour,
+      ]);
+      expect(scoreUnusual(pay('n', DateTime(2026, 12, 1, 5), 90000, payee: 'grocer'), history).high, isFalse);
+      expect(scoreUnusual(pay('n', DateTime(2026, 12, 1, 3), 49999, payee: 'grocer'), history).high, isFalse);
+    });
+
+    test('off by setting; never for a date-only payment', () {
+      final night = pay('n', DateTime(2026, 12, 1, 3), 90000, payee: 'grocer');
+      expect(scoreUnusual(night, history, rules: const UnusualRules(oddHour: false)).high, isFalse);
+      final dateOnly = Payment(
+        id: 'n',
+        at: DateTime(2026, 12, 1, 3),
+        amountMinor: 90000,
+        flow: MoneyFlow.spend,
+        category: 'food',
+        payeeKey: 'grocer',
+        timeKnown: false,
+      );
+      expect(scoreUnusual(dateOnly, history).high, isFalse);
+    });
+
+    test('UTC times are read as local', () {
+      expect(scoreUnusual(pay('n', DateTime(2026, 12, 1, 3).toUtc(), 90000, payee: 'grocer'), history).reasons, [
+        AnomalyReason.oddHour,
+      ]);
+    });
+
+    test('a payee usually paid at night (2 earlier night payments) is not unusual then', () {
+      final bakery = [
+        pay('b1', DateTime(2026, 11, 3, 2), 30000, payee: 'night bakery'),
+        pay('b2', DateTime(2026, 11, 10, 3), 30000, payee: 'night bakery'),
+        pay('b3', DateTime(2026, 11, 12, 18), 30000, payee: 'night bakery'),
+      ];
+      expect(scoreUnusual(pay('n', DateTime(2026, 12, 1, 3), 60000, payee: 'night bakery'), bakery).high, isFalse);
+      expect(
+        scoreUnusual(pay('n', DateTime(2026, 12, 1, 3), 60000, payee: 'night bakery'), bakery.skip(1)).reasons,
+        [AnomalyReason.oddHour],
+      );
+    });
+
+    test('allowed at night by the user', () {
+      final fine = FineReasons(reasons: {AnomalyReason.oddHour});
+      expect(scoreUnusual(pay('n', DateTime(2026, 12, 1, 3), 90000, payee: 'grocer'), history, fine: fine).high, isFalse);
+    });
   });
 
-  test('needs enough history; later payments are not history', () {
-    final later = scoreAnomaly(pay('n', DateTime(2026, 10, 1, 12), 90000, payee: 'grocer'), history);
-    expect(later.reasons, [AnomalyReason.newPayee]);
-    final two = scoreAnomaly(pay('n', DateTime(2026, 12, 1, 12), 90000, payee: 'grocer'), history.take(2));
-    expect(two.reasons, isEmpty);
+  group('duplicate', () {
+    test('same payee and amount within 10 minutes', () {
+      final first = pay('a', DateTime(2026, 12, 1, 12), 45000, payee: 'grocer');
+      final second = pay('b', DateTime(2026, 12, 1, 12, 10), 45000, payee: 'grocer');
+      final a = scoreUnusual(second, [...history, first]);
+      expect(a.reasons, [AnomalyReason.duplicate]);
+      expect(a.duplicateOf, 'a');
+      // The first one is not a duplicate of the later one.
+      expect(scoreUnusual(first, [...history, second]).high, isFalse);
+    });
+
+    test('not after 10 minutes, nor another amount or payee', () {
+      final first = pay('a', DateTime(2026, 12, 1, 12), 45000, payee: 'grocer');
+      expect(scoreUnusual(pay('b', DateTime(2026, 12, 1, 12, 11), 45000, payee: 'grocer'), [first]).high, isFalse);
+      expect(scoreUnusual(pay('b', DateTime(2026, 12, 1, 12, 5), 45001, payee: 'grocer'), [first]).high, isFalse);
+      expect(
+        scoreUnusual(pay('b', DateTime(2026, 12, 1, 12, 5), 45000, payee: 'other'), [first], knownPayee: true).high,
+        isFalse,
+      );
+    });
+
+    test('a bill and its retry the ledger merged are one payment: nothing to flag', () {
+      final merged = pay('a', DateTime(2026, 12, 1, 12), 45000, payee: 'grocer');
+      expect(scoreUnusual(merged, [...history, merged]).high, isFalse);
+    });
+
+    test('a new payee charged twice: new, then a duplicate', () {
+      final first = pay('a', DateTime(2026, 12, 1, 12), 300000, payee: 'stranger');
+      final second = pay('b', DateTime(2026, 12, 1, 12, 2), 300000, payee: 'stranger');
+      expect(scoreUnusual(first, [first, second]).reasons, [AnomalyReason.newPayee]);
+      expect(scoreUnusual(second, [first, second]).reasons, [AnomalyReason.duplicate]);
+    });
   });
 
-  test('no odd hour when only the date is known; UTC times are read as local', () {
-    final dateOnly = Payment(
-      id: 'n',
-      at: DateTime(2026, 12, 1),
-      amountMinor: 21000,
-      flow: MoneyFlow.spend,
-      category: 'food',
-      payeeKey: 'grocer',
-      timeKnown: false,
-    );
-    expect(scoreAnomaly(dateOnly, history).reasons, isEmpty);
-    expect(scoreAnomaly(pay('n', DateTime(2026, 12, 1, 9).toUtc(), 21000, payee: 'grocer'), history).reasons, isEmpty);
-    expect(scoreAnomaly(pay('n', DateTime(2026, 12, 1, 3).toUtc(), 21000, payee: 'grocer'), history).reasons, [
-      AnomalyReason.oddHour,
-    ]);
+  test('reasons are listed strongest first', () {
+    final first = pay('a', DateTime(2026, 12, 1, 2, 58), 300000, payee: 'stranger');
+    final second = pay('b', DateTime(2026, 12, 1, 3), 300000, payee: 'stranger');
+    expect(scoreUnusual(first, [first, second]).reasons, [AnomalyReason.newPayee, AnomalyReason.oddHour]);
+    expect(scoreUnusual(second, [first, second]).reasons, [AnomalyReason.duplicate, AnomalyReason.oddHour]);
   });
 
-  test('odd hour, with wrap-around', () {
-    expect(scoreAnomaly(pay('n', DateTime(2026, 12, 1, 3), 21000, payee: 'grocer'), history).reasons, [
-      AnomalyReason.oddHour,
-    ]);
-    expect(scoreAnomaly(pay('n', DateTime(2026, 12, 1, 5), 21000, payee: 'grocer'), history).reasons, isEmpty);
-    final wrap = scoreAnomaly(pay('n', DateTime(2026, 12, 1, 23), 21000, payee: 'grocer'), history, oddHours: (22, 5));
-    expect(wrap.reasons, [AnomalyReason.oddHour]);
+  test('transfers (card bills), income, refunds and payments someone else made never score', () {
+    for (final flow in [MoneyFlow.transfer, MoneyFlow.income]) {
+      expect(scoreUnusual(pay('n', DateTime(2026, 12, 1, 3), 9000000, payee: 'stranger', flow: flow), history).high, isFalse);
+    }
+    final paidByFriend = pay('n', DateTime(2026, 12, 1, 3), 9000000, payee: 'stranger', paidBy: 'asha');
+    expect(scoreUnusual(paidByFriend, history).high, isFalse);
+  });
+
+  group('properties', () {
+    final from = DateTime(2026, 1, 1);
+    final to = DateTime(2026, 12, 1);
+
+    test('transfers never score; results do not depend on the history order', () {
+      final rnd = Random(17);
+      for (var round = 0; round < 30; round++) {
+        final ps = synthetic(rnd, 60, from: from, to: to);
+        for (final p in ps) {
+          final a = scoreUnusual(p, ps);
+          if (p.flow != MoneyFlow.spend) expect(a.high, isFalse);
+          final b = scoreUnusual(p, [...ps]..shuffle(rnd));
+          expect(b.reasons, a.reasons);
+          expect((b.usualMinor, b.history, b.duplicateOf), (a.usualMinor, a.history, a.duplicateOf));
+        }
+      }
+    });
+
+    test('more older evidence never makes a payment new or odd-hour when it was not', () {
+      final rnd = Random(23);
+      const rules = UnusualRules(newPayeeMinMinor: 1000, oddHourMinMinor: 1000);
+      for (var round = 0; round < 30; round++) {
+        final ps = synthetic(rnd, 80, from: from, to: to);
+        final cut = rnd.nextInt(ps.length);
+        final less = ps.take(cut).toList();
+        for (final p in ps) {
+          // Only history older than the duplicate window is added.
+          final older = [
+            for (final h in ps)
+              if (p.at.difference(h.at) > rules.duplicateWindow) h,
+          ];
+          final fewer = [
+            for (final h in less)
+              if (p.at.difference(h.at) > rules.duplicateWindow) h,
+          ];
+          final withLess = scoreUnusual(p, fewer, rules: rules).reasons.toSet();
+          final withMore = scoreUnusual(p, older, rules: rules).reasons.toSet();
+          for (final r in [AnomalyReason.newPayee, AnomalyReason.oddHour]) {
+            if (withMore.contains(r)) expect(withLess, contains(r), reason: '$r appeared with more history');
+          }
+        }
+      }
+    });
+
+    test('a payee with fewer than 3 earlier payments is never far above usual', () {
+      final rnd = Random(29);
+      for (var round = 0; round < 30; round++) {
+        final ps = synthetic(rnd, 40, from: from, to: to);
+        for (final p in ps) {
+          final a = scoreUnusual(p, ps);
+          if (a.history < 3) expect(a.reasons, isNot(contains(AnomalyReason.farAboveUsual)));
+        }
+      }
+    });
   });
 }

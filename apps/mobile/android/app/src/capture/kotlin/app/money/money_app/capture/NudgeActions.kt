@@ -60,6 +60,12 @@ object NudgeActions {
 
     fun validAction(id: String): Boolean = actionId.matches(id)
 
+    /** Dart's `NudgeAction.openId`: a button that opens the nudge's link like a tap. */
+    const val OPEN = "open"
+
+    /** Whether button [id] opens the notification's link instead of storing a tap. */
+    fun opensLink(id: String): Boolean = id == OPEN
+
     fun validTag(tag: String): Boolean = tag.isNotEmpty() && tag.length <= MAX_TAG
 
     /**

@@ -156,7 +156,12 @@ object Notifier {
             .setPriority(if (r.high) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
             .setContentIntent(tap)
             .setAutoCancel(true)
-        r.actions.forEachIndexed { i, a -> b.addAction(0, a.label, NudgeActions.pendingIntent(context, r, i, a)) }
+        r.actions.forEachIndexed { i, a ->
+            // "Open" opens the nudge's own link, as a tap on it does (no tap
+            // stored); every other button reaches the receiver.
+            val intent = if (NudgeActions.opensLink(a.id)) tap else NudgeActions.pendingIntent(context, r, i, a)
+            if (intent != null) b.addAction(0, a.label, intent)
+        }
         val n = b.build()
         try {
             NotificationManagerCompat.from(context).notify(r.id, n)

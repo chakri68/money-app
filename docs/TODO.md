@@ -131,6 +131,17 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   the model; with the app lock on in the backup the done page says so. The backup reminder shows 30
   days after the first payment without a backup and opens Settings →
   Backup.
+- **Unusual charge alerts on the phone** (T17): make one real payment
+  that should alert (a new shop over ₹2,000, or lower the new-payee
+  minimum in Settings → Notifications → Unusual charges to ₹500 first):
+  within a minute of the bank SMS "₹X at <payee>" shows with "This is fine"
+  and "Open" (lock screen: "Check a recent charge", nothing else); "Open"
+  and a tap open the payment, whose sheet shows "Unusual: new payee". Tap
+  "This is fine" on the notification from the lock screen: the
+  notification goes and the sheet's mark is gone after the next load; on
+  another alert use the sheet's "This is fine", then Undo (the mark is
+  back). Quiet hours hold an alert until they end. Restore a backup made
+  just after an alert: no second alert.
 - **A UPI QR image with a reminder** (T12 review I2): send a QR of the same
   `upi://pay` link as an image with the text (`ACTION_SEND` image/png with
   `EXTRA_TEXT`, a `FileProvider` URI with a read grant), since GPay,
@@ -532,6 +543,7 @@ Branch `everyday` ([ADR-005](architecture/adr-005-shared-foundations.md)):
 - T16 review fixes: one restore run at a time (compare-and-set lease on `restore:run`, a new file per attempt, nothing the pointer names ever deleted; overlapping-run and kill-at-each-step tests); message ids moved past this phone's queue for a backup from another install (install id in the meta); the backup at the place kept and put back unless the new one reads back the same (size + SHA-256; "wt" then "w"); records best-effort, a restore always ends; ledger writes refused during a restore (`LedgerWriteGate`), apply job after it; first-run restore goes on with SMS access and the model; raw-key passphrases refused, NFC, no IME learning, `temp_store`, failed commit reversed, all messages paged, weekly passphrase dropped first, settings version, triggers/views, orphan sweep, security settings device-only (`9f073eb`)
 - T16 re-review fixes: pointer changes and ledger-file deletions only in Kotlin under one lock (`ledgerDrop`, `ledgerDropPrevious`, `ledgerRevert`), the next key tied to one file name, a commit refused for a missing file, failed saved before clean-up, opening never creates a missing restored ledger (reverts to the replaced one); queue ids reserved as a block before the ledger is written; backups alternate between two picked files (A/B) with read-back, restore offers the newest that opens, Settings shows both dates; the lock hint after a restore; first-run restore imports SMS since the backup's day (`15d1c3e`)
 - T16 re-review 2 minors: a restore key refused while another file's key is held (unless the attempt taken over), a stray key dropped at start; the A/B turn and the restore's newest by a backup counter in the meta, not the clock (`afdcb1f`)
+- T17 Unusual charge alerts: insights `scoreUnusual` (new payee from ₹2,000 unless a stored profile, far above usual at max(3× the median, median + ₹1,000) with 3 earlier payments, a subscription's price rise as `priceChange` from T10's saved recurrences, duplicate within 10 minutes, odd hour 00:30–05:00 from ₹500 unless the payee is paid at night; spend only, strongest first; what the owner accepted with amounts; property tests); `lib/app/unusual_charges.dart` scores each payment of the last 48 hours once in the insights job (`alert:<txn>` records, carried by backups; resumable), kind `unusual` live with "This is fine" (nudge actions → payee memory, `setPayeeFine` with the amount) and "Open" (Kotlin gives it the tap's intent); the payment sheet's mark with "This is fine" and Undo; Settings → Notifications thresholds; preview `?open=unusual` and `?open=notifications` (`HASH`)
 
 Branch `real-ui`:
 - Web preview builds again: device tabs moved to `lib/app/device_pages.dart` (only `lib/main.dart` imports it); `AppShell` takes its pages; `test/preview_imports_test.dart` guards the preview's import graph (`32c79ef`)

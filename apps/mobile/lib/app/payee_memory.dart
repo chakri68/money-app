@@ -69,6 +69,7 @@ final class PayeeChoices {
     this.displayName,
     this.askedCategoryAt,
     this.fine = const {},
+    this.fineUpTo = const {},
     this.notSubscriptionAt,
   });
 
@@ -92,6 +93,10 @@ final class PayeeChoices {
 
   /// Unusual-charge reasons the user said are fine for them.
   final Set<AnomalyReason> fine;
+
+  /// For reasons in [fine] that cover an amount (far above usual, a price
+  /// rise): the amount accepted; only a larger one is unusual again (T17).
+  final Map<AnomalyReason, int> fineUpTo;
 
   /// When the user said their payments are not a subscription (T10): they
   /// leave the Subscriptions screen, Upcoming and renewal heads-ups.
@@ -296,8 +301,15 @@ abstract interface class PayeeActions {
   /// The user was just asked to pick [payee]'s category.
   Future<void> markAsked(PayeeRef payee);
 
-  /// The user said [reason] is fine for [payee] ([fine] false takes it back).
-  Future<void> setFine(PayeeRef payee, AnomalyReason reason, {required bool fine});
+  /// The user said [reason] is fine for [payee] ([fine] false takes it
+  /// back), up to [amountMinor] when given (a larger amount is unusual
+  /// again: `AnomalyReason.coversAmount`).
+  Future<void> setFine(PayeeRef payee, AnomalyReason reason, {required bool fine, int? amountMinor});
+
+  /// "This is fine" for [txn]'s unusual mark (T17, `unusual_charges.dart`):
+  /// its reasons become fine for its payee (`acceptUnusual`) and its alert
+  /// goes. Completes with the Undo, which puts the payee's flags back.
+  Future<Undo> markUnusualFine(Txn txn);
 
   /// The user said [payee]'s payments are not a subscription (T10); [not]
   /// false takes it back (Undo).

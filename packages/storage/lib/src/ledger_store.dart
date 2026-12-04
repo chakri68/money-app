@@ -1115,26 +1115,34 @@ final class LedgerStore {
 
   /// Whether the unusual-charge [reason] (`AnomalyReason.name`) is fine for
   /// [payee] ("This is fine"), or another flag by name is set
-  /// (`notSubscription`); false takes it back.
-  Future<void> setPayeeFine(PayeeKey payee, String reason, {required bool fine}) => _payeeWrite(
-    payee,
-    (_) => const PayeeProfilesCompanion(),
-    fine: (old) {
-      final m = {...old};
-      if (fine) {
-        m[reason] = _clock().toUtc();
-      } else {
-        m.remove(reason);
-      }
-      return m;
-    },
-  );
+  /// (`notSubscription`); false takes it back. [amountMinor] (not below
+  /// zero) is kept with it: the amount the user accepted (T17); a flag set
+  /// again without one drops the old amount. Throws [ArgumentError] for a
+  /// negative amount.
+  Future<void> setPayeeFine(PayeeKey payee, String reason, {required bool fine, int? amountMinor}) {
+    if (amountMinor != null && amountMinor < 0) {
+      throw ArgumentError.value(amountMinor, 'amountMinor', 'must not be negative');
+    }
+    return _payeeWrite(
+      payee,
+      (_) => const PayeeProfilesCompanion(),
+      fine: (old) {
+        final m = {...old};
+        if (fine) {
+          m[reason] = (_clock().toUtc(), amountMinor);
+        } else {
+          m.remove(reason);
+        }
+        return m;
+      },
+    );
+  }
 
   /// One write to [payee]'s profile, in one database transaction.
   Future<void> _payeeWrite(
     PayeeKey payee,
     PayeeProfilesCompanion Function(int now) change, {
-    Map<String, DateTime> Function(Map<String, DateTime> old)? fine,
+    _FineChange? fine,
   }) => _db.transaction(() async {
     await _writeLock();
     await _payeeUpdate(payee, change, fine: fine);
@@ -1149,17 +1157,18 @@ final class LedgerStore {
   Future<void> _payeeUpdate(
     PayeeKey payee,
     PayeeProfilesCompanion Function(int now) change, {
-    Map<String, DateTime> Function(Map<String, DateTime> old)? fine,
+    _FineChange? fine,
   }) async {
     final now = _clock().millisecondsSinceEpoch;
     final direction = payee.direction.name;
     final found = _find(await allPayeeProfiles(), payee);
     var c = change(now).copyWith(updatedAt: Value(now));
     if (fine != null) {
-      final m = fine(found?.fine ?? const {});
-      c = c.copyWith(
-        fine: Value(m.isEmpty ? null : jsonEncode({for (final e in m.entries) e.key: e.value.millisecondsSinceEpoch})),
-      );
+      final m = fine({
+        for (final MapEntry(:key, :value) in (found?.fine ?? const <String, DateTime>{}).entries)
+          key: (value, found?.fineAmounts[key]),
+      });
+      c = c.copyWith(fine: Value(m.isEmpty ? null : jsonEncode({for (final e in m.entries) e.key: _fineJson(e.value)})));
     }
     if (found == null || found.key != payee.name) {
       final seed = found == null
@@ -2318,19 +2327,43 @@ PayeeRecord _payee(PayeeProfileRow r, Set<String> rawKeys) => PayeeRecord(
   usualMinor: r.usualMinor,
   displayName: r.displayName,
   askedCategoryAt: _time(r.askedCategoryAt),
-  fine: _fineOf(r.fine),
+  fine: {for (final MapEntry(:key, :value) in _fineOf(r.fine).entries) key: value.$1},
+  fineAmounts: {
+    for (final MapEntry(:key, :value) in _fineOf(r.fine).entries)
+      if (value.$2 case final int amount) key: amount,
+  },
   createdAt: _time(r.createdAt)!,
   updatedAt: _time(r.updatedAt)!,
 );
 
-Map<String, DateTime> _fineOf(String? json) {
+/// A change to a profile's flags: each flag's time and the amount kept
+/// with it, if any.
+typedef _FineChange = Map<String, (DateTime, int?)> Function(Map<String, (DateTime, int?)> old);
+
+/// One flag as stored: its time in ms, or `{"at": ms, "amount": paise}`
+/// when an amount is kept with it (T17; older rows hold only times).
+Object _fineJson((DateTime, int?) v) => switch (v) {
+  (final at, null) => at.millisecondsSinceEpoch,
+  (final at, final int amount) => {'at': at.millisecondsSinceEpoch, 'amount': amount},
+};
+
+Map<String, (DateTime, int?)> _fineOf(String? json) {
   if (json == null) return const {};
   final m = jsonDecode(json);
   if (m is! Map<String, Object?>) return const {};
-  return {
-    for (final MapEntry(:key, :value) in m.entries)
-      if (value is int) key: DateTime.fromMillisecondsSinceEpoch(value, isUtc: true),
-  };
+  DateTime at(int ms) => DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true);
+  final out = <String, (DateTime, int?)>{};
+  for (final MapEntry(:key, :value) in m.entries) {
+    switch (value) {
+      case final int ms:
+        out[key] = (at(ms), null);
+      case {'at': final int ms, 'amount': final int amount}:
+        out[key] = (at(ms), amount);
+      case {'at': final int ms}:
+        out[key] = (at(ms), null);
+    }
+  }
+  return out;
 }
 
 String? _blankNull(String? s) {

@@ -1,10 +1,11 @@
 import 'package:money_domain/money_domain.dart' show formatInr;
 
 import '../app/card_bills.dart';
-import '../app/insights.dart' show Cadence, MoneyFlow, paymentsOf;
+import '../app/insights.dart' show AnomalyReason, Cadence, MoneyFlow, paymentsOf;
 import '../app/jobs/saved_insights.dart';
 import '../app/snapshot.dart';
 import '../app/txn_detail.dart';
+import '../app/unusual_charges.dart';
 
 /// A made-up message for a sample review item (the preview's "Show message").
 LinkedMessage? sampleReviewMessage(String id) => switch (id) {
@@ -377,6 +378,22 @@ MoneySnapshot sampleSnapshot() {
     ],
   );
 }
+
+/// What the insights job found unusual in the sample (T17), by payment:
+/// Amazon's ₹2,499 to a payee never paid before, over the ₹2,000 minimum.
+final sampleUnusual = {
+  'sample-8': UnusualRecord(
+    txnId: 'sample-8',
+    state: UnusualState.sent,
+    at: DateTime(2026, 11, 21, 20, 56),
+    paidAt: DateTime(2026, 11, 21, 20, 55),
+    amountMinor: 249900,
+    reasons: const [AnomalyReason.newPayee],
+    title: 'Amazon',
+    payeeKey: 'amazon',
+    newPayeeMinMinor: 200000,
+  ),
+};
 
 /// The sample credits from friends (T13): one settled a split, one is a
 /// suggestion.

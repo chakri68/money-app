@@ -63,9 +63,42 @@ void main() {
     // The home-screen widget's amount (T5): on by default.
     expect(await prefs.read(Prefs.widgetShowsAmount), isTrue);
     await t.ensureVisible(find.byKey(const ValueKey('widget-amount')));
+    await t.pumpAndSettle();
     await t.tap(find.byKey(const ValueKey('widget-amount')));
     await t.pumpAndSettle();
     expect(await prefs.read(Prefs.widgetShowsAmount), isFalse);
+  });
+
+  testWidgets('unusual charges (T17): on by default with the new-payee minimum, multiple and odd hours', (t) async {
+    final (prefs, _) = await show(t);
+    expect(find.text('Unusual charges'), findsOneWidget);
+    expect(find.text('New payee: ₹2,000+'), findsOneWidget);
+    expect(find.text('Far above: 3×'), findsOneWidget);
+    expect(find.text('Odd hours'), findsOneWidget);
+
+    await t.tap(find.byKey(const ValueKey('unusual-min')));
+    await t.pumpAndSettle();
+    await t.tap(find.text('₹5,000'));
+    await t.pumpAndSettle();
+    expect(await prefs.read(Prefs.alertNewPayeeMin), 500000);
+    expect(find.text('New payee: ₹5,000+'), findsOneWidget);
+
+    await t.tap(find.byKey(const ValueKey('unusual-multiple')));
+    await t.pumpAndSettle();
+    await t.tap(find.text('5× the usual amount'));
+    await t.pumpAndSettle();
+    expect(await prefs.read(Prefs.alertMultiple), 5);
+
+    await t.tap(find.byKey(const ValueKey('unusual-odd-hour')));
+    await t.pumpAndSettle();
+    expect(await prefs.read(Prefs.alertOddHour), isFalse);
+
+    // Off: the thresholds hide.
+    await t.tap(find.text('Unusual charges'));
+    await t.pumpAndSettle();
+    expect(await prefs.read(Prefs.nudgeOn(NudgeKind.unusual)), isFalse);
+    expect(find.byKey(const ValueKey('unusual-min')), findsNothing);
+    expect(find.text('Odd hours'), findsNothing);
   });
 
   testWidgets('off: "Turn on" asks in context; a toggle turned on asks too, once', (t) async {

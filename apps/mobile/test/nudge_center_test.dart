@@ -178,10 +178,10 @@ void main() {
     expect(await r.center.post(r.nudge('wait')), NudgeOutcome.duplicate);
   });
 
-  test('quiet hours do not hold new payments or unusual charges, and can be turned off', () async {
+  test('quiet hours do not hold new payments (they hold unusual charges, T17), and can be turned off', () async {
     final r = Rig(at: DateTime(2026, 12, 3, 2));
     expect(await r.center.post(r.nudge('sms:1', kind: NudgeKind.newPayment)), NudgeOutcome.shown);
-    expect(await r.center.post(r.nudge('u', kind: NudgeKind.unusual)), NudgeOutcome.shown);
+    expect(await r.center.post(r.nudge('u', kind: NudgeKind.unusual)), NudgeOutcome.deferred);
     expect(await r.center.post(r.nudge('b')), NudgeOutcome.deferred);
     await r.prefs.write(Prefs.quietHours, const QuietHours(on: false));
     expect(await r.center.post(r.nudge('b2')), NudgeOutcome.shown);

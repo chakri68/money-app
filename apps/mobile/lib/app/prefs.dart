@@ -134,6 +134,42 @@ class Prefs extends ChangeNotifier {
     },
   );
 
+  /// Unusual charges (T17): a payment to a new payee alerts from this
+  /// amount (paise; ₹2,000). Stored `{"v": paise}`; anything else, or not
+  /// above zero, reads as the default. Whether they alert at all is the
+  /// kind's toggle (`nudgeOn(NudgeKind.unusual)`).
+  static final alertNewPayeeMin = Pref<int>(
+    'alerts.newPayeeMin',
+    200000,
+    (v) => {'v': v},
+    (j) => switch (j) {
+      {'v': final int v} when v > 0 => v,
+      _ => 200000,
+    },
+  );
+
+  /// The amounts Settings offers for [alertNewPayeeMin].
+  static const alertNewPayeeMins = [50000, 100000, 200000, 500000, 1000000];
+
+  /// Unusual charges (T17): "far above usual" is at least this many times
+  /// the payee's usual amount (and ₹1,000 over it). 2 to 10; default 3.
+  static final alertMultiple = Pref<int>(
+    'alerts.multiple',
+    3,
+    (v) => {'v': v},
+    (j) => switch (j) {
+      {'v': final int v} when v >= 2 && v <= 10 => v,
+      _ => 3,
+    },
+  );
+
+  /// The multiples Settings offers for [alertMultiple].
+  static const alertMultiples = [2, 3, 5];
+
+  /// Unusual charges (T17): a payment between 00:30 and 05:00 counts as
+  /// unusual (unless the payee is usually paid then).
+  static final alertOddHour = Pref.flag('alerts.oddHour', true);
+
   /// App lock (T15): off by default (nothing stored). A stored value that
   /// cannot be read counts as **on** (fails closed; the phone's own unlock
   /// still opens it). Kotlin's privacy tile reads `on` too (`LockSetting`;

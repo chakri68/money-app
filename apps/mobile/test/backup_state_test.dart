@@ -223,6 +223,38 @@ void main() {
       b: BackupDestination(uri: 'content://x/b', name: 'Money backup B.moneybackup'),
     );
 
+    test('newer is the higher counter, whatever the dates; the restore offers the highest that opens', () {
+      BackupSummary at(DateTime d, int seq) => BackupSummary(createdAt: d, sequence: seq);
+      final early = DateTime(2026, 11, 1), late = DateTime(2026, 11, 8);
+      expect(newerBackup(at(early, 5), at(late, 4)), isTrue, reason: 'a clock set back');
+      expect(newerBackup(at(late, 0), at(early, 0)), isTrue, reason: 'no counter: by time');
+      final a = BackupRecord(at: late, bytes: 1, summary: at(late, 4), place: 'A');
+      final b = BackupRecord(at: early, bytes: 1, summary: at(early, 5), place: 'B', slot: BackupSlot.b);
+      expect(nextBackupSlot(a, b), BackupSlot.a);
+      const pa = PickedBackup(path: '/a', name: 'A', bytes: 1);
+      const pb = PickedBackup(path: '/b', name: 'B', bytes: 1);
+      final picked = newestBackup([(pa, at(late, 4)), (pb, at(early, 5))], const []);
+      expect((picked.file.name, picked.older.single.name), ('B', 'A'));
+    });
+
+    test('the counter goes up past any backup either file holds, and is saved', () async {
+      final kv = MemoryKeyValueStore();
+      final log = BackupLog(kv);
+      expect(await log.nextSequence(), 1);
+      await log.saveLast(
+        BackupRecord(
+          at: DateTime(2026, 11, 1),
+          bytes: 1,
+          summary: BackupSummary(createdAt: DateTime(2026, 11, 1), sequence: 9),
+          place: 'B',
+          slot: BackupSlot.b,
+        ),
+      );
+      expect(await log.nextSequence(), 10);
+      expect(await log.nextSequence(), 11);
+      expect(BackupScope.includes(BackupLog.sequenceKey), isFalse, reason: 'device-only');
+    });
+
     test('each backup replaces the one never written (A first), else the older', () {
       final early = DateTime(2026, 11, 1), late = DateTime(2026, 11, 8);
       expect(nextBackupSlot(null, null), BackupSlot.a);

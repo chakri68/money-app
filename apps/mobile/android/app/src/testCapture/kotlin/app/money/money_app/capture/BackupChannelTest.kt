@@ -80,6 +80,21 @@ class BackupChannelTest {
     }
 
     @Test
+    fun aStalledRunCannotReplaceTheKeyOfTheRunThatTookOver() {
+        // B took over from A1 (dropped it) and holds the key for B1.
+        val p = LedgerFiles.Pointer("ledger.db", null, next = "ledger-2.db")
+        // A, stalled before its key, asks for A1: refused (another file's key is held).
+        assertEquals(false, LedgerFiles.mayMint(p, "ledger-1.db", replacing = null))
+        // B asks again for its own: the same key.
+        assertEquals(true, LedgerFiles.mayMint(p, "ledger-2.db", replacing = "ledger-1.db"))
+        // A run that took over from B replaces B's key.
+        assertEquals(true, LedgerFiles.mayMint(p, "ledger-3.db", replacing = "ledger-2.db"))
+        // Nothing held: any file a restore may write.
+        assertEquals(true, LedgerFiles.mayMint(p.copy(next = null), "ledger-1.db", replacing = null))
+        assertEquals(false, LedgerFiles.mayMint(p.copy(next = null), "ledger.db", replacing = null))
+    }
+
+    @Test
     fun onlyFilesThePointerDoesNotNameAreDropped() {
         val p = LedgerFiles.Pointer("ledger-5.db", "ledger.db", next = "ledger-9.db")
         assertEquals(false, LedgerFiles.mayDrop(p, "ledger-5.db"))

@@ -105,13 +105,16 @@ class _Api extends CaptureApi {
   Future<void> aiDelete(String k) => kv.delete(k);
 
   @override
-  Future<LedgerTarget> ledgerTarget() async => LedgerTarget(key: key, name: name, previous: previous);
+  Future<LedgerTarget> ledgerTarget() async => LedgerTarget(key: key, name: name, previous: previous, next: nextName);
   @override
   Future<String> ledgerDirectory() async => dir.path;
   @override
-  Future<String> ledgerKeyNext(String n) async {
+  Future<String> ledgerKeyNext(String n, {String? replacing}) async {
     await _at('ledgerKeyNext');
-    if (n == name || n == previous) throw PlatformException(code: 'FAILED', message: 'not a file a restore may write');
+    final held = nextKey == null ? null : nextName;
+    if (n == name || n == previous || (held != null && held != n && held != replacing)) {
+      throw PlatformException(code: 'FAILED', message: 'not a file a restore may write now');
+    }
     if (nextKey != null && nextName == n) return nextKey!;
     nextName = n;
     return nextKey = (++_minted).toRadixString(16).padLeft(2, '0') * 32;
@@ -467,6 +470,22 @@ void main() {
       await backUp();
       expect(api.writes.last, 'content://test/b', reason: 'the cut file is the one written next');
       expect((paymentsIn('b'), (await log().last())!.slot), (3, BackupSlot.b));
+    });
+
+    test('the turn goes by the backup counter, not the clock: a clock set back still replaces the older', () async {
+      await seedLedger();
+      for (final (i, slot) in [(0, 'a'), (1, 'b'), (2, 'a'), (3, 'b')]) {
+        // The clock goes back a day each time.
+        now = now.subtract(const Duration(days: 1));
+        await requestBackup();
+        await backUp();
+        expect(api.writes.last, 'content://test/$slot', reason: 'run $i');
+        final last = (await log().last())!;
+        expect((last.slot.name, last.summary.sequence), (slot, i + 1), reason: 'the last one is the newest');
+      }
+      final r = BackupReader.open(api.doc('b').path, _pass, currentSchema: ledgerSchemaVersion);
+      expect(r.meta.sequence, 4, reason: 'written into the meta');
+      r.close();
     });
 
     test('with the app lock on, the backup says so (a hint, never restored)', () async {
@@ -924,6 +943,45 @@ void main() {
       expect(api.name, run.ledgerName, reason: 'the file A switched to');
       expect(File('${dir.path}/${api.name}').existsSync(), isTrue, reason: 'the live ledger is never deleted');
       expect(await postedIds(), before.take(2));
+    });
+
+    test('a run stalled before its key cannot replace the key of the run that took over', () async {
+      // A saved its file name and stalls in ledgerKeyNext past its lease; B
+      // takes over, drops A's (not yet written) file, makes its own key
+      // and reaches its commit; then A asks for its key: refused, so B's
+      // key stands and B finishes.
+      final file = await backupThenChange();
+      final before = await postedIds();
+      await confirm(file);
+      final bAtCommit = Completer<void>();
+      final aDone = Completer<void>();
+      Future<void>? b;
+      api.hooks['ledgerKeyNext'] = () async {
+        now = now.add(restoreLease + const Duration(seconds: 1));
+        api.hooks['ledgerCommit'] = () {
+          bAtCommit.complete();
+          return aDone.future;
+        };
+        b = restore();
+        await bAtCommit.future;
+      };
+      await restore();
+      aDone.complete();
+      await b;
+      final run = (await log().restore())!;
+      expect(run.phase, RestorePhase.done, reason: 'the takeover is never made to fail');
+      expect(api.name, run.ledgerName);
+      expect(await postedIds(), before.take(2));
+    });
+
+    test('a key left held by an ended restore does not block the next one', () async {
+      final file = await backupThenChange();
+      await api.ledgerKeyNext('ledger-5.db');
+      File('${dir.path}/ledger-5.db').writeAsStringSync('left');
+      await confirm(file);
+      await restore();
+      expect((await log().restore())!.phase, RestorePhase.done);
+      expect(File('${dir.path}/ledger-5.db').existsSync(), isFalse);
     });
 
     test('opening never creates a missing restored ledger: back to the replaced one, else no ledger', () async {

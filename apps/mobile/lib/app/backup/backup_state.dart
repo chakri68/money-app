@@ -126,12 +126,18 @@ class BackupPlace {
 }
 
 /// Which document of the pair the next backup writes: one never written
-/// (A first), else the older.
+/// (A first), else the older ([newerBackup]).
 BackupSlot nextBackupSlot(BackupRecord? a, BackupRecord? b) {
   if (a == null) return BackupSlot.a;
   if (b == null) return BackupSlot.b;
-  return b.at.isBefore(a.at) ? BackupSlot.b : BackupSlot.a;
+  return newerBackup(a.summary, b.summary) ? BackupSlot.b : BackupSlot.a;
 }
+
+/// Whether [x] is newer than [y]: the higher backup counter
+/// ([BackupSummary.sequence]), never the clock (a phone's clock can move
+/// back); the time only between backups without a counter.
+bool newerBackup(BackupSummary x, BackupSummary y) =>
+    x.sequence != y.sequence ? x.sequence > y.sequence : x.createdAt.isAfter(y.createdAt);
 
 /// What a backup holds, as the owner reads it (from the file's meta).
 @immutable
@@ -146,6 +152,7 @@ class BackupSummary {
     this.settings = 0,
     this.messages,
     this.appVersion = '',
+    this.sequence = 0,
   });
 
   final DateTime createdAt;
@@ -163,6 +170,9 @@ class BackupSummary {
   /// Message texts, or null when the backup was made without them.
   final int? messages;
   final String appVersion;
+
+  /// The backup counter it was made with (BackupLog.nextSequence); 0: unknown.
+  final int sequence;
 
   /// "231 payments · 6 people · 14 splits · 2 groups".
   String get line => [
@@ -185,6 +195,7 @@ class BackupSummary {
     'settings': settings,
     'messages': messages,
     'app': appVersion,
+    if (sequence > 0) 'seq': sequence,
   };
 
   static BackupSummary? fromJson(Object? j) {
@@ -206,6 +217,7 @@ class BackupSummary {
         _ => null,
       },
       appVersion: j['app'] is String ? j['app'] as String : '',
+      sequence: n('seq'),
     );
   }
 }
@@ -475,6 +487,7 @@ class BackupLog {
   static const runKey = 'backup:run';
   static const restoreKey = 'restore:run';
   static const installKey = 'backup:install';
+  static const sequenceKey = 'backup:sequence';
 
   Future<Object?> _read(String key) async {
     final stored = (await _store.read(key))[key];
@@ -508,7 +521,24 @@ class BackupLog {
   Future<BackupRecord?> last() async {
     final (a, b) = (await slot(BackupSlot.a), await slot(BackupSlot.b));
     if (a == null || b == null) return a ?? b;
-    return b.at.isAfter(a.at) ? b : a;
+    return newerBackup(b.summary, a.summary) ? b : a;
+  }
+
+  /// The next backup counter: one more than any this phone gave or either
+  /// document holds, saved before the backup is written (a run cut off
+  /// uses its number up).
+  Future<int> nextSequence() async {
+    final saved = switch (await _read(sequenceKey)) {
+      final int n when n > 0 => n,
+      _ => 0,
+    };
+    var top = saved;
+    for (final s in BackupSlot.values) {
+      final r = await slot(s);
+      if (r != null && r.summary.sequence > top) top = r.summary.sequence;
+    }
+    await _store.write(sequenceKey, jsonEncode(top + 1));
+    return top + 1;
   }
 
   Future<void> saveLast(BackupRecord record) => _write(lastKey(record.slot), record.toJson());

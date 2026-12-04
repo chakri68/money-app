@@ -77,7 +77,7 @@ class BackupStatus {
   /// The newer of the two.
   BackupRecord? get last {
     if (a == null || b == null) return a ?? b;
-    return b!.at.isAfter(a!.at) ? b : a;
+    return newerBackup(b!.summary, a!.summary) ? b : a;
   }
 
   /// The document the next backup replaces.
@@ -144,10 +144,18 @@ class InspectedBackup {
   }
 }
 
-/// The newest of the [opened] backups (by when each was made), with the
+/// The newest of the [opened] backups (the highest backup counter that
+/// opened, [newerBackup]), with the
 /// others as older and [unopened] as they were.
 InspectedBackup newestBackup(List<(PickedBackup, BackupSummary)> opened, List<PickedBackup> unopened) {
-  final sorted = [...opened]..sort((x, y) => y.$2.createdAt.compareTo(x.$2.createdAt));
+  final sorted = [...opened]
+    ..sort(
+      (x, y) => newerBackup(x.$2, y.$2)
+          ? -1
+          : newerBackup(y.$2, x.$2)
+          ? 1
+          : 0,
+    );
   return InspectedBackup(
     file: sorted.first.$1,
     summary: sorted.first.$2,

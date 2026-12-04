@@ -424,10 +424,12 @@ void main() {
       installId: 'install-a',
       settingsVersion: 2,
       hints: const {'lock'},
+      sequence: 7,
     );
     final r = BackupReader.open(at('out.moneybackup'), _pass, currentSchema: 9, currentSettingsVersion: 2);
     expect((r.meta.installId, r.meta.settingsVersion), ('install-a', 2));
     expect(r.meta.hints, {'lock'}, reason: 'what the phone said about itself');
+    expect(r.meta.sequence, 7, reason: 'the backup counter, for which of two is newer');
     r.close();
     expect(
       () => writeBackup(

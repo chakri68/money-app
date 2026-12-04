@@ -27,6 +27,15 @@ object LedgerFiles {
     fun mayWrite(p: Pointer, name: String): Boolean = validName(name) && name != p.name && name != p.previous
 
     /**
+     * Whether a key for [name] may be made (or kept) now: a file a restore
+     * may write, and no other file's key held, except the one of the
+     * attempt this run took over ([replacing]). So a run that stalled past
+     * its lease cannot replace the key of the run that took over.
+     */
+    fun mayMint(p: Pointer, name: String, replacing: String?): Boolean =
+        mayWrite(p, name) && (p.next == null || p.next == name || (replacing != null && p.next == replacing))
+
+    /**
      * What the pointer becomes when the restored file [name] is committed;
      * null when it is already current (a commit repeated after a cut:
      * nothing to do). Refused: a file whose key is not the one held

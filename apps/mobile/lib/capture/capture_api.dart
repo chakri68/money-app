@@ -116,16 +116,25 @@ class CaptureApi {
     final name = m?['name'];
     if (key is! String || name is! String) throw StateError('no ledger key');
     final previous = m?['previous'];
-    return LedgerTarget(key: key, name: name, previous: previous is String ? previous : null);
+    final next = m?['next'];
+    return LedgerTarget(
+      key: key,
+      name: name,
+      previous: previous is String ? previous : null,
+      next: next is String ? next : null,
+    );
   }
 
   // --- Backup and restore (T16) -------------------------------------------
 
   /// The key a restore writes the ledger file [name] with (made once for
-  /// that name, kept wrapped until [ledgerCommit] or [ledgerDiscardNext]; a
-  /// new name gets a new key). Never for the current or replaced file.
-  Future<String> ledgerKeyNext(String name) async =>
-      await _ch.invokeMethod<String>('ledgerKeyNext', {'name': name}) ?? (throw StateError('no ledger key'));
+  /// that name, kept wrapped until [ledgerCommit] or [ledgerDiscardNext]).
+  /// Refused while another file's key is held, unless it is [replacing]'s
+  /// (the attempt this run took over). Never for the current or replaced
+  /// file.
+  Future<String> ledgerKeyNext(String name, {String? replacing}) async =>
+      await _ch.invokeMethod<String>('ledgerKeyNext', {'name': name, 'replacing': replacing}) ??
+      (throw StateError('no ledger key'));
 
   /// Makes the restored file [name] the ledger (its key, its name and the
   /// file it replaces, in one commit). Refused unless [name] holds the
@@ -291,9 +300,12 @@ class CaptureApi {
 
 /// The ledger file to open and its key ([CaptureApi.ledgerTarget]).
 class LedgerTarget {
-  const LedgerTarget({required this.key, required this.name, this.previous});
+  const LedgerTarget({required this.key, required this.name, this.previous, this.next});
   final String key;
   final String name;
+
+  /// The file whose new key a restore holds, if any.
+  final String? next;
   final String? previous;
 }
 

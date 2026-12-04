@@ -351,7 +351,11 @@ class CaptureMethodHandler(
 
             // The ledger to open: key, file name, and a replaced file to delete.
             "ledgerTarget" -> background(result) { KeystoreCrypto.ledgerTarget() }
-            "ledgerKeyNext" -> background(result) { KeystoreCrypto.ledgerKeyNext(call.ledgerName()) }
+            "ledgerKeyNext" -> background(result) {
+                val replacing = call.argument<String>("replacing")
+                require(replacing == null || LedgerFiles.validName(replacing)) { "bad ledger name" }
+                KeystoreCrypto.ledgerKeyNext(call.ledgerName(), replacing)
+            }
             "ledgerCommit" -> background(result) {
                 KeystoreCrypto.ledgerCommit(ledgerDir(), call.ledgerName())
                 null

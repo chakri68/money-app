@@ -106,6 +106,7 @@ Future<void> runBackupJob(CaptureApi api, {DateTime Function() clock = DateTime.
       installId: await installId(store),
       settingsVersion: Prefs.version,
       hints: {if ((await prefs.read(Prefs.lock)).on) 'lock'},
+      sequence: await log.nextSequence(),
     );
     if (!requested && _farFewer(meta.count('txns'), last)) throw const _Stop(BackupError.fewerPayments);
     // What was written opens with the passphrase and is whole.
@@ -175,6 +176,7 @@ BackupSummary backupSummaryOf(BackupMeta meta) => BackupSummary(
   settings: meta.count('kv'),
   messages: meta.includesMessages ? meta.count('messages') : null,
   appVersion: meta.appVersion,
+  sequence: meta.sequence,
 );
 
 /// Another run holds the restore (it took it over, or this one's lease
@@ -294,6 +296,11 @@ Future<void> runRestoreJob(
     if (!switched && old != null && !await api.ledgerDrop(old)) {
       switched = (await api.ledgerTarget()).name == old;
     }
+    // A key left held for another file (an ended restore whose clean-up
+    // failed, or a run older than the one taken over) goes with its file.
+    if (!switched) {
+      if ((await api.ledgerTarget()).next case final stray? when stray != old) await api.ledgerDrop(stray);
+    }
     if (first.attempts > restoreMaxAttempts) {
       if (!switched) throw const _Stop(BackupError.interrupted);
     } else {
@@ -326,7 +333,7 @@ Future<void> runRestoreJob(
         final fresh = await _freshLedgerName(api, dir, clock());
         name = fresh;
         await lease.save(RestorePhase.writing, ledgerName: fresh, offset: offset);
-        final key = await api.ledgerKeyNext(fresh);
+        final key = await api.ledgerKeyNext(fresh, replacing: old);
         final path = '$dir/$fresh';
         reader.restoreLedger(path, hexKey: key, smsOffset: offset);
         // To the current schema now (drift's migrations), so every engine

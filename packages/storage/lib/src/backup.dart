@@ -141,6 +141,7 @@ final class BackupMeta {
     this.installId,
     this.settingsVersion = 0,
     this.hints = const {},
+    this.sequence = 0,
   });
 
   final int format;
@@ -171,6 +172,11 @@ final class BackupMeta {
   /// its app lock was on). Never restored; a restore may mention them.
   final Set<String> hints;
 
+  /// The phone's backup counter when it was made (one more for each
+  /// backup written): which of two backups is newer, whatever the clock
+  /// said. 0: unknown.
+  final int sequence;
+
   int count(String table) => counts[table] ?? 0;
 }
 
@@ -194,7 +200,9 @@ BackupMeta writeBackup({
   String? installId,
   int settingsVersion = 0,
   Set<String> hints = const {},
+  int sequence = 0,
 }) {
+  if (sequence < 0) throw ArgumentError('bad sequence');
   if (hints.any((h) => !_hint.hasMatch(h))) throw ArgumentError('bad hint');
   if (passphraseRefused(passphrase) case final why?) throw ArgumentError('passphrase refused: $why');
   if (!_hexKey.hasMatch(ledgerHexKey)) throw ArgumentError('ledger key must be 64 lowercase hex characters');
@@ -268,6 +276,7 @@ BackupMeta writeBackup({
       installId: installId,
       settingsVersion: settingsVersion,
       hints: hints,
+      sequence: sequence,
     );
     final metaInsert = db.prepare('INSERT INTO meta (key, value) VALUES (?, ?)');
     for (final e in _metaRows(meta).entries) {
@@ -599,6 +608,7 @@ Map<String, String> _metaRows(BackupMeta m) => {
   'installId': ?m.installId,
   'settingsVersion': '${m.settingsVersion}',
   if (m.hints.isNotEmpty) 'hints': (m.hints.toList()..sort()).join(','),
+  if (m.sequence > 0) 'sequence': '${m.sequence}',
 };
 
 BackupMeta _readMeta(Database db) {
@@ -620,6 +630,10 @@ BackupMeta _readMeta(Database db) {
       hints: {
         for (final h in (rows['hints'] ?? '').split(','))
           if (_hint.hasMatch(h)) h,
+      },
+      sequence: switch (int.tryParse(rows['sequence'] ?? '')) {
+        final int n when n > 0 => n,
+        _ => 0,
       },
     );
   } on BackupException {

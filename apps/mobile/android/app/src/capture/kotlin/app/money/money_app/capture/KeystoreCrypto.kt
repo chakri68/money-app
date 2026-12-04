@@ -104,26 +104,29 @@ object KeystoreCrypto {
     /**
      * The ledger to open, read in one go so a restore's switch is never seen
      * half way: {key (hex), name (file in the documents directory),
-     * previous (the file a restore replaced, still on disk, or null)}.
+     * previous (the file a restore replaced, still on disk, or null), next
+     * (the file whose new key is held, or null)}.
      */
     @Synchronized
     fun ledgerTarget(): Map<String, Any?> {
         val p = pointer(prefs())
-        return mapOf("key" to ledgerKeyHex(), "name" to p.name, "previous" to p.previous)
+        return mapOf("key" to ledgerKeyHex(), "name" to p.name, "previous" to p.previous, "next" to p.next)
     }
 
     /**
      * The key a restore writes the file [name] with (hex): made and stored
      * wrapped with that name on first call, the same one for that name until
      * [ledgerCommit] or [ledgerDiscardNext], so a restore cut short resumes
-     * with it. Another name gets a new key (the attempt before it lost its
-     * own, so it can never commit). Never for the current or replaced file.
+     * with it. Refused while another file's key is held, unless it is
+     * [replacing]'s (the attempt this run took over; its key is replaced, so
+     * it can never commit), so a stalled run never replaces the key of the
+     * run that took over. Never for the current or replaced file.
      */
     @Synchronized
-    fun ledgerKeyNext(name: String): String {
+    fun ledgerKeyNext(name: String, replacing: String?): String {
         val prefs = prefs()
         val p = pointer(prefs)
-        require(LedgerFiles.mayWrite(p, name)) { "not a file a restore may write" }
+        require(LedgerFiles.mayMint(p, name, replacing)) { "not a file a restore may write now" }
         val stored = prefs.getString(WRAPPED_LEDGER_NEXT, null)
         if (stored != null && p.next == name) return hex(unwrap(stored))
         val raw = ByteArray(32).also { random.nextBytes(it) }

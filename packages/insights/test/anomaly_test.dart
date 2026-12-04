@@ -188,8 +188,8 @@ void main() {
 
   group('duplicate', () {
     test('same payee and amount within 10 minutes', () {
-      final first = pay('a', DateTime(2026, 12, 1, 12), 45000, payee: 'grocer');
-      final second = pay('b', DateTime(2026, 12, 1, 12, 10), 45000, payee: 'grocer');
+      final first = pay('a', DateTime(2026, 12, 1, 12), 55000, payee: 'grocer');
+      final second = pay('b', DateTime(2026, 12, 1, 12, 10), 55000, payee: 'grocer');
       final a = scoreUnusual(second, [...history, first]);
       expect(a.reasons, [AnomalyReason.duplicate]);
       expect(a.duplicateOf, 'a');
@@ -198,18 +198,66 @@ void main() {
     });
 
     test('not after 10 minutes, nor another amount or payee', () {
-      final first = pay('a', DateTime(2026, 12, 1, 12), 45000, payee: 'grocer');
-      expect(scoreUnusual(pay('b', DateTime(2026, 12, 1, 12, 11), 45000, payee: 'grocer'), [first]).high, isFalse);
-      expect(scoreUnusual(pay('b', DateTime(2026, 12, 1, 12, 5), 45001, payee: 'grocer'), [first]).high, isFalse);
+      final first = pay('a', DateTime(2026, 12, 1, 12), 55000, payee: 'grocer');
+      expect(scoreUnusual(pay('b', DateTime(2026, 12, 1, 12, 11), 55000, payee: 'grocer'), [first]).high, isFalse);
+      expect(scoreUnusual(pay('b', DateTime(2026, 12, 1, 12, 5), 55001, payee: 'grocer'), [first]).high, isFalse);
       expect(
-        scoreUnusual(pay('b', DateTime(2026, 12, 1, 12, 5), 45000, payee: 'other'), [first], knownPayee: true).high,
+        scoreUnusual(pay('b', DateTime(2026, 12, 1, 12, 5), 55000, payee: 'other'), [first], knownPayee: true).high,
         isFalse,
       );
     });
 
     test('a bill and its retry the ledger merged are one payment: nothing to flag', () {
-      final merged = pay('a', DateTime(2026, 12, 1, 12), 45000, payee: 'grocer');
+      final merged = pay('a', DateTime(2026, 12, 1, 12), 55000, payee: 'grocer');
       expect(scoreUnusual(merged, [...history, merged]).high, isFalse);
+    });
+
+    test('from ₹500: two ₹10 teas are not a duplicate', () {
+      final a = pay('a', DateTime(2026, 12, 1, 12), 1000, payee: 'tea stall');
+      final b = pay('b', DateTime(2026, 12, 1, 12, 2), 1000, payee: 'tea stall');
+      expect(scoreUnusual(b, [a], knownPayee: true).high, isFalse);
+      final c = pay('c', DateTime(2026, 12, 1, 12), 50000, payee: 'tea stall');
+      final d = pay('d', DateTime(2026, 12, 1, 12, 2), 50000, payee: 'tea stall');
+      expect(scoreUnusual(d, [c], knownPayee: true).reasons, [AnomalyReason.duplicate]);
+    });
+
+    test('a charge, its refund and a retry are not a duplicate', () {
+      final a = pay('a', DateTime(2026, 12, 1, 12), 60000, payee: 'shop');
+      final refund = pay('r', DateTime(2026, 12, 1, 12, 3), 60000, payee: 'shop', flow: MoneyFlow.income);
+      final retry = pay('b', DateTime(2026, 12, 1, 12, 5), 60000, payee: 'shop');
+      expect(scoreUnusual(retry, [a, refund], knownPayee: true).high, isFalse);
+      // A refund of another amount, or before the first charge, does not count.
+      final other = pay('r', DateTime(2026, 12, 1, 12, 3), 1000, payee: 'shop', flow: MoneyFlow.income);
+      expect(scoreUnusual(retry, [a, other], knownPayee: true).reasons, [AnomalyReason.duplicate]);
+      final before = pay('r', DateTime(2026, 12, 1, 11), 60000, payee: 'shop', flow: MoneyFlow.income);
+      expect(scoreUnusual(retry, [a, before], knownPayee: true).reasons, [AnomalyReason.duplicate]);
+    });
+
+    test('date-only payments are never duplicates', () {
+      Payment dated(String id) => Payment(
+        id: id,
+        at: DateTime(2026, 12, 1),
+        amountMinor: 60000,
+        flow: MoneyFlow.spend,
+        category: 'food',
+        payeeKey: 'shop',
+        timeKnown: false,
+      );
+      expect(scoreUnusual(dated('b'), [dated('a')], knownPayee: true).high, isFalse);
+    });
+
+    test('accepted repeats cover up to the amount: a ₹99,000 double charge still alerts', () {
+      final fine = FineReasons(reasons: {AnomalyReason.duplicate}, acceptedMinor: {AnomalyReason.duplicate: 59900});
+      Payment twice(String id, int amount, int minute) =>
+          pay(id, DateTime(2026, 12, 1, 12, minute), amount, payee: 'big shop');
+      expect(scoreUnusual(twice('b', 59900, 2), [twice('a', 59900, 0)], knownPayee: true, fine: fine).high, isFalse);
+      expect(
+        scoreUnusual(twice('b', 9900000, 2), [twice('a', 9900000, 0)], knownPayee: true, fine: fine).reasons,
+        [AnomalyReason.duplicate],
+      );
+      // A flag with no amount covers nothing.
+      final bare = FineReasons(reasons: {AnomalyReason.duplicate});
+      expect(scoreUnusual(twice('b', 59900, 2), [twice('a', 59900, 0)], knownPayee: true, fine: bare).high, isTrue);
     });
 
     test('a new payee charged twice: new, then a duplicate', () {

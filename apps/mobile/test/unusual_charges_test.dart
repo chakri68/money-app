@@ -8,6 +8,11 @@ import 'package:money_app/app/insights.dart' show AnomalyReason, Cadence, MoneyF
 import 'package:money_app/app/jobs/job_kind.dart';
 import 'package:money_app/app/jobs/saved_insights.dart';
 import 'package:money_app/app/kv.dart';
+import 'package:money_app/app/links.dart';
+import 'package:money_app/app/money_source.dart';
+import 'package:money_app/app/route_opener.dart';
+import 'package:money_app/app/routes.dart';
+import 'package:money_app/app/shell.dart';
 import 'package:money_app/app/nudges/nudge.dart';
 import 'package:money_app/app/nudges/nudge_actions.dart';
 import 'package:money_app/app/nudges/nudge_center.dart';
@@ -52,6 +57,15 @@ class _Payees implements PayeeActions {
 
 final now = DateTime(2026, 12, 15, 12);
 
+/// [r]'s mark on its own payment.
+UnusualMark? mark(UnusualRecord r, PayeeChoices? c) => unusualMarkOf(r, c, amountMinor: r.amountMinor, paidAt: r.paidAt);
+
+/// A phone whose notifications always fail.
+class _Throwing extends MemoryNudgeNotifier {
+  @override
+  Future<void> show(ShownNudge n) => throw StateError('no');
+}
+
 Txn pay(
   String id,
   DateTime at,
@@ -83,12 +97,14 @@ void main() {
   late UnusualLog log;
   var clock = now;
 
-  setUp(() {
+  setUp(() async {
     clock = now;
     kv = MemoryKeyValueStore();
     notifier = MemoryNudgeNotifier();
     center = NudgeCenter(prefs: Prefs(kv), store: kv, notifier: notifier, jobs: MemoryJobScheduler(), now: () => clock);
     log = UnusualLog(kv);
+    // Not the first run (see 'the first run records without alerting').
+    await log.markSince(DateTime(2026, 1, 1));
   });
 
   Future<int> run(
@@ -159,8 +175,17 @@ void main() {
     test('a subscription price rise is a price change (T10), not far above usual', () async {
       final plan = [for (var i = 0; i < 4; i++) pay('s$i', DateTime(2026, 8 + i, 15, 9), 14900, 'Stream Plus')];
       final rise = pay('r', now.subtract(const Duration(hours: 2)), 149900, 'Stream Plus');
-      expect(await run([...plan, rise], priceSteps: {'r': 14900}), 1);
-      expect(notifier.shown.single.body, 'Subscription price up from ₹149.');
+      // A price rise alone is not pushed (T10's renewal reminder tells it);
+      // the sheet still shows the mark.
+      expect(await run([...plan, rise], priceSteps: {'r': 14900}), 0);
+      final record = (await log.all())['r']!;
+      expect(record.state, UnusualState.scored);
+      expect(record.reasons, [AnomalyReason.priceChange]);
+      expect(mark(record, null)!.lines, ['Subscription price up from ₹149']);
+      // With another reason it is pushed, saying both.
+      final night = pay('q', DateTime(2026, 12, 15, 3), 149900, 'Stream Plus');
+      expect(await run([...plan, night], priceSteps: {'q': 14900}), 1);
+      expect(notifier.shown.single.body, 'Subscription price up from ₹149. Paid at 03:00.');
     });
 
     test('price steps come from saved subscriptions only', () {
@@ -192,8 +217,8 @@ void main() {
     });
 
     test('a duplicate within 10 minutes; a night payment; a payee usually paid at night is not', () async {
-      final a = pay('a', now.subtract(const Duration(minutes: 20)), 45000, 'Grocer');
-      final b = pay('b', now.subtract(const Duration(minutes: 12)), 45000, 'Grocer');
+      final a = pay('a', now.subtract(const Duration(minutes: 20)), 55000, 'Grocer');
+      final b = pay('b', now.subtract(const Duration(minutes: 12)), 55000, 'Grocer');
       expect(await run([...grocer, a, b]), 1);
       expect(notifier.shown.single.tag, 'unusual:b');
       expect(notifier.shown.single.body, 'Same amount to them minutes before.');
@@ -283,7 +308,77 @@ void main() {
       );
       await kv.write('alert:junk', 'not json');
       await run(const []);
-      expect(kv.entries.keys.where((k) => k.startsWith('alert:')), isEmpty);
+      expect(kv.entries.keys.where((k) => k.startsWith('alert:')), [UnusualLog.sinceKey]);
+    });
+
+    test('the first run records the last 48 hours without alerting; the sheet still marks them', () async {
+      await kv.delete(UnusualLog.sinceKey);
+      final t = pay('n', now.subtract(const Duration(hours: 3)), 1840000, 'New Merchant');
+      expect(await run([t]), 0);
+      expect(notifier.shown, isEmpty);
+      final record = (await log.all())['n']!;
+      expect(record.state, UnusualState.scored);
+      expect(mark(record, null)!.label, 'Unusual: new payee');
+      expect(await log.since(), clock);
+      // The next new payment alerts.
+      clock = clock.add(const Duration(hours: 2));
+      expect(await run([t, pay('m', clock, 1840000, 'Other Merchant')]), 1);
+    });
+
+    test('a provisional reading younger than an hour waits, unrecorded; settled or older, it is scored', () async {
+      Txn reading(String id, Duration age, {bool verified = false}) => Txn(
+        id: id,
+        at: now.subtract(age),
+        title: 'New Merchant',
+        amountMinor: 1840000,
+        category: Category.shopping,
+        verified: verified,
+      );
+      expect(unusualCandidate(reading('a', const Duration(minutes: 59)), now), isFalse);
+      expect(unusualCandidate(reading('a', const Duration(minutes: 59), verified: true), now), isTrue);
+      expect(unusualCandidate(reading('a', const Duration(hours: 1)), now), isTrue);
+      expect(await run([reading('a', const Duration(minutes: 5))]), 0);
+      expect(await log.all(), isEmpty, reason: 'no record: scored when it settles');
+      expect(await run([reading('a', const Duration(minutes: 5), verified: true)]), 1);
+    });
+
+    test('a record about another payment (a txn id reused after a restore) does not count', () async {
+      final old = pay('n', now.subtract(const Duration(hours: 30)), 1840000, 'New Merchant');
+      expect(await run([old]), 1);
+      // The id now names another payment (other time and amount).
+      final reused = pay('n', now.subtract(const Duration(hours: 1)), 2500000, 'Another Shop');
+      expect(mark((await log.all())['n']!, null)!.record.matches(amountMinor: reused.amountMinor, paidAt: reused.at), isFalse);
+      expect(
+        unusualMarkOf((await log.all())['n'], null, amountMinor: reused.amountMinor, paidAt: reused.at),
+        isNull,
+      );
+      expect(await run([reused]), 1);
+      expect(notifier.shown, hasLength(2), reason: 'its own alert, not a duplicate of the old one');
+      expect((await log.all())['n']!.amountMinor, 2500000);
+    });
+
+    test('a rate-limited alert is tried again at the next run; a failing post does not stop the others', () async {
+      final prefs = Prefs(kv);
+      // Ten alerts today already.
+      for (var i = 0; i < NudgeKind.unusual.rateLimit; i++) {
+        await center.post(
+          Nudge(kind: NudgeKind.unusual, title: 't', body: 'b', dedupeKey: 'x$i', createdAt: clock),
+        );
+      }
+      final t = pay('n', now.subtract(const Duration(hours: 2)), 1840000, 'New Merchant');
+      await run([t]);
+      expect((await log.all())['n']!.state, UnusualState.sending);
+      clock = clock.add(const Duration(days: 1));
+      await run([t]);
+      expect((await log.all())['n']!.state, UnusualState.sent);
+      expect(notifier.shown.last.tag, 'unusual:n');
+
+      final failing = NudgeCenter(prefs: prefs, store: kv, notifier: _Throwing(), jobs: MemoryJobScheduler(), now: () => clock);
+      final a = pay('a', clock.subtract(const Duration(hours: 2)), 1840000, 'Shop A');
+      final b = pay('b', clock.subtract(const Duration(hours: 1)), 1840000, 'Shop B');
+      await UnusualAlerts(log: log, center: failing).run([a, b], const {}, rules: const UnusualRules(), now: clock);
+      final records = await log.all();
+      expect((records['a']!.state, records['b']!.state), (UnusualState.sending, UnusualState.sending));
     });
 
     test('settings give the rules', () async {
@@ -307,11 +402,11 @@ void main() {
       final ref = t.payeeRef!;
       await run([...grocer, t]);
       final record = (await log.all())['x']!;
-      expect(unusualMarkOf(record, null)!.label, 'Unusual: far above usual');
+      expect(mark(record, null)!.label, 'Unusual: far above usual');
 
       await acceptUnusual(payees, ref, record.reasons, record.amountMinor);
       expect(payees.choices[ref]!.fineUpTo, {AnomalyReason.farAboveUsual: 150000});
-      expect(unusualMarkOf(record, payees.choices[ref]), isNull);
+      expect(mark(record, payees.choices[ref]), isNull);
       // A larger one alerts again; the same one does not.
       clock = clock.add(const Duration(days: 1));
       final same = pay('y', clock.subtract(const Duration(minutes: 1)), 150000, 'Grocer');
@@ -321,7 +416,7 @@ void main() {
 
       await restoreUnusual(payees, ref, record.reasons, PayeeChoices.none);
       expect(payees.choices[ref]!.fine, isEmpty);
-      expect(unusualMarkOf(record, payees.choices[ref])!.reasons, [AnomalyReason.farAboveUsual]);
+      expect(mark(record, payees.choices[ref])!.reasons, [AnomalyReason.farAboveUsual]);
 
       // Odd hour: the payee is allowed at night; no amount kept.
       final night = pay('o', DateTime(2026, 12, 16, 3), 90000, 'Grocer');
@@ -329,6 +424,29 @@ void main() {
       expect(payees.choices[ref]!.fine, {AnomalyReason.oddHour});
       expect(payees.choices[ref]!.fineUpTo, isEmpty);
       expect(await run([...grocer, night], choices: payees.choices), 0);
+    });
+
+    test('a later "fine" on a smaller charge never lowers the amount accepted; a repeat keeps its amount', () async {
+      final payees = _Payees();
+      final ref = PayeeRef.named('Grocer', credit: false)!;
+      await acceptUnusual(payees, ref, [AnomalyReason.farAboveUsual], 5000000, current: payees.choices[ref]);
+      await acceptUnusual(payees, ref, [AnomalyReason.farAboveUsual], 4000000, current: payees.choices[ref]);
+      expect(payees.choices[ref]!.fineUpTo, {AnomalyReason.farAboveUsual: 5000000});
+      await acceptUnusual(payees, ref, [AnomalyReason.farAboveUsual], 6000000, current: payees.choices[ref]);
+      expect(payees.choices[ref]!.fineUpTo, {AnomalyReason.farAboveUsual: 6000000});
+
+      await acceptUnusual(payees, ref, [AnomalyReason.duplicate], 59900, current: payees.choices[ref]);
+      expect(payees.choices[ref]!.fineUpTo[AnomalyReason.duplicate], 59900);
+      final r = UnusualRecord(
+        txnId: 'd',
+        state: UnusualState.sent,
+        at: now,
+        paidAt: now,
+        amountMinor: 59900,
+        reasons: const [AnomalyReason.duplicate],
+      );
+      expect(unusualFineNote(mark(r, null)!, 'Grocer'), 'Repeats up to ₹599 to Grocer are fine from now on.');
+      expect(mark(r, payees.choices[ref]), isNull);
     });
 
     test('from the notification: the tap goes through the inbox and the nudge actions job', () async {
@@ -410,6 +528,50 @@ void main() {
     await t.pumpWidget(MaterialApp(theme: buildTheme(Brightness.dark), home: Scaffold(body: UnusualCard(amazon.unusual!))));
     expect(find.text('Unusual: new payee'), findsOneWidget);
     expect(find.text('This is fine'), findsNothing);
+  });
+
+  testWidgets('opening an unusual payment from outside takes its alert back ("Open" keeps it in the shade)', (t) async {
+    t.view.physicalSize = const Size(412 * 2, 900 * 2);
+    t.view.devicePixelRatio = 2;
+    addTearDown(t.view.reset);
+    final kv = MemoryKeyValueStore();
+    final prefs = Prefs(kv);
+    final notifier = MemoryNudgeNotifier();
+    final center = NudgeCenter(prefs: prefs, store: kv, notifier: notifier, jobs: MemoryJobScheduler());
+    final source = SampleMoneySource(SampleState.data, prefs);
+    final money = MoneyModel(source);
+    final links = StaticLinks();
+    addTearDown(() {
+      links.dispose();
+      money.dispose();
+      source.dispose();
+      prefs.dispose();
+    });
+    final opener = RouteOpener(
+      money: money,
+      details: source,
+      decisions: source,
+      splits: source,
+      entries: source,
+      payees: source,
+      nudges: center,
+      openSettings: (_, {section}) {},
+    );
+    await t.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: AppShell(
+          pages: (go) => [for (final n in ['T0', 'T1', 'T2', 'T3']) Center(child: Text(n))],
+          links: links,
+          onRoute: opener.call,
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    links.open(const TxnRoute('sample-8'));
+    await t.pumpAndSettle();
+    expect(find.text('Unusual: new payee'), findsOneWidget);
+    expect(notifier.cancelled, [NudgeCenter.notificationId(NudgeKind.unusual, 'unusual:sample-8')]);
   });
 
   test('records round-trip through JSON', () {

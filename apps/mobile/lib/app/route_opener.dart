@@ -13,6 +13,8 @@ import 'budgets.dart';
 import 'card_bills.dart';
 import 'entry_actions.dart';
 import 'money_source.dart';
+import 'nudges/nudge.dart';
+import 'nudges/nudge_center.dart';
 import 'insights.dart' show personKey;
 import 'payee_memory.dart';
 import 'people.dart';
@@ -23,6 +25,7 @@ import 'routes.dart';
 import 'snapshot.dart';
 import 'split_actions.dart';
 import 'txn_detail.dart';
+import 'unusual_charges.dart' show unusualTagOf;
 
 /// Opens what a route names over the tab the shell switched to: a sheet
 /// (add, a payment, its split), the Budgets or Subscriptions page or Settings. Shared by the device app and
@@ -45,6 +48,7 @@ class RouteOpener {
     this.bills,
     this.activity,
     this.reminders,
+    this.nudges,
     this.now,
   });
 
@@ -68,6 +72,10 @@ class RouteOpener {
 
   /// Where Activity's page takes its route from (its day or week, filter).
   final RouteFocus<ActivityRoute>? activity;
+
+  /// Notifications: a payment opened from outside (an unusual charge's
+  /// "Open" button keeps its notification; T17) takes its alert back.
+  final NudgeCenter? nudges;
 
   /// Pushes Settings, scrolled to [section] when given.
   final void Function(BuildContext context, {String? section}) openSettings;
@@ -119,6 +127,14 @@ class RouteOpener {
         final data = await _data();
         final txn = data == null ? null : _txn(data, id);
         if (data == null || txn == null || !context.mounted) return;
+        if (nudges case final center? when txn.unusual != null) {
+          try {
+            await center.cancel(NudgeKind.unusual, unusualTagOf(id));
+          } on Object catch (e) {
+            debugPrint('Unusual alert not taken back: ${e.runtimeType}');
+          }
+          if (!context.mounted) return;
+        }
         // A question about its category (ask once) opens the picker.
         await _sheet(context, data, txn, openCategory: section == TxnSection.category);
       case SplitRoute(:final txnId):

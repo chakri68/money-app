@@ -62,6 +62,7 @@ class _DeviceShellState extends State<DeviceShell> {
     bills: _session.source,
     activity: _activity,
     reminders: _session.source.reminders,
+    nudges: _session.nudges,
     openSettings: _openSettings,
   );
 

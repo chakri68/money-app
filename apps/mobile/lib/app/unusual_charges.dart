@@ -14,11 +14,12 @@
 /// setting) never alerts about an old payment, a cut run resumes, and a
 /// restored backup (which carries the records) never alerts again. Only
 /// payments from the last [unusualWindow] are scored: a history import or a
-/// restore never floods.
+/// restore never floods; the very first run records without alerting.
 library;
 
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:money_domain/money_domain.dart' show formatInr;
 
 import 'insights.dart';
@@ -42,7 +43,14 @@ const unusualKeptFor = Duration(days: 35);
 /// The id of the "This is fine" button.
 const unusualFineAction = 'fine';
 
-/// A nudge's tag and dedupe key: one per payment.
+/// An unverified payment this young is not scored yet: the model's live
+/// read (within the capture's live window, `ai_read.dart`'s `liveWindow`)
+/// may still change its payee or amount, and it chains the insights job,
+/// which then scores the settled reading.
+const unusualSettleWait = Duration(hours: 1);
+
+/// A nudge's tag: one per payment (its dedupe key adds the payment's time,
+/// so a txn id reused after a restore is a new alert).
 const unusualTagPrefix = 'unusual:';
 String unusualTagOf(String txnId) => '$unusualTagPrefix$txnId';
 String? txnOfUnusualTag(String tag) => tag.startsWith(unusualTagPrefix) ? tag.substring(unusualTagPrefix.length) : null;
@@ -57,11 +65,14 @@ UnusualRules unusualRulesOf(PrefValues values) => UnusualRules(
 /// Whether [t] is a payment that may be scored at [now]: money the owner
 /// paid (never received, never a transfer such as a card bill), with an id,
 /// made in the last [unusualWindow] (a little ahead of [now] is a clock
-/// skew), and not entered or changed by hand (the owner knows about it:
-/// cash, an entry merged with a message).
+/// skew), not entered or changed by hand (the owner knows about it: cash,
+/// an entry merged with a message), and not a provisional reading younger
+/// than [unusualSettleWait] (not yet: no record is saved, a later run
+/// scores it).
 bool unusualCandidate(Txn t, DateTime now) {
   if (t.id == null || t.credit || t.transfer || t.entry != null) return false;
   final age = now.difference(t.at);
+  if (!t.verified && age < unusualSettleWait) return false;
   return age < unusualWindow && age > const Duration(minutes: -10);
 }
 
@@ -129,6 +140,11 @@ final class UnusualRecord {
   final int? newPayeeMinMinor;
 
   bool get high => reasons.isNotEmpty;
+
+  /// The record is about [t] as listed now: same amount and time (a txn id
+  /// reused after a restore, or a re-read amount, is another payment).
+  bool matches({required int amountMinor, required DateTime paidAt}) =>
+      amountMinor == this.amountMinor && paidAt.millisecondsSinceEpoch == this.paidAt.millisecondsSinceEpoch;
 
   PayeeRef? get payee =>
       payeeKey == null ? null : PayeeRef.named(payeeKey, credit: false, raw: payeeRaw);
@@ -200,10 +216,27 @@ class UnusualLog {
 
   static const prefix = 'alert:';
 
+  /// When scoring started on this phone (or the backup's): `{"at": ms}`.
+  /// Absent: the first run, which records without alerting.
+  static const sinceKey = 'alert:since';
+
   Future<Map<String, UnusualRecord>> all() async => {
     for (final MapEntry(:key, :value) in (await _store.read(prefix)).entries)
-      key.substring(prefix.length): ?_decode(key.substring(prefix.length), value),
+      if (key != sinceKey) key.substring(prefix.length): ?_decode(key.substring(prefix.length), value),
   };
+
+  Future<DateTime?> since() async {
+    try {
+      return switch (jsonDecode((await _store.read(sinceKey))[sinceKey] ?? 'null')) {
+        {'at': final int at} => DateTime.fromMillisecondsSinceEpoch(at),
+        _ => null,
+      };
+    } on FormatException {
+      return null;
+    }
+  }
+
+  Future<void> markSince(DateTime now) => _store.write(sinceKey, jsonEncode({'at': now.millisecondsSinceEpoch}));
 
   Future<void> save(UnusualRecord r) => _store.write('$prefix${r.txnId}', jsonEncode(r.toJson()));
 
@@ -211,6 +244,7 @@ class UnusualLog {
   /// unreadable ones.
   Future<void> prune(DateTime now) async {
     for (final MapEntry(:key, :value) in (await _store.read(prefix)).entries) {
+      if (key == sinceKey) continue;
       final r = _decode(key.substring(prefix.length), value);
       if (r == null || now.difference(r.at) > unusualKeptFor) await _store.delete(key);
     }
@@ -240,11 +274,17 @@ FineReasons fineReasonsOf(PayeeChoices? choices) =>
 
 /// Scores the new payments and alerts about unusual ones: the insights
 /// job's step after its run. Each candidate ([unusualCandidate]) without a
-/// record is scored by insights against every listed payment, the owner's
-/// accepted reasons and the thresholds; the record is saved first, then an
-/// unusual one is posted and marked sent. A record left `sending` (a cut
-/// run) is posted again: `NudgeCenter` shows it once. Oldest first, so of
-/// two equal charges the second is the duplicate.
+/// record about it ([UnusualRecord.matches]) is scored by insights against
+/// every listed payment, the owner's accepted reasons and the thresholds;
+/// the record is saved first, then an unusual one is posted and marked
+/// sent. Recorded without an alert (`scored`, reasons kept for the sheet):
+/// everything on the very first run (no [UnusualLog.since]: an upgrade or a
+/// first import would alert about two days of "new" payees), and a price
+/// rise alone (the renewal reminder's price-rise message tells it, T10). A
+/// record left `sending` (a cut run, a rate limit) is posted again until it
+/// leaves the window; `NudgeCenter` shows it once. Oldest first, so of two
+/// equal charges the later is the duplicate. A post that fails is logged
+/// (type only) and tried at the next run; the others go on.
 class UnusualAlerts {
   const UnusualAlerts({required this.log, required this.center});
   final UnusualLog log;
@@ -258,6 +298,7 @@ class UnusualAlerts {
     Map<String, int> priceSteps = const {},
     required DateTime now,
   }) async {
+    final first = await log.since() == null;
     final records = await log.all();
     final payments = paymentsOf(txns);
     final byId = {for (final p in payments) p.id: p};
@@ -269,6 +310,7 @@ class UnusualAlerts {
     for (final t in candidates) {
       final id = t.id!;
       var record = records[id];
+      if (record != null && !record.matches(amountMinor: t.amountMinor, paidAt: t.at)) record = null;
       if (record == null) {
         final payee = t.payeeRef;
         final score = scoreUnusual(
@@ -279,9 +321,10 @@ class UnusualAlerts {
           fine: fineReasonsOf(payee == null ? null : choices[payee]),
           priceBeforeMinor: priceSteps[id],
         );
+        final priceOnly = score.reasons.every((r) => r == AnomalyReason.priceChange);
         record = UnusualRecord(
           txnId: id,
-          state: score.high ? UnusualState.sending : UnusualState.scored,
+          state: score.high && !first && !priceOnly ? UnusualState.sending : UnusualState.scored,
           at: now,
           paidAt: t.at,
           amountMinor: t.amountMinor,
@@ -296,10 +339,17 @@ class UnusualAlerts {
         await log.save(record);
       }
       if (record.state != UnusualState.sending) continue;
-      await center.post(unusualNudge(record, now: now));
-      posted++;
-      await log.save(record.withState(UnusualState.sent));
+      try {
+        final outcome = await center.post(unusualNudge(record, now: now));
+        posted++;
+        // Rate limited: tried again at the next run (within the window).
+        if (outcome == NudgeOutcome.rateLimited) continue;
+        await log.save(record.withState(UnusualState.sent));
+      } on Object catch (e) {
+        debugPrint('Unusual alert not posted: ${e.runtimeType}');
+      }
     }
+    if (first) await log.markSince(now);
     await log.prune(now);
     return posted;
   }
@@ -312,7 +362,8 @@ Nudge unusualNudge(UnusualRecord r, {required DateTime now}) => Nudge(
   kind: NudgeKind.unusual,
   title: '${amountText(r.amountMinor)} ${r.title == null ? 'paid' : 'at ${r.title}'}',
   body: '${unusualLines(r).join('. ')}.',
-  dedupeKey: unusualTagOf(r.txnId),
+  dedupeKey: '${unusualTagOf(r.txnId)}:${r.paidAt.millisecondsSinceEpoch}',
+  tag: unusualTagOf(r.txnId),
   route: TxnRoute(r.txnId),
   createdAt: now,
   priority: NudgePriority.high,
@@ -374,16 +425,28 @@ final class UnusualMark {
 /// What "This is fine" on [mark] (a payment to [payee]) means from now on.
 String unusualFineNote(UnusualMark mark, String payee) {
   final r = mark.reasons;
-  if (r.any((x) => x.coversAmount)) return 'Only a larger amount to $payee will alert again.';
+  if (r.contains(AnomalyReason.farAboveUsual) || r.contains(AnomalyReason.priceChange)) {
+    return 'Only a larger amount to $payee will alert again.';
+  }
+  if (r.contains(AnomalyReason.duplicate)) {
+    return 'Repeats up to ${amountText(mark.record.amountMinor)} to $payee are fine from now on.';
+  }
   if (r.contains(AnomalyReason.newPayee)) return '$payee is a known payee now.';
   if (r.contains(AnomalyReason.oddHour)) return 'Paying $payee at night is fine from now on.';
-  return 'Repeated payments to $payee are fine from now on.';
+  return 'Noted.';
 }
 
-/// [r]'s mark given what the owner accepted for its payee ([choices]); null
-/// when nothing unusual is left (never unusual, or every reason accepted).
-UnusualMark? unusualMarkOf(UnusualRecord? r, PayeeChoices? choices) {
-  if (r == null || !r.high) return null;
+/// [r]'s mark on the payment of [amountMinor] at [paidAt] given what the
+/// owner accepted for its payee ([choices]); null when the record is about
+/// another payment ([UnusualRecord.matches]) or nothing unusual is left
+/// (never unusual, or every reason accepted).
+UnusualMark? unusualMarkOf(
+  UnusualRecord? r,
+  PayeeChoices? choices, {
+  required int amountMinor,
+  required DateTime paidAt,
+}) {
+  if (r == null || !r.high || !r.matches(amountMinor: amountMinor, paidAt: paidAt)) return null;
   final fine = fineReasonsOf(choices);
   final open = [
     for (final reason in r.reasons)
@@ -393,11 +456,21 @@ UnusualMark? unusualMarkOf(UnusualRecord? r, PayeeChoices? choices) {
 }
 
 /// "This is fine" for [reasons] of a payment of [amountMinor] to [payee]:
-/// each becomes fine in payee memory; the amount reasons keep the amount
-/// (only a larger one alerts again), a new payee becomes known, an odd hour
-/// is allowed for them, a duplicate too.
-Future<void> acceptUnusual(PayeeActions payees, PayeeRef payee, Iterable<AnomalyReason> reasons, int amountMinor) async {
+/// each becomes fine in payee memory; the amount reasons (far above usual,
+/// a price rise, a repeat) keep the amount (only a larger one alerts again),
+/// a new payee becomes known, an odd hour is allowed for them. A reason
+/// [current] already covers at this amount is left as it is (a later
+/// "fine" on a smaller charge never lowers an amount accepted).
+Future<void> acceptUnusual(
+  PayeeActions payees,
+  PayeeRef payee,
+  Iterable<AnomalyReason> reasons,
+  int amountMinor, {
+  PayeeChoices? current,
+}) async {
+  final covered = fineReasonsOf(current);
   for (final r in reasons) {
+    if (covered.covers(r, amountMinor)) continue;
     await payees.setFine(payee, r, fine: true, amountMinor: r.coversAmount ? amountMinor : null);
   }
 }
@@ -427,9 +500,13 @@ Future<void> unusualAnswered(NudgeCenter center, String txnId, {NudgeActionInbox
 /// "This is fine" on the notification (the `nudgeAction` job): the
 /// payment's record says which payee, reasons and amount. Idempotent.
 final class UnusualFineAnswers implements NudgeActionHandler {
-  const UnusualFineAnswers(this.payees, this.log);
+  const UnusualFineAnswers(this.payees, this.log, {this.choicesOf});
   final PayeeActions payees;
   final UnusualLog log;
+
+  /// The payee's stored choices now (so an amount accepted is never
+  /// lowered); null: none known.
+  final Future<PayeeChoices?> Function(PayeeRef payee)? choicesOf;
 
   @override
   Future<void> apply(TappedAction tap) async {
@@ -438,6 +515,6 @@ final class UnusualFineAnswers implements NudgeActionHandler {
     final r = (await log.all())[id];
     final payee = r?.payee;
     if (r == null || payee == null || !r.high) return;
-    await acceptUnusual(payees, payee, r.reasons, r.amountMinor);
+    await acceptUnusual(payees, payee, r.reasons, r.amountMinor, current: await choicesOf?.call(payee));
   }
 }

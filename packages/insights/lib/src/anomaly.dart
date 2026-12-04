@@ -22,8 +22,9 @@ enum AnomalyReason {
   /// usually paid then (only when [Payment.timeKnown]).
   oddHour,
 
-  /// The same payee and amount as an earlier payment within
-  /// [UnusualRules.duplicateWindow].
+  /// The same payee and amount (at least [UnusualRules.duplicateMinMinor])
+  /// as an earlier payment within [UnusualRules.duplicateWindow], both with
+  /// a real time of day, and no refund of that amount from them between.
   duplicate,
 
   /// A subscription's renewal at a higher price than before (reported
@@ -35,8 +36,9 @@ enum AnomalyReason {
   static const byStrength = [newPayee, farAboveUsual, priceChange, duplicate, oddHour];
 
   /// Reasons whose "this is fine" covers an amount (only a larger one is
-  /// unusual again).
-  bool get coversAmount => this == farAboveUsual || this == priceChange;
+  /// unusual again): a double charge of ₹299 accepted never hides one of
+  /// ₹25,000.
+  bool get coversAmount => this == farAboveUsual || this == priceChange || this == duplicate;
 }
 
 /// The thresholds (the app's settings, with these defaults).
@@ -52,6 +54,7 @@ final class UnusualRules {
     this.oddHourMinMinor = 50000,
     this.nightRegularCount = 2,
     this.duplicateWindow = const Duration(minutes: 10),
+    this.duplicateMinMinor = 50000,
   }) : assert(multiple >= 1),
        assert(oddFromMinute < oddToMinute);
 
@@ -83,8 +86,11 @@ final class UnusualRules {
   /// paid at night: not unusual then.
   final int nightRegularCount;
 
-  /// Two payments to one payee of one amount this close are a duplicate.
+  /// Two payments to one payee of one amount this close are a duplicate ...
   final Duration duplicateWindow;
+
+  /// ... from this amount (₹500): two teas or two auto rides are not.
+  final int duplicateMinMinor;
 
   bool _odd(Payment p) {
     if (!p.timeKnown) return false;
@@ -182,6 +188,17 @@ UnusualCharge scoreUnusual(
           for (final p in history)
             if (p.payeeKey == key && p.flow == payment.flow && p.id != payment.id && byTime(p, payment) < 0) p,
         ]..sort(byTime));
+  // A refund of the amount from them between two equal charges: a retry.
+  bool refundedBetween(Payment first) =>
+      key != null &&
+      history.any(
+        (p) =>
+            p.payeeKey == key &&
+            p.flow == MoneyFlow.income &&
+            p.amountMinor == payment.amountMinor &&
+            byTime(first, p) < 0 &&
+            byTime(p, payment) < 0,
+      );
   final amount = payment.amountMinor;
   final usual = earlier.isEmpty ? null : medianOf(earlier.map((p) => p.amountMinor));
   final found = <AnomalyReason>{};
@@ -197,12 +214,14 @@ UnusualCharge scoreUnusual(
     if (amount >= threshold) found.add(AnomalyReason.farAboveUsual);
   }
   String? duplicateOf;
-  for (final p in earlier.reversed) {
-    if (payment.at.difference(p.at) > rules.duplicateWindow) break;
-    if (p.amountMinor == amount) {
-      duplicateOf = p.id;
-      found.add(AnomalyReason.duplicate);
-      break;
+  if (payment.timeKnown && amount >= rules.duplicateMinMinor) {
+    for (final p in earlier.reversed) {
+      if (payment.at.difference(p.at) > rules.duplicateWindow) break;
+      if (p.amountMinor == amount && p.timeKnown && !refundedBetween(p)) {
+        duplicateOf = p.id;
+        found.add(AnomalyReason.duplicate);
+        break;
+      }
     }
   }
   if (rules.oddHour && amount >= rules.oddHourMinMinor && rules._odd(payment)) {

@@ -111,7 +111,11 @@ Future<void> runAppJob(
             handlers: {
               NudgeKind.billDue: BillPaidAnswers(payees),
               NudgeKind.settled: PaybackUndoAnswers(payees.paybacks),
-              NudgeKind.unusual: UnusualFineAnswers(payees, UnusualLog(CaptureKeyValueStore(api))),
+              NudgeKind.unusual: UnusualFineAnswers(
+                payees,
+                UnusualLog(CaptureKeyValueStore(api)),
+                choicesOf: (p) async => (await payeeChoicesOf(store, [p]))[p],
+              ),
               NudgeKind.askCategory: AskCategoryAnswers(
                 payees,
                 choicesOf: (p) async => (await payeeChoicesOf(store, [p]))[p],

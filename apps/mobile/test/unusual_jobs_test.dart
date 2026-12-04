@@ -48,13 +48,15 @@ void main() {
   late NudgeCenter nudges;
   late DateTime now;
 
-  setUp(() {
+  setUp(() async {
     store = LedgerStore.open(NativeDatabase.memory(), clock: () => now);
     api = _Api();
     jobs = MemoryJobScheduler();
     notifier = MemoryNudgeNotifier();
     now = DateTime(2026, 12, 15, 12);
     nudges = NudgeCenter(prefs: prefsOf(api), store: api.kv, notifier: notifier, jobs: jobs, now: () => now);
+    // Not the first run (which records without alerting).
+    await UnusualLog(api.kv).markSince(DateTime(2026, 1, 1));
   });
   tearDown(() => store.close());
 

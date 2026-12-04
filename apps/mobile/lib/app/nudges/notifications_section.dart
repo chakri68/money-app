@@ -214,7 +214,7 @@ class _NotificationsSectionState extends State<NotificationsSection> {
           contentPadding: EdgeInsets.zero,
           title: const Text('Quiet hours'),
           subtitle: Text(
-            'Other alerts are held until quiet hours end. New payments still show.',
+            'Other alerts are held until quiet hours end. Payments and unusual charges still show.',
             style: t.bodySmall?.copyWith(color: muted),
           ),
           value: quiet.on,

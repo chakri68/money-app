@@ -270,6 +270,8 @@ class SampleMoneySource extends ChangeNotifier
               unusual: () => unusualMarkOf(
                 sampleUnusual[t.id],
                 t.payeeRef == null ? null : _payees[t.payeeRef],
+                amountMinor: t.amountMinor,
+                paidAt: t.at,
               ),
             ),
     ];
@@ -481,7 +483,7 @@ class SampleMoneySource extends ChangeNotifier
     final (payee, mark) = (txn.payeeRef, txn.unusual);
     if (payee == null || mark == null) return () async {};
     final before = _payees[payee] ?? PayeeChoices.none;
-    await acceptUnusual(this, payee, mark.reasons, txn.amountMinor);
+    await acceptUnusual(this, payee, mark.reasons, txn.amountMinor, current: before);
     return () => restoreUnusual(this, payee, mark.reasons, before);
   }
 

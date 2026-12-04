@@ -90,8 +90,9 @@ enum NudgeKind {
   ),
 
   /// A charge unlike your usual ones (T17, `unusual_charges.dart`): once
-  /// per payment, with "This is fine" and "Open". Held in quiet hours (the
-  /// payment's own notification already showed at once).
+  /// per payment, with "This is fine" and "Open". Shows at once, also in
+  /// quiet hours (the owner's decision, 2026-12-04: possible fraud does not
+  /// wait for the morning).
   unusual(
     label: 'Unusual charges',
     detail: 'A new payee over a limit, far above usual, a possible duplicate or an odd hour.',
@@ -99,7 +100,7 @@ enum NudgeKind {
     dedupeFor: Duration(days: 30),
     rateLimit: 10,
     rateWindow: Duration(days: 1),
-    staleAfter: Duration(days: 2),
+    quietHours: false,
     live: true,
   ),
 

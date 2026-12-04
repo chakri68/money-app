@@ -134,14 +134,17 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
 - **Unusual charge alerts on the phone** (T17): make one real payment
   that should alert (a new shop over ₹2,000, or lower the new-payee
   minimum in Settings → Notifications → Unusual charges to ₹500 first):
-  within a minute of the bank SMS "₹X at <payee>" shows with "This is fine"
+  within a minute of the bank SMS (or once the model has read it; up to
+  an hour for a format it has not confirmed) "₹X at <payee>" shows with "This is fine"
   and "Open" (lock screen: "Check a recent charge", nothing else); "Open"
   and a tap open the payment, whose sheet shows "Unusual: new payee". Tap
   "This is fine" on the notification from the lock screen: the
   notification goes and the sheet's mark is gone after the next load; on
   another alert use the sheet's "This is fine", then Undo (the mark is
-  back). Quiet hours hold an alert until they end. Restore a backup made
-  just after an alert: no second alert.
+  back). An alert shows at once in quiet hours too. "Open" takes the
+  notification away. The first run after installing alerts nothing (it
+  records the last two days). Restore a backup made just after an alert:
+  no second alert.
 - **A UPI QR image with a reminder** (T12 review I2): send a QR of the same
   `upi://pay` link as an image with the text (`ACTION_SEND` image/png with
   `EXTRA_TEXT`, a `FileProvider` URI with a read grant), since GPay,

@@ -128,7 +128,12 @@ Future<MoneySnapshot> snapshotFromLedger(
         transfer: paysCard != null,
         split: txnSplitOf(stored[t.id]),
         payback: paid.paidBack[t.id],
-        unusual: unusualMarkOf(unusual[t.id], payee == null ? null : payeeChoices[payee]),
+        unusual: unusualMarkOf(
+          unusual[t.id],
+          payee == null ? null : payeeChoices[payee],
+          amountMinor: t.amountMinor,
+          paidAt: at,
+        ),
         entry: entry == null
             ? null
             : TxnEntry(id: entry.messageId, payee: entry.payee, accountId: entry.accountId, note: entry.note),
@@ -1445,7 +1450,7 @@ class LedgerMoneySource extends ChangeNotifier
     final (payee, mark, id) = (txn.payeeRef, txn.unusual, txn.id);
     if (payee == null || mark == null || id == null) return () async {};
     final before = (await _read((store) => payeeChoicesOf(store, [payee])))[payee] ?? PayeeChoices.none;
-    await acceptUnusual(this, payee, mark.reasons, txn.amountMinor);
+    await acceptUnusual(this, payee, mark.reasons, txn.amountMinor, current: before);
     if (nudges case final center?) await unusualAnswered(center, id, taps: taps);
     return () => restoreUnusual(this, payee, mark.reasons, before);
   }

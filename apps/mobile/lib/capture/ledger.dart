@@ -1,12 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:money_ingestion/money_ingestion.dart';
 import 'package:money_storage/money_storage.dart';
 
+import '../app/backup/backup_state.dart';
 import 'capture_api.dart';
 import 'track_from.dart';
 
@@ -23,17 +25,136 @@ final _ledgerName = RegExp(r'^ledger(-[0-9]{1,20})?\.db$');
 /// open it. Refuses to open it unencrypted. Which file and key come together
 /// from [CaptureApi.ledgerTarget]; once the file a restore wrote opened, the
 /// one it replaced is deleted (T16). [directory] overrides the documents
-/// directory (tests).
+/// directory (tests). Every write goes through a [LedgerWriteGate]: none
+/// while a restore runs, none to a file a restore replaced.
 Future<LedgerStore> openLedger(CaptureApi api, {Directory? directory}) async {
   final target = await api.ledgerTarget();
   if (!_ledgerName.hasMatch(target.name)) throw StateError('bad ledger name');
   final dir = directory?.path ?? await api.ledgerDirectory();
   final file = File('$dir/${target.name}');
-  final store = await LedgerStore.openReady(
-    () => NativeDatabase.createInBackground(file, setup: (db) => prepareLedgerConnection(db, hexKey: target.key)),
-  );
+  final gate = LedgerWriteGate(api, target.name);
+  final store = await LedgerStore.openReady(() => ledgerConnection(file.path, target.key).interceptWith(gate));
+  // Opening (creating, migrating) is not gated: a screen still reads while
+  // a restore runs.
+  gate.armed = true;
   if (target.previous case final previous? when previous != target.name) await _dropReplaced(api, dir, previous);
+  await _sweepOrphans(api, dir, target);
   return store;
+}
+
+/// An encrypted ledger connection on a background isolate. Top-level, so
+/// the isolate is sent only the path and key (a closure would carry its
+/// whole scope).
+QueryExecutor ledgerConnection(String path, String hexKey) =>
+    NativeDatabase.createInBackground(File(path), setup: (db) => prepareLedgerConnection(db, hexKey: hexKey));
+
+/// How long a [LedgerWriteGate] trusts its last look: the restore waits
+/// this long between closing the gate and switching, so no write checked
+/// before the gate closed reaches the old file after the switch.
+const ledgerGateTtl = Duration(seconds: 1);
+
+/// A ledger write refused: a restore is running, or this ledger was
+/// replaced by one. Nothing was written; try again in a moment.
+class LedgerBusy implements Exception {
+  const LedgerBusy();
+  @override
+  String toString() => 'LedgerBusy';
+}
+
+/// The one gate every ledger write passes ([openLedger]): while a restore
+/// runs (`restore:run` saved as running, from the owner's confirm on) and
+/// on a ledger file that is no longer the pointer's, each write throws
+/// [LedgerBusy] (inside a transaction: the transaction rolls back). So the
+/// screens and jobs never write to the old file around a restore's switch,
+/// where it would be lost. Looks again at most every [ledgerGateTtl].
+/// Reads are never gated. No platform (tests): open.
+class LedgerWriteGate extends QueryInterceptor {
+  LedgerWriteGate(this._api, this._name);
+  final CaptureApi _api;
+  final String _name;
+
+  /// Off while the store opens (migrations), on after.
+  bool armed = false;
+  DateTime? _okUntil;
+
+  Future<void> _check() async {
+    if (!armed) return;
+    final now = DateTime.now();
+    if (_okUntil case final until? when now.isBefore(until)) return;
+    try {
+      final stored = (await _api.aiGet(BackupLog.restoreKey))[BackupLog.restoreKey];
+      if (stored != null && _running(stored)) throw const LedgerBusy();
+      if ((await _api.ledgerTarget()).name != _name) throw const LedgerBusy();
+    } on MissingPluginException {
+      // No platform side (tests, previews): nothing to restore.
+    }
+    _okUntil = now.add(ledgerGateTtl);
+  }
+
+  static bool _running(String json) {
+    try {
+      return RestoreRun.fromJson(jsonDecode(json))?.phase.running ?? false;
+    } on FormatException {
+      return false;
+    }
+  }
+
+  static bool _reads(String statement) {
+    final s = statement.trimLeft().toUpperCase();
+    return s.startsWith('SELECT') || s.startsWith('PRAGMA');
+  }
+
+  @override
+  Future<int> runInsert(QueryExecutor executor, String statement, List<Object?> args) async {
+    await _check();
+    return executor.runInsert(statement, args);
+  }
+
+  @override
+  Future<int> runUpdate(QueryExecutor executor, String statement, List<Object?> args) async {
+    await _check();
+    return executor.runUpdate(statement, args);
+  }
+
+  @override
+  Future<int> runDelete(QueryExecutor executor, String statement, List<Object?> args) async {
+    await _check();
+    return executor.runDelete(statement, args);
+  }
+
+  @override
+  Future<void> runBatched(QueryExecutor executor, BatchedStatements statements) async {
+    await _check();
+    return executor.runBatched(statements);
+  }
+
+  @override
+  Future<void> runCustom(QueryExecutor executor, String statement, List<Object?> args) async {
+    if (!_reads(statement)) await _check();
+    return executor.runCustom(statement, args);
+  }
+}
+
+/// Ledger files that are neither the pointer's nor the one it replaced, a
+/// day old (a restore cut off long ago left them): deleted after a good
+/// open, unless a restore is running (it may be writing one). Never throws.
+Future<void> _sweepOrphans(CaptureApi api, String dir, LedgerTarget target) async {
+  try {
+    final stored = (await api.aiGet(BackupLog.restoreKey))[BackupLog.restoreKey];
+    if (stored != null && LedgerWriteGate._running(stored)) return;
+    final now = DateTime.now();
+    for (final f in Directory(dir).listSync().whereType<File>()) {
+      final name = f.uri.pathSegments.last;
+      final base = name.replaceFirst(RegExp(r'-(wal|shm|journal)$'), '');
+      if (!_ledgerName.hasMatch(base) || base == target.name || base == target.previous) continue;
+      if (now.difference(f.lastModifiedSync()) < const Duration(days: 1)) continue;
+      f.deleteSync();
+    }
+  } on MissingPluginException {
+    // No platform side (tests).
+  } on Object catch (e) {
+    debugPrint('Old ledger files not swept: ${e.runtimeType}');
+  }
 }
 
 /// Deletes the ledger file a restore replaced (and its journal files), now

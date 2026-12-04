@@ -10,12 +10,18 @@ import '../../app/theme.dart';
 /// → local model → done. Every step can be skipped (the app works with no
 /// SMS access, no import and no model; Settings does each later); only the
 /// last step's Start ends setup, through [SetupActions.finish], and then
-/// [onDone]. Back goes to the previous step (the system back too).
+/// [onDone]. Back goes to the previous step (the system back too). A
+/// restore from a backup (offered on the first step) brings back the
+/// payments, settings and Track-from date, then setup carries on with SMS
+/// access and the model (Track from and the import are skipped).
 /// Capture-free, so the preview shows it with sample actions.
 class FirstRunPage extends StatefulWidget {
-  const FirstRunPage({super.key, required this.actions, required this.onDone, this.backup});
+  const FirstRunPage({super.key, required this.actions, required this.onDone, this.backup, this.onRestored});
   final SetupActions actions;
   final VoidCallback onDone;
+
+  /// A restore finished: every screen and setting reads again.
+  final VoidCallback? onRestored;
 
   /// Restore from a backup instead of starting fresh (T16); null: not
   /// offered (a build without a ledger).
@@ -37,6 +43,9 @@ class _FirstRunPageState extends State<FirstRunPage> {
   bool? _granted;
   var _denied = false;
   var _choice = 0;
+
+  /// Restored from a backup: Track from and the import are skipped.
+  var _restored = false;
 
   /// The saved Track-from choice; null: none saved, or a date that matches
   /// no choice.
@@ -76,9 +85,12 @@ class _FirstRunPageState extends State<FirstRunPage> {
     _note = null;
   });
 
-  void _next() => _go(_Step.values[_step.index + 1]);
+  /// The steps this setup goes through.
+  List<_Step> get _steps => _restored ? const [_Step.sms, _Step.model, _Step.done] : _Step.values;
 
-  void _back() => _go(_Step.values[_step.index - 1]);
+  void _next() => _go(_steps[_steps.indexOf(_step) + 1]);
+
+  void _back() => _go(_steps[_steps.indexOf(_step) - 1]);
 
   /// Runs [action] with the buttons off. A failure is shown, never thrown: the
   /// step can still be skipped. No content in logs: the error's type only.
@@ -141,14 +153,16 @@ class _FirstRunPageState extends State<FirstRunPage> {
   }
 
   /// Restores a backup (its own page, behind the app lock); once done,
-  /// setup is done too.
+  /// setup carries on from SMS access.
   Future<void> _restore(BackupService backup) => Navigator.of(context).push<void>(
     MaterialPageRoute(
       builder: (page) => RestorePage(
         service: backup,
         onDone: () {
           Navigator.of(page).pop();
-          _finish();
+          widget.onRestored?.call();
+          setState(() => _restored = true);
+          _go(_Step.sms);
         },
       ),
     ),
@@ -177,9 +191,12 @@ class _FirstRunPageState extends State<FirstRunPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _Dots(count: _Step.values.length, at: _step.index),
+                _Dots(count: _steps.length, at: _steps.indexOf(_step)),
                 const SizedBox(height: Space.md),
-                Text('Set up Money · step ${_step.index + 1} of ${_Step.values.length}', style: labelStyle(context)),
+                Text(
+                  'Set up Money · step ${_steps.indexOf(_step) + 1} of ${_steps.length}',
+                  style: labelStyle(context),
+                ),
                 const SizedBox(height: Space.xs),
                 Text(title, style: t.headlineMedium),
                 const SizedBox(height: Space.xl),
@@ -193,7 +210,7 @@ class _FirstRunPageState extends State<FirstRunPage> {
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             ...body,
-                            if (_step == _Step.sms && widget.backup != null) ...[
+                            if (_step == _Step.sms && widget.backup != null && !_restored) ...[
                               const SizedBox(height: Space.lg),
                               const Divider(height: 1),
                               const SizedBox(height: Space.sm),
@@ -278,6 +295,10 @@ class _FirstRunPageState extends State<FirstRunPage> {
           style: t.bodyMedium,
         ),
         const SizedBox(height: 12),
+        if (_restored) ...[
+          _Status(Icons.settings_backup_restore, 'Restored from your backup. Now let Money read new messages.'),
+          const SizedBox(height: 8),
+        ],
         if (granted)
           _Status(Icons.check_circle_outline, 'SMS access is allowed.')
         else if (_denied)

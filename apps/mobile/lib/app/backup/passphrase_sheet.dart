@@ -58,7 +58,7 @@ class _NewPassphraseSheetState extends State<NewPassphraseSheet> {
 
   PassphraseStrength get _strength => passphraseStrength(_first.text);
   bool get _matches => _again.text == _first.text;
-  bool get _ok => _strength != PassphraseStrength.tooShort && _matches;
+  bool get _ok => _strength.usable && _matches;
 
   void _submit() {
     if (_ok) Navigator.of(context).pop(_first.text);
@@ -89,6 +89,8 @@ class _NewPassphraseSheetState extends State<NewPassphraseSheet> {
               autofocus: true,
               autocorrect: false,
               enableSuggestions: false,
+              // Never learnt by the keyboard, even while shown.
+              enableIMEPersonalizedLearning: false,
               textInputAction: TextInputAction.next,
               decoration: InputDecoration(
                 labelText: 'Passphrase',
@@ -108,6 +110,8 @@ class _NewPassphraseSheetState extends State<NewPassphraseSheet> {
               obscureText: _hidden,
               autocorrect: false,
               enableSuggestions: false,
+              // Never learnt by the keyboard, even while shown.
+              enableIMEPersonalizedLearning: false,
               textInputAction: TextInputAction.done,
               onSubmitted: (_) => _submit(),
               decoration: InputDecoration(
@@ -153,13 +157,21 @@ class StrengthMeter extends StatelessWidget {
   /// Null: nothing typed yet.
   final PassphraseStrength? strength;
 
+  static const _segments = 4;
+
   @override
   Widget build(BuildContext context) {
     final c = AppColors.of(context);
     final s = strength;
-    final filled = s == null ? 0 : s.index + 1;
+    final filled = switch (s) {
+      null => 0,
+      PassphraseStrength.tooShort || PassphraseStrength.refused => 1,
+      PassphraseStrength.weak => 2,
+      PassphraseStrength.fair => 3,
+      PassphraseStrength.strong => _segments,
+    };
     final color = switch (s) {
-      null || PassphraseStrength.tooShort => c.negative,
+      null || PassphraseStrength.tooShort || PassphraseStrength.refused => c.negative,
       PassphraseStrength.weak => c.attention,
       PassphraseStrength.fair || PassphraseStrength.strong => c.accent,
     };
@@ -168,11 +180,11 @@ class StrengthMeter extends StatelessWidget {
       children: [
         Row(
           children: [
-            for (var i = 0; i < PassphraseStrength.values.length; i++)
+            for (var i = 0; i < _segments; i++)
               Expanded(
                 child: Container(
                   height: Space.xs,
-                  margin: EdgeInsets.only(right: i == PassphraseStrength.values.length - 1 ? 0 : Space.xs),
+                  margin: EdgeInsets.only(right: i == _segments - 1 ? 0 : Space.xs),
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(Radii.pill),
                     color: i < filled ? color : c.chart,

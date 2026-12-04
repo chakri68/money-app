@@ -45,5 +45,15 @@ object SecretSlots {
 
     fun check(slot: String?) = require(slot != null && slot in ALLOWED) { "bad slot" }
 
-    fun checkValue(value: String?) = require(value != null && value.length in MIN..MAX) { "bad secret" }
+    /** `x'…'`: sqlite3mc takes such a key as raw bytes, skipping the key derivation. */
+    private val RAW_KEY = Regex("^[xX]'[0-9a-fA-F]*'$")
+
+    fun checkValue(value: String?) =
+        require(value != null && value.length in MIN..MAX && !RAW_KEY.matches(value.trim())) { "bad secret" }
+
+    /**
+     * Unicode NFC: the same passphrase typed on two keyboards (é as one
+     * character or as e + accent) is the same bytes, so it opens the backup.
+     */
+    fun normalise(value: String): String = java.text.Normalizer.normalize(value, java.text.Normalizer.Form.NFC)
 }

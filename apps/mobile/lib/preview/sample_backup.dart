@@ -4,7 +4,8 @@ import '../app/backup/backup_service.dart';
 import '../app/backup/backup_state.dart';
 
 /// The preview's backups (made-up, nothing written): `?backup=never` (no
-/// backup yet), `running` (one being written), else backed up three days
+/// backup yet), `running` (one being written), `restoring` (a restore
+/// part way), else backed up three days
 /// before [now]. A backup "runs" for a few seconds; a restore steps through
 /// its phases; the passphrase `wrong passphrase` is refused.
 class SampleBackup implements BackupService {
@@ -15,6 +16,14 @@ class SampleBackup implements BackupService {
       case 'running':
         _place = _drive;
         _run = BackupRun(phase: BackupPhase.writing, updatedAt: now);
+      case 'restoring':
+        _place = _drive;
+        _restore = RestoreRun(
+          phase: RestorePhase.writing,
+          file: samplePicked.path,
+          updatedAt: now,
+          summary: sampleSummary(now.subtract(const Duration(days: 3))),
+        );
       default:
         _place = _drive;
         _last = BackupRecord(
@@ -38,8 +47,15 @@ class SampleBackup implements BackupService {
   var _messages = false;
 
   @override
-  Future<BackupStatus> status() async =>
-      BackupStatus(place: _place, last: _last, run: _run, auto: _auto, includeMessages: _messages, now: now);
+  Future<BackupStatus> status() async => BackupStatus(
+    place: _place,
+    last: _last,
+    run: _run,
+    auto: _auto,
+    includeMessages: _messages,
+    restoring: _restore?.phase.running ?? false,
+    now: now,
+  );
 
   @override
   Future<BackupDestination?> choosePlace() async => _place = _drive;
@@ -85,7 +101,12 @@ class SampleBackup implements BackupService {
   Future<RestoreRun?> restoreStatus() async => _restore;
 
   @override
-  Future<void> clearRestore() async => _restore = null;
+  Future<void> clearRestore() async {
+    if (!(_restore?.phase.running ?? false)) _restore = null;
+  }
+
+  @override
+  Future<void> resumeRestore() async {}
 }
 
 /// A made-up backup file, as the picker would give it.

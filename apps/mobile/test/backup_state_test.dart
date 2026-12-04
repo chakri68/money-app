@@ -7,6 +7,7 @@ import 'package:money_app/app/backup/backup_service.dart';
 import 'package:money_app/app/backup/backup_state.dart';
 import 'package:money_app/app/home_widget.dart';
 import 'package:money_app/app/jobs/job_kind.dart';
+import 'package:money_app/app/kv.dart';
 import 'package:money_app/app/jobs/job_runner.dart';
 import 'package:money_app/app/nudges/nudge.dart';
 import 'package:money_app/app/nudges/nudge_actions.dart';
@@ -20,8 +21,6 @@ void main() {
       for (final key in [
         Prefs.budgets.key,
         Prefs.trackFrom.key,
-        Prefs.lock.key,
-        Prefs.privacyMode.key,
         Prefs.ownerUpiId.key,
         '${ReminderLog.prefix}4',
         '${PaybackLog.prefix}txn:12',
@@ -30,6 +29,11 @@ void main() {
       }
       for (final key in [
         Prefs.backupAuto.key,
+        // This phone's security: each phone sets its own.
+        Prefs.lock.key,
+        Prefs.privacyMode.key,
+        Prefs.hideInRecents.key,
+        BackupLog.installKey,
         Prefs.backupMessages.key,
         Prefs.notificationsAsked.key,
         Prefs.setupDone.key,
@@ -150,6 +154,10 @@ void main() {
     expect(passphraseStrength('Tr4m-Lamp-Q'), PassphraseStrength.fair);
     expect(passphraseStrength('Tr4m-Lamp-Quay'), PassphraseStrength.strong);
     expect(passphraseStrength('orange river quiet lamp'), PassphraseStrength.strong);
+    // sqlite3mc would take it as a raw key, skipping the key derivation.
+    expect(passphraseStrength("x'${'00' * 32}'"), PassphraseStrength.refused);
+    expect(PassphraseStrength.refused.usable, isFalse);
+    expect(PassphraseStrength.weak.usable, isTrue);
   });
 
   test('saved state round trips, and unreadable state reads as none', () {
@@ -177,6 +185,26 @@ void main() {
     )!;
     expect((b.phase, b.error), (BackupPhase.failed, BackupError.placeGone));
     expect(BackupRun.fromJson({'phase': 'nope', 'at': 1}), isNull);
+    final held = RestoreRun.fromJson(
+      jsonDecode(
+        jsonEncode(
+          run
+              .copyWith(
+                phase: RestorePhase.writing,
+                at: DateTime(2026, 12, 2),
+                owner: 'o1',
+                attempts: 2,
+                skipped: 3,
+                offset: 12,
+              )
+              .toJson(),
+        ),
+      ),
+    )!;
+    expect((held.owner, held.attempts, held.skipped, held.offset), ('o1', 2, 3, 12));
+    expect(held.leaseOver(DateTime(2026, 12, 2).add(const Duration(minutes: 1))), isFalse);
+    expect(held.leaseOver(DateTime(2026, 12, 2).add(restoreLease)), isTrue);
+    expect(run.leaseOver(DateTime(2026, 12, 2)), isTrue, reason: 'no owner: free to take');
     expect(RestoreRun.fromJson('x'), isNull);
   });
 
@@ -202,5 +230,13 @@ void main() {
     expect(agoLabel(DateTime(2026, 10, 1), now), 'on 1 Oct 2026');
     expect(sizeLabel(1288490), '1.2 MB');
     expect(sizeLabel(4096), '4 KB');
+  });
+
+  test('the install id is made once and kept', () async {
+    final kv = MemoryKeyValueStore();
+    final id = await installId(kv);
+    expect(id, matches(RegExp(r'^[0-9a-f]{32}$')));
+    expect(await installId(kv), id);
+    expect(await installId(MemoryKeyValueStore()), isNot(id));
   });
 }

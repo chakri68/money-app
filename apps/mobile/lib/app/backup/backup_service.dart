@@ -39,8 +39,12 @@ abstract interface class BackupService {
   /// The restore as saved (null: none started).
   Future<RestoreRun?> restoreStatus();
 
-  /// Forgets a finished or failed restore (its screen was closed).
+  /// Forgets a finished or failed restore (its screen was closed); a
+  /// running one is kept.
   Future<void> clearRestore();
+
+  /// Runs an interrupted restore again now (it would at the next start).
+  Future<void> resumeRestore();
 }
 
 /// Settings → Backup's state.
@@ -53,6 +57,7 @@ class BackupStatus {
     this.run,
     this.auto = false,
     this.includeMessages = false,
+    this.restoring = false,
     this.now,
   });
 
@@ -63,6 +68,9 @@ class BackupStatus {
   final BackupRun? run;
   final bool auto;
   final bool includeMessages;
+
+  /// A restore is under way (backups wait; Restore shows its progress).
+  final bool restoring;
 
   /// When it was read (how long ago the last backup was).
   final DateTime? now;

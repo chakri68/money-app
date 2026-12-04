@@ -394,6 +394,13 @@ class CaptureMethodHandler(
                 }
                 Documents.open(act, result)
             }
+            "docFetch" -> background(result) {
+                Documents.fetch(
+                    context,
+                    call.argument<String>("uri") ?: throw IllegalArgumentException("uri"),
+                    call.argument<String>("path") ?: throw IllegalArgumentException("path"),
+                )
+            }
             "docWrite" -> background(result) {
                 Documents.write(
                     context,
@@ -414,7 +421,19 @@ class CaptureMethodHandler(
             "queueRestore" -> background(result) {
                 val rows = (call.argument<List<Map<*, *>>>("messages") ?: throw IllegalArgumentException("messages"))
                 require(rows.size <= MAX_RESTORE) { "too many messages" }
-                queue.restoreEvents(rows.map(CaptureQueue.RestoredEvent::from))
+                // A row that fails a check is skipped; the others go in.
+                queue.restoreEvents(rows.map(CaptureQueue.RestoredEvent::orNull))
+            }
+            "queueMaxId" -> background(result) { queue.maxId() }
+            "queueExport" -> background(result) {
+                queue.exportEvents(
+                    (call.argument<Number>("after") ?: throw IllegalArgumentException("after")).toLong(),
+                    call.limit(),
+                )
+            }
+            // Unicode NFC of a passphrase (java.text.Normalizer; Dart has none).
+            "textNfc" -> background(result) {
+                SecretSlots.normalise(call.argument<String>("text") ?: throw IllegalArgumentException("text"))
             }
 
             "appVersion" -> background(result) {

@@ -114,11 +114,16 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   passphrase is asked once; check the next run happens on its own a week
   later (or force the job) and that removing the Drive file says "The backup
   place is gone". Leave the app during a backup: it finishes. Time the
-  backup of the real ledger (KDF 256000 on the phone). Restore only by the
+  backup of the real ledger (KDF 256000 on the phone). Fix wave: check
+  that Drive (and a USB stick) accept the "wt" write or fall back to "w"
+  with a matching read-back, and that a second backup to Drive keeps the
+  first one if it fails part way (airplane mode during the copy). Restore only by the
   owner's choice and with a backup made just before (never uninstall or
   clear the app): pick it, wrong passphrase said, the summary matches,
   confirm, Money opens on the restored data, the old ledger file is gone
-  after the next start; new SMS still post. The backup reminder shows 30
+  after the next start; new SMS still post; while it runs, adding a
+  payment says it could not be saved. A restore from first-run setup goes
+  on to SMS access and the model. The backup reminder shows 30
   days after the first payment without a backup and opens Settings →
   Backup.
 - **A UPI QR image with a reminder** (T12 review I2): send a QR of the same
@@ -519,6 +524,7 @@ Branch `everyday` ([ADR-005](architecture/adr-005-shared-foundations.md)):
 - T15 review fixes: time away from Kotlin `onStop`/`onStart` on `elapsedRealtime` (a clock set back or unknown time locks; no re-lock loop around the prompt's activity); `ExcludeFocus` under the lock and Back kept from Flutter while locked; a settings change never opens a locked app and turning the lock off asks first; an unreadable lock value counts as on; privacy off from the tile with the app lock on opens Settings → Security behind the lock (Kotlin reads `settings:lock` via the contract file, org.json decoders); tile I/O on one thread; privacy starts hidden; window push retried; widget job not listed (`9f74d5d`)
 - T15 re-review fixes: stops and starts during the unlock prompt are recorded (Kotlin) and held by Dart until it answers; a cancelled prompt from the open app (turning the lock off) counts as a trip away, so leaving it or Back on its PIN screen later locks; a prompt from the lock screen never loops; the prompt waits for `onResume`; Kotlin reads strict JSON only; tile I/O survives a late unlock; KDoc fixed (`560893a`)
 - T16 Encrypted backup and restore: a passphrase-keyed SQLCipher-4 `.moneybackup` (sqlite3mc; storage `writeBackup`/`BackupReader`: ledger tables, `kv` without device-only state, confirmed formats, `meta` with format, versions, counts and a SHA-256 per table, empty `blobs`, message texts only when "Include message texts" is on); saved with the SAF picker (persistable URI, no network); light resumable `backup` and `restore` jobs; restore writes a new ledger file under a new Keystore key and switches the pointer in one commit (the old file deleted after the next good open); weekly automatic backups with a Keystore-wrapped passphrase; the `backup` reminder (30 days, weekly); Settings → Backup and Restore from setup or Settings (`a1d791d`)
+- T16 review fixes: one restore run at a time (compare-and-set lease on `restore:run`, a new file per attempt, nothing the pointer names ever deleted; overlapping-run and kill-at-each-step tests); message ids moved past this phone's queue for a backup from another install (install id in the meta); the backup at the place kept and put back unless the new one reads back the same (size + SHA-256; "wt" then "w"); records best-effort, a restore always ends; ledger writes refused during a restore (`LedgerWriteGate`), apply job after it; first-run restore goes on with SMS access and the model; raw-key passphrases refused, NFC, no IME learning, `temp_store`, failed commit reversed, all messages paged, weekly passphrase dropped first, settings version, triggers/views, orphan sweep, security settings device-only (`TBD`)
 
 Branch `real-ui`:
 - Web preview builds again: device tabs moved to `lib/app/device_pages.dart` (only `lib/main.dart` imports it); `AppShell` takes its pages; `test/preview_imports_test.dart` guards the preview's import graph (`32c79ef`)

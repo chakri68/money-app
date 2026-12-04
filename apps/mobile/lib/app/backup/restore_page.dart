@@ -15,8 +15,11 @@ import 'backup_state.dart';
 /// leaving it does not stop it (ADR-002). Behind the app lock like every
 /// page. Pops `true` once a restore finished ([onDone] instead, when given).
 class RestorePage extends StatefulWidget {
-  const RestorePage({super.key, required this.service, this.onDone, this.picked, this.summary});
+  const RestorePage({super.key, required this.service, this.onDone, this.picked, this.summary, this.now});
   final BackupService service;
+
+  /// The clock (stale detection; preview and tests), else the time of each read.
+  final DateTime Function()? now;
   final VoidCallback? onDone;
 
   /// Opens on the confirm step with this file and what it holds (preview).
@@ -211,6 +214,7 @@ class _RestorePageState extends State<RestorePage> {
             autofocus: true,
             autocorrect: false,
             enableSuggestions: false,
+            enableIMEPersonalizedLearning: false,
             onSubmitted: (_) {
               if (_passphrase.text.isNotEmpty && !_busy) _open();
             },
@@ -313,9 +317,11 @@ class _RestorePageState extends State<RestorePage> {
           tone: c.negative,
           title: "Couldn't restore",
           children: [
-            Text((run?.error ?? BackupError.failed).message, style: t.bodyMedium),
-            const SizedBox(height: Space.sm),
-            Text('What was on this phone is unchanged.', style: t.bodySmall?.copyWith(color: c.muted)),
+            Text((run?.error ?? BackupError.restoreFailed).message, style: t.bodyMedium),
+            if (run?.error != BackupError.restoreFailed) ...[
+              const SizedBox(height: Space.sm),
+              Text('What was on this phone is unchanged.', style: t.bodySmall?.copyWith(color: c.muted)),
+            ],
           ],
         ),
         const SizedBox(height: Space.xl),
@@ -323,6 +329,8 @@ class _RestorePageState extends State<RestorePage> {
       ];
     }
     final done = phase == RestorePhase.done;
+    final now = widget.now?.call() ?? DateTime.now();
+    final stale = run != null && run.stale(now);
     const steps = [
       (RestorePhase.verifying, 'Checking the backup'),
       (RestorePhase.writing, 'Writing your payments'),
@@ -331,8 +339,17 @@ class _RestorePageState extends State<RestorePage> {
     ];
     return [
       _Card(
-        icon: done ? Icons.check_circle_outline : Icons.sync,
-        title: done ? 'Restored' : 'Restoring…',
+        icon: done
+            ? Icons.check_circle_outline
+            : stale
+            ? Icons.pause_circle_outline
+            : Icons.sync,
+        tone: stale ? c.attention : null,
+        title: done
+            ? 'Restored'
+            : stale
+            ? 'Restore interrupted'
+            : 'Restoring…',
         subtitle: run?.summary?.line,
         children: [
           for (final (p, label) in steps)
@@ -345,7 +362,7 @@ class _RestorePageState extends State<RestorePage> {
                     height: 20,
                     child: phase.index > p.index
                         ? Icon(Icons.check, size: 18, color: c.accent)
-                        : phase == p
+                        : phase == p && !stale
                         ? const CircularProgressIndicator(strokeWidth: 2)
                         : Icon(Icons.circle_outlined, size: 14, color: c.faint),
                   ),
@@ -354,12 +371,42 @@ class _RestorePageState extends State<RestorePage> {
                 ],
               ),
             ),
-          if (!done) ...[
+          if (stale) ...[
             const SizedBox(height: Space.sm),
-            Text('It runs in the background: you can leave this page.', style: t.bodySmall?.copyWith(color: c.muted)),
+            Text(
+              'It stopped part way. It carries on the next time Money starts, or now.',
+              key: const ValueKey('restore-stale'),
+              style: t.bodySmall?.copyWith(color: c.muted),
+            ),
+          ] else if (!done) ...[
+            const SizedBox(height: Space.sm),
+            Text(
+              "Until it finishes, payments, splits and people can't be changed.",
+              key: const ValueKey('restore-wait'),
+              style: t.bodySmall?.copyWith(color: c.muted),
+            ),
+          ],
+          if (done && (run?.skipped ?? 0) > 0) ...[
+            const SizedBox(height: Space.sm),
+            Text(
+              "Some settings or records couldn't be put back; your payments are restored.",
+              key: const ValueKey('restore-skipped'),
+              style: t.bodySmall?.copyWith(color: c.attention),
+            ),
           ],
         ],
       ),
+      if (stale) ...[
+        const SizedBox(height: Space.xl),
+        FilledButton(
+          key: const ValueKey('restore-resume'),
+          onPressed: () async {
+            await _s.resumeRestore();
+            await _load();
+          },
+          child: const Text('Carry on now'),
+        ),
+      ],
       if (done) ...[
         const SizedBox(height: Space.xl),
         FilledButton(key: const ValueKey('restore-done'), onPressed: _finish, child: const Text('Open Money')),

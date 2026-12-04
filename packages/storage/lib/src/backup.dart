@@ -28,6 +28,20 @@ const backupTables = {'meta', 'kv', 'rules', 'blobs', 'messages'};
 /// The shortest passphrase a backup takes.
 const minPassphraseLength = 8;
 
+/// A passphrase of this shape (`x'…'`) is taken by sqlite3mc as a raw key,
+/// skipping the key derivation: refused ([passphraseRefused]).
+final _rawKeyShape = RegExp(r"^[xX]'[0-9a-fA-F]*'$");
+
+/// Why [passphrase] cannot key a backup, or null: shorter than
+/// [minPassphraseLength], or shaped like a raw key (`x'…'`). The caller
+/// normalises it first (Unicode NFC: the same text typed on two keyboards
+/// is one passphrase).
+String? passphraseRefused(String passphrase) {
+  if (passphrase.length < minPassphraseLength) return 'too short';
+  if (_rawKeyShape.hasMatch(passphrase.trim())) return 'raw key shape';
+  return null;
+}
+
 /// Why a backup cannot be read.
 sealed class BackupException implements Exception {
   const BackupException();
@@ -121,6 +135,8 @@ final class BackupMeta {
     required this.counts,
     required this.hashes,
     required this.includesMessages,
+    this.installId,
+    this.settingsVersion = 0,
   });
 
   final int format;
@@ -136,6 +152,16 @@ final class BackupMeta {
   /// SHA-256 (hex) of each table's canonical dump ([tableHash]).
   final Map<String, String> hashes;
   final bool includesMessages;
+
+  /// The install that made it (a random id the app keeps on the phone):
+  /// a restore onto another install moves the backup's `sms:<id>` message
+  /// ids past that phone's capture queue. Null: unknown (treated as another
+  /// install).
+  final String? installId;
+
+  /// The app's settings schema (`Prefs.version`) when it was made: a later
+  /// one is refused ([BackupTooNew]), as this build may misread its settings.
+  final int settingsVersion;
 
   int count(String table) => counts[table] ?? 0;
 }
@@ -157,8 +183,10 @@ BackupMeta writeBackup({
   List<BackupMessage>? messages,
   required String appVersion,
   required DateTime now,
+  String? installId,
+  int settingsVersion = 0,
 }) {
-  if (passphrase.length < minPassphraseLength) throw ArgumentError('passphrase too short');
+  if (passphraseRefused(passphrase) case final why?) throw ArgumentError('passphrase refused: $why');
   if (!_hexKey.hasMatch(ledgerHexKey)) throw ArgumentError('ledger key must be 64 lowercase hex characters');
   if (!File(ledgerPath).existsSync()) throw StateError('no ledger file');
   _deleteDb(outPath);
@@ -182,9 +210,9 @@ BackupMeta writeBackup({
       db.execute(sql);
       db.execute('INSERT INTO main.${_q(name)} SELECT * FROM src.${_q(name)}');
     }
-    for (final r in db.select(
-      "SELECT sql FROM src.sqlite_master WHERE type = 'index' AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%'",
-    )) {
+    // Indexes, then triggers and views (after the rows, so no trigger fires
+    // on the copy).
+    for (final r in db.select(_schemaObjects('src'))) {
       db.execute(r['sql'] as String);
     }
     _copySequence(db, from: 'src', to: 'main');
@@ -227,6 +255,8 @@ BackupMeta writeBackup({
       counts: {for (final t in hashed) t: _count(db, 'main', t)},
       hashes: {for (final t in hashed) t: tableHash(db, t)},
       includesMessages: messages != null,
+      installId: installId,
+      settingsVersion: settingsVersion,
     );
     final metaInsert = db.prepare('INSERT INTO meta (key, value) VALUES (?, ?)');
     for (final e in _metaRows(meta).entries) {
@@ -263,13 +293,24 @@ final class BackupReader {
   /// [BackupTooNew] (a format after [backupFormat], or a ledger schema after
   /// [currentSchema]). Takes a moment: the passphrase goes through
   /// SQLCipher's key derivation (run it off the UI isolate).
-  static BackupReader open(String path, String passphrase, {required int currentSchema}) {
+  static BackupReader open(
+    String path,
+    String passphrase, {
+    required int currentSchema,
+    int currentSettingsVersion = 1 << 30,
+  }) {
+    // Never one a backup could have been made with (and a raw-key shape
+    // would skip the key derivation).
+    if (passphraseRefused(passphrase) != null) throw const WrongPassphrase();
     final file = File(path);
     if (!file.existsSync() || file.lengthSync() < 1024) throw const BackupDamaged('too short');
     final db = sqlite3.open(path, mode: OpenMode.readOnly);
     final key = _passphraseBytes(passphrase);
     try {
       _keyWithPassphrase(db, key);
+      // Sorting and checks stay in memory, whatever the build's default:
+      // nothing decrypted is ever written to a temporary file.
+      db.execute('PRAGMA temp_store = MEMORY');
       try {
         db.select('SELECT count(*) FROM sqlite_master');
       } on SqliteException catch (e) {
@@ -278,7 +319,9 @@ final class BackupReader {
         throw const BackupDamaged('unreadable');
       }
       final meta = _readMeta(db);
-      if (meta.format > backupFormat || meta.schemaVersion > currentSchema) {
+      if (meta.format > backupFormat ||
+          meta.schemaVersion > currentSchema ||
+          meta.settingsVersion > currentSettingsVersion) {
         throw BackupTooNew(format: meta.format, schema: meta.schemaVersion);
       }
       return BackupReader._(db, path, key, meta);
@@ -373,11 +416,19 @@ final class BackupReader {
   /// the raw [hexKey] (SQLCipher 4, as `prepareLedgerConnection` opens
   /// it), at the backup's schema version (`user_version`): opening it with
   /// the app's `LedgerDatabase` then migrates it to the current schema.
-  /// A file already at [path] (a restore cut short) is replaced. Checks the
-  /// copy (`integrity_check`, row counts). Never touches any other file.
-  void restoreLedger(String path, {required String hexKey}) {
+  /// [smsOffset] moves every `sms:<n>` message id (each table's
+  /// `message_id`) to `sms:<n + smsOffset>`: a backup from another install
+  /// names messages of that phone's queue, which this phone's queue uses
+  /// for others. Refuses a [path] that exists (never overwrites a file: the
+  /// caller picks a new name for each attempt). Checks the copy
+  /// (`integrity_check`, row counts); a failed copy is deleted. Never
+  /// touches any other file.
+  void restoreLedger(String path, {required String hexKey, int smsOffset = 0}) {
     if (!_hexKey.hasMatch(hexKey)) throw ArgumentError('ledger key must be 64 lowercase hex characters');
-    _deleteDb(path);
+    if (smsOffset < 0) throw ArgumentError('negative offset');
+    for (final p in [path, '$path-journal', '$path-wal', '$path-shm']) {
+      if (File(p).existsSync()) throw StateError('a file is already there');
+    }
     final tables = ledgerTables;
     final out = sqlite3.open(path);
     var ok = false;
@@ -392,10 +443,9 @@ final class BackupReader {
         out.execute(sql['sql'] as String);
         out.execute('INSERT INTO main.${_q(t)} SELECT * FROM src.${_q(t)}');
       }
-      for (final r in out.select(
-        "SELECT sql, tbl_name FROM src.sqlite_master WHERE type = 'index' AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%'",
-      )) {
-        if (tables.contains(r['tbl_name'])) out.execute(r['sql'] as String);
+      if (smsOffset > 0) _moveSmsIds(out, tables, smsOffset);
+      for (final r in out.select(_schemaObjects('src'))) {
+        if (r['type'] == 'view' || tables.contains(r['tbl_name'])) out.execute(r['sql'] as String);
       }
       _copySequence(out, from: 'src', to: 'main');
       out.execute('PRAGMA main.user_version = ${meta.schemaVersion}');
@@ -414,6 +464,33 @@ final class BackupReader {
 
   void close() => _db.close();
 }
+
+/// Every `sms:<n>` in [tables]' `message_id` columns becomes
+/// `sms:<n + offset>`, in two passes (through `sms~`), so a moved id never
+/// meets one not moved yet in a primary key.
+void _moveSmsIds(Database db, List<String> tables, int offset) {
+  for (final t in tables) {
+    final hasColumn = db.select("SELECT 1 FROM pragma_table_info(?) WHERE name = 'message_id'", [t]).isNotEmpty;
+    if (!hasColumn) continue;
+    db.execute(
+      "UPDATE main.${_q(t)} SET message_id = 'sms~' || (CAST(substr(message_id, 5) AS INTEGER) + ?) "
+      "WHERE message_id GLOB 'sms:[0-9]*'",
+      [offset],
+    );
+    db.execute("UPDATE main.${_q(t)} SET message_id = 'sms:' || substr(message_id, 5) WHERE message_id GLOB 'sms~*'");
+  }
+}
+
+/// Indexes, triggers and views of schema [schema], in that order (each
+/// table they name must exist first).
+String _schemaObjects(String schema) =>
+    "SELECT sql, tbl_name, type FROM $schema.sqlite_master WHERE type IN ('index', 'trigger', 'view') "
+    "AND sql IS NOT NULL AND name NOT LIKE 'sqlite_%' "
+    "ORDER BY CASE type WHEN 'index' THEN 0 WHEN 'view' THEN 1 ELSE 2 END, name";
+
+/// SHA-256 (hex) of a file's bytes (what was written to a backup place is
+/// read back and compared).
+String fileSha256(String path) => sha256.convert(File(path).readAsBytesSync()).toString();
 
 /// SHA-256 (hex) of table [table]'s canonical dump in [db]: every row, its
 /// columns in table order, as a JSON array (blobs as `{"b": base64}`), one
@@ -508,6 +585,8 @@ Map<String, String> _metaRows(BackupMeta m) => {
   'counts': jsonEncode(m.counts),
   'hashes': jsonEncode(m.hashes),
   'messages': m.includesMessages ? '1' : '0',
+  'installId': ?m.installId,
+  'settingsVersion': '${m.settingsVersion}',
 };
 
 BackupMeta _readMeta(Database db) {
@@ -524,6 +603,8 @@ BackupMeta _readMeta(Database db) {
       counts: {for (final e in object('counts').entries) e.key: e.value as int},
       hashes: {for (final e in object('hashes').entries) e.key: e.value as String},
       includesMessages: rows['messages'] == '1',
+      installId: rows['installId'],
+      settingsVersion: int.tryParse(rows['settingsVersion'] ?? '') ?? 0,
     );
   } on BackupException {
     rethrow;

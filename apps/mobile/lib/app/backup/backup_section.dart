@@ -91,7 +91,13 @@ class _BackupSectionState extends State<BackupSection> {
       await _s.backUpNow();
       return;
     }
-    final passphrase = await showNewPassphraseSheet(context);
+    final passphrase = await showNewPassphraseSheet(
+      context,
+      note: _status?.last == null
+          ? null
+          : 'It replaces the backup at ${_status!.place?.name ?? 'that place'}, which then opens only with this '
+                'passphrase.',
+    );
     if (passphrase != null) await _s.backUpNow(passphrase: passphrase);
   });
 
@@ -102,7 +108,9 @@ class _BackupSectionState extends State<BackupSection> {
       context,
       title: 'Passphrase for weekly backups',
       action: 'Turn on',
-      note: 'It is kept on this phone, locked by its secure hardware, so backups run on their own.',
+      note:
+          'It is kept on this phone, locked by its secure hardware, so backups run on their own. Each one '
+          'replaces the file at ${_status?.place?.name ?? 'that place'}, which then opens with this passphrase.',
     );
     if (passphrase != null) await _s.setAuto(true, passphrase: passphrase);
   });
@@ -184,7 +192,7 @@ class _BackupSectionState extends State<BackupSection> {
           children: [
             FilledButton.icon(
               key: const ValueKey('backup-now'),
-              onPressed: _busy || s.running ? null : _backUpNow,
+              onPressed: _busy || s.running || s.restoring ? null : _backUpNow,
               icon: const Icon(Icons.backup_outlined, size: 18),
               label: const Text('Back up now'),
             ),
@@ -229,7 +237,10 @@ class _BackupSectionState extends State<BackupSection> {
           contentPadding: EdgeInsets.zero,
           leading: Icon(Icons.settings_backup_restore, color: c.text),
           title: const Text('Restore from a backup'),
-          subtitle: Text('Replaces what is in Money on this phone.', style: t.bodySmall?.copyWith(color: c.muted)),
+          subtitle: Text(
+            s.restoring ? 'Restoring… tap to see how far it got.' : 'Replaces what is in Money on this phone.',
+            style: t.bodySmall?.copyWith(color: c.muted),
+          ),
           trailing: Icon(Icons.chevron_right, color: c.muted),
           onTap: _busy || s.running ? null : _restore,
         ),

@@ -70,9 +70,33 @@ class BackupChannelTest {
             assertThrows(IllegalArgumentException::class.java) { SecretSlots.check(bad) }
         }
         SecretSlots.checkValue("eight ch")
-        for (bad in listOf(null, "short", "x".repeat(1025))) {
+        for (bad in listOf(null, "short", "x".repeat(1025), "x'" + "00".repeat(32) + "'", "X'abcdef0123'")) {
             assertThrows(IllegalArgumentException::class.java) { SecretSlots.checkValue(bad) }
         }
+        SecretSlots.checkValue("x'not hex at all'")
+    }
+
+    @Test
+    fun passphrasesAreNormalisedToNfc() {
+        val composed = "caf\u00e9 au lait"
+        val decomposed = "cafe\u0301 au lait"
+        assertEquals(composed, SecretSlots.normalise(decomposed))
+        assertEquals(composed, SecretSlots.normalise(composed))
+    }
+
+    @Test
+    fun aDocumentIsWrittenWithTruncateFirstThenPlainWrite() {
+        assertEquals(listOf("wt", "w"), Documents.WRITE_MODES)
+    }
+
+    @Test
+    fun oneBadRestoredMessageIsSkippedNotTheBatch() {
+        val ok = mapOf(
+            "id" to 12, "source" to "sms-live", "sender" to "XX-TESTBK", "body" to "Synthetic",
+            "sentAt" to 1L, "receivedAt" to 2L, "status" to "processed", "result" to "{}",
+        )
+        val rows = listOf(ok, ok + ("body" to "x".repeat(4001)), ok + ("id" to 13))
+        assertEquals(listOf(12L, null, 13L), rows.map { CaptureQueue.RestoredEvent.orNull(it)?.id })
     }
 
     @Test

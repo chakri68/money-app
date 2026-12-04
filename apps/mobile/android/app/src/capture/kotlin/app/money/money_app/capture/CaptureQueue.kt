@@ -209,6 +209,56 @@ class CaptureQueue private constructor(context: Context) :
         return out
     }
 
+    /**
+     * Every message with an id above [afterId], oldest id first, at most
+     * [limit] (T16, a backup with "Include message texts" pages through
+     * them all): pending and read ones, with the reading of a read one. A
+     * row that cannot be decrypted is left out.
+     */
+    fun exportEvents(afterId: Long, limit: Int): List<Map<String, Any?>> {
+        val out = mutableListOf<Map<String, Any?>>()
+        readableDatabase.rawQuery(
+            "SELECT id, source, received_at, iv, payload, status, result_iv, result FROM events " +
+                "WHERE id > ? AND status IN ('pending', 'processed') ORDER BY id LIMIT ?",
+            arrayOf(afterId.toString(), limit.toString()),
+        ).use { c ->
+            while (c.moveToNext()) {
+                try {
+                    val json = JSONObject(String(KeystoreCrypto.decrypt(c.getBlob(3), c.getBlob(4))))
+                    val result = if (c.isNull(7)) null else String(KeystoreCrypto.decrypt(c.getBlob(6), c.getBlob(7)))
+                    out += mapOf(
+                        "id" to c.getLong(0),
+                        "source" to c.getString(1),
+                        "receivedAt" to c.getLong(2),
+                        "sentAt" to json.optLong("sentAt", c.getLong(2)),
+                        "sender" to json.getString("sender"),
+                        "body" to json.getString("body"),
+                        "status" to c.getString(5),
+                        "result" to result,
+                    )
+                } catch (e: Exception) {
+                    android.util.Log.w("MoneyCapture", "export: row skipped (${e.javaClass.simpleName})")
+                }
+            }
+        }
+        return out
+    }
+
+    /**
+     * The highest id this queue has given (T16): a restore from another
+     * install moves the backup's message ids above it.
+     */
+    fun maxId(): Long {
+        val db = readableDatabase
+        val seq = db.rawQuery("SELECT seq FROM sqlite_sequence WHERE name = 'events'", null).use { c ->
+            if (c.moveToFirst()) c.getLong(0) else 0L
+        }
+        val max = db.rawQuery("SELECT max(id) FROM events", null).use { c ->
+            if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else 0L
+        }
+        return maxOf(seq, max)
+    }
+
     /** The stored messages with these ids (any status), for a transaction's detail sheet. */
     fun messages(ids: List<Long>): List<Map<String, Any?>> {
         if (ids.isEmpty()) return emptyList()
@@ -272,12 +322,13 @@ class CaptureQueue private constructor(context: Context) :
      * with this phone's keys. A message already here (same id, or the same
      * message by its hash) is left as it is. Returns how many were added.
      */
-    fun restoreEvents(rows: List<RestoredEvent>): Int {
+    fun restoreEvents(rows: List<RestoredEvent?>): Int {
         val db = writableDatabase
         var added = 0
         db.beginTransaction()
         try {
             for (r in rows) {
+                if (r == null) continue
                 val identity = "${SmsFilter.senderCore(r.sender)}\n${r.body}\n${r.sentAt / 1000}"
                 val payload = KeystoreCrypto.encrypt(
                     JSONObject().put("sender", r.sender).put("body", r.body).put("sentAt", r.sentAt).toString().toByteArray(),
@@ -318,6 +369,13 @@ class CaptureQueue private constructor(context: Context) :
         val result: String?,
     ) {
         companion object {
+            /** [from], or null for a row that fails a check (skipped, not the whole batch). */
+            fun orNull(m: Map<*, *>): RestoredEvent? = try {
+                from(m)
+            } catch (e: IllegalArgumentException) {
+                null
+            }
+
             fun from(m: Map<*, *>): RestoredEvent {
                 val id = (m["id"] as? Number)?.toLong() ?: throw IllegalArgumentException("id")
                 val source = m["source"] as? String ?: throw IllegalArgumentException("source")

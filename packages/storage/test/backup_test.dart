@@ -6,6 +6,7 @@ import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:money_domain/money_domain.dart';
 import 'package:money_ingestion/money_ingestion.dart' show Direction;
+import 'package:money_reconciliation/money_reconciliation.dart' show NotPayment;
 import 'package:money_storage/money_storage.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
@@ -341,14 +342,122 @@ void main() {
     expect(_hashes(at('restored.db'), newKey)['user_version'], '9');
   });
 
-  test('restoring over a file a cut-short restore left replaces it', () async {
+  test('restoring never overwrites a file: a path already there is refused and kept', () async {
     final key = 'a7' * 32;
     await _randomLedger(at('ledger.db'), key, Random(4));
     _write(at('ledger.db'), key, at('out.moneybackup'));
-    File(at('restored.db')).writeAsStringSync('half a file');
+    File(at('restored.db')).writeAsStringSync('someone else\'s file');
+    final reader = BackupReader.open(at('out.moneybackup'), _pass, currentSchema: 9);
+    expect(() => reader.restoreLedger(at('restored.db'), hexKey: 'b8' * 32), throwsStateError);
+    expect(File(at('restored.db')).readAsStringSync(), "someone else's file");
+    reader.restoreLedger(at('fresh.db'), hexKey: 'b8' * 32);
+    reader.close();
+    expect(_hashes(at('fresh.db'), 'b8' * 32), _hashes(at('ledger.db'), key));
+  });
+
+  test('a backup from another install moves every sms:<n> by the offset; others stay', () async {
+    final key = 'a7' * 32;
+    final store = _open(at('ledger.db'), key);
+    final t1 = await post(store, 'sms:1', reading(amount: 1000, reference: 'R1'));
+    await post(store, 'sms:3', reading(amount: 2000, reference: 'R2', at: t0.add(const Duration(days: 1))));
+    await store.settle('sms:3', const NotPayment());
+    await store.addManual(
+      ManualInput(amountMinor: 500, direction: Direction.debit, occurredAt: t0, payee: 'Tea stall'),
+    );
+    await store.close();
+    _write(at('ledger.db'), key, at('out.moneybackup'));
+    final reader = BackupReader.open(at('out.moneybackup'), _pass, currentSchema: 9);
+    reader.restoreLedger(at('moved.db'), hexKey: 'b8' * 32, smsOffset: 2);
+    reader.close();
+    final db = sqlite3.open(at('moved.db'));
+    prepareLedgerConnection(db, hexKey: 'b8' * 32);
+    List<String> ids(String table) => [
+      for (final r in db.select('SELECT message_id FROM $table ORDER BY message_id')) r['message_id'] as String,
+    ];
+    expect(ids('observations').where((i) => i.startsWith('sms:')), ['sms:3', 'sms:5']);
+    expect(ids('observations').where((i) => i.startsWith('manual:')), hasLength(1));
+    expect(ids('evidence').where((i) => i.startsWith('sms:')).toSet(), {'sms:3', 'sms:5'});
+    expect(ids('user_decisions'), ['sms:5']);
+    db.close();
+    final moved = _open(at('moved.db'), 'b8' * 32);
+    expect([for (final e in await moved.evidenceOf(t1)) e.messageId], ['sms:3']);
+    await moved.close();
+  });
+
+  test('triggers and views in a ledger are carried (none today: a future one is not dropped)', () async {
+    final key = 'a7' * 32;
+    final store = _open(at('ledger.db'), key);
+    await post(store, 'sms:1', reading(amount: 1000, reference: 'R1'));
+    await store.close();
+    final raw = sqlite3.open(at('ledger.db'));
+    prepareLedgerConnection(raw, hexKey: key);
+    expect(raw.select("SELECT name FROM sqlite_master WHERE type IN ('trigger', 'view')"), isEmpty);
+    raw.execute('CREATE VIEW big AS SELECT id FROM txns WHERE amount_minor > 500');
+    raw.execute('CREATE TABLE audit (n INTEGER)');
+    raw.execute('CREATE TRIGGER txn_audit AFTER INSERT ON txns BEGIN INSERT INTO audit VALUES (new.n); END');
+    raw.close();
+    _write(at('ledger.db'), key, at('out.moneybackup'));
     final reader = BackupReader.open(at('out.moneybackup'), _pass, currentSchema: 9);
     reader.restoreLedger(at('restored.db'), hexKey: 'b8' * 32);
     reader.close();
-    expect(_hashes(at('restored.db'), 'b8' * 32), _hashes(at('ledger.db'), key));
+    final db = sqlite3.open(at('restored.db'));
+    prepareLedgerConnection(db, hexKey: 'b8' * 32);
+    expect(
+      {for (final r in db.select("SELECT name FROM sqlite_master WHERE type IN ('trigger', 'view')")) r['name']},
+      {'big', 'txn_audit'},
+    );
+    expect(db.select('SELECT count(*) AS n FROM audit').single['n'], 0, reason: 'no trigger fired on the copy');
+    db.close();
+  });
+
+  test('install id and settings version are in the meta; a later settings version is BackupTooNew', () async {
+    final key = 'a7' * 32;
+    await _randomLedger(at('ledger.db'), key, Random(5));
+    writeBackup(
+      ledgerPath: at('ledger.db'),
+      ledgerHexKey: key,
+      outPath: at('out.moneybackup'),
+      passphrase: _pass,
+      kv: const {},
+      appVersion: '1',
+      now: _now,
+      installId: 'install-a',
+      settingsVersion: 2,
+    );
+    final r = BackupReader.open(at('out.moneybackup'), _pass, currentSchema: 9, currentSettingsVersion: 2);
+    expect((r.meta.installId, r.meta.settingsVersion), ('install-a', 2));
+    r.close();
+    expect(
+      () => BackupReader.open(at('out.moneybackup'), _pass, currentSchema: 9, currentSettingsVersion: 1),
+      throwsA(isA<BackupTooNew>()),
+    );
+  });
+
+  test("a raw-key-shaped passphrase (x'…') is refused: it would skip the key derivation", () async {
+    final key = 'a7' * 32;
+    await _randomLedger(at('ledger.db'), key, Random(6));
+    final rawKey = "x'${'00' * 32}'";
+    expect(passphraseRefused(rawKey), 'raw key shape');
+    expect(passphraseRefused("X'abcdef0123'"), 'raw key shape');
+    expect(passphraseRefused("x'not hex here'"), isNull);
+    expect(
+      () => writeBackup(
+        ledgerPath: at('ledger.db'),
+        ledgerHexKey: key,
+        outPath: at('raw.moneybackup'),
+        passphrase: rawKey,
+        kv: const {},
+        appVersion: '1',
+        now: _now,
+      ),
+      throwsArgumentError,
+    );
+    _write(at('ledger.db'), key, at('out.moneybackup'));
+    expect(() => BackupReader.open(at('out.moneybackup'), rawKey, currentSchema: 9), throwsA(isA<WrongPassphrase>()));
+  });
+
+  test('fileSha256 is the SHA-256 of the bytes', () {
+    File(at('f')).writeAsStringSync('abc');
+    expect(fileSha256(at('f')), 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
   });
 }

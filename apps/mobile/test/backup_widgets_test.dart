@@ -10,6 +10,8 @@ import 'package:money_app/app/prefs.dart';
 import 'package:money_app/app/security/app_lock.dart';
 import 'package:money_app/app/security/lock_screen.dart';
 import 'package:money_app/app/theme.dart';
+import 'package:money_app/features/setup/first_run_page.dart';
+import 'package:money_app/preview/sample_setup.dart';
 
 import 'app_lock_test.dart' show FakeLockPlatform;
 
@@ -68,6 +70,9 @@ class _Service implements BackupService {
   Future<RestoreRun?> restoreStatus() async => restore;
   @override
   Future<void> clearRestore() async => restore = null;
+
+  @override
+  Future<void> resumeRestore() async => calls.add('resume');
 }
 
 Widget _app(Widget home) => MaterialApp(theme: buildTheme(Brightness.dark), home: home);
@@ -192,5 +197,82 @@ void main() {
     await t.tap(find.byKey(const ValueKey('restore-choose')), warnIfMissed: false);
     await t.pumpAndSettle();
     expect(find.byKey(const ValueKey('restore-passphrase')), findsNothing, reason: 'taps never reach it');
+  });
+
+  testWidgets('a restore that stopped part way says so and can carry on now; a running one says edits wait', (t) async {
+    final now = DateTime(2026, 12, 4, 10);
+    service.restore = RestoreRun(phase: RestorePhase.writing, file: '/x', updatedAt: now);
+    await t.pumpWidget(_app(RestorePage(service: service, now: () => now)));
+    await t.pump();
+    expect(find.text('Restoring…'), findsOneWidget);
+    expect(find.byKey(const ValueKey('restore-wait')), findsOneWidget);
+    expect(find.textContaining('you can leave'), findsNothing);
+
+    service.restore = RestoreRun(
+      phase: RestorePhase.writing,
+      file: '/x',
+      updatedAt: now.subtract(const Duration(hours: 1)),
+    );
+    await t.pumpWidget(_app(RestorePage(key: const ValueKey(2), service: service, now: () => now)));
+    await t.pump();
+    expect(find.text('Restore interrupted'), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('restore-resume')));
+    await t.pump();
+    expect(service.calls, ['resume']);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a restore that skipped some records says so when done', (t) async {
+    service.restore = RestoreRun(phase: RestorePhase.done, file: '/x', updatedAt: DateTime(2026, 12, 4), skipped: 2);
+    await t.pumpWidget(_app(RestorePage(service: service)));
+    await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey('restore-skipped')), findsOneWidget);
+  });
+
+  testWidgets('first-run restore: setup carries on with SMS access and the model, screens told', (t) async {
+    var restored = 0;
+    var done = false;
+    await t.pumpWidget(
+      _app(
+        FirstRunPage(
+          actions: SampleSetup(pause: Duration.zero),
+          backup: service,
+          onDone: () => done = true,
+          onRestored: () => restored++,
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(find.text('Set up Money · step 1 of 5'), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('setup-restore')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('restore-choose')));
+    await t.pumpAndSettle();
+    await t.enterText(find.byKey(const ValueKey('restore-passphrase')), 'orange river quiet lamp');
+    await t.pump();
+    await t.tap(find.byKey(const ValueKey('restore-open')));
+    await t.pumpAndSettle();
+    await t.ensureVisible(find.byKey(const ValueKey('restore-confirm')));
+    await t.tap(find.byKey(const ValueKey('restore-confirm')));
+    await t.pumpAndSettle();
+    await t.ensureVisible(find.byKey(const ValueKey('restore-done')));
+    await t.tap(find.byKey(const ValueKey('restore-done')));
+    await t.pumpAndSettle();
+
+    expect(restored, 1);
+    expect(done, isFalse, reason: 'setup is not over: SMS access and the model come next');
+    expect(find.text('Set up Money · step 1 of 3'), findsOneWidget);
+    expect(find.textContaining('Restored from your backup'), findsOneWidget);
+    expect(find.byKey(const ValueKey('setup-restore')), findsNothing);
+    await t.tap(find.text('Allow SMS access'));
+    await t.pumpAndSettle();
+    expect(find.text('Set up Money · step 2 of 3'), findsOneWidget);
+    expect(find.text('Local model'), findsOneWidget, reason: 'Track from and the import are skipped');
+    await t.tap(find.text('Skip'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('Start'));
+    await t.pump();
+    expect(done, isTrue);
+    await t.pumpWidget(const SizedBox());
   });
 }

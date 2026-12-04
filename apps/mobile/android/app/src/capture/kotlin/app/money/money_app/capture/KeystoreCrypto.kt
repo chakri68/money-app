@@ -57,7 +57,8 @@ object KeystoreCrypto {
 
     @Volatile private var appContext: Context? = null
     @Volatile private var dataKey: SecretKey? = null
-    @Volatile private var ledgerKey: String? = null
+    /** The ledger key, unwrapped, and the wrapped form it came from (a switch changes the latter). */
+    @Volatile private var ledgerKey: Pair<String, String>? = null
 
     fun init(context: Context) {
         if (appContext == null) appContext = context.applicationContext
@@ -78,9 +79,13 @@ object KeystoreCrypto {
      */
     @Synchronized
     fun ledgerKeyHex(): String {
-        ledgerKey?.let { return it }
-        val key = hex(wrappedSecret(WRAPPED_LEDGER_KEY))
-        ledgerKey = key
+        // Always from what is stored now (a restore's switch changes it), so
+        // the key and the file name come from one state.
+        val wrapped = prefs().getString(WRAPPED_LEDGER_KEY, null)
+            ?: return hex(wrappedSecret(WRAPPED_LEDGER_KEY))
+        ledgerKey?.let { (w, key) -> if (w == wrapped) return key }
+        val key = hex(unwrap(wrapped))
+        ledgerKey = wrapped to key
         return key
     }
 
@@ -122,17 +127,32 @@ object KeystoreCrypto {
         )
         val next = prefs.getString(WRAPPED_LEDGER_NEXT, null)
         val to = LedgerFiles.commit(current, name, hasNextKey = next != null) ?: return
-        val key = hex(unwrap(next!!))
-        check(
+        unwrap(next!!) // the new key opens before anything switches
+        val oldKey = prefs.getString(WRAPPED_LEDGER_KEY, null)
+        val oldFile = prefs.getString(LEDGER_FILE, null)
+        val oldPrevious = prefs.getString(LEDGER_PREVIOUS, null)
+        val ok = prefs.edit()
+            .putString(WRAPPED_LEDGER_KEY, next)
+            .putString(LEDGER_FILE, to.name)
+            .apply { if (to.previous == null) remove(LEDGER_PREVIOUS) else putString(LEDGER_PREVIOUS, to.previous) }
+            .remove(WRAPPED_LEDGER_NEXT)
+            .commit()
+        if (!ok) {
+            // SharedPreferences applied the edit in memory although the disk
+            // write failed: put the old state back, so no reader pairs the
+            // new name with the old key (or the reverse).
             prefs.edit()
-                .putString(WRAPPED_LEDGER_KEY, next)
-                .putString(LEDGER_FILE, to.name)
-                .apply { if (to.previous == null) remove(LEDGER_PREVIOUS) else putString(LEDGER_PREVIOUS, to.previous) }
-                .remove(WRAPPED_LEDGER_NEXT)
-                .commit(),
-        ) { "could not switch the ledger" }
-        ledgerKey = key
+                .putOrRemove(WRAPPED_LEDGER_KEY, oldKey)
+                .putOrRemove(LEDGER_FILE, oldFile)
+                .putOrRemove(LEDGER_PREVIOUS, oldPrevious)
+                .putString(WRAPPED_LEDGER_NEXT, next)
+                .commit()
+            throw IllegalStateException("could not switch the ledger")
+        }
     }
+
+    private fun android.content.SharedPreferences.Editor.putOrRemove(key: String, value: String?) =
+        if (value == null) remove(key) else putString(key, value)
 
     /** A restore that failed: its key is dropped (its file is Dart's to delete). */
     @Synchronized
@@ -154,7 +174,8 @@ object KeystoreCrypto {
     fun secretPut(slot: String, value: String) {
         SecretSlots.check(slot)
         SecretSlots.checkValue(value)
-        check(prefs().edit().putString(SECRET_PREFIX + slot, wrap(value.toByteArray(Charsets.UTF_8))).commit()) {
+        val normalised = SecretSlots.normalise(value)
+        check(prefs().edit().putString(SECRET_PREFIX + slot, wrap(normalised.toByteArray(Charsets.UTF_8))).commit()) {
             "could not store the secret"
         }
     }

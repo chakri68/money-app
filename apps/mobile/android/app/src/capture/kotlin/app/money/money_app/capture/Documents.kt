@@ -147,14 +147,84 @@ object Documents {
         pendingOpen = null
     }
 
-    /** Copies the app file [path] over the document [uri] (truncating it); its size. */
-    fun write(context: Context, path: String, uri: String): Long {
+    /**
+     * Modes tried in turn to replace a document's bytes: "wt" (truncate),
+     * then "w" for a provider that refuses "wt" (the read-back then shows
+     * whether it truncated).
+     */
+    val WRITE_MODES = listOf("wt", "w")
+
+    /**
+     * Copies the app file [path] over the document [uri], then reads the
+     * document back: {bytes, sha256} of what the provider now holds (Dart
+     * compares them with the file before trusting the backup).
+     */
+    fun write(context: Context, path: String, uri: String): Map<String, Any> {
         val file = appFile(path, roots(context))
         require(file.isFile) { "no file" }
-        val out = context.contentResolver.openOutputStream(Uri.parse(documentUri(uri)), "wt")
-            ?: throw IllegalStateException("cannot write there")
-        out.use { o -> file.inputStream().use { it.copyTo(o) } }
-        return file.length()
+        val target = Uri.parse(documentUri(uri))
+        var refused: Exception? = null
+        for (mode in WRITE_MODES) {
+            val out = try {
+                context.contentResolver.openOutputStream(target, mode)
+            } catch (e: IllegalArgumentException) {
+                refused = e
+                null
+            } catch (e: UnsupportedOperationException) {
+                refused = e
+                null
+            } catch (e: java.io.FileNotFoundException) {
+                refused = e
+                null
+            } ?: continue
+            out.use { o -> file.inputStream().use { it.copyTo(o) } }
+            return readBack(context, target)
+        }
+        throw refused ?: IllegalStateException("cannot write there")
+    }
+
+    /** {bytes, sha256 (hex)} of the document's content as the provider gives it now. */
+    fun readBack(context: Context, uri: Uri): Map<String, Any> {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        var bytes = 0L
+        (context.contentResolver.openInputStream(uri) ?: throw IllegalStateException("cannot read")).use { input ->
+            val buf = ByteArray(64 * 1024)
+            while (true) {
+                val n = input.read(buf)
+                if (n < 0) break
+                bytes += n
+                check(bytes <= MAX_BYTES) { "too large" }
+                digest.update(buf, 0, n)
+            }
+        }
+        return mapOf("bytes" to bytes, "sha256" to digest.digest().joinToString("") { "%02x".format(it) })
+    }
+
+    /**
+     * Copies the document [uri]'s current content (the backup there now)
+     * into the app file [path], so a write that fails can put it back. Its
+     * size (0: an empty, new document).
+     */
+    fun fetch(context: Context, uri: String, path: String): Long {
+        val dest = appFile(path, roots(context))
+        dest.parentFile?.mkdirs()
+        val tmp = File(dest.path + ".part")
+        var bytes = 0L
+        (context.contentResolver.openInputStream(Uri.parse(documentUri(uri))) ?: throw IllegalStateException("cannot read"))
+            .use { input ->
+                tmp.outputStream().use { out ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n < 0) break
+                        bytes += n
+                        check(bytes <= MAX_BYTES) { "too large" }
+                        out.write(buf, 0, n)
+                    }
+                }
+            }
+        check(tmp.renameTo(dest)) { "could not keep the copy" }
+        return bytes
     }
 
     /** Drops the kept permission to write [uri] (the owner chose another place). */

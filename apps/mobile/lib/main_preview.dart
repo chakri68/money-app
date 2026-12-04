@@ -103,7 +103,7 @@ class _PreviewAppState extends State<PreviewApp> {
     });
   late final _nudges = NudgeCenter(prefs: _prefs, store: _kv, notifier: MemoryNudgeNotifier(), interactive: true);
 
-  // ?backup=never|running: no backup yet, or one being written (else one
+  // ?backup=never|running|restoring: no backup yet, one being written, or a restore part way (else one
   // three days ago, weekly on).
   late final _backup = SampleBackup(Uri.base.queryParameters['backup'], now: _sampleNow);
 
@@ -170,7 +170,7 @@ class _PreviewAppState extends State<PreviewApp> {
           Navigator.of(context).push(
             MaterialPageRoute<bool>(
               builder: (_) => what == 'restore'
-                  ? RestorePage(service: _backup)
+                  ? RestorePage(service: _backup, now: () => _sampleNow)
                   : RestorePage(
                       service: _backup,
                       picked: samplePicked,

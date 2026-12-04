@@ -6,6 +6,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart' show immutable;
 
@@ -21,7 +22,10 @@ import '../routes.dart';
 /// figure, the model's readings and proposals (tied to this phone's queue),
 /// backup state itself, and the settings that describe this phone rather
 /// than the owner (the backup place and its automatic schedule, whether
-/// the notification permission was asked, first-run setup).
+/// the notification permission was asked, first-run setup, and this
+/// phone's security: the app lock, privacy mode and hiding in Recents; a
+/// lock restored onto a phone without its screen lock set up could not be
+/// opened as the owner expects, so each phone sets its own).
 abstract final class BackupScope {
   /// Carried: every setting, who was reminded when, what auto-settle did.
   static const included = ['settings:', 'reminded:', 'payback:'];
@@ -31,6 +35,9 @@ abstract final class BackupScope {
     'settings:backup.',
     'settings:nudges.asked',
     'settings:setup',
+    'settings:lock',
+    'settings:privacyMode',
+    'settings:security.',
     'nudge:',
     'job:',
     'widget:',
@@ -198,8 +205,14 @@ enum BackupError {
   damaged('This file is damaged or not a Money backup.'),
   tooNew('This backup is from a newer version of Money. Update the app first.'),
   placeGone("Couldn't write to the backup place. Choose it again."),
+  notSaved("The backup there didn't check out after writing, so the one before was put back. Try again."),
+  fewerPayments(
+    'Skipped: it would have far fewer payments than the last backup. Back up now to replace that one anyway.',
+  ),
   interrupted('It was interrupted. Try again.'),
-  failed("Something went wrong. Nothing was changed; try again.");
+  failed("Something went wrong. Nothing was changed; try again."),
+  restoring('A restore is running. Back up once it has finished.'),
+  restoreFailed("Something went wrong. What was on this phone is unchanged; try again.");
 
   const BackupError(this.message);
   final String message;
@@ -264,23 +277,63 @@ class RestoreRun {
     this.summary,
     this.ledgerName,
     this.error,
+    this.owner,
+    this.attempts = 0,
+    this.skipped = 0,
+    this.offset = 0,
   });
   final RestorePhase phase;
   final String file;
+
+  /// When the run last saved (its lease's heartbeat).
   final DateTime updatedAt;
   final BackupSummary? summary;
+
+  /// The ledger file this attempt writes (a new name for each attempt).
   final String? ledgerName;
   final BackupError? error;
 
-  RestoreRun copyWith({required RestorePhase phase, required DateTime at, String? ledgerName, BackupError? error}) =>
-      RestoreRun(
-        phase: phase,
-        file: file,
-        updatedAt: at,
-        summary: summary,
-        ledgerName: ledgerName ?? this.ledgerName,
-        error: error,
-      );
+  /// The job run holding the restore ([restoreLease]); null: none yet.
+  final String? owner;
+
+  /// How many job runs took it on; past [restoreMaxAttempts] it ends.
+  final int attempts;
+
+  /// Settings, formats or messages that could not be put back (the restore
+  /// still finished).
+  final int skipped;
+
+  /// How far the backup's `sms:<id>` message ids were moved (a backup from
+  /// another install), for its message texts too.
+  final int offset;
+
+  /// Whether [now] is past the holder's lease (it died, or never started).
+  bool leaseOver(DateTime now) => owner == null || !now.isBefore(updatedAt.add(restoreLease));
+
+  /// Saved as running but not heard from for [staleRunAfter]: interrupted.
+  bool stale(DateTime now) => phase.running && now.difference(updatedAt) > staleRunAfter;
+
+  RestoreRun copyWith({
+    required RestorePhase phase,
+    required DateTime at,
+    String? ledgerName,
+    BackupError? error,
+    String? owner,
+    int? attempts,
+    int? skipped,
+    int? offset,
+  }) => RestoreRun(
+    phase: phase,
+    file: file,
+    updatedAt: at,
+    summary: summary,
+    ledgerName: ledgerName ?? this.ledgerName,
+    error: error,
+    owner: owner ?? this.owner,
+    attempts: attempts ?? this.attempts,
+    skipped: skipped ?? this.skipped,
+    offset: offset ?? this.offset,
+  );
 
   Map<String, Object?> toJson() => {
     'phase': phase.name,
@@ -289,6 +342,10 @@ class RestoreRun {
     'summary': ?summary?.toJson(),
     'ledger': ?ledgerName,
     'error': ?error?.name,
+    'owner': ?owner,
+    if (attempts > 0) 'attempts': attempts,
+    if (skipped > 0) 'skipped': skipped,
+    if (offset > 0) 'offset': offset,
   };
 
   static RestoreRun? fromJson(Object? j) => switch (j) {
@@ -304,15 +361,41 @@ class RestoreRun {
           _ => null,
         },
         error: BackupError.values.asNameMap()[j['error']],
+        owner: switch (j['owner']) {
+          final String o => o,
+          _ => null,
+        },
+        attempts: switch (j['attempts']) {
+          final int n when n >= 0 => n,
+          _ => 0,
+        },
+        skipped: switch (j['skipped']) {
+          final int n when n >= 0 => n,
+          _ => 0,
+        },
+        offset: switch (j['offset']) {
+          final int n when n >= 0 => n,
+          _ => 0,
+        },
       ),
     _ => null,
   };
 }
 
+/// A restore run holds the restore this long after its last save; a run
+/// that stops saving (the process died) is taken over after it.
+const restoreLease = Duration(minutes: 2);
+
+/// Job runs a restore may take; then it ends (done when already switched,
+/// else failed), so it never runs for ever.
+const restoreMaxAttempts = 3;
+
 /// The saved backup state, in the shared encrypted store: the place
 /// (`backup:place`), the last good backup (`backup:last`), the latest run
 /// (`backup:run`) and the restore (`restore:run`). Each key has one writer
-/// at a time: the screen writes the place and a request, the job the rest.
+/// at a time: the screen writes the place and a request, the job the rest
+/// (a restore job holds `restore:run` by compare-and-set, [restoreLease]).
+/// `backup:install` is this install's random id ([installId]).
 class BackupLog {
   const BackupLog(this._store);
   final KeyValueStore _store;
@@ -321,6 +404,7 @@ class BackupLog {
   static const lastKey = 'backup:last';
   static const runKey = 'backup:run';
   static const restoreKey = 'restore:run';
+  static const installKey = 'backup:install';
 
   Future<Object?> _read(String key) async {
     final stored = (await _store.read(key))[key];
@@ -346,6 +430,29 @@ class BackupLog {
   Future<RestoreRun?> restore() async => RestoreRun.fromJson(await _read(restoreKey));
   Future<void> saveRestore(RestoreRun run) => _write(restoreKey, run.toJson());
   Future<void> clearRestore() => _store.delete(restoreKey);
+}
+
+/// This install's id: random, made once, device-only (`backup:install`):
+/// written into each backup, so a restore knows whether the backup's
+/// `sms:<id>` message ids are this phone's queue's own.
+Future<String> installId(KeyValueStore store) async {
+  String? read(String? json) {
+    try {
+      return switch (json == null ? null : jsonDecode(json)) {
+        final String id when id.isNotEmpty => id,
+        _ => null,
+      };
+    } on FormatException {
+      return null;
+    }
+  }
+
+  Future<String?> saved() async => read((await store.read(BackupLog.installKey))[BackupLog.installKey]);
+  if (await saved() case final id?) return id;
+  final r = Random.secure();
+  final made = [for (var i = 0; i < 16; i++) r.nextInt(256).toRadixString(16).padLeft(2, '0')].join();
+  if (await store.update(BackupLog.installKey, null, jsonEncode(made))) return made;
+  return await saved() ?? made;
 }
 
 /// A run saved as running this long ago was cut off (the process died
@@ -402,12 +509,16 @@ Nudge? backupNudge({required DateTime? lastBackupAt, required DateTime? firstPay
 /// [passphraseMinLength]).
 enum PassphraseStrength {
   tooShort('At least 8 characters'),
+  refused("Can't be x' followed by hex digits"),
   weak('Weak: longer is better, or a few words'),
   fair('Fair'),
   strong('Strong');
 
   const PassphraseStrength(this.label);
   final String label;
+
+  /// Whether a backup can take it.
+  bool get usable => this != tooShort && this != refused;
 }
 
 /// The shortest passphrase a backup takes (as `packages/storage` checks).
@@ -418,6 +529,8 @@ const passphraseMinLength = 8;
 PassphraseStrength passphraseStrength(String p) {
   final n = p.runes.length;
   if (n < passphraseMinLength) return PassphraseStrength.tooShort;
+  // sqlite3mc would take it as a raw key, without the key derivation.
+  if (RegExp(r"^[xX]'[0-9a-fA-F]*'$").hasMatch(p.trim())) return PassphraseStrength.refused;
   final kinds = [
     RegExp('[a-z]'),
     RegExp('[A-Z]'),

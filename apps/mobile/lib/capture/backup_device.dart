@@ -44,6 +44,7 @@ class DeviceBackup implements BackupService {
       run: await _log.run(),
       auto: values.get(Prefs.backupAuto),
       includeMessages: values.get(Prefs.backupMessages),
+      restoring: (await _log.restore())?.phase.running ?? false,
       now: _now(),
     );
   }
@@ -67,7 +68,7 @@ class DeviceBackup implements BackupService {
 
   @override
   Future<void> backUpNow({String? passphrase}) async {
-    if (passphrase != null) await api.secretPut(onceSlot, passphrase);
+    if (passphrase != null) await api.secretPut(onceSlot, await api.textNfc(passphrase));
     await _log.saveRun(BackupRun(phase: BackupPhase.waiting, updatedAt: _now()));
     await jobs.schedule(JobKind.backup, _now());
   }
@@ -76,11 +77,12 @@ class DeviceBackup implements BackupService {
   Future<void> setAuto(bool on, {String? passphrase}) async {
     if (on) {
       if (passphrase == null) throw ArgumentError('a passphrase is needed for automatic backups');
-      await api.secretPut(autoSlot, passphrase);
+      await api.secretPut(autoSlot, await api.textNfc(passphrase));
       await prefs.write(Prefs.backupAuto, true);
     } else {
-      await prefs.write(Prefs.backupAuto, false);
+      // The kept passphrase goes first: never kept with weekly backups off.
       await api.secretDelete(autoSlot);
+      await prefs.write(Prefs.backupAuto, false);
     }
     await planAutoBackup(jobs, on: on, last: await _log.last(), now: _now());
   }
@@ -95,12 +97,18 @@ class DeviceBackup implements BackupService {
   }
 
   @override
-  Future<BackupSummary> inspect(PickedBackup file, String passphrase) async {
+  Future<BackupSummary> inspect(PickedBackup file, String typed) async {
     final path = file.path;
+    final passphrase = await api.textNfc(typed);
     // The key derivation takes a moment: off the UI isolate.
     final outcome = await Isolate.run(() {
       try {
-        final reader = BackupReader.open(path, passphrase, currentSchema: ledgerSchemaVersion);
+        final reader = BackupReader.open(
+          path,
+          passphrase,
+          currentSchema: ledgerSchemaVersion,
+          currentSettingsVersion: Prefs.version,
+        );
         try {
           reader.verify();
           return (backupSummaryOf(reader.meta), null);
@@ -122,7 +130,7 @@ class DeviceBackup implements BackupService {
     await kept.parent.create(recursive: true);
     // Out of the cache (the system may clear it) into the app's own files.
     await File(file.path).copy(kept.path);
-    await api.secretPut(restoreSlot, passphrase);
+    await api.secretPut(restoreSlot, await api.textNfc(passphrase));
     await _log.saveRestore(
       RestoreRun(phase: RestorePhase.waiting, file: kept.path, updatedAt: _now(), summary: summary),
     );
@@ -138,25 +146,37 @@ class DeviceBackup implements BackupService {
   Future<RestoreRun?> restoreStatus() => _log.restore();
 
   @override
-  Future<void> clearRestore() => _log.clearRestore();
+  Future<void> clearRestore() async {
+    if ((await _log.restore())?.phase.running ?? false) return;
+    await _log.clearRestore();
+  }
+
+  @override
+  Future<void> resumeRestore() => jobs.schedule(JobKind.restore, _now());
 }
 
 /// App start (UI engine): a backup or restore saved as running whose job
 /// was lost runs again, and the automatic backup is scheduled from the
-/// settings. Never throws.
+/// settings. What no running job needs goes: a restore's passphrase and
+/// kept file once it ended, the weekly passphrase with weekly backups off.
+/// Never throws.
 Future<void> resumeBackups(CaptureApi api, {Prefs? prefs, JobScheduler? jobs, DateTime Function()? now}) async {
   final scheduler = jobs ?? CaptureJobScheduler(api);
   final clock = now ?? DateTime.now;
   final log = BackupLog(CaptureKeyValueStore(api));
   try {
-    if ((await log.restore())?.phase.running ?? false) await scheduler.schedule(JobKind.restore, clock());
+    final restore = await log.restore();
+    if (restore?.phase.running ?? false) {
+      await scheduler.schedule(JobKind.restore, clock());
+    } else {
+      await api.secretDelete(restoreSlot);
+      final kept = File(restoreFilePath(await api.ledgerDirectory()));
+      if (kept.existsSync()) kept.deleteSync();
+    }
     if ((await log.run())?.phase.running ?? false) await scheduler.schedule(JobKind.backup, clock());
-    await planAutoBackup(
-      scheduler,
-      on: await (prefs ?? prefsOf(api)).read(Prefs.backupAuto),
-      last: await log.last(),
-      now: clock(),
-    );
+    final auto = await (prefs ?? prefsOf(api)).read(Prefs.backupAuto);
+    if (!auto) await api.secretDelete(autoSlot);
+    await planAutoBackup(scheduler, on: auto, last: await log.last(), now: clock());
   } on Object catch (e) {
     debugPrint('Backups not resumed: ${e.runtimeType}');
   }

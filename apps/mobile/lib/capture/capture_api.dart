@@ -157,9 +157,33 @@ class CaptureApi {
     return (path: m['path']! as String, name: m['name']! as String, bytes: (m['bytes']! as num).toInt());
   }
 
-  /// Copies the app file [path] over the picked document [uri]; its size.
-  Future<int> docWrite(String path, String uri) async =>
-      (await _ch.invokeMethod<num>('docWrite', {'path': path, 'uri': uri}) ?? 0).toInt();
+  /// Copies the app file [path] over the picked document [uri] ("wt", else
+  /// "w"), then reads it back: the size and SHA-256 (hex) of what the
+  /// provider now holds.
+  Future<({int bytes, String sha256})> docWrite(String path, String uri) async {
+    final m = await _ch.invokeMapMethod<String, Object?>('docWrite', {'path': path, 'uri': uri});
+    return (bytes: (m?['bytes'] as num? ?? -1).toInt(), sha256: m?['sha256'] as String? ?? '');
+  }
+
+  /// Copies the document [uri]'s current content (the backup there now)
+  /// into the app file [path]; its size (0: a new, empty document).
+  Future<int> docFetch(String uri, String path) async =>
+      (await _ch.invokeMethod<num>('docFetch', {'uri': uri, 'path': path}) ?? 0).toInt();
+
+  /// The highest id the capture queue has given.
+  Future<int> queueMaxId() async => (await _ch.invokeMethod<num>('queueMaxId') ?? 0).toInt();
+
+  /// Up to [limit] queued messages (pending and read) with an id above
+  /// [after], oldest id first: {id, source, receivedAt, sentAt, sender,
+  /// body, status, result}. Content: never logged.
+  Future<List<Map<String, Object?>>> queueExport({required int after, int limit = 1000}) async => [
+    for (final m in await _ch.invokeListMethod<Map>('queueExport', {'after': after, 'limit': limit}) ?? const [])
+      m.cast<String, Object?>(),
+  ];
+
+  /// [text] in Unicode NFC (Kotlin's `java.text.Normalizer`): a passphrase
+  /// typed on two keyboards becomes the same bytes.
+  Future<String> textNfc(String text) async => await _ch.invokeMethod<String>('textNfc', {'text': text}) ?? text;
 
   /// Drops the kept permission to write [uri].
   Future<void> docForget(String uri) => _ch.invokeMethod('docForget', {'uri': uri});

@@ -1,9 +1,14 @@
+import 'dart:async' show unawaited;
+
 import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:material_ui/material_ui.dart';
 
 import 'app/device_pages.dart';
 import 'app/jobs/job_kind.dart';
 import 'app/links.dart';
+import 'app/security/app_lock.dart';
+import 'app/security/lock_screen.dart';
+import 'app/security/platform_security.dart';
 import 'app/theme.dart';
 import 'capture/ai_read.dart';
 import 'capture/app_jobs.dart';
@@ -13,7 +18,13 @@ import 'capture/formats.dart';
 import 'capture/process_queue.dart';
 
 void main() {
-  runApp(const MoneyApp());
+  WidgetsFlutterBinding.ensureInitialized();
+  // The app lock (T15) over the UI engine's settings; a setting the privacy
+  // tile writes in Kotlin reaches the screens through the same Prefs.
+  final prefs = prefsOf(const CaptureApi());
+  final lock = AppLock(prefs: prefs, platform: PlatformSecurity(onPrefsChanged: prefs.changedElsewhere));
+  unawaited(lock.start());
+  runApp(MoneyApp(lock: lock));
 }
 
 /// Entry point for the headless engine started by the native
@@ -71,10 +82,13 @@ Future<void> aiJobMain(List<String> args) async {
 }
 
 class MoneyApp extends StatelessWidget {
-  const MoneyApp({super.key, this.home = const DeviceShell()});
+  const MoneyApp({super.key, this.home = const DeviceShell(), this.lock});
 
   /// The app's one screen stack (tests pass another).
   final Widget home;
+
+  /// The app lock over everything (pages, sheets, dialogs); null: none (tests).
+  final AppLock? lock;
 
   @override
   Widget build(BuildContext context) {
@@ -91,8 +105,13 @@ class MoneyApp extends StatelessWidget {
       themeMode: ThemeMode.system,
       // Status and navigation bar icons readable on the page (no app bar on
       // the main screens sets them).
-      builder: (context, child) =>
-          AnnotatedRegion<SystemUiOverlayStyle>(value: AppColors.of(context).systemBars, child: child!),
+      builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+        value: AppColors.of(context).systemBars,
+        child: switch (lock) {
+          final lock? => LockGate(lock: lock, child: child!),
+          null => child!,
+        },
+      ),
       home: home,
     );
   }

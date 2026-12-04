@@ -21,7 +21,8 @@ import org.json.JSONObject
  *
  * It reads saved state only: the figure the insights job saved
  * ([TodayFigure.KEY], in the capture queue's encrypted store), never the
- * ledger. Redrawn when that figure changes ([refresh], from Dart after an
+ * ledger, and privacy mode ([PrivacyPref]), which hides the amount at once
+ * when the privacy tile turns it on. Redrawn when that figure changes ([refresh], from Dart after an
  * insights run or a settings change), within 10 minutes after local midnight
  * (a non-waking window alarm, so it shows "—" rather than yesterday's figure
  * and asks insights for today's), and when the clock or zone changes. Plain RemoteViews:
@@ -83,6 +84,14 @@ class MoneyWidget : AppWidgetProvider() {
             null
         }
 
+        /** Privacy mode (the tile or the app): on hides the amount; unreadable counts as on. */
+        private fun privacy(context: Context): Boolean = try {
+            PrivacyPref.decode(CaptureQueue.get(context).aiGet(PrivacyPref.KEY)[PrivacyPref.KEY])
+        } catch (e: Exception) {
+            Log.w("MoneyWidget", "privacy unreadable: ${e.javaClass.simpleName}")
+            true
+        }
+
         private fun pending(context: Context, link: String): PendingIntent = PendingIntent.getActivity(
             context,
             QuickLinks.requestCode(link),
@@ -117,7 +126,7 @@ class MoneyWidget : AppWidgetProvider() {
             if (ids.isEmpty()) return
             val figure = readFigure(context)
             val today = TodayFigure.dayKey(System.currentTimeMillis())
-            AppWidgetManager.getInstance(context).updateAppWidget(ids, views(context, TodayFigure.shown(figure, today)))
+            AppWidgetManager.getInstance(context).updateAppWidget(ids, views(context, TodayFigure.shown(figure, today, privacy(context))))
             armMidnight(context)
             if (askInsights && TodayFigure.stale(figure, today)) {
                 runCatching { AiJobWorker.schedule(context, "insights", null) }

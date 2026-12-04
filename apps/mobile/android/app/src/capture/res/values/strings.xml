@@ -10,4 +10,5 @@
     <string name="add_payment">Add payment</string>
     <string name="add_cash">Add cash</string>
     <string name="review">Review</string>
+    <string name="privacy_mode">Privacy mode</string>
 </resources>

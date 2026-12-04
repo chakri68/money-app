@@ -4,7 +4,9 @@ import 'package:material_ui/material_ui.dart';
 
 import 'amount.dart';
 import 'links.dart';
+import 'prefs.dart';
 import 'routes.dart';
+import 'security/privacy.dart';
 import 'surfaces.dart';
 
 /// Builds the four tab pages; [go] switches tab (e.g. Overview → Review).
@@ -21,8 +23,9 @@ const _tabs = [
 /// `RouteOpener`. [context] is below the shell's privacy mode.
 typedef RouteOpen = Future<void> Function(BuildContext context, AppRoute route);
 
-/// Whether a route may open now. The hook for the app lock (T15): a locked
-/// app unlocks first, or the link is dropped.
+/// Whether a route may open now: the app lock's `AppLock.gate` (T15). A
+/// locked app holds the route until it is unlocked (true), or drops it
+/// (false: a newer route came).
 typedef RouteGate = Future<bool> Function(AppRoute route);
 
 /// Settings of a sheet with input in it (the add/edit sheet, the split
@@ -41,7 +44,15 @@ int? tabOf(AppRoute route) => switch (route) {
 };
 
 class AppShell extends StatefulWidget {
-  const AppShell({super.key, required this.pages, this.initialTab = 0, this.links, this.onRoute, this.gate});
+  const AppShell({
+    super.key,
+    required this.pages,
+    this.initialTab = 0,
+    this.links,
+    this.onRoute,
+    this.gate,
+    this.prefs,
+  });
   final ShellPages pages;
   final int initialTab;
 
@@ -52,13 +63,20 @@ class AppShell extends StatefulWidget {
   final RouteOpen? onRoute;
   final RouteGate? gate;
 
+  /// Privacy mode is `Prefs.privacyMode` when given (saved, shared with the
+  /// widget and the tile); else this session only (tests).
+  final Prefs? prefs;
+
   @override
   State<AppShell> createState() => _AppShellState();
 }
 
 class _AppShellState extends State<AppShell> {
   late int _index = widget.initialTab;
-  final _privacy = ValueNotifier(false);
+  late final ValueNotifier<bool> _privacy = switch (widget.prefs) {
+    final prefs? => PrivacySwitch(prefs),
+    null => ValueNotifier(false),
+  };
   late final List<Widget> _pages = widget.pages((i) => setState(() => _index = i));
 
   /// How far each tab's list is scrolled (the top bar frosts past its top).

@@ -74,6 +74,25 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   PhonePe, Paytm and BHIM each open from Pay, then keep or drop the
   category (N5). Money a friend sent before a trip's entries is offered,
   not settled; deleting a settle-up a payment made undoes that payment.
+- **App lock and privacy tile on the phone** (T15): Settings → Security →
+  App lock: the fingerprint prompt shows first (cancel it: the switch
+  stays off); on a phone with no screen lock the switch is disabled and
+  says why. With it on, close and reopen Money: the lock screen, then the
+  fingerprint; cancel: "Unlock" asks again; also unlock with the PIN.
+  Timeout: at 1 min, leave for 30 s (opens without asking) and for 2 min
+  (asks); "At once" asks every time; pulling down the shade never locks.
+  Recents: with the lock on the thumbnail is blank (record the Android
+  version; below 13 it turns secure on pause), screenshots of the open app
+  still work; "Hide in Recents and screenshots" blocks screenshots too.
+  While locked tap the widget's "+", a shortcut and a notification: the
+  lock shows and only the last one opens after the unlock, never before;
+  `am start -d money://budget` cold and warm the same. Notification buttons
+  (Ask once, Undo) still work from the lock screen without opening the
+  app. Add the "Privacy mode" tile: on hides the widget's amount at once
+  and the app's amounts (warm and on next open); off from the lock screen
+  asks to unlock the phone first; the tile shows the state after a reboot
+  (before the first unlock it is unavailable). The eye on Overview is
+  remembered across restarts.
 - **A UPI QR image with a reminder** (T12 review I2): send a QR of the same
   `upi://pay` link as an image with the text (`ACTION_SEND` image/png with
   `EXTRA_TEXT`, a `FileProvider` URI with a read grant), since GPay,

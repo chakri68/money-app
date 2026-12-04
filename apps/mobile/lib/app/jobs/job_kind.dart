@@ -27,7 +27,12 @@ enum JobKind {
 
   /// Applies the buttons tapped on notifications (`nudge_actions.dart`),
   /// started by Kotlin's `NudgeActionReceiver`.
-  nudgeAction(label: 'Notification answers');
+  nudgeAction(label: 'Notification answers'),
+
+  /// Writes the home-screen widget's figure from saved state
+  /// (`HomeWidget.publish`): started by the privacy tile (T15), whose
+  /// setting it reads, when no app is open to do it.
+  widget(label: 'Home-screen widget');
 
   // Never rename a value: the name is the Kotlin job kind and a store key
   // (`job:<name>`).

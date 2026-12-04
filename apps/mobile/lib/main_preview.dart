@@ -15,6 +15,8 @@ import 'app/prefs.dart';
 import 'app/route_focus.dart';
 import 'app/route_opener.dart';
 import 'app/routes.dart';
+import 'app/security/app_lock.dart';
+import 'app/security/lock_screen.dart';
 import 'app/snapshot.dart' show Category;
 import 'app/shell.dart';
 import 'app/surfaces.dart';
@@ -31,6 +33,7 @@ import 'features/splits/remind.dart';
 import 'features/splits/split_editor.dart';
 import 'features/splits/splits_page.dart';
 import 'preview/sample_nudge.dart';
+import 'preview/sample_security.dart';
 import 'preview/sample_settings.dart';
 import 'preview/sample_setup.dart';
 import 'preview/sample_source.dart';
@@ -83,8 +86,18 @@ class _PreviewAppState extends State<PreviewApp> {
     ...sampleDigest(Uri.base.queryParameters['digest']),
     // ?upi=none: no UPI id of the owner's yet (the first reminder asks).
     ...sampleOwnerUpi(Uri.base.queryParameters['upi']),
+    // ?state=locked: the app lock on, so the preview opens locked; ?lock=on:
+    // on, and unlocked at once (Settings → Security with the lock on).
+    ...sampleLock(locked: Uri.base.queryParameters['state'] == 'locked' || Uri.base.queryParameters['lock'] == 'on'),
   });
   late final _prefs = Prefs(_kv);
+
+  // The app lock with a sample unlock (always succeeds); it waits for
+  // "Unlock" instead of asking at once.
+  late final AppLock _lock = AppLock(prefs: _prefs, platform: SampleLockPlatform(), autoPrompt: false)
+    ..start().then((_) {
+      if (Uri.base.queryParameters['lock'] == 'on') _lock.unlock();
+    });
   late final _nudges = NudgeCenter(prefs: _prefs, store: _kv, notifier: MemoryNudgeNotifier(), interactive: true);
 
   // ?link=money://… opens as if the app were started by that link.
@@ -110,7 +123,7 @@ class _PreviewAppState extends State<PreviewApp> {
   @override
   void initState() {
     super.initState();
-    // ?open=settings|txn|message|split|splitask|person|payback|nudge|remind|add|entry|category|budget|budgetsheet|subscriptions|bill|billpaid
+    // ?open=settings|security|txn|message|split|splitask|person|payback|nudge|remind|add|entry|category|budget|budgetsheet|subscriptions|bill|billpaid
     // |group|groupsettle|groupadd|groupexpense|newgroup
     // opens that page or sheet (screenshots).
     final open = Uri.base.queryParameters['open'];
@@ -141,6 +154,8 @@ class _PreviewAppState extends State<PreviewApp> {
     switch (what) {
       case 'settings':
         _openSettings(context);
+      case 'security':
+        _openSettings(context, section: SettingsRoute.security);
       case 'txn' when data.txns.isNotEmpty:
         showTxnSheet(
           context,
@@ -294,6 +309,7 @@ class _PreviewAppState extends State<PreviewApp> {
     _source.dispose();
     _mode.dispose();
     _links.dispose();
+    _lock.dispose();
     _prefs.dispose();
     _activity.dispose();
     super.dispose();
@@ -306,6 +322,7 @@ class _PreviewAppState extends State<PreviewApp> {
         prefs: _prefs,
         nudges: _nudges,
         jobs: JobLog(_kv),
+        lock: _lock,
         section: section,
         onBudgets: () => _opener(context, const BudgetRoute()),
         onSubscriptions: () => _opener(context, const SubscriptionsRoute()),
@@ -337,7 +354,7 @@ class _PreviewAppState extends State<PreviewApp> {
             Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: _phoneWidth),
-                child: child,
+                child: LockGate(lock: _lock, child: child!),
               ),
             ),
             if (MediaQuery.sizeOf(context).width > _phoneWidth + 64)
@@ -359,6 +376,8 @@ class _PreviewAppState extends State<PreviewApp> {
               initialTab: int.tryParse(Uri.base.queryParameters['tab'] ?? '') ?? 0,
               links: _links,
               onRoute: _opener.call,
+              gate: _lock.gate,
+              prefs: _prefs,
               pages: (go) => [
                 Builder(
                   builder: (context) => MoneyView(

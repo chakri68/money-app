@@ -129,6 +129,9 @@ Future<void> runAppJob(
         }
       }
       await _saveRun(log, kind, clock());
+    case JobKind.widget:
+      await homeWidgetOf(api, prefs: prefs).publish();
+      await _saveRun(log, kind, clock());
     case JobKind.digest || JobKind.reminders:
       try {
         await _withSnapshot(api, ledger, clock, countReview: kind == JobKind.digest, (s, _) async {

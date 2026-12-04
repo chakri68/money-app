@@ -7,6 +7,8 @@ import 'package:money_ingestion/money_ingestion.dart';
 
 import '../../app/nudges/notifications_section.dart';
 import '../../app/routes.dart';
+import '../../app/security/app_lock.dart';
+import '../../app/security/security_section.dart';
 import '../../app/surfaces.dart';
 import '../../app/settings_frame.dart';
 import '../../app/theme.dart';
@@ -29,14 +31,24 @@ import 'rules_card.dart';
 
 /// Settings (device only; opened from the Overview gear or a
 /// `money://settings` link): capture status, SMS permission and import, the
-/// Track-from date, notifications, the local model, AI reading, formats to
+/// Track-from date, security (app lock, privacy), notifications, the local model, AI reading, formats to
 /// confirm, confirmed formats and the latest readings.
 /// The former Activity spike screen, regrouped. Reads saved state and starts
 /// or stops jobs only (ADR-002); the session ([DeviceSession]) owns the jobs
 /// and starts the apply job once per app start.
 class SettingsPage extends StatefulWidget {
-  const SettingsPage({super.key, required this.session, this.section, this.onBudgets, this.onSubscriptions});
+  const SettingsPage({
+    super.key,
+    required this.session,
+    this.section,
+    this.onBudgets,
+    this.onSubscriptions,
+    this.lock,
+  });
   final DeviceSession session;
+
+  /// The app lock (Settings → Security); null: no section (tests).
+  final AppLock? lock;
 
   /// Opens the Budgets page (the Budgets section); null: no section.
   final VoidCallback? onBudgets;
@@ -63,6 +75,14 @@ class _SettingsPageState extends State<SettingsPage> {
   String? _message;
   bool _busy = false;
   final _notifications = GlobalKey();
+  final _security = GlobalKey();
+
+  /// The section a link names (`money://settings/<section>`).
+  GlobalKey? get _focus => switch (widget.section) {
+    SettingsRoute.notifications => _notifications,
+    SettingsRoute.security => _security,
+    _ => null,
+  };
 
   CaptureApi get _api => widget.session.api;
   AiJobs get _jobs => widget.session.jobs;
@@ -73,12 +93,6 @@ class _SettingsPageState extends State<SettingsPage> {
     // Jobs finishing, read progress and the app coming back all show here.
     widget.session.source.addListener(_onChanged);
     _refresh();
-    if (widget.section == SettingsRoute.notifications) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        final c = _notifications.currentContext;
-        if (c != null) Scrollable.ensureVisible(c, duration: const Duration(milliseconds: 300));
-      });
-    }
   }
 
   @override
@@ -173,6 +187,7 @@ class _SettingsPageState extends State<SettingsPage> {
     final parsed = _items.where((i) => i.$2.movesMoney).length;
     return SettingsFrame(
       onRefresh: _refresh,
+      focus: _focus,
       children: [
         SettingsSection('Messages', children: [
           if (s == null)
@@ -232,6 +247,7 @@ class _SettingsPageState extends State<SettingsPage> {
         if (widget.onBudgets case final open?) BudgetsSettingsSection(prefs: widget.session.prefs, onOpen: open),
         if (widget.onSubscriptions case final open?) SubscriptionsSettingsSection(onOpen: open),
         PayToSettingsSection(prefs: widget.session.prefs),
+        if (widget.lock case final lock?) SecuritySection(key: _security, prefs: widget.session.prefs, lock: lock),
         NotificationsSection(
           key: _notifications,
           prefs: widget.session.prefs,

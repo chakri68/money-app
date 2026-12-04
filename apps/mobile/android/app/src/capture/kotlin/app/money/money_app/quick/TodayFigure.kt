@@ -32,10 +32,14 @@ data class TodayFigure(val day: String, val text: String?) {
         /** Whether [figure] is not today's: the widget shows [NONE] and asks insights for one. */
         fun stale(figure: TodayFigure?, today: String): Boolean = figure == null || figure.day != today
 
-        /** The amount line: today's text, [HIDDEN], or [NONE] (never another day's figure). */
-        fun shown(figure: TodayFigure?, today: String): String = when {
+        /**
+         * The amount line: today's text, [HIDDEN], or [NONE] (never another
+         * day's figure). [privacy] (privacy mode, read by the widget itself)
+         * hides it at once, before Dart has published a hidden figure.
+         */
+        fun shown(figure: TodayFigure?, today: String, privacy: Boolean = false): String = when {
             figure == null || stale(figure, today) -> NONE
-            figure.text == null -> HIDDEN
+            figure.text == null || privacy -> HIDDEN
             else -> figure.text
         }
 

@@ -14,8 +14,14 @@ class SettingsFrame extends StatefulWidget {
     this.onRefresh,
     this.title = 'Settings',
     this.actions = const [],
+    this.focus,
   });
   final List<Widget> children;
+
+  /// A section to scroll to on open (a `money://settings/<section>` link):
+  /// the key of one of [children]. The list builds lazily, so it steps down
+  /// until that section is built, then brings it to the top.
+  final GlobalKey? focus;
   final String title;
 
   /// The top bar's buttons at the end.
@@ -28,6 +34,41 @@ class SettingsFrame extends StatefulWidget {
 
 class _SettingsFrameState extends State<SettingsFrame> {
   var _offset = 0.0;
+  final _scroll = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.focus != null) WidgetsBinding.instance.addPostFrameCallback((_) => _scrollToFocus());
+  }
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  Future<void> _scrollToFocus() async {
+    // Sections above it read their settings first (their height changes).
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    for (var step = 0; step < 40 && mounted && _scroll.hasClients; step++) {
+      final c = widget.focus?.currentContext;
+      if (c != null && c.mounted) {
+        await Scrollable.ensureVisible(c, duration: const Duration(milliseconds: 300), alignment: 0.02);
+        // Once more, in case a section above it grew meanwhile (a late read).
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        final again = widget.focus?.currentContext;
+        if (again != null && again.mounted) {
+          await Scrollable.ensureVisible(again, duration: const Duration(milliseconds: 200), alignment: 0.02);
+        }
+        return;
+      }
+      final p = _scroll.position;
+      if (p.pixels >= p.maxScrollExtent) return;
+      _scroll.jumpTo((p.pixels + p.viewportDimension / 2).clamp(0, p.maxScrollExtent));
+      await WidgetsBinding.instance.endOfFrame;
+    }
+  }
 
   bool _onScroll(ScrollNotification n) {
     final offset = pageScrollOffset(n);
@@ -54,7 +95,11 @@ class _SettingsFrameState extends State<SettingsFrame> {
       body: Builder(
         builder: (context) {
           // The first section's own title gap is enough under the top bar.
-          Widget list = ListView(padding: pagePadding(context, top: 0), children: widget.children);
+          Widget list = ListView(
+            controller: _scroll,
+            padding: pagePadding(context, top: 0),
+            children: widget.children,
+          );
           if (widget.onRefresh != null) {
             list = RefreshIndicator(
               onRefresh: widget.onRefresh!,

@@ -146,8 +146,15 @@ class Prefs extends ChangeNotifier {
   );
 
   /// Privacy mode (amounts hidden) remembered across starts (T15). The
-  /// home-screen widget hides today's spend while it is on.
+  /// home-screen widget hides today's spend while it is on. Written by the
+  /// app (the eye, Settings → Security) and by the quick-settings tile's
+  /// Kotlin `PrivacyPref`, which mirrors this exact key and JSON
+  /// (`{"v": bool}`; contract: `test/contracts/privacy_pref.tsv`).
   static final privacyMode = Pref.flag('privacyMode', false);
+
+  /// Keep the app out of screenshots and blank in Recents at all times
+  /// (`FLAG_SECURE`, T15). Off: only while locked.
+  static final hideInRecents = Pref.flag('security.hideInRecents', false);
 
   /// The home-screen widget shows today's spend (T5); off: it hides the
   /// amount ("••••"; never payees either way).
@@ -252,6 +259,10 @@ class Prefs extends ChangeNotifier {
     await write(ownerName, n == null || n.isEmpty ? null : n);
     return vpa;
   }
+
+  /// A setting was written outside this engine's [Prefs] (the privacy tile,
+  /// in Kotlin): listeners read again.
+  void changedElsewhere() => notifyListeners();
 
   /// Forgets the owner's UPI id and name (T12).
   Future<void> clearOwnerUpi() async {
@@ -385,6 +396,11 @@ class LockPref {
   const LockPref({this.on = false, this.timeout = const Duration(minutes: 1)});
   final bool on;
   final Duration timeout;
+
+  /// The timeouts Settings offers: immediately, 1, 5 and 15 minutes.
+  static const timeouts = [Duration.zero, Duration(minutes: 1), Duration(minutes: 5), Duration(minutes: 15)];
+
+  LockPref copyWith({bool? on, Duration? timeout}) => LockPref(on: on ?? this.on, timeout: timeout ?? this.timeout);
 
   @override
   bool operator ==(Object other) => other is LockPref && other.on == on && other.timeout == timeout;

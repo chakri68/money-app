@@ -9,6 +9,8 @@ import '../app/nudges/notifications_section.dart';
 import '../app/nudges/nudge_center.dart';
 import '../app/prefs.dart';
 import '../app/routes.dart';
+import '../app/security/app_lock.dart';
+import '../app/security/security_section.dart';
 import '../app/settings_frame.dart';
 import '../features/budgets/budgets_page.dart' show BudgetsSettingsSection;
 import '../features/splits/remind.dart' show PayToSettingsSection;
@@ -26,7 +28,11 @@ class SampleSettingsPage extends StatefulWidget {
     this.section,
     this.onBudgets,
     this.onSubscriptions,
+    this.lock,
   });
+
+  /// The preview's app lock (Settings → Security).
+  final AppLock? lock;
 
   /// Opens the Budgets page (the Budgets section).
   final VoidCallback? onBudgets;
@@ -54,23 +60,21 @@ class SampleSettingsPage extends StatefulWidget {
 class _SampleSettingsPageState extends State<SampleSettingsPage> {
   var _choice = 0;
   final _notifications = GlobalKey();
+  final _security = GlobalKey();
 
-  @override
-  void initState() {
-    super.initState();
-    if (widget.section == SettingsRoute.notifications) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        final c = _notifications.currentContext;
-        if (c != null) Scrollable.ensureVisible(c);
-      });
-    }
-  }
+  /// The section a link names (`money://settings/<section>`).
+  GlobalKey? get _focus => switch (widget.section) {
+    SettingsRoute.notifications => _notifications,
+    SettingsRoute.security => _security,
+    _ => null,
+  };
 
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final mode = widget.themeMode;
     return SettingsFrame(
+      focus: _focus,
       children: [
         if (mode != null)
           SettingsSection(
@@ -110,6 +114,7 @@ class _SampleSettingsPageState extends State<SampleSettingsPage> {
         if (widget.onBudgets case final open?) BudgetsSettingsSection(prefs: widget.prefs, onOpen: open),
         if (widget.onSubscriptions case final open?) SubscriptionsSettingsSection(onOpen: open),
         PayToSettingsSection(prefs: widget.prefs),
+        if (widget.lock case final lock?) SecuritySection(key: _security, prefs: widget.prefs, lock: lock),
         NotificationsSection(key: _notifications, prefs: widget.prefs, nudges: widget.nudges, jobs: widget.jobs),
         SettingsSection(
           'Reading',
@@ -145,6 +150,7 @@ Map<String, String> sampleJobRuns(DateTime now) {
       (JobKind.nudgeFlush, at(8, 0)),
       (JobKind.ask, at(19, 15)),
       (JobKind.nudgeAction, at(18, 20)),
+      (JobKind.widget, at(20, 43)),
     ])
       JobLog.keyOf(kind): jsonEncode(
         JobRun(kind: kind, period: dayKey(done), startedAt: done, finishedAt: done).toJson(),

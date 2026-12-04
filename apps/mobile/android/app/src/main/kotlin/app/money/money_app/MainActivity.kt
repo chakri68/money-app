@@ -15,6 +15,9 @@ class MainActivity : FlutterActivity() {
     /** Dart asked for the launching link: later ones are pushed to it. */
     private var dartReady = false
 
+    /** The app lock's prompt and window flags (T15). */
+    private var lock: AppLock? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         // A recreated activity (rotation, process restore) does not open its
         // launching link again.
@@ -26,6 +29,8 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         // Flavor-specific: core answers "unsupported", capture wires SMS capture.
         CaptureBridge.attach(this, flutterEngine.dartExecutor.binaryMessenger)
+        // The app lock and window privacy, both flavors (T15).
+        lock = AppLock(this).apply { attach(flutterEngine.dartExecutor.binaryMessenger) }
         // People from contacts, both flavors (no contacts permission).
         ContactPicker.attach(this, flutterEngine.dartExecutor.binaryMessenger)
         // money:// links, both flavors: Dart parses them (AppRoute).
@@ -50,7 +55,20 @@ class MainActivity : FlutterActivity() {
         if (dartReady) links?.invokeMethod("open", link) else pendingLink = link
     }
 
+    override fun onPause() {
+        // Before Recents takes its thumbnail (SecureWindow).
+        lock?.onPause()
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        lock?.onResume()
+    }
+
     override fun onDestroy() {
+        lock?.onDestroy()
+        lock = null
         CaptureBridge.onDestroy()
         ContactPicker.onDestroy()
         super.onDestroy()
@@ -68,6 +86,7 @@ class MainActivity : FlutterActivity() {
     @Deprecated("Activity result API; fine for a single document or contact picker")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: android.content.Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (lock?.onActivityResult(requestCode, resultCode) == true) return
         if (ContactPicker.onActivityResult(this, requestCode, resultCode, data)) return
         CaptureBridge.onActivityResult(this, requestCode, resultCode, data)
     }

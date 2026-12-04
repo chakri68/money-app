@@ -14,6 +14,7 @@ import 'money_view.dart';
 import 'route_focus.dart';
 import 'route_opener.dart';
 import 'routes.dart';
+import 'security/lock_screen.dart';
 import 'setup_actions.dart';
 import 'shell.dart';
 
@@ -118,6 +119,7 @@ class _DeviceShellState extends State<DeviceShell> {
     MaterialPageRoute<void>(
       builder: (_) => SettingsPage(
         session: _session,
+        lock: AppLockScope.maybeOf(context),
         section: section,
         onBudgets: () => _opener(context, const BudgetRoute()),
         onSubscriptions: () => _opener(context, const SubscriptionsRoute()),
@@ -135,6 +137,9 @@ class _DeviceShellState extends State<DeviceShell> {
   Widget _tabs() => AppShell(
     links: _links,
     onRoute: _opener.call,
+    // Every route waits for the app lock (T15).
+    gate: AppLockScope.maybeOf(context)?.gate,
+    prefs: _session.prefs,
     pages: (go) => [
       Builder(
         builder: (context) => MoneyView(

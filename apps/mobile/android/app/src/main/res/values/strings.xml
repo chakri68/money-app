@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The app lock's prompt (T15). -->
+    <string name="lock_title">Unlock Money</string>
+    <string name="lock_subtitle">Use your fingerprint, face or screen lock</string>
+</resources>

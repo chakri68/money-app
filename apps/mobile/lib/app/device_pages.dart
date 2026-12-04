@@ -63,6 +63,7 @@ class _DeviceShellState extends State<DeviceShell> {
     activity: _activity,
     reminders: _session.source.reminders,
     nudges: _session.nudges,
+    ask: _session.ask,
     openSettings: _openSettings,
   );
 
@@ -166,6 +167,7 @@ class _DeviceShellState extends State<DeviceShell> {
             onBudget: () => _opener(context, const BudgetRoute()),
             onSubscriptions: () => _opener(context, const SubscriptionsRoute()),
             onBill: (bill) => _opener(context, bill.route),
+            onAsk: () => _opener(context, const AskRoute()),
           ),
         ),
       ),

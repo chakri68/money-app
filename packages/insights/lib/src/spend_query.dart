@@ -74,6 +74,7 @@ final class SpendQuery {
     this.payees,
     this.accounts,
     this.person,
+    this.ids,
     this.excludeCategories = const {},
     this.excludePayees = const {},
     this.excludeAccounts = const {},
@@ -102,6 +103,9 @@ final class SpendQuery {
   /// Only payments split with this person ([Share.personId]).
   final String? person;
 
+  /// Only these payments ([Payment.id]): a group's or trip's (Ask, T18).
+  final Set<String>? ids;
+
   final Set<String> excludeCategories;
   final Set<String> excludePayees;
   final Set<String> excludeAccounts;
@@ -125,6 +129,7 @@ final class SpendQuery {
       (payees == null || (p.payeeKey != null && payees!.contains(p.payeeKey))) &&
       (accounts == null || (p.account != null && accounts!.contains(p.account))) &&
       (person == null || p.shares.any((s) => s.personId == person)) &&
+      (ids == null || ids!.contains(p.id)) &&
       !excludeCategories.contains(p.category) &&
       (p.payeeKey == null || !excludePayees.contains(p.payeeKey)) &&
       (p.account == null || !excludeAccounts.contains(p.account)) &&
@@ -143,6 +148,7 @@ final class SpendQuery {
       if (payees case final s?) 'payee in ${set(s)}',
       if (accounts case final s?) 'account in ${set(s)}',
       if (person case final p?) 'with $p',
+      if (ids case final s?) 'id in ${set(s)}',
       if (excludeCategories.isNotEmpty) 'category not in ${set(excludeCategories)}',
       if (excludePayees.isNotEmpty) 'payee not in ${set(excludePayees)}',
       if (excludeAccounts.isNotEmpty) 'account not in ${set(excludeAccounts)}',

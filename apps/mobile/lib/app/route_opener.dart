@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:money_reconciliation/money_reconciliation.dart' show cashAccountId;
 
 import '../features/activity/txn_sheet.dart';
+import '../features/ask/ask_sheet.dart';
 import '../features/budgets/budgets_page.dart';
 import '../features/entry/entry_sheet.dart';
 import '../features/overview/bill_sheet.dart';
@@ -9,6 +10,7 @@ import '../features/splits/group_page.dart';
 import '../features/splits/remind.dart';
 import '../features/splits/split_editor.dart';
 import '../features/subscriptions/subscriptions_page.dart';
+import 'ask.dart';
 import 'budgets.dart';
 import 'card_bills.dart';
 import 'entry_actions.dart';
@@ -33,8 +35,8 @@ import 'unusual_charges.dart' show unusualTagOf;
 /// Activity's day, week and filter go to its page through [activity].
 /// `money://splits/<person id>` opens that person's sheet (balance, Remind);
 /// `money://splits/group/<id>` that group's page (T14).
-/// Routes that are a tab only (review, splits without a person, ask) need
-/// nothing here. A payment or person no longer there is ignored.
+/// `money://ask` opens Ask's sheet (T18). Routes that are a tab only
+/// (review, splits without a person) need nothing here. A payment or person no longer there is ignored.
 class RouteOpener {
   RouteOpener({
     required this.money,
@@ -49,6 +51,7 @@ class RouteOpener {
     this.activity,
     this.reminders,
     this.nudges,
+    this.ask,
     this.now,
   });
 
@@ -76,6 +79,10 @@ class RouteOpener {
   /// Notifications: a payment opened from outside (an unusual charge's
   /// "Open" button keeps its notification; T17) takes its alert back.
   final NudgeCenter? nudges;
+
+  /// Asking questions (T18, `money://ask`); null: the link only shows the
+  /// Overview.
+  final AskService? ask;
 
   /// Pushes Settings, scrolled to [section] when given.
   final void Function(BuildContext context, {String? section}) openSettings;
@@ -168,7 +175,19 @@ class RouteOpener {
         await _person(context, personId);
       case GroupRoute(:final groupId):
         await openGroup(context, groupId);
-      case ReviewRoute() || SplitsRoute() || AskRoute():
+      case AskRoute():
+        final service = ask;
+        if (service == null || !context.mounted) return;
+        await showAsk(
+          context,
+          money: money,
+          ask: service,
+          openPayment: (context, txn) async {
+            final data = await _data();
+            if (data != null && context.mounted) await _sheet(context, data, txn);
+          },
+        );
+      case ReviewRoute() || SplitsRoute():
         break;
     }
   }

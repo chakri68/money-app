@@ -11,6 +11,7 @@ import 'app/security/lock_screen.dart';
 import 'app/security/platform_security.dart';
 import 'app/theme.dart';
 import 'capture/ai_read.dart';
+import 'capture/ask_job.dart';
 import 'capture/app_jobs.dart';
 import 'capture/capture_api.dart';
 import 'capture/capture_kv.dart';
@@ -71,6 +72,8 @@ Future<void> aiJobMain(List<String> args) async {
         await runFormatsJob(api);
       case 'selftest':
         await runSelfTestJob(api);
+      case questionJob:
+        await runQuestionJob(api);
       case final String k:
         if (JobKind.values.asNameMap()[k] case final light?) await runAppJob(api, light);
     }

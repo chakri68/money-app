@@ -49,6 +49,8 @@ abstract final class BackupScope {
     'read:',
     'proposal:',
     'selftest:',
+    // Ask's questions (T18): may be sensitive, and describe one phone's use.
+    'ask:',
   ];
 
   /// Whether [key] goes into a backup (and is replaced by a restore). A key

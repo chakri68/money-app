@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../app/ask.dart';
 import '../app/jobs/job_plan.dart';
 import '../app/jobs/job_runner.dart';
 import '../app/jobs/job_kind.dart';
@@ -11,6 +12,7 @@ import '../app/nudges/nudge_center.dart';
 import '../app/prefs.dart';
 import 'ai_jobs.dart';
 import 'app_jobs.dart';
+import 'ask_job.dart';
 import 'backup_device.dart';
 import 'capture_api.dart';
 import 'capture_kv.dart';
@@ -43,6 +45,9 @@ class DeviceSession {
   late final Prefs prefs = prefsOf(api);
   late final NudgeCenter nudges = nudgesOf(api, prefs: prefs, interactive: true);
   late final AiJobs jobs = AiJobs(api, onFinished: jobFinished)..addListener(_onJobs);
+
+  /// Ask (T18): questions saved for the model's job, answers for the sheet.
+  late final AskService ask = AskService(store: CaptureKeyValueStore(api), model: DeviceAskModel(api, jobs));
 
   /// Backup and restore (T16) for Settings and first-run setup.
   late final DeviceBackup backup = DeviceBackup(api, prefs: prefs);
@@ -157,6 +162,9 @@ class DeviceSession {
   /// A job ended (called by [jobs]).
   @visibleForTesting
   void jobFinished(String kind) {
+    // The sheet shows the question's answer (it may be open in the
+    // background too: it reads the saved run when it shows again).
+    if (kind == questionJob) ask.changed();
     if (!foreground) return;
     // These jobs change stored readings and the ledger; the insights job
     // saves what Upcoming and Subscriptions show.
@@ -183,6 +191,7 @@ class DeviceSession {
       prefs.removeListener(_quietChanged);
       prefs.removeListener(_widget.publish);
     }
+    ask.dispose();
     jobs.dispose();
     source.dispose();
   }

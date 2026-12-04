@@ -19,13 +19,13 @@ void main() {
     expect(find.text('November'), findsOneWidget);
     expect(find.text('Spent this month'), findsOneWidget);
     expect(find.text('Upcoming', skipOffstage: false), findsOneWidget);
-    expect(find.text('3 things to check'), findsOneWidget);
+    expect(find.text('3 things to check', skipOffstage: false), findsOneWidget);
   });
 
   testWidgets('"See all" opens Activity; filters narrow the list', (t) async {
     await open(t);
     // Scroll it clear of the floating nav bar.
-    await t.drag(find.byType(Scrollable).first, const Offset(0, -600));
+    await t.drag(find.byType(Scrollable).first, const Offset(0, -800));
     await t.pumpAndSettle();
     // Recent's (Upcoming's opens Subscriptions).
     await t.tap(find.text('See all').last);

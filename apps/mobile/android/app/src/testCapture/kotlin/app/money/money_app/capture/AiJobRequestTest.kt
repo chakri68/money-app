@@ -37,6 +37,7 @@ class AiJobRequestTest {
             "read" to AiJobWorker.MODE_AUTO,
             "read" to AiJobWorker.MODE_NOW,
             "selftest" to AiJobWorker.MODE_AUTO,
+            "question" to AiJobWorker.MODE_AUTO,
             "formats" to AiJobWorker.MODE_AUTO,
             "apply" to AiJobWorker.MODE_AUTO,
         )) {
@@ -47,5 +48,13 @@ class AiJobRequestTest {
             assertEquals(mode, r.workSpec.input.getString("mode"))
             assertTrue("kind:$kind" in r.tags)
         }
+    }
+
+    @Test
+    fun askQuestionSharesTheModelLane() {
+        // One model engine at a time: a running read makes Ask's start busy.
+        assertEquals(AiJobWorker.uniqueName("read"), AiJobWorker.uniqueName("question"))
+        assertEquals("model", AiJobWorker.screenLane("question"))
+        assertFalse("question" in AiJobWorker.LIGHT)
     }
 }

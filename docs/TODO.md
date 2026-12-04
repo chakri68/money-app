@@ -145,6 +145,19 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   notification away. The first run after installing alerts nothing (it
   records the last two days). Restore a backup made just after an alert:
   no second alert.
+- **Ask on the phone** (T18): run the model's self-test (Settings → model)
+  and check the summary's "Ask n/6 right" (the six synthetic Ask cases);
+  note any case it gets wrong. Then open Overview → "Ask about your money"
+  (and `adb shell am start -d money://ask`): ask "How much on <a payee> last
+  month?", a category this month and "top 5 payees this year"; the sheet
+  says "Reading your question…" for a few seconds (a "Reading your
+  question" notification), then the figure equals the payee's or the
+  category's Overview figure, and the chips say the query. Change the period
+  and the category by their chips (instant, no notification). Misspell a
+  payee: "I don't know the payee …, did you mean …". Ask while a backlog
+  read runs ("Read now"): the answer says the model was busy (simple
+  rules). Close and reopen the sheet: the last answer is there. Note how
+  long the model takes per question.
 - **A UPI QR image with a reminder** (T12 review I2): send a QR of the same
   `upi://pay` link as an image with the text (`ACTION_SEND` image/png with
   `EXTRA_TEXT`, a `FileProvider` URI with a read grant), since GPay,

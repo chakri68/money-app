@@ -304,7 +304,7 @@ final class BillRoute extends AppRoute {
   int get hashCode => Object.hash('bill', card, dueOn);
 }
 
-/// Ask a question (the Overview until T18 adds its screen).
+/// Ask a question (T18): Ask's sheet over the Overview.
 final class AskRoute extends AppRoute {
   const AskRoute();
 

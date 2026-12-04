@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:money_ingestion/money_ingestion.dart';
 import 'package:money_storage/money_storage.dart';
 
+import '../app/ask.dart' show AskCase, AskCaseOutcome;
 import 'ai_read.dart';
 import 'capture_api.dart';
 import 'ledger.dart';
@@ -497,8 +498,12 @@ class SelfTestReport {
 
   /// Per case: "id outcome [missed fields]" (synthetic cases only).
   final List<String> details;
+
+  /// Ask's cases (T18): questions turned into the expected query, of all.
+  final int askRight;
+  final int askTotal;
   const SelfTestReport(this.counts, this.medianMs, this.total,
-      {this.fieldMisses = 0, this.tolerated = 0, this.details = const []});
+      {this.fieldMisses = 0, this.tolerated = 0, this.details = const [], this.askRight = 0, this.askTotal = 0});
 
   String get summary {
     final c = counts;
@@ -507,7 +512,8 @@ class SelfTestReport {
         '${c[EvalOutcome.review]} to review · ${c[EvalOutcome.unsafe]} unsafe · '
         '${c[EvalOutcome.invalidJson]} bad JSON${tolerated > 0 ? ' ($tolerated more with slips)' : ''} · '
         '$fieldMisses with a wrong detail · '
-        '~${(medianMs / 1000).toStringAsFixed(1)} s each';
+        '~${(medianMs / 1000).toStringAsFixed(1)} s each'
+        '${askTotal > 0 ? ' · Ask $askRight/$askTotal right' : ''}';
   }
 }
 
@@ -521,6 +527,10 @@ Future<SelfTestReport?> runSelfTest(
       .split('\n')
       .where((l) => l.trim().isNotEmpty);
   final cases = [for (final l in lines) EvalCase.fromJson(jsonDecode(l) as Map<String, Object?>)];
+  final askLines = (await rootBundle.loadString('assets/ask_selftest.jsonl'))
+      .split('\n')
+      .where((l) => l.trim().isNotEmpty);
+  final asks = [for (final l in askLines) ?AskCase.fromJson(jsonDecode(l))];
   final counts = {for (final o in EvalOutcome.values) o: 0};
   final ms = <int>[];
   final details = <String>[];
@@ -528,7 +538,7 @@ Future<SelfTestReport?> runSelfTest(
   var tolerated = 0;
   for (var i = 0; i < cases.length; i++) {
     if (cancelled != null && await cancelled()) return null;
-    progress?.call(i, cases.length);
+    progress?.call(i, cases.length + asks.length);
     final r = await api.llmPropose(smsExtractSystemPrompt, modelInput(cases[i].message));
     ms.add(r.ms);
     final s = scoreOutput(cases[i], r.raw);
@@ -544,6 +554,19 @@ Future<SelfTestReport?> runSelfTest(
     debugPrint('MoneyLlm selftest $d raw=${r.raw.replaceAll('\n', ' ')}');
   }
   ms.sort();
+  // Ask's cases (T18): each question to the Ask prompt, scored on the query.
+  var askRight = 0;
+  for (var i = 0; i < asks.length; i++) {
+    if (cancelled != null && await cancelled()) return null;
+    progress?.call(cases.length + i, cases.length + asks.length);
+    final r = await api.llmPropose(askSystemPrompt, asks[i].message);
+    final outcome = asks[i].score(r.raw);
+    if (outcome == AskCaseOutcome.right) askRight++;
+    final d = '${asks[i].id} ${outcome.name}';
+    details.add(d);
+    // Synthetic questions, so the model's answer may be logged.
+    debugPrint('MoneyLlm selftest $d raw=${r.raw.replaceAll('\n', ' ')}');
+  }
   return SelfTestReport(counts, ms[ms.length ~/ 2], cases.length,
-      fieldMisses: misses, tolerated: tolerated, details: details);
+      fieldMisses: misses, tolerated: tolerated, details: details, askRight: askRight, askTotal: asks.length);
 }

@@ -1,6 +1,7 @@
 library;
 
 export 'src/ai_reading.dart';
+export 'src/ask_prompt.dart';
 export 'src/card_bill.dart';
 export 'src/direction_words.dart';
 export 'src/field_candidates.dart';

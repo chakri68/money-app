@@ -55,6 +55,7 @@ class OverviewPage extends StatelessWidget {
     this.onBudget,
     this.onSubscriptions,
     this.onBill,
+    this.onAsk,
   });
   final MoneySnapshot data;
   final VoidCallback? onSeeAll;
@@ -96,6 +97,9 @@ class OverviewPage extends StatelessWidget {
 
   /// Opens a card bill's sheet (`money://bill/...`): its Upcoming tile.
   final void Function(CardBillView bill)? onBill;
+
+  /// Opens Ask (`money://ask`, T18): the Ask card. Null: no card.
+  final VoidCallback? onAsk;
 
   void _add(BuildContext context) => showEntrySheet(
     context,
@@ -198,6 +202,10 @@ class OverviewPage extends StatelessWidget {
           const SizedBox(width: Space.md),
           Expanded(child: _NetTile(netMinor: data.figures.leftShownMinor)),
         ]),
+        if (onAsk != null) ...[
+          const SizedBox(height: Space.md),
+          AskCard(onTap: onAsk!),
+        ],
         if (data.review.where(toCheck).isNotEmpty) ...[
           const SizedBox(height: Space.md),
           _ReviewNudge(count: data.review.where(toCheck).length, onTap: onReview),
@@ -290,6 +298,45 @@ class OverviewPage extends StatelessWidget {
                 ),
         ),
       ],
+    );
+  }
+}
+
+/// Overview's way into Ask (T18): a question about the owner's payments.
+class AskCard extends StatelessWidget {
+  const AskCard({super.key, required this.onTap});
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = AppColors.of(context);
+    return Surface(
+      key: const ValueKey('overview-ask'),
+      onTap: onTap,
+      padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.md),
+      child: Row(
+        children: [
+          IconDisc(Icons.manage_search, color: c.accent),
+          const SizedBox(width: Space.md),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('Ask about your money', style: t.titleSmall),
+                const SizedBox(height: Space.xxs),
+                Text(
+                  '“Food last month”, “Top payees this year”',
+                  style: t.bodySmall?.copyWith(color: c.muted),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+          ),
+          Icon(Icons.chevron_right, color: c.muted),
+        ],
+      ),
     );
   }
 }

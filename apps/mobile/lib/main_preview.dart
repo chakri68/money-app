@@ -3,9 +3,11 @@ import 'dart:ui' show PointerDeviceKind;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'app/ask.dart';
 import 'app/backup/passphrase_sheet.dart';
 import 'app/backup/restore_page.dart';
 import 'app/budgets.dart';
+import 'app/insights.dart' show AskVocabulary;
 import 'app/jobs/job_runner.dart';
 import 'app/kv.dart';
 import 'app/links.dart';
@@ -34,6 +36,7 @@ import 'features/splits/group_sheets.dart';
 import 'features/splits/remind.dart';
 import 'features/splits/split_editor.dart';
 import 'features/splits/splits_page.dart';
+import 'preview/sample_ask.dart';
 import 'preview/sample_backup.dart';
 import 'preview/sample_nudge.dart';
 import 'preview/sample_security.dart';
@@ -92,6 +95,8 @@ class _PreviewAppState extends State<PreviewApp> {
     // ?state=locked: the app lock on, so the preview opens locked; ?lock=on:
     // on, and unlocked at once (Settings → Security with the lock on).
     ...sampleLock(locked: Uri.base.queryParameters['state'] == 'locked' || Uri.base.queryParameters['lock'] == 'on'),
+    // ?open=ask|askunknown|askfresh: Ask's saved question (T18).
+    ...sampleAskRuns(Uri.base.queryParameters['open'], _sampleNow),
   });
   late final _prefs = Prefs(_kv);
 
@@ -110,6 +115,22 @@ class _PreviewAppState extends State<PreviewApp> {
   // ?link=money://… opens as if the app were started by that link.
   final _links = StaticLinks.parse(Uri.base.queryParameters['link']);
   final _activity = RouteFocus<ActivityRoute>();
+  // Ask (T18) with a faked model: three sample questions get a reading.
+  late final AskService _ask = AskService(
+    store: _kv,
+    clock: () => _sampleNow,
+    model: SampleAskModel(
+      _kv,
+      now: _sampleNow,
+      vocab: () async {
+        if (_money.snapshot == null) await _money.refresh();
+        final data = _money.snapshot;
+        return data == null ? const AskVocabulary() : askVocabularyOf(data);
+      },
+      done: () => _ask.changed(),
+    ),
+  );
+
   late final _opener = RouteOpener(
     money: _money,
     details: _source,
@@ -121,6 +142,7 @@ class _PreviewAppState extends State<PreviewApp> {
     bills: _source,
     activity: _activity,
     reminders: _source.reminders,
+    ask: _ask,
     openSettings: _openSettings,
     now: () => _sampleNow,
   );
@@ -131,7 +153,7 @@ class _PreviewAppState extends State<PreviewApp> {
   void initState() {
     super.initState();
     // ?open=settings|security|notifications|backup|restore|restoreconfirm|passphrase|txn|unusual|message|split|splitask|person|payback|nudge|remind|add|entry|category|budget|budgetsheet|subscriptions|bill|billpaid
-    // |group|groupsettle|groupadd|groupexpense|newgroup
+    // |group|groupsettle|groupadd|groupexpense|newgroup|ask|askunknown|askfresh
     // opens that page or sheet (screenshots).
     final open = Uri.base.queryParameters['open'];
     if (open != null) WidgetsBinding.instance.addPostFrameCallback((_) => _open(open));
@@ -310,6 +332,8 @@ class _PreviewAppState extends State<PreviewApp> {
         }
       case 'newgroup':
         await showGroupEditor(context, groups: _source.groups, knownPeople: data.knownPeople);
+      case 'ask' || 'askunknown' || 'askfresh':
+        await _opener(context, const AskRoute());
       case 'budget':
         await _opener(context, const BudgetRoute());
       case 'subscriptions':
@@ -436,6 +460,7 @@ class _PreviewAppState extends State<PreviewApp> {
                       onBudget: () => _opener(context, const BudgetRoute()),
                       onSubscriptions: () => _opener(context, const SubscriptionsRoute()),
                       onBill: (bill) => _opener(context, bill.route),
+                      onAsk: () => _opener(context, const AskRoute()),
                     ),
                   ),
                 ),

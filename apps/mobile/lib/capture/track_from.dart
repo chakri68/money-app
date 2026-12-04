@@ -54,10 +54,12 @@ Future<DateTime> loadTrackFrom(CaptureApi api, {DateTime Function() now = DateTi
 /// ledger, so the boundary is the same everywhere.
 bool isTracked(SourceMessage m, DateTime from) => !m.sentAt.isBefore(from);
 
-/// Imports SMS history from the track-from date (bounded by
-/// [maxHistoryImport]).
-Future<HistoryImport> importTracked(CaptureApi api, {DateTime Function() now = DateTime.now}) async {
-  final from = await loadTrackFrom(api, now: now);
+/// Imports SMS history from the track-from date, or from [since] when that
+/// is later (after a restore: the backup's day), bounded by
+/// [maxHistoryImport].
+Future<HistoryImport> importTracked(CaptureApi api, {DateTime Function() now = DateTime.now, DateTime? since}) async {
+  final tracked = await loadTrackFrom(api, now: now);
+  final from = since != null && since.isAfter(tracked) ? since : tracked;
   return api.importHistory(since: _bounded(from, now()));
 }
 

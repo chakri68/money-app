@@ -109,8 +109,9 @@ class CaptureApi {
   /// The ledger to open, read at once (a restore switches key and file
   /// together): its key, its file name in [ledgerDirectory], and the file a
   /// restore replaced (deleted after the next good open). Capture flavor only.
-  Future<LedgerTarget> ledgerTarget() async {
-    final m = await _ch.invokeMapMethod<String, Object?>('ledgerTarget');
+  Future<LedgerTarget> ledgerTarget() async => _target(await _ch.invokeMapMethod<String, Object?>('ledgerTarget'));
+
+  static LedgerTarget _target(Map<String, Object?>? m) {
     final key = m?['key'];
     final name = m?['name'];
     if (key is! String || name is! String) throw StateError('no ledger key');
@@ -120,19 +121,35 @@ class CaptureApi {
 
   // --- Backup and restore (T16) -------------------------------------------
 
-  /// The key a restore writes its new ledger with (made once, kept wrapped
-  /// until [ledgerCommit] or [ledgerDiscardNext]).
-  Future<String> ledgerKeyNext() async =>
-      await _ch.invokeMethod<String>('ledgerKeyNext') ?? (throw StateError('no ledger key'));
+  /// The key a restore writes the ledger file [name] with (made once for
+  /// that name, kept wrapped until [ledgerCommit] or [ledgerDiscardNext]; a
+  /// new name gets a new key). Never for the current or replaced file.
+  Future<String> ledgerKeyNext(String name) async =>
+      await _ch.invokeMethod<String>('ledgerKeyNext', {'name': name}) ?? (throw StateError('no ledger key'));
 
   /// Makes the restored file [name] the ledger (its key, its name and the
-  /// file it replaces, in one commit). Again once done: nothing changes.
+  /// file it replaces, in one commit). Refused unless [name] holds the
+  /// next key and is on disk. Again once done: nothing changes.
   Future<void> ledgerCommit(String name) => _ch.invokeMethod('ledgerCommit', {'name': name});
 
-  Future<void> ledgerDiscardNext() => _ch.invokeMethod('ledgerDiscardNext');
+  /// Drops the next key if it is still [name]'s.
+  Future<void> ledgerDiscardNext(String name) => _ch.invokeMethod('ledgerDiscardNext', {'name': name});
 
-  /// The replaced ledger file [name] was deleted.
-  Future<void> ledgerForgetPrevious(String name) => _ch.invokeMethod('ledgerForgetPrevious', {'name': name});
+  /// Deletes the ledger file [name] (and its journal files, and its key)
+  /// unless the pointer names it, current or replaced: decided and done
+  /// under the lock every commit takes. Whether it was deleted.
+  Future<bool> ledgerDrop(String name) async => await _ch.invokeMethod<bool>('ledgerDrop', {'name': name}) ?? false;
+
+  /// Deletes and forgets the replaced ledger file [name], when it still is
+  /// the replaced one and the current file is on disk.
+  Future<bool> ledgerDropPrevious(String name) async =>
+      await _ch.invokeMethod<bool>('ledgerDropPrevious', {'name': name}) ?? false;
+
+  /// The current ledger file [name] is missing: the pointer goes back to
+  /// the file it replaced (with its key) when that one is there. The target
+  /// after.
+  Future<LedgerTarget> ledgerRevert(String name) async =>
+      _target(await _ch.invokeMapMethod<String, Object?>('ledgerRevert', {'name': name}));
 
   /// A backup passphrase in [slot] (`backup.auto`, `backup.once`,
   /// `restore.once`), wrapped by the Keystore. Never logged.
@@ -149,12 +166,16 @@ class CaptureApi {
     return (uri: m['uri']! as String, name: m['name']! as String);
   }
 
-  /// UI only: the picker to open a backup, copied into the app's cache;
-  /// null when cancelled.
-  Future<({String path, String name, int bytes})?> docOpen() async {
-    final m = await _ch.invokeMapMethod<String, Object?>('docOpen');
-    if (m == null) return null;
-    return (path: m['path']! as String, name: m['name']! as String, bytes: (m['bytes']! as num).toInt());
+  /// UI only: the picker to open backups (one or both of a pair), each
+  /// copied into the app's cache; null when cancelled. More than two is
+  /// refused (`TOO_MANY`).
+  Future<List<({String path, String name, int bytes})>?> docOpen() async {
+    final list = await _ch.invokeListMethod<Map>('docOpen');
+    if (list == null) return null;
+    return [
+      for (final m in list)
+        (path: m['path']! as String, name: m['name']! as String, bytes: (m['bytes']! as num).toInt()),
+    ];
   }
 
   /// Copies the app file [path] over the picked document [uri] ("wt", else
@@ -165,13 +186,10 @@ class CaptureApi {
     return (bytes: (m?['bytes'] as num? ?? -1).toInt(), sha256: m?['sha256'] as String? ?? '');
   }
 
-  /// Copies the document [uri]'s current content (the backup there now)
-  /// into the app file [path]; its size (0: a new, empty document).
-  Future<int> docFetch(String uri, String path) async =>
-      (await _ch.invokeMethod<num>('docFetch', {'uri': uri, 'path': path}) ?? 0).toInt();
-
-  /// The highest id the capture queue has given.
-  Future<int> queueMaxId() async => (await _ch.invokeMethod<num>('queueMaxId') ?? 0).toInt();
+  /// Reserves the capture queue's next [count] ids in one step: the base
+  /// (the highest id given so far); new SMS get ids above base + [count].
+  Future<int> queueReserveBlock(int count) async =>
+      (await _ch.invokeMethod<num>('queueReserveBlock', {'count': count}) ?? (throw StateError('no base'))).toInt();
 
   /// Up to [limit] queued messages (pending and read) with an id above
   /// [after], oldest id first: {id, source, receivedAt, sentAt, sender,

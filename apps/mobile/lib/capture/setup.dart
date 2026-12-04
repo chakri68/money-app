@@ -86,8 +86,8 @@ class DeviceSetup implements SetupActions {
       prefsOf(api).write(Prefs.trackFrom, trackFromFor(TrackFromChoice.values[index], now()));
 
   @override
-  Future<SetupImport> importMessages() async {
-    final r = await importTracked(api, now: now);
+  Future<SetupImport> importMessages({DateTime? since}) async {
+    final r = await importTracked(api, now: now, since: since);
     return SetupImport(scanned: r.scanned, found: r.candidates, added: r.added);
   }
 

@@ -62,8 +62,8 @@ abstract final class BackupScope {
   };
 }
 
-/// Where backups go: a document the owner picked in Android's file picker
-/// (Drive, a USB stick, Downloads…), written again by later backups.
+/// One backup document the owner picked in Android's file picker (Drive, a
+/// USB stick, Downloads…), written again by later backups.
 @immutable
 class BackupDestination {
   const BackupDestination({required this.uri, required this.name});
@@ -83,6 +83,54 @@ class BackupDestination {
   bool operator ==(Object other) => other is BackupDestination && other.uri == uri && other.name == name;
   @override
   int get hashCode => Object.hash(uri, name);
+}
+
+/// The two documents of a [BackupPlace].
+enum BackupSlot {
+  a,
+  b;
+
+  BackupSlot get other => this == a ? b : a;
+}
+
+/// Where backups go: two documents the owner picked once (A and B, side by
+/// side), written in turn. Each backup replaces the older of the two (or
+/// one never written), and is read back before it counts, so the newest
+/// good backup is never the one being written: a cut-off or bad write
+/// leaves the other one whole at the place.
+@immutable
+class BackupPlace {
+  const BackupPlace({required this.a, required this.b});
+  final BackupDestination a;
+  final BackupDestination b;
+
+  BackupDestination of(BackupSlot slot) => slot == BackupSlot.a ? a : b;
+
+  /// The file names the picker suggests.
+  static const names = {BackupSlot.a: 'Money backup A.moneybackup', BackupSlot.b: 'Money backup B.moneybackup'};
+
+  Map<String, Object?> toJson() => {'a': a.toJson(), 'b': b.toJson()};
+
+  static BackupPlace? fromJson(Object? j) => switch (j) {
+    {'a': final a, 'b': final b} => switch ((BackupDestination.fromJson(a), BackupDestination.fromJson(b))) {
+      (final a?, final b?) when a.uri != b.uri => BackupPlace(a: a, b: b),
+      _ => null,
+    },
+    _ => null,
+  };
+
+  @override
+  bool operator ==(Object other) => other is BackupPlace && other.a == a && other.b == b;
+  @override
+  int get hashCode => Object.hash(a, b);
+}
+
+/// Which document of the pair the next backup writes: one never written
+/// (A first), else the older.
+BackupSlot nextBackupSlot(BackupRecord? a, BackupRecord? b) {
+  if (a == null) return BackupSlot.a;
+  if (b == null) return BackupSlot.b;
+  return b.at.isBefore(a.at) ? BackupSlot.b : BackupSlot.a;
 }
 
 /// What a backup holds, as the owner reads it (from the file's meta).
@@ -162,22 +210,31 @@ class BackupSummary {
   }
 }
 
-/// The last backup that was written, checked and copied to its place.
+/// A backup that was written, checked, copied to its document and read
+/// back there: one per document of the pair ([slot]).
 @immutable
 class BackupRecord {
-  const BackupRecord({required this.at, required this.bytes, required this.summary, required this.place});
+  const BackupRecord({
+    required this.at,
+    required this.bytes,
+    required this.summary,
+    required this.place,
+    this.slot = BackupSlot.a,
+  });
   final DateTime at;
   final int bytes;
   final BackupSummary summary;
 
-  /// The place's name (the picked file).
+  /// The document's name (as the picker showed it).
   final String place;
+  final BackupSlot slot;
 
   Map<String, Object?> toJson() => {
     'at': at.millisecondsSinceEpoch,
     'bytes': bytes,
     'summary': summary.toJson(),
     'place': place,
+    'slot': slot.name,
   };
 
   static BackupRecord? fromJson(Object? j) => switch (j) {
@@ -189,6 +246,7 @@ class BackupRecord {
         bytes: bytes,
         summary: summary,
         place: place,
+        slot: BackupSlot.values.asNameMap()[j['slot']] ?? BackupSlot.a,
       ),
       null => null,
     },
@@ -205,7 +263,9 @@ enum BackupError {
   damaged('This file is damaged or not a Money backup.'),
   tooNew('This backup is from a newer version of Money. Update the app first.'),
   placeGone("Couldn't write to the backup place. Choose it again."),
-  notSaved("The backup there didn't check out after writing, so the one before was put back. Try again."),
+  notSaved("The new backup didn't check out after writing. Your other backup there is untouched; try again."),
+  samePlace('Pick two different files: each backup replaces the older one.'),
+  tooMany('Pick at most two files: Money backup A and B.'),
   fewerPayments(
     'Skipped: it would have far fewer payments than the last backup. Back up now to replace that one anyway.',
   ),
@@ -281,6 +341,7 @@ class RestoreRun {
     this.attempts = 0,
     this.skipped = 0,
     this.offset = 0,
+    this.lockWasOn = false,
   });
   final RestorePhase phase;
   final String file;
@@ -307,6 +368,10 @@ class RestoreRun {
   /// another install), for its message texts too.
   final int offset;
 
+  /// The backup's phone had the app lock on and this one has it off: the
+  /// done page suggests turning it on (each phone sets its own).
+  final bool lockWasOn;
+
   /// Whether [now] is past the holder's lease (it died, or never started).
   bool leaseOver(DateTime now) => owner == null || !now.isBefore(updatedAt.add(restoreLease));
 
@@ -322,6 +387,7 @@ class RestoreRun {
     int? attempts,
     int? skipped,
     int? offset,
+    bool? lockWasOn,
   }) => RestoreRun(
     phase: phase,
     file: file,
@@ -333,6 +399,7 @@ class RestoreRun {
     attempts: attempts ?? this.attempts,
     skipped: skipped ?? this.skipped,
     offset: offset ?? this.offset,
+    lockWasOn: lockWasOn ?? this.lockWasOn,
   );
 
   Map<String, Object?> toJson() => {
@@ -346,6 +413,7 @@ class RestoreRun {
     if (attempts > 0) 'attempts': attempts,
     if (skipped > 0) 'skipped': skipped,
     if (offset > 0) 'offset': offset,
+    if (lockWasOn) 'lockWasOn': true,
   };
 
   static RestoreRun? fromJson(Object? j) => switch (j) {
@@ -377,6 +445,7 @@ class RestoreRun {
           final int n when n >= 0 => n,
           _ => 0,
         },
+        lockWasOn: j['lockWasOn'] == true,
       ),
     _ => null,
   };
@@ -391,7 +460,8 @@ const restoreLease = Duration(minutes: 2);
 const restoreMaxAttempts = 3;
 
 /// The saved backup state, in the shared encrypted store: the place
-/// (`backup:place`), the last good backup (`backup:last`), the latest run
+/// (`backup:place`, the pair of documents), the good backup in each
+/// (`backup:last.a`, `backup:last.b`), the latest run
 /// (`backup:run`) and the restore (`restore:run`). Each key has one writer
 /// at a time: the screen writes the place and a request, the job the rest
 /// (a restore job holds `restore:run` by compare-and-set, [restoreLease]).
@@ -401,7 +471,7 @@ class BackupLog {
   final KeyValueStore _store;
 
   static const placeKey = 'backup:place';
-  static const lastKey = 'backup:last';
+  static String lastKey(BackupSlot slot) => 'backup:last.${slot.name}';
   static const runKey = 'backup:run';
   static const restoreKey = 'restore:run';
   static const installKey = 'backup:install';
@@ -418,11 +488,33 @@ class BackupLog {
 
   Future<void> _write(String key, Map<String, Object?> json) => _store.write(key, jsonEncode(json));
 
-  Future<BackupDestination?> place() async => BackupDestination.fromJson(await _read(placeKey));
-  Future<void> savePlace(BackupDestination place) => _write(placeKey, place.toJson());
+  Future<BackupPlace?> place() async => BackupPlace.fromJson(await _read(placeKey));
 
-  Future<BackupRecord?> last() async => BackupRecord.fromJson(await _read(lastKey));
-  Future<void> saveLast(BackupRecord record) => _write(lastKey, record.toJson());
+  /// A new pair: what was saved about the old documents goes.
+  Future<void> savePlace(BackupPlace place) async {
+    await _write(placeKey, place.toJson());
+    for (final s in BackupSlot.values) {
+      await _store.delete(lastKey(s));
+    }
+  }
+
+  /// The good backup in [slot]'s document, if any.
+  Future<BackupRecord?> slot(BackupSlot slot) async {
+    final r = BackupRecord.fromJson(await _read(lastKey(slot)));
+    return r?.slot == slot ? r : null;
+  }
+
+  /// The newer of the two good backups.
+  Future<BackupRecord?> last() async {
+    final (a, b) = (await slot(BackupSlot.a), await slot(BackupSlot.b));
+    if (a == null || b == null) return a ?? b;
+    return b.at.isAfter(a.at) ? b : a;
+  }
+
+  Future<void> saveLast(BackupRecord record) => _write(lastKey(record.slot), record.toJson());
+
+  /// [slot]'s document is about to be written: what it held no longer counts.
+  Future<void> clearSlot(BackupSlot slot) => _store.delete(lastKey(slot));
 
   Future<BackupRun?> run() async => BackupRun.fromJson(await _read(runKey));
   Future<void> saveRun(BackupRun run) => _write(runKey, run.toJson());

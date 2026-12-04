@@ -13,7 +13,8 @@ import '../../app/theme.dart';
 /// [onDone]. Back goes to the previous step (the system back too). A
 /// restore from a backup (offered on the first step) brings back the
 /// payments, settings and Track-from date, then setup carries on with SMS
-/// access and the model (Track from and the import are skipped).
+/// access, the import of the bank messages since the backup was made (the
+/// ones it does not hold; Track from is skipped) and the model.
 /// Capture-free, so the preview shows it with sample actions.
 class FirstRunPage extends StatefulWidget {
   const FirstRunPage({super.key, required this.actions, required this.onDone, this.backup, this.onRestored});
@@ -44,8 +45,10 @@ class _FirstRunPageState extends State<FirstRunPage> {
   var _denied = false;
   var _choice = 0;
 
-  /// Restored from a backup: Track from and the import are skipped.
+  /// Restored from a backup: Track from is skipped, the import starts at
+  /// the backup's day ([_restoredFrom]).
   var _restored = false;
+  DateTime? _restoredFrom;
 
   /// The saved Track-from choice; null: none saved, or a date that matches
   /// no choice.
@@ -86,7 +89,7 @@ class _FirstRunPageState extends State<FirstRunPage> {
   });
 
   /// The steps this setup goes through.
-  List<_Step> get _steps => _restored ? const [_Step.sms, _Step.model, _Step.done] : _Step.values;
+  List<_Step> get _steps => _restored ? const [_Step.sms, _Step.import, _Step.model, _Step.done] : _Step.values;
 
   void _next() => _go(_steps[_steps.indexOf(_step) + 1]);
 
@@ -125,7 +128,8 @@ class _FirstRunPageState extends State<FirstRunPage> {
   });
 
   Future<void> _import() => _guard(() async {
-    final r = await _a.importMessages();
+    final from = _restoredFrom;
+    final r = await _a.importMessages(since: from == null ? null : DateTime(from.year, from.month, from.day));
     if (mounted) setState(() => _imported = r);
   });
 
@@ -158,10 +162,14 @@ class _FirstRunPageState extends State<FirstRunPage> {
     MaterialPageRoute(
       builder: (page) => RestorePage(
         service: backup,
-        onDone: () {
+        onDone: (backupAt) {
           Navigator.of(page).pop();
           widget.onRestored?.call();
-          setState(() => _restored = true);
+          setState(() {
+            _restored = true;
+            _restoredFrom = backupAt;
+            _imported = null;
+          });
           _go(_Step.sms);
         },
       ),
@@ -361,7 +369,8 @@ class _FirstRunPageState extends State<FirstRunPage> {
   }
 
   _StepView _importStep(TextTheme t) {
-    final since = _savedDate ?? _a.trackChoices.first.date;
+    final from = _restoredFrom;
+    final since = from != null ? dateLabel(from) : _savedDate ?? _a.trackChoices.first.date;
     final r = _imported;
     if (_granted != true) {
       return (
@@ -380,7 +389,13 @@ class _FirstRunPageState extends State<FirstRunPage> {
     return (
       'Past messages',
       [
-        Text('Import the bank messages already on this phone since $since.', style: t.bodyMedium),
+        Text(
+          from != null
+              ? 'Your backup is from $since. Import the bank messages on this phone since then, so the payments '
+                    'after it come back too.'
+              : 'Import the bank messages already on this phone since $since.',
+          style: t.bodyMedium,
+        ),
         if (r != null) ...[
           const SizedBox(height: 12),
           _Status(

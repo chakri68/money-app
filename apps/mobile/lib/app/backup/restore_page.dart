@@ -9,22 +9,23 @@ import 'backup_service.dart';
 import 'backup_state.dart';
 
 /// Restore from a backup (T16; Settings → Backup, and first-run setup):
-/// pick the file, type its passphrase, see what is in it (when it was made,
-/// counts) and confirm "This replaces everything in Money on this phone".
-/// Then the restore job runs; this page only shows what it saved, so
-/// leaving it does not stop it (ADR-002). Behind the app lock like every
-/// page. Pops `true` once a restore finished ([onDone] instead, when given).
+/// pick the files (one, or both of the pair A and B), type the passphrase,
+/// see what is in the newest one that opens (when it was made, counts) and
+/// confirm "This replaces everything in Money on this phone". Then the
+/// restore job runs; this page only shows what it saved, so leaving it
+/// does not stop it (ADR-002). Behind the app lock like every page. Pops
+/// `true` once a restore finished ([onDone] instead, when given, with when
+/// the restored backup was made).
 class RestorePage extends StatefulWidget {
-  const RestorePage({super.key, required this.service, this.onDone, this.picked, this.summary, this.now});
+  const RestorePage({super.key, required this.service, this.onDone, this.inspected, this.now});
   final BackupService service;
 
   /// The clock (stale detection; preview and tests), else the time of each read.
   final DateTime Function()? now;
-  final VoidCallback? onDone;
+  final void Function(DateTime? backupAt)? onDone;
 
-  /// Opens on the confirm step with this file and what it holds (preview).
-  final PickedBackup? picked;
-  final BackupSummary? summary;
+  /// Opens on the confirm step with this backup (preview).
+  final InspectedBackup? inspected;
 
   @override
   State<RestorePage> createState() => _RestorePageState();
@@ -33,9 +34,9 @@ class RestorePage extends StatefulWidget {
 enum _Step { choose, passphrase, confirm, running }
 
 class _RestorePageState extends State<RestorePage> {
-  late var _step = widget.picked != null && widget.summary != null ? _Step.confirm : _Step.choose;
-  late PickedBackup? _file = widget.picked;
-  late BackupSummary? _summary = widget.summary;
+  late var _step = widget.inspected != null ? _Step.confirm : _Step.choose;
+  var _files = const <PickedBackup>[];
+  late InspectedBackup? _inspected = widget.inspected;
   final _passphrase = TextEditingController();
   var _hidden = true;
   var _busy = false;
@@ -98,30 +99,31 @@ class _RestorePageState extends State<RestorePage> {
   }
 
   Future<void> _choose() => _guard(() async {
-    final file = await _s.pickBackup();
+    final files = await _s.pickBackups();
     if (!mounted) return;
-    if (file == null) {
+    if (files.isEmpty) {
       setState(() => _note = 'No file chosen.');
       return;
     }
     setState(() {
-      _file = file;
+      _files = files;
       _step = _Step.passphrase;
     });
   });
 
   Future<void> _open() => _guard(() async {
-    final summary = await _s.inspect(_file!, _passphrase.text);
+    final inspected = await _s.inspect(_files, _passphrase.text);
     if (mounted) {
       setState(() {
-        _summary = summary;
+        _inspected = inspected;
         _step = _Step.confirm;
       });
     }
   });
 
   Future<void> _start() => _guard(() async {
-    await _s.startRestore(_file!, _passphrase.text, _summary!);
+    final i = _inspected!;
+    await _s.startRestore(i.file, _passphrase.text, i.summary);
     _passphrase.clear();
     await _load();
   });
@@ -130,18 +132,19 @@ class _RestorePageState extends State<RestorePage> {
     await _s.clearRestore();
     setState(() {
       _run = null;
-      _file = null;
-      _summary = null;
+      _files = const [];
+      _inspected = null;
       _passphrase.clear();
       _step = _Step.choose;
     });
   }
 
   Future<void> _finish() async {
+    final backupAt = _run?.summary?.createdAt;
     await _s.clearRestore();
     if (!mounted) return;
     if (widget.onDone case final done?) {
-      done();
+      done(backupAt);
     } else {
       Navigator.of(context).pop(true);
     }
@@ -181,8 +184,8 @@ class _RestorePageState extends State<RestorePage> {
         title: 'Bring back a backup',
         children: [
           Text(
-            'Pick a .moneybackup file from Drive, a USB stick or Downloads, then type the passphrase it was '
-            'made with.',
+            'Pick your backup files from Drive, a USB stick or Downloads (Money backup A and B, or one '
+            'of them), then type the passphrase. The newer one that opens is used.',
             style: t.bodyMedium,
           ),
           const SizedBox(height: Space.sm),
@@ -193,19 +196,19 @@ class _RestorePageState extends State<RestorePage> {
       FilledButton(
         key: const ValueKey('restore-choose'),
         onPressed: _busy ? null : _choose,
-        child: _busyLabel('Choose backup file'),
+        child: _busyLabel('Choose backup files'),
       ),
     ];
   }
 
   List<Widget> _passphraseStep(BuildContext context) {
     final t = Theme.of(context).textTheme;
-    final file = _file!;
+    final files = _files;
     return [
       _Card(
         icon: Icons.insert_drive_file_outlined,
-        title: file.name,
-        subtitle: sizeLabel(file.bytes),
+        title: files.length == 1 ? files.single.name : '${files.length} backup files',
+        subtitle: files.length == 1 ? sizeLabel(files.single.bytes) : files.map((f) => f.name).join(' · '),
         children: [
           TextField(
             key: const ValueKey('restore-passphrase'),
@@ -229,7 +232,7 @@ class _RestorePageState extends State<RestorePage> {
           ),
           const SizedBox(height: Space.sm),
           Text(
-            'The one chosen when this backup was made.',
+            'The one chosen when the backup was made.',
             style: t.bodySmall?.copyWith(color: AppColors.of(context).muted),
           ),
         ],
@@ -242,7 +245,7 @@ class _RestorePageState extends State<RestorePage> {
       ),
       TextButton(
         onPressed: _busy ? null : () => setState(() => _step = _Step.choose),
-        child: const Text('Choose another file'),
+        child: const Text('Choose other files'),
       ),
     ];
   }
@@ -250,12 +253,13 @@ class _RestorePageState extends State<RestorePage> {
   List<Widget> _confirmStep(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final c = AppColors.of(context);
-    final s = _summary!;
+    final i = _inspected!;
+    final s = i.summary;
     return [
       _Card(
         icon: Icons.inventory_2_outlined,
         title: 'Backup from ${dateLabel(s.createdAt)}',
-        subtitle: _file?.name,
+        subtitle: i.file.name,
         children: [
           RowGroup(
             children: [
@@ -268,6 +272,14 @@ class _RestorePageState extends State<RestorePage> {
               if (s.messages case final m?) _Count('Message texts', m),
             ],
           ),
+          if (i.othersLine case final line?) ...[
+            const SizedBox(height: Space.sm),
+            Text(
+              line,
+              key: const ValueKey('restore-others'),
+              style: t.bodySmall?.copyWith(color: c.muted),
+            ),
+          ],
         ],
       ),
       const SizedBox(height: Space.lg),
@@ -384,6 +396,18 @@ class _RestorePageState extends State<RestorePage> {
               "Until it finishes, payments, splits and people can't be changed.",
               key: const ValueKey('restore-wait'),
               style: t.bodySmall?.copyWith(color: c.muted),
+            ),
+          ],
+          if (done) ...[
+            const SizedBox(height: Space.sm),
+            Text(
+              run?.lockWasOn ?? false
+                  ? 'App lock was on in your backup. Turn it on for this phone in Settings → Security; the '
+                        'lock, privacy mode and hiding from Recents are set on each phone.'
+                  : 'The app lock, privacy mode and hiding from Recents are set on each phone: check them in '
+                        'Settings → Security.',
+              key: const ValueKey('restore-device-hint'),
+              style: t.bodySmall?.copyWith(color: run?.lockWasOn ?? false ? c.attention : c.muted),
             ),
           ],
           if (done && (run?.skipped ?? 0) > 0) ...[

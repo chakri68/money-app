@@ -24,20 +24,31 @@ final _ledgerName = RegExp(r'^ledger(-[0-9]{1,20})?\.db$');
 /// with WAL and a 5 s busy timeout so the UI and the worker engines can both
 /// open it. Refuses to open it unencrypted. Which file and key come together
 /// from [CaptureApi.ledgerTarget]; once the file a restore wrote opened, the
-/// one it replaced is deleted (T16). [directory] overrides the documents
+/// one it replaced is deleted (T16). Only a file already on disk counts as a
+/// good open: a missing restored file is never created (an empty ledger)
+/// and the one it replaced is never deleted for it; the pointer goes back
+/// to that one ([CaptureApi.ledgerRevert]), else the open fails. Only a
+/// fresh install creates `ledger.db`. [directory] overrides the documents
 /// directory (tests). Every write goes through a [LedgerWriteGate]: none
 /// while a restore runs, none to a file a restore replaced.
 Future<LedgerStore> openLedger(CaptureApi api, {Directory? directory}) async {
-  final target = await api.ledgerTarget();
+  var target = await api.ledgerTarget();
   if (!_ledgerName.hasMatch(target.name)) throw StateError('bad ledger name');
   final dir = directory?.path ?? await api.ledgerDirectory();
+  if (!File('$dir/${target.name}').existsSync() && (target.name != ledgerFileName || target.previous != null)) {
+    debugPrint('MoneyLedger file missing: going back to the one it replaced');
+    target = await api.ledgerRevert(target.name);
+    if (!_ledgerName.hasMatch(target.name) || !File('$dir/${target.name}').existsSync()) {
+      throw StateError('the ledger file is missing');
+    }
+  }
   final file = File('$dir/${target.name}');
   final gate = LedgerWriteGate(api, target.name);
   final store = await LedgerStore.openReady(() => ledgerConnection(file.path, target.key).interceptWith(gate));
   // Opening (creating, migrating) is not gated: a screen still reads while
   // a restore runs.
   gate.armed = true;
-  if (target.previous case final previous? when previous != target.name) await _dropReplaced(api, dir, previous);
+  if (target.previous case final previous? when previous != target.name) await _dropReplaced(api, previous);
   await _sweepOrphans(api, dir, target);
   return store;
 }
@@ -137,18 +148,24 @@ class LedgerWriteGate extends QueryInterceptor {
 
 /// Ledger files that are neither the pointer's nor the one it replaced, a
 /// day old (a restore cut off long ago left them): deleted after a good
-/// open, unless a restore is running (it may be writing one). Never throws.
+/// open, unless a restore is running (it may be writing one), through
+/// Kotlin's [CaptureApi.ledgerDrop] (which looks at the pointer under its
+/// lock). Never throws.
 Future<void> _sweepOrphans(CaptureApi api, String dir, LedgerTarget target) async {
   try {
     final stored = (await api.aiGet(BackupLog.restoreKey))[BackupLog.restoreKey];
     if (stored != null && LedgerWriteGate._running(stored)) return;
     final now = DateTime.now();
+    final old = <String, bool>{};
     for (final f in Directory(dir).listSync().whereType<File>()) {
       final name = f.uri.pathSegments.last;
       final base = name.replaceFirst(RegExp(r'-(wal|shm|journal)$'), '');
       if (!_ledgerName.hasMatch(base) || base == target.name || base == target.previous) continue;
-      if (now.difference(f.lastModifiedSync()) < const Duration(days: 1)) continue;
-      f.deleteSync();
+      final aged = now.difference(f.lastModifiedSync()) >= const Duration(days: 1);
+      old[base] = (old[base] ?? true) && aged;
+    }
+    for (final e in old.entries) {
+      if (e.value) await api.ledgerDrop(e.key);
     }
   } on MissingPluginException {
     // No platform side (tests).
@@ -158,16 +175,12 @@ Future<void> _sweepOrphans(CaptureApi api, String dir, LedgerTarget target) asyn
 }
 
 /// Deletes the ledger file a restore replaced (and its journal files), now
-/// that the restored one opened, and forgets it. Never throws: it is tried
-/// again at the next open.
-Future<void> _dropReplaced(CaptureApi api, String dir, String name) async {
+/// that the restored one opened, and forgets it (Kotlin, under the
+/// pointer's lock). Never throws: it is tried again at the next open.
+Future<void> _dropReplaced(CaptureApi api, String name) async {
   if (!_ledgerName.hasMatch(name)) return;
   try {
-    for (final suffix in ['', '-wal', '-shm', '-journal']) {
-      final f = File('$dir/$name$suffix');
-      if (f.existsSync()) await f.delete();
-    }
-    await api.ledgerForgetPrevious(name);
+    await api.ledgerDropPrevious(name);
   } on Object catch (e) {
     debugPrint('Replaced ledger not removed: ${e.runtimeType}');
   }

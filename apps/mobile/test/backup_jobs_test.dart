@@ -2,6 +2,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show max;
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter/services.dart';
@@ -23,16 +24,23 @@ import 'package:sqlite3/sqlite3.dart' show sqlite3;
 import 'ledger_snapshot_test.dart' show message, reading;
 
 const _pass = 'orange river quiet lamp';
+const _pair = BackupPlace(
+  a: BackupDestination(uri: 'content://test/a', name: 'Money backup A.moneybackup'),
+  b: BackupDestination(uri: 'content://test/b', name: 'Money backup B.moneybackup'),
+);
 const _rule =
     '{"id":"r1","signature":"s1","pattern":"Rs (?<amount>[0-9.]+)","kind":"transaction","version":1,'
     '"direction":"debit","fields":["amount"]}';
 
 /// The capture channel as Kotlin answers it, in memory: the encrypted
-/// store, the ledger pointer (key, file, the file a restore replaced) with
-/// Kotlin's rules (`LedgerFiles.commit`: a commit of the current file while
-/// holding a next key is refused; a commit without one too; a fresh random
-/// key after each commit), the Keystore-wrapped slots, the picked document
-/// (a file, written back and read back), confirmed formats and the queue.
+/// store, the ledger pointer (key, file, the file a restore replaced and
+/// its key, the next key and the one file it is for) with Kotlin's rules
+/// (`LedgerFiles`: a commit needs the next key held for that file and the
+/// file on disk; a drop refuses the current or replaced file and takes the
+/// file's key with it; a revert goes back to the replaced file when the
+/// current one is missing), the Keystore-wrapped slots, the picked pair of
+/// documents (files, written and read back), confirmed formats and the
+/// queue (ids reserved in a block).
 /// [failAt] throws at that call, once; [hooks] run once at a call before it
 /// acts (an overlapping job run, or a kill: a future that never ends).
 class _Api extends CaptureApi {
@@ -42,7 +50,9 @@ class _Api extends CaptureApi {
   var key = 'a1' * 32;
   var name = 'ledger.db';
   String? previous;
+  String? previousKey;
   String? nextKey;
+  String? nextName;
   var _minted = 0;
   final secrets = <String, String>{};
   final rulesById = <String, String>{'r9': _rule.replaceAll('"r1"', '"r9"')};
@@ -53,13 +63,18 @@ class _Api extends CaptureApi {
   int reserved = 0;
   int queueMax = 0;
   final started = <String>[];
-  var fetches = 0;
 
   /// Writes of the document that store only half the bytes.
   var corruptWrites = 0;
   String? failAt;
   final hooks = <String, Future<void> Function()>{};
-  late final document = File('${dir.path}/picked/money.moneybackup');
+
+  /// The picked document [slot] (`a` or `b`) of the pair.
+  File doc(String slot) => File('${dir.path}/picked/$slot.moneybackup');
+  bool _on(String n) => File('${dir.path}/$n').existsSync();
+
+  /// An SMS captured now: the queue's next id.
+  int capture() => queueMax = reserved = max(reserved, queueMax) + 1;
 
   Future<void> _at(String call) async {
     if (failAt == call) {
@@ -94,31 +109,65 @@ class _Api extends CaptureApi {
   @override
   Future<String> ledgerDirectory() async => dir.path;
   @override
-  Future<String> ledgerKeyNext() async {
+  Future<String> ledgerKeyNext(String n) async {
     await _at('ledgerKeyNext');
-    return nextKey ??= (++_minted).toRadixString(16).padLeft(2, '0') * 32;
+    if (n == name || n == previous) throw PlatformException(code: 'FAILED', message: 'not a file a restore may write');
+    if (nextKey != null && nextName == n) return nextKey!;
+    nextName = n;
+    return nextKey = (++_minted).toRadixString(16).padLeft(2, '0') * 32;
   }
 
   @override
   Future<void> ledgerCommit(String n) async {
     await _at('ledgerCommit');
-    if (n == name) {
-      if (nextKey != null) throw PlatformException(code: 'FAILED', message: 'the current ledger cannot take a new key');
-      return;
-    }
-    if (nextKey == null) throw PlatformException(code: 'FAILED', message: 'no key for the restored ledger');
+    if (n == name) return;
+    if (nextKey == null || nextName != n) throw PlatformException(code: 'FAILED', message: 'no key for this ledger');
+    if (!_on(n)) throw PlatformException(code: 'FAILED', message: 'the restored ledger is missing');
+    previousKey = key;
     key = nextKey!;
     previous = name;
     name = n;
-    nextKey = null;
+    nextKey = nextName = null;
     await _at('ledgerCommit:after');
   }
 
   @override
-  Future<void> ledgerDiscardNext() async => nextKey = null;
+  Future<void> ledgerDiscardNext(String n) async {
+    if (nextName == n) nextKey = nextName = null;
+  }
+
   @override
-  Future<void> ledgerForgetPrevious(String n) async {
-    if (previous == n) previous = null;
+  Future<bool> ledgerDrop(String n) async {
+    await _at('ledgerDrop');
+    if (n == name || n == previous) return false;
+    if (nextName == n) nextKey = nextName = null;
+    for (final suffix in ['', '-wal', '-shm', '-journal']) {
+      final f = File('${dir.path}/$n$suffix');
+      if (f.existsSync()) f.deleteSync();
+    }
+    return true;
+  }
+
+  @override
+  Future<bool> ledgerDropPrevious(String n) async {
+    if (previous != n || !_on(name)) return false;
+    for (final suffix in ['', '-wal', '-shm', '-journal']) {
+      final f = File('${dir.path}/$n$suffix');
+      if (f.existsSync()) f.deleteSync();
+    }
+    previous = previousKey = null;
+    return true;
+  }
+
+  @override
+  Future<LedgerTarget> ledgerRevert(String n) async {
+    final back = previous;
+    if (n == name && !_on(name) && back != null && _on(back) && previousKey != null) {
+      key = previousKey!;
+      name = back;
+      previous = previousKey = null;
+    }
+    return ledgerTarget();
   }
 
   @override
@@ -133,25 +182,17 @@ class _Api extends CaptureApi {
   @override
   Future<({int bytes, String sha256})> docWrite(String path, String uri) async {
     await _at('docWrite');
-    expect(uri, 'content://test/doc');
+    expect(uri, anyOf('content://test/a', 'content://test/b'));
+    writes.add(uri);
+    final document = doc(uri.split('/').last);
     document.parent.createSync(recursive: true);
     final bytes = File(path).readAsBytesSync();
     document.writeAsBytesSync(corruptWrites-- > 0 ? bytes.sublist(0, bytes.length ~/ 2) : bytes);
     return (bytes: document.lengthSync(), sha256: fileSha256(document.path));
   }
 
-  @override
-  Future<int> docFetch(String uri, String path) async {
-    await _at('docFetch');
-    fetches++;
-    File(path).parent.createSync(recursive: true);
-    if (document.existsSync()) {
-      document.copySync(path);
-    } else {
-      File(path).writeAsBytesSync(const []);
-    }
-    return File(path).lengthSync();
-  }
+  /// The documents written, in order.
+  final writes = <String>[];
 
   @override
   Future<List<String>> rules() async => rulesById.values.toList();
@@ -171,9 +212,11 @@ class _Api extends CaptureApi {
   ].take(limit).toList();
 
   @override
-  Future<int> queueMaxId() async {
-    await _at('queueMaxId');
-    return queueMax;
+  Future<int> queueReserveBlock(int count) async {
+    await _at('queueReserveBlock');
+    final base = max(reserved, queueMax);
+    reserved = base + count;
+    return base;
   }
 
   @override
@@ -258,9 +301,13 @@ void main() {
     }
   }
 
+  Future<void> choosePair() async {
+    if (await log().place() == null) await log().savePlace(_pair);
+  }
+
   Future<void> requestBackup() async {
     api.secrets[onceSlot] = _pass;
-    await log().savePlace(const BackupDestination(uri: 'content://test/doc', name: 'money.moneybackup'));
+    await choosePair();
     await log().saveRun(BackupRun(phase: BackupPhase.waiting, updatedAt: now));
   }
 
@@ -279,12 +326,12 @@ void main() {
 
       expect((await log().run())!.phase, BackupPhase.done);
       final last = (await log().last())!;
-      expect((last.at, last.place, last.bytes), (now, 'money.moneybackup', api.document.lengthSync()));
+      expect((last.at, last.place, last.bytes), (now, 'Money backup A.moneybackup', api.doc('a').lengthSync()));
       expect((last.summary.payments, last.summary.people, last.summary.splits, last.summary.messages), (2, 1, 1, null));
       expect(api.secrets.containsKey(onceSlot), isFalse, reason: 'a one-time passphrase never outlives the run');
       expect(File(backupTempPath(dir.path)).existsSync(), isFalse);
 
-      final r = BackupReader.open(api.document.path, _pass, currentSchema: ledgerSchemaVersion);
+      final r = BackupReader.open(api.doc('a').path, _pass, currentSchema: ledgerSchemaVersion);
       addTearDown(r.close);
       r.verify();
       expect(r.kv(), {Prefs.budgets.key: '{"v":[{"category":null,"limit":500000}]}', 'reminded:1': '{"at":1}'});
@@ -292,7 +339,7 @@ void main() {
       expect(r.messages(), isNull, reason: 'message texts stay on the phone by default');
       expect(r.meta.appVersion, '1.0.0-test');
       expect(
-        () => BackupReader.open(api.document.path, 'not the passphrase', currentSchema: 9),
+        () => BackupReader.open(api.doc('a').path, 'not the passphrase', currentSchema: 9),
         throwsA(isA<WrongPassphrase>()),
       );
     });
@@ -303,7 +350,7 @@ void main() {
       api.queue.addAll([for (var id = 1; id <= 2300; id++) _queued(id, status: id == 2300 ? 'pending' : 'processed')]);
       await requestBackup();
       await backUp();
-      final r = BackupReader.open(api.document.path, _pass, currentSchema: ledgerSchemaVersion);
+      final r = BackupReader.open(api.doc('a').path, _pass, currentSchema: ledgerSchemaVersion);
       addTearDown(r.close);
       final m = r.messages()!;
       expect(m, hasLength(2300));
@@ -335,56 +382,109 @@ void main() {
       expect((await log().run())!.error, BackupError.restoring, reason: 'never while a restore runs');
     });
 
-    test('a write that does not check out (read back) puts the backup there before back', () async {
+    Future<void> addPayment(int amount, String id) async {
+      final store = await openLedger(api);
+      final o = reading(amount: amount, at: DateTime(2026, 11, 25, 10), payee: 'Later');
+      await store.record(message(id, o), o);
+      await store.close();
+    }
+
+    int paymentsIn(String slot) {
+      final r = BackupReader.open(api.doc(slot).path, _pass, currentSchema: ledgerSchemaVersion);
+      try {
+        r.verify();
+        return r.meta.count('txns');
+      } finally {
+        r.close();
+      }
+    }
+
+    test('backups take turns between the two files: each replaces the older (A, B, A…)', () async {
+      await seedLedger();
+      for (final (i, slot) in [(0, 'a'), (1, 'b'), (2, 'a')]) {
+        if (i > 0) await addPayment(3000 + i, 'sms:${30 + i}');
+        now = now.add(const Duration(days: 1));
+        await requestBackup();
+        await backUp();
+        expect((await log().run())!.phase, BackupPhase.done, reason: slot);
+        expect(api.writes.last, 'content://test/$slot');
+        final last = (await log().last())!;
+        expect((last.slot.name, last.place, last.at), (slot, 'Money backup ${slot.toUpperCase()}.moneybackup', now));
+      }
+      expect((paymentsIn('a'), paymentsIn('b')), (4, 3), reason: 'B still holds the backup before');
+      expect((await log().slot(BackupSlot.b))!.summary.payments, 3);
+    });
+
+    test('a write that does not check out leaves the newer file whole; the next run writes the same file', () async {
       await seedLedger();
       await requestBackup();
       await backUp();
-      final good = api.document.readAsBytesSync();
+      final good = api.doc('a').readAsBytesSync();
       final first = (await log().last())!;
-      final store = await openLedger(api);
-      final o = reading(amount: 5000, at: DateTime(2026, 11, 25, 10), payee: 'Later');
-      await store.record(message('sms:30', o), o);
-      await store.close();
+      await addPayment(5000, 'sms:30');
 
+      now = now.add(const Duration(days: 1));
       await requestBackup();
       api.corruptWrites = 1;
       await backUp();
       expect((await log().run())!.error, BackupError.notSaved);
-      expect(api.document.readAsBytesSync(), good, reason: 'the backup before is back');
-      expect((await log().last())!.at, first.at);
-      expect(File(backupPreviousPath(dir.path)).existsSync(), isFalse);
+      expect(api.writes, ['content://test/a', 'content://test/b'], reason: 'the newer file is never written');
+      expect(api.doc('a').readAsBytesSync(), good);
+      expect((await log().last())!.at, first.at, reason: 'the good one is still the last');
+      expect(await log().slot(BackupSlot.b), isNull, reason: 'a half-written file does not count');
 
       await requestBackup();
       await backUp();
-      expect((await log().run())!.phase, BackupPhase.done);
-      final r = BackupReader.open(api.document.path, _pass, currentSchema: ledgerSchemaVersion);
-      expect(r.meta.count('txns'), 3);
-      r.close();
+      expect(api.writes.last, 'content://test/b');
+      expect((paymentsIn('a'), paymentsIn('b')), (2, 3));
     });
 
-    test('a run cut off while copying keeps the copy it made and puts it back if the next write fails', () async {
+    test('a run cut off mid-copy leaves the other file whole and is no backup; the next run rewrites it', () async {
       await seedLedger();
       await requestBackup();
       await backUp();
-      final good = api.document.readAsBytesSync();
-      // The process died mid-copy: the place holds half a file; the copy
-      // of the backup before is still in the app's storage.
-      File(backupPreviousPath(dir.path)).writeAsBytesSync(good);
-      api.document.writeAsBytesSync(good.sublist(0, 100));
-      final fetches = api.fetches;
+      final good = api.doc('a').readAsBytesSync();
+      await addPayment(5000, 'sms:30');
+      now = now.add(const Duration(days: 1));
       await requestBackup();
-      api.failAt = 'docWrite';
+      final reached = Completer<void>();
+      api.hooks['docWrite'] = () {
+        // The process dies while the provider holds half a file.
+        api.doc('b')
+          ..createSync(recursive: true)
+          ..writeAsBytesSync(good.sublist(0, 100));
+        reached.complete();
+        return Completer<void>().future;
+      };
+      unawaited(backUp());
+      await reached.future;
+      expect((await log().slot(BackupSlot.b), (await log().last())!.slot), (null, BackupSlot.a));
+      expect(api.doc('a').readAsBytesSync(), good, reason: 'the last good backup is whole at the place');
+      expect(paymentsIn('a'), 2);
+
+      now = now.add(const Duration(days: 1));
+      await requestBackup();
       await backUp();
-      expect(api.fetches, fetches, reason: 'the kept copy is not replaced by the half file');
-      expect((await log().run())!.error, BackupError.placeGone);
-      expect(api.document.readAsBytesSync(), good);
+      expect(api.writes.last, 'content://test/b', reason: 'the cut file is the one written next');
+      expect((paymentsIn('b'), (await log().last())!.slot), (3, BackupSlot.b));
+    });
+
+    test('with the app lock on, the backup says so (a hint, never restored)', () async {
+      await seedLedger();
+      await api.kv.write(Prefs.lock.key, Prefs.lock.encode(const LockPref(on: true))!);
+      await requestBackup();
+      await backUp();
+      final r = BackupReader.open(api.doc('a').path, _pass, currentSchema: ledgerSchemaVersion);
+      expect(r.meta.hints, {'lock'});
+      expect(r.kv().containsKey(Prefs.lock.key), isFalse);
+      r.close();
     });
 
     test('an automatic backup never writes one with far fewer payments over the last', () async {
       await seedLedger();
       await api.kv.write(Prefs.backupAuto.key, '{"v":true}');
       api.secrets[autoSlot] = _pass;
-      await log().savePlace(const BackupDestination(uri: 'content://test/doc', name: 'money.moneybackup'));
+      await choosePair();
       await log().saveLast(
         BackupRecord(
           at: now.subtract(const Duration(days: 8)),
@@ -395,7 +495,7 @@ void main() {
       );
       await backUp();
       expect((await log().run())!.error, BackupError.fewerPayments);
-      expect(api.document.existsSync(), isFalse);
+      expect(api.doc('a').existsSync(), isFalse);
       // By hand it goes ahead (the owner chose it).
       await requestBackup();
       await backUp();
@@ -412,7 +512,7 @@ void main() {
       await seedLedger();
       await api.kv.write(Prefs.backupAuto.key, '{"v":true}');
       api.secrets[autoSlot] = _pass;
-      await log().savePlace(const BackupDestination(uri: 'content://test/doc', name: 'money.moneybackup'));
+      await choosePair();
       await backUp();
       expect((await log().last())!.at, now);
       expect(jobs.scheduled[JobKind.backup], now.add(autoBackupEvery));
@@ -439,7 +539,7 @@ void main() {
       File(backupTempPath(dir.path)).writeAsStringSync('half a backup');
       await backUp();
       expect((await log().run())!.phase, BackupPhase.done);
-      final r = BackupReader.open(api.document.path, _pass, currentSchema: ledgerSchemaVersion);
+      final r = BackupReader.open(api.doc('a').path, _pass, currentSchema: ledgerSchemaVersion);
       r.verify();
       r.close();
     });
@@ -455,7 +555,7 @@ void main() {
       await requestBackup();
       await backUp();
       final file = '${dir.path}/restore.moneybackup';
-      api.document.copySync(file);
+      api.doc('a').copySync(file);
 
       final store = await openLedger(api);
       final o = reading(amount: 99900, at: DateTime(2026, 11, 20, 10), payee: 'After backup');
@@ -550,7 +650,7 @@ void main() {
         if (phase.index >= RestorePhase.writing.index) {
           // The process died while writing: half a file, the next key made.
           File('${dir.path}/$name').writeAsStringSync('half');
-          await api.ledgerKeyNext();
+          await api.ledgerKeyNext(name);
         }
         expect(await postedIds(), before, reason: '$phase: the old ledger is still the one used');
         await restore();
@@ -665,7 +765,7 @@ void main() {
       await restore();
       expect((await log().restore())!.error, BackupError.wrongPassphrase);
 
-      final bytes = api.document.readAsBytesSync();
+      final bytes = api.doc('a').readAsBytesSync();
       final cut = '${dir.path}/cut.moneybackup';
       File(cut).writeAsBytesSync(bytes.sublist(0, bytes.length ~/ 2));
       await confirm(cut);
@@ -690,7 +790,7 @@ void main() {
       await requestBackup();
       await backUp();
       final file = '${dir.path}/old.moneybackup';
-      api.document.copySync(file);
+      api.doc('a').copySync(file);
       await confirm(file);
       await restore();
       expect((await log().restore())!.phase, RestorePhase.done);
@@ -711,7 +811,7 @@ void main() {
       await requestBackup();
       await backUp();
       final file = '${dir.path}/m.moneybackup';
-      api.document.copySync(file);
+      api.doc('a').copySync(file);
       await confirm(file);
       await restore();
       expect(api.restoredMessages.single, containsPair('id', 5));
@@ -727,7 +827,7 @@ void main() {
       await requestBackup();
       await backUp();
       final file = '${Directory.systemTemp.path}/other-${DateTime.now().microsecondsSinceEpoch}.moneybackup';
-      api.document.copySync(file);
+      api.doc('a').copySync(file);
       addTearDown(() {
         if (File(file).existsSync()) File(file).deleteSync();
       });
@@ -771,6 +871,104 @@ void main() {
       expect([for (final e in await store.evidenceOf(posted[2000]!)) e.messageId], ['sms:22']);
       expect([for (final e in await store.evidenceOf(posted[7000]!)) e.messageId], ['sms:5']);
       await store.close();
+    });
+
+    test('the review interleave, drop first: the stale run cannot commit; the old ledger is kept', () async {
+      // Run A stalls just before its commit, past its lease. Run B takes
+      // over, deletes A's file (Kotlin: not named by the pointer) and then
+      // fails before its own switch. A resumes: its commit is refused (its
+      // file and key are gone), and it touches nothing else.
+      final file = await backupThenChange();
+      final before = await postedIds();
+      await confirm(file);
+      String? aFile;
+      api.hooks['ledgerCommit'] = () async {
+        aFile = (await log().restore())!.ledgerName;
+        now = now.add(restoreLease + const Duration(seconds: 1));
+        api.failAt = 'queueReserve';
+        await restore();
+      };
+      await restore();
+      final run = (await log().restore())!;
+      expect((run.phase, run.error), (RestorePhase.failed, BackupError.restoreFailed));
+      expect((api.name, api.nextKey), ('ledger.db', null));
+      expect(File('${dir.path}/$aFile').existsSync(), isFalse);
+      expect(await postedIds(), before, reason: 'the old ledger opens, whole');
+      expect(File('${dir.path}/ledger.db').existsSync(), isTrue, reason: 'never dropped for a missing file');
+    });
+
+    test('the review interleave, commit first: the taker never deletes the file the stale run switched to', () async {
+      // B reads the pointer (old) before A's commit and tries to drop A's
+      // file after it: Kotlin refuses (it is current now), and B, seeing
+      // the switch, finishes the restore A started.
+      final file = await backupThenChange();
+      final before = await postedIds();
+      await confirm(file);
+      final bAtDrop = Completer<void>();
+      final aCommitted = Completer<void>();
+      Future<void>? b;
+      api.hooks['ledgerCommit'] = () async {
+        now = now.add(restoreLease + const Duration(seconds: 1));
+        api.hooks['ledgerDrop'] = () {
+          bAtDrop.complete();
+          return aCommitted.future;
+        };
+        b = restore();
+        await bAtDrop.future;
+      };
+      api.hooks['ledgerCommit:after'] = () async => aCommitted.complete();
+      await restore();
+      await b;
+      final run = (await log().restore())!;
+      expect(run.phase, RestorePhase.done);
+      expect(api.name, run.ledgerName, reason: 'the file A switched to');
+      expect(File('${dir.path}/${api.name}').existsSync(), isTrue, reason: 'the live ledger is never deleted');
+      expect(await postedIds(), before.take(2));
+    });
+
+    test('opening never creates a missing restored ledger: back to the replaced one, else no ledger', () async {
+      await seedLedger();
+      final before = await postedIds();
+      // A commit that should not have happened: the pointer names a file
+      // that is not there, the old one is still the replaced file.
+      api
+        ..previous = 'ledger.db'
+        ..previousKey = api.key
+        ..name = 'ledger-9.db'
+        ..key = 'bb' * 32;
+      expect(await postedIds(), before, reason: 'the replaced ledger, under its own key');
+      expect((api.name, api.previous), ('ledger.db', null));
+      expect(File('${dir.path}/ledger-9.db').existsSync(), isFalse, reason: 'no empty ledger made');
+      expect(File('${dir.path}/ledger.db').existsSync(), isTrue);
+
+      api.name = 'ledger-9.db';
+      await expectLater(openLedger(api), throwsStateError, reason: 'nothing to go back to: no ledger');
+      expect(File('${dir.path}/ledger-9.db').existsSync(), isFalse);
+    });
+
+    test('an SMS captured while a restore from another install runs never takes a restored id', () async {
+      await seedLedger();
+      await api.kv.write(Prefs.backupMessages.key, '{"v":true}');
+      api.queue.addAll([_queued(5), _queued(10)]);
+      await requestBackup();
+      await backUp();
+      final file = '${Directory.systemTemp.path}/sms-${DateTime.now().microsecondsSinceEpoch}.moneybackup';
+      api.doc('a').copySync(file);
+      addTearDown(() {
+        if (File(file).existsSync()) File(file).deleteSync();
+      });
+      again();
+      api.queueMax = 12;
+      await seedLedger();
+      await confirm(file);
+      int? captured;
+      // Between the reservation and the switch (writing takes seconds).
+      api.hooks['ledgerKeyNext'] = () async => captured = api.capture();
+      await restore();
+      expect((await log().restore())!.phase, RestorePhase.done);
+      final restoredIds = [for (final m in api.restoredMessages) m['id']];
+      expect(restoredIds, [17, 22]);
+      expect(captured, 23, reason: 'above the reserved block');
     });
 
     test('ledger writes are refused while a restore runs and on a ledger it replaced; reads work', () async {

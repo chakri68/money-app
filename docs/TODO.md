@@ -107,7 +107,9 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   Note: a phone whose screen lock is cleared without its credential (MDM,
   some OEM recovery paths) opens Money and turns the lock off (M4).
 - **Encrypted backup on the phone** (T16): Settings → Backup → Back up
-  now: the picker opens (choose Drive and a USB stick or Downloads), the
+  now: the picker opens twice ("Money backup A" then "B"; choose Drive and
+  a USB stick or Downloads; check both files appear and Settings lists both
+  with their dates, and that backups alternate A, B, A), the
   passphrase sheet asks twice (strength hint, lost-passphrase warning),
   "Backing up…" then "Backed up today" with size and place; the file opens
   nowhere without the passphrase. Turn on "Back up every week": the
@@ -116,14 +118,17 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   place is gone". Leave the app during a backup: it finishes. Time the
   backup of the real ledger (KDF 256000 on the phone). Fix wave: check
   that Drive (and a USB stick) accept the "wt" write or fall back to "w"
-  with a matching read-back, and that a second backup to Drive keeps the
-  first one if it fails part way (airplane mode during the copy). Restore only by the
+  with a matching read-back, and that a backup that fails part way
+  (airplane mode during the copy) leaves the other file whole and is
+  written again next time. Restore only by the
   owner's choice and with a backup made just before (never uninstall or
   clear the app): pick it, wrong passphrase said, the summary matches,
   confirm, Money opens on the restored data, the old ledger file is gone
   after the next start; new SMS still post; while it runs, adding a
-  payment says it could not be saved. A restore from first-run setup goes
-  on to SMS access and the model. The backup reminder shows 30
+  payment says it could not be saved. Pick both A and B: the newer is
+  offered. A restore from first-run setup goes on to SMS access, the
+  import from the backup's day (payments after the backup come back) and
+  the model; with the app lock on in the backup the done page says so. The backup reminder shows 30
   days after the first payment without a backup and opens Settings →
   Backup.
 - **A UPI QR image with a reminder** (T12 review I2): send a QR of the same
@@ -525,6 +530,7 @@ Branch `everyday` ([ADR-005](architecture/adr-005-shared-foundations.md)):
 - T15 re-review fixes: stops and starts during the unlock prompt are recorded (Kotlin) and held by Dart until it answers; a cancelled prompt from the open app (turning the lock off) counts as a trip away, so leaving it or Back on its PIN screen later locks; a prompt from the lock screen never loops; the prompt waits for `onResume`; Kotlin reads strict JSON only; tile I/O survives a late unlock; KDoc fixed (`560893a`)
 - T16 Encrypted backup and restore: a passphrase-keyed SQLCipher-4 `.moneybackup` (sqlite3mc; storage `writeBackup`/`BackupReader`: ledger tables, `kv` without device-only state, confirmed formats, `meta` with format, versions, counts and a SHA-256 per table, empty `blobs`, message texts only when "Include message texts" is on); saved with the SAF picker (persistable URI, no network); light resumable `backup` and `restore` jobs; restore writes a new ledger file under a new Keystore key and switches the pointer in one commit (the old file deleted after the next good open); weekly automatic backups with a Keystore-wrapped passphrase; the `backup` reminder (30 days, weekly); Settings → Backup and Restore from setup or Settings (`a1d791d`)
 - T16 review fixes: one restore run at a time (compare-and-set lease on `restore:run`, a new file per attempt, nothing the pointer names ever deleted; overlapping-run and kill-at-each-step tests); message ids moved past this phone's queue for a backup from another install (install id in the meta); the backup at the place kept and put back unless the new one reads back the same (size + SHA-256; "wt" then "w"); records best-effort, a restore always ends; ledger writes refused during a restore (`LedgerWriteGate`), apply job after it; first-run restore goes on with SMS access and the model; raw-key passphrases refused, NFC, no IME learning, `temp_store`, failed commit reversed, all messages paged, weekly passphrase dropped first, settings version, triggers/views, orphan sweep, security settings device-only (`9f073eb`)
+- T16 re-review fixes: pointer changes and ledger-file deletions only in Kotlin under one lock (`ledgerDrop`, `ledgerDropPrevious`, `ledgerRevert`), the next key tied to one file name, a commit refused for a missing file, failed saved before clean-up, opening never creates a missing restored ledger (reverts to the replaced one); queue ids reserved as a block before the ledger is written; backups alternate between two picked files (A/B) with read-back, restore offers the newest that opens, Settings shows both dates; the lock hint after a restore; first-run restore imports SMS since the backup's day (`HASH`)
 
 Branch `real-ui`:
 - Web preview builds again: device tabs moved to `lib/app/device_pages.dart` (only `lib/main.dart` imports it); `AppShell` takes its pages; `test/preview_imports_test.dart` guards the preview's import graph (`32c79ef`)

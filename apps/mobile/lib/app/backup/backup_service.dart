@@ -11,9 +11,11 @@ abstract interface class BackupService {
   /// What Settings → Backup shows.
   Future<BackupStatus> status();
 
-  /// Android's file picker: where backups go from now on (Drive, a USB
-  /// stick, Downloads…). Null when cancelled.
-  Future<BackupDestination?> choosePlace();
+  /// Android's file picker, twice: the pair of documents backups go to from
+  /// now on (Drive, a USB stick, Downloads…; [BackupPlace]). Null when
+  /// either pick was cancelled; throws [BackupProblem] when the same file
+  /// was picked twice.
+  Future<BackupPlace?> choosePlace();
 
   /// Starts a backup to the chosen place. [passphrase]: the one typed for
   /// it now; null: the kept one (automatic backups on).
@@ -25,12 +27,14 @@ abstract interface class BackupService {
 
   Future<void> setIncludeMessages(bool on);
 
-  /// The picker to open a backup file; null when cancelled.
-  Future<PickedBackup?> pickBackup();
+  /// The picker to open backup files (one, or both of a pair); empty when
+  /// cancelled. Throws [BackupProblem] for more than two.
+  Future<List<PickedBackup>> pickBackups();
 
-  /// Opens [file] with [passphrase] and checks it: what it holds. Throws
-  /// [BackupProblem] (wrong passphrase, damaged, too new).
-  Future<BackupSummary> inspect(PickedBackup file, String passphrase);
+  /// Opens each of [files] with [passphrase] and checks it: the newest one
+  /// that opens and checks out, with what it holds. Throws [BackupProblem]
+  /// (wrong passphrase, damaged, too new) when none does.
+  Future<InspectedBackup> inspect(List<PickedBackup> files, String passphrase);
 
   /// Starts the restore of [file] (checked by [inspect]): the job replaces
   /// what is on this phone.
@@ -53,7 +57,8 @@ class BackupStatus {
   const BackupStatus({
     this.supported = true,
     this.place,
-    this.last,
+    this.a,
+    this.b,
     this.run,
     this.auto = false,
     this.includeMessages = false,
@@ -63,8 +68,23 @@ class BackupStatus {
 
   /// False in the core build (no ledger to back up).
   final bool supported;
-  final BackupDestination? place;
-  final BackupRecord? last;
+  final BackupPlace? place;
+
+  /// The good backup in each document of the pair.
+  final BackupRecord? a;
+  final BackupRecord? b;
+
+  /// The newer of the two.
+  BackupRecord? get last {
+    if (a == null || b == null) return a ?? b;
+    return b!.at.isAfter(a!.at) ? b : a;
+  }
+
+  /// The document the next backup replaces.
+  BackupSlot get next => nextBackupSlot(a, b);
+
+  /// Its name, if a place is chosen.
+  String? get nextName => place?.of(next).name;
   final BackupRun? run;
   final bool auto;
   final bool includeMessages;
@@ -100,6 +120,40 @@ class PickedBackup {
   final String path;
   final String name;
   final int bytes;
+}
+
+/// The backup a restore would use ([BackupService.inspect]): the newest of
+/// the picked files that opened, and what happened to the others.
+@immutable
+class InspectedBackup {
+  const InspectedBackup({required this.file, required this.summary, this.older = const [], this.unopened = const []});
+  final PickedBackup file;
+  final BackupSummary summary;
+
+  /// Picked files that opened but are older (not used).
+  final List<PickedBackup> older;
+
+  /// Picked files that did not open with the passphrase or did not check out.
+  final List<PickedBackup> unopened;
+
+  /// One line about the other picked file, if any.
+  String? get othersLine {
+    if (older.isNotEmpty) return '${older.first.name} is an older backup, so this newer one is used.';
+    if (unopened.isNotEmpty) return "${unopened.first.name} didn't open with this passphrase, so this one is used.";
+    return null;
+  }
+}
+
+/// The newest of the [opened] backups (by when each was made), with the
+/// others as older and [unopened] as they were.
+InspectedBackup newestBackup(List<(PickedBackup, BackupSummary)> opened, List<PickedBackup> unopened) {
+  final sorted = [...opened]..sort((x, y) => y.$2.createdAt.compareTo(x.$2.createdAt));
+  return InspectedBackup(
+    file: sorted.first.$1,
+    summary: sorted.first.$2,
+    older: [for (final o in sorted.skip(1)) o.$1],
+    unopened: unopened,
+  );
 }
 
 /// Why a backup cannot be opened ([BackupService.inspect]).

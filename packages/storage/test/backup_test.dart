@@ -410,7 +410,7 @@ void main() {
     db.close();
   });
 
-  test('install id and settings version are in the meta; a later settings version is BackupTooNew', () async {
+  test('install id, settings version and hints are in the meta; a later settings version is BackupTooNew', () async {
     final key = 'a7' * 32;
     await _randomLedger(at('ledger.db'), key, Random(5));
     writeBackup(
@@ -423,10 +423,25 @@ void main() {
       now: _now,
       installId: 'install-a',
       settingsVersion: 2,
+      hints: const {'lock'},
     );
     final r = BackupReader.open(at('out.moneybackup'), _pass, currentSchema: 9, currentSettingsVersion: 2);
     expect((r.meta.installId, r.meta.settingsVersion), ('install-a', 2));
+    expect(r.meta.hints, {'lock'}, reason: 'what the phone said about itself');
     r.close();
+    expect(
+      () => writeBackup(
+        ledgerPath: at('ledger.db'),
+        ledgerHexKey: key,
+        outPath: at('bad.moneybackup'),
+        passphrase: _pass,
+        kv: const {},
+        appVersion: '1',
+        now: _now,
+        hints: const {'a,b'},
+      ),
+      throwsArgumentError,
+    );
     expect(
       () => BackupReader.open(at('out.moneybackup'), _pass, currentSchema: 9, currentSettingsVersion: 1),
       throwsA(isA<BackupTooNew>()),

@@ -31,7 +31,7 @@ class SampleSetup implements SetupActions {
   Future<void> saveTrackFrom(int index) async {}
 
   @override
-  Future<SetupImport> importMessages() async {
+  Future<SetupImport> importMessages({DateTime? since}) async {
     await Future<void>.delayed(pause);
     return const SetupImport(scanned: 1240, found: 186, added: 186);
   }

@@ -8,7 +8,6 @@ import 'package:money_storage/money_storage.dart';
 import '../app/backup/backup_service.dart';
 import '../app/backup/backup_state.dart';
 import '../app/jobs/job_kind.dart';
-import '../app/jobs/job_plan.dart' show dayKey;
 import '../app/prefs.dart';
 import 'backup_jobs.dart';
 import 'capture_api.dart';
@@ -40,7 +39,8 @@ class DeviceBackup implements BackupService {
     final values = await prefs.readAll();
     return BackupStatus(
       place: await _log.place(),
-      last: await _log.last(),
+      a: await _log.slot(BackupSlot.a),
+      b: await _log.slot(BackupSlot.b),
       run: await _log.run(),
       auto: values.get(Prefs.backupAuto),
       includeMessages: values.get(Prefs.backupMessages),
@@ -50,20 +50,41 @@ class DeviceBackup implements BackupService {
   }
 
   @override
-  Future<BackupDestination?> choosePlace() async {
-    final picked = await api.docCreate('money-${dayKey(_now())}.moneybackup');
-    if (picked == null) return null;
-    final before = await _log.place();
-    final place = BackupDestination(uri: picked.uri, name: picked.name);
-    await _log.savePlace(place);
-    if (before != null && before.uri != place.uri) {
-      try {
-        await api.docForget(before.uri);
-      } on Object catch (e) {
-        debugPrint('Old backup place kept: ${e.runtimeType}');
+  Future<BackupPlace?> choosePlace() async {
+    final picked = <BackupDestination>[];
+    Future<void> forgetPicked() async {
+      for (final d in picked) {
+        await _forget(d.uri);
       }
     }
+
+    for (final slot in BackupSlot.values) {
+      final doc = await api.docCreate(BackupPlace.names[slot]!);
+      if (doc == null) {
+        await forgetPicked();
+        return null;
+      }
+      picked.add(BackupDestination(uri: doc.uri, name: doc.name));
+    }
+    if (picked[0].uri == picked[1].uri) {
+      await forgetPicked();
+      throw const BackupProblem(BackupError.samePlace);
+    }
+    final before = await _log.place();
+    final place = BackupPlace(a: picked[0], b: picked[1]);
+    await _log.savePlace(place);
+    for (final old in [?before?.a, ?before?.b]) {
+      if (old.uri != place.a.uri && old.uri != place.b.uri) await _forget(old.uri);
+    }
     return place;
+  }
+
+  Future<void> _forget(String uri) async {
+    try {
+      await api.docForget(uri);
+    } on Object catch (e) {
+      debugPrint('Old backup place kept: ${e.runtimeType}');
+    }
   }
 
   @override
@@ -91,36 +112,52 @@ class DeviceBackup implements BackupService {
   Future<void> setIncludeMessages(bool on) => prefs.write(Prefs.backupMessages, on);
 
   @override
-  Future<PickedBackup?> pickBackup() async {
-    final picked = await api.docOpen();
-    return picked == null ? null : PickedBackup(path: picked.path, name: picked.name, bytes: picked.bytes);
+  Future<List<PickedBackup>> pickBackups() async {
+    try {
+      final picked = await api.docOpen();
+      return [for (final p in picked ?? const []) PickedBackup(path: p.path, name: p.name, bytes: p.bytes)];
+    } on PlatformException catch (e) {
+      if (e.code == 'TOO_MANY') throw const BackupProblem(BackupError.tooMany);
+      rethrow;
+    }
   }
 
   @override
-  Future<BackupSummary> inspect(PickedBackup file, String typed) async {
-    final path = file.path;
+  Future<InspectedBackup> inspect(List<PickedBackup> files, String typed) async {
     final passphrase = await api.textNfc(typed);
-    // The key derivation takes a moment: off the UI isolate.
-    final outcome = await Isolate.run(() {
-      try {
-        final reader = BackupReader.open(
-          path,
-          passphrase,
-          currentSchema: ledgerSchemaVersion,
-          currentSettingsVersion: Prefs.version,
-        );
+    final opened = <(PickedBackup, BackupSummary)>[];
+    final unopened = <PickedBackup>[];
+    BackupError? error;
+    for (final file in files) {
+      final path = file.path;
+      // The key derivation takes a moment: off the UI isolate.
+      final outcome = await Isolate.run(() {
         try {
-          reader.verify();
-          return (backupSummaryOf(reader.meta), null);
-        } finally {
-          reader.close();
+          final reader = BackupReader.open(
+            path,
+            passphrase,
+            currentSchema: ledgerSchemaVersion,
+            currentSettingsVersion: Prefs.version,
+          );
+          try {
+            reader.verify();
+            return (backupSummaryOf(reader.meta), null);
+          } finally {
+            reader.close();
+          }
+        } on BackupException catch (e) {
+          return (null, backupErrorOf(e));
         }
-      } on BackupException catch (e) {
-        return (null, backupErrorOf(e));
+      });
+      if (outcome.$1 case final summary?) {
+        opened.add((file, summary));
+      } else {
+        unopened.add(file);
+        error = _worse(error, outcome.$2!);
       }
-    });
-    if (outcome.$2 case final error?) throw BackupProblem(error);
-    return outcome.$1!;
+    }
+    if (opened.isEmpty) throw BackupProblem(error ?? BackupError.damaged);
+    return newestBackup(opened, unopened);
   }
 
   @override
@@ -153,6 +190,15 @@ class DeviceBackup implements BackupService {
 
   @override
   Future<void> resumeRestore() => jobs.schedule(JobKind.restore, _now());
+}
+
+/// The error to show when no picked file opened: a newer app is needed
+/// before a wrong passphrase, which comes before damage.
+BackupError _worse(BackupError? a, BackupError b) {
+  const order = [BackupError.tooNew, BackupError.wrongPassphrase, BackupError.damaged];
+  if (a == null) return b;
+  final ia = order.indexOf(a), ib = order.indexOf(b);
+  return (ib >= 0 && (ia < 0 || ib < ia)) ? b : a;
 }
 
 /// App start (UI engine): a backup or restore saved as running whose job

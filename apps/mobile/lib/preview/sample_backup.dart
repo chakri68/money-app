@@ -5,9 +5,11 @@ import '../app/backup/backup_state.dart';
 
 /// The preview's backups (made-up, nothing written): `?backup=never` (no
 /// backup yet), `running` (one being written), `restoring` (a restore
-/// part way), else backed up three days
-/// before [now]. A backup "runs" for a few seconds; a restore steps through
-/// its phases; the passphrase `wrong passphrase` is refused.
+/// part way), `restored` (a restore done, from a phone whose app lock was
+/// on), else backed up to A three days before [now] and to B ten days
+/// before. A backup "runs" for a few seconds and replaces the older one; a
+/// restore steps through its phases; the passphrase `wrong passphrase` is
+/// refused.
 class SampleBackup implements BackupService {
   SampleBackup(String? state, {required this.now}) {
     switch (state) {
@@ -16,40 +18,45 @@ class SampleBackup implements BackupService {
       case 'running':
         _place = _drive;
         _run = BackupRun(phase: BackupPhase.writing, updatedAt: now);
-      case 'restoring':
+      case 'restoring' || 'restored':
         _place = _drive;
         _restore = RestoreRun(
-          phase: RestorePhase.writing,
+          phase: state == 'restoring' ? RestorePhase.writing : RestorePhase.done,
           file: samplePicked.path,
           updatedAt: now,
           summary: sampleSummary(now.subtract(const Duration(days: 3))),
+          lockWasOn: state == 'restored',
         );
       default:
         _place = _drive;
-        _last = BackupRecord(
-          at: now.subtract(const Duration(days: 3, hours: 2)),
-          bytes: 1288490,
-          summary: sampleSummary(now.subtract(const Duration(days: 3))),
-          place: _drive.name,
-        );
+        _a = _record(BackupSlot.a, now.subtract(const Duration(days: 3, hours: 2)));
+        _b = _record(BackupSlot.b, now.subtract(const Duration(days: 10, hours: 2)));
         _auto = true;
     }
   }
 
   final DateTime now;
-  static const _drive = BackupDestination(uri: 'content://sample/drive/1', name: 'money-backup.moneybackup');
+  static const _drive = BackupPlace(
+    a: BackupDestination(uri: 'content://sample/drive/a', name: 'Money backup A.moneybackup'),
+    b: BackupDestination(uri: 'content://sample/drive/b', name: 'Money backup B.moneybackup'),
+  );
 
-  BackupDestination? _place;
-  BackupRecord? _last;
+  BackupPlace? _place;
+  BackupRecord? _a;
+  BackupRecord? _b;
   BackupRun? _run;
   RestoreRun? _restore;
   var _auto = false;
   var _messages = false;
 
+  BackupRecord _record(BackupSlot slot, DateTime at) =>
+      BackupRecord(at: at, bytes: 1288490, summary: sampleSummary(at), place: _drive.of(slot).name, slot: slot);
+
   @override
   Future<BackupStatus> status() async => BackupStatus(
     place: _place,
-    last: _last,
+    a: _a,
+    b: _b,
     run: _run,
     auto: _auto,
     includeMessages: _messages,
@@ -58,13 +65,21 @@ class SampleBackup implements BackupService {
   );
 
   @override
-  Future<BackupDestination?> choosePlace() async => _place = _drive;
+  Future<BackupPlace?> choosePlace() async {
+    _a = _b = null;
+    return _place = _drive;
+  }
 
   @override
   Future<void> backUpNow({String? passphrase}) async {
     _run = BackupRun(phase: BackupPhase.writing, updatedAt: now);
+    final slot = nextBackupSlot(_a, _b);
     Timer(const Duration(seconds: 3), () {
-      _last = BackupRecord(at: now, bytes: 1290240, summary: sampleSummary(now), place: _drive.name);
+      if (slot == BackupSlot.a) {
+        _a = _record(slot, now);
+      } else {
+        _b = _record(slot, now);
+      }
       _run = BackupRun(phase: BackupPhase.done, updatedAt: now);
     });
   }
@@ -76,13 +91,13 @@ class SampleBackup implements BackupService {
   Future<void> setIncludeMessages(bool on) async => _messages = on;
 
   @override
-  Future<PickedBackup?> pickBackup() async => samplePicked;
+  Future<List<PickedBackup>> pickBackups() async => const [samplePicked, sampleOlder];
 
   @override
-  Future<BackupSummary> inspect(PickedBackup file, String passphrase) async {
+  Future<InspectedBackup> inspect(List<PickedBackup> files, String passphrase) async {
     await Future<void>.delayed(const Duration(milliseconds: 600));
     if (passphrase == 'wrong passphrase') throw const BackupProblem(BackupError.wrongPassphrase);
-    return sampleSummary(now.subtract(const Duration(days: 3)));
+    return sampleInspected(now);
   }
 
   @override
@@ -109,12 +124,23 @@ class SampleBackup implements BackupService {
   Future<void> resumeRestore() async {}
 }
 
-/// A made-up backup file, as the picker would give it.
+/// Made-up backup files, as the picker would give them: the pair.
 const samplePicked = PickedBackup(
-  path: '/sample/incoming.moneybackup',
-  name: 'money-backup.moneybackup',
+  path: '/sample/incoming-0.moneybackup',
+  name: 'Money backup A.moneybackup',
   bytes: 1288490,
 );
+const sampleOlder = PickedBackup(
+  path: '/sample/incoming-1.moneybackup',
+  name: 'Money backup B.moneybackup',
+  bytes: 1251328,
+);
+
+/// The pair opened with the right passphrase: A is the newer.
+InspectedBackup sampleInspected(DateTime now) => newestBackup([
+  (samplePicked, sampleSummary(now.subtract(const Duration(days: 3)))),
+  (sampleOlder, sampleSummary(now.subtract(const Duration(days: 10)))),
+], const []);
 
 /// What the made-up backup holds.
 BackupSummary sampleSummary(DateTime at) => BackupSummary(

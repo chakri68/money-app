@@ -11,8 +11,9 @@ import 'passphrase_sheet.dart';
 import 'restore_page.dart';
 
 /// Settings → Backup (T16, device and preview): the last backup (when,
-/// where, size), Back up now, weekly backups, whether message texts go in,
-/// and Restore. Starts jobs and shows what they saved ([BackupService]);
+/// where, size) and the date of each of the pair of backup files (A and B,
+/// written in turn), Back up now, weekly backups, whether message texts go
+/// in, and Restore. Starts jobs and shows what they saved ([BackupService]);
 /// while a backup runs it reads that state again every second.
 class BackupSection extends StatefulWidget {
   const BackupSection({super.key, required this.service, this.onRestored, this.now});
@@ -73,6 +74,8 @@ class _BackupSectionState extends State<BackupSection> {
     });
     try {
       await action();
+    } on BackupProblem catch (p) {
+      if (mounted) setState(() => _note = p.error.message);
     } on Object catch (e) {
       debugPrint('Backup action failed: ${e.runtimeType}');
       if (mounted) setState(() => _note = "That didn't work. Try again.");
@@ -83,7 +86,10 @@ class _BackupSectionState extends State<BackupSection> {
   }
 
   /// The place, choosing one first when there is none; null when cancelled.
-  Future<BackupDestination?> _place() async => _status?.place ?? await _s.choosePlace();
+  Future<BackupPlace?> _place() async => _status?.place ?? await _s.choosePlace();
+
+  /// The file the next backup replaces, read again (a place was just chosen).
+  Future<String> _nextName() async => (await _s.status()).nextName ?? 'the older backup file';
 
   Future<void> _backUpNow() => _act(() async {
     if (await _place() == null || !mounted) return;
@@ -91,12 +97,15 @@ class _BackupSectionState extends State<BackupSection> {
       await _s.backUpNow();
       return;
     }
+    final status = await _s.status();
+    if (!mounted) return;
+    final replaced = status.next == BackupSlot.a ? status.a : status.b;
     final passphrase = await showNewPassphraseSheet(
       context,
-      note: _status?.last == null
+      note: replaced == null
           ? null
-          : 'It replaces the backup at ${_status!.place?.name ?? 'that place'}, which then opens only with this '
-                'passphrase.',
+          : 'It replaces ${replaced.place}, the older of your two backups, which then opens only with this '
+                'passphrase. The newer one is kept.',
     );
     if (passphrase != null) await _s.backUpNow(passphrase: passphrase);
   });
@@ -104,13 +113,15 @@ class _BackupSectionState extends State<BackupSection> {
   Future<void> _setAuto(bool on) => _act(() async {
     if (!on) return _s.setAuto(false);
     if (await _place() == null || !mounted) return;
+    final next = await _nextName();
+    if (!mounted) return;
     final passphrase = await showNewPassphraseSheet(
       context,
       title: 'Passphrase for weekly backups',
       action: 'Turn on',
       note:
           'It is kept on this phone, locked by its secure hardware, so backups run on their own. Each one '
-          'replaces the file at ${_status?.place?.name ?? 'that place'}, which then opens with this passphrase.',
+          'replaces the older of your two backup files (next: $next), which then opens with this passphrase.',
     );
     if (passphrase != null) await _s.setAuto(true, passphrase: passphrase);
   });
@@ -137,7 +148,7 @@ class _BackupSectionState extends State<BackupSection> {
     final last = s.last;
     final error = s.error;
     final (icon, tone, title, detail) = switch ((s.running, last)) {
-      (true, _) => (Icons.sync, c.accent, 'Backing up…', 'Encrypting and copying to ${s.place?.name ?? 'your place'}'),
+      (true, _) => (Icons.sync, c.accent, 'Backing up…', 'Encrypting and copying to ${s.nextName ?? 'your place'}'),
       (false, final l?) => (
         Icons.cloud_done_outlined,
         c.accent,
@@ -148,7 +159,8 @@ class _BackupSectionState extends State<BackupSection> {
         Icons.cloud_off_outlined,
         c.attention,
         'Not backed up yet',
-        'Keep an encrypted copy of your payments, people and settings on Drive, a USB stick or Downloads.',
+        'Keep an encrypted copy of your payments, people and settings on Drive, a USB stick or Downloads. '
+            'You pick two files once (A and B); backups take turns, so a good one is always there.',
       ),
     };
     return SettingsSection(
@@ -175,6 +187,10 @@ class _BackupSectionState extends State<BackupSection> {
             ),
           ],
         ),
+        if (s.place case final place?) ...[
+          const SizedBox(height: Space.md),
+          _Pair(place: place, a: s.a, b: s.b, next: s.next, now: now),
+        ],
         if (s.running) ...[
           const SizedBox(height: Space.md),
           ClipRRect(borderRadius: BorderRadius.circular(Radii.pill), child: const LinearProgressIndicator()),
@@ -212,8 +228,9 @@ class _BackupSectionState extends State<BackupSection> {
           title: const Text('Back up every week'),
           subtitle: Text(
             s.auto
-                ? 'To ${s.place?.name ?? 'the same place'}, with the passphrase kept on this phone.'
-                : 'To the same place. The passphrase is kept on this phone, locked by its secure hardware.',
+                ? 'To your two backup files in turn, with the passphrase kept on this phone.'
+                : 'To your two backup files in turn. The passphrase is kept on this phone, locked by its '
+                      'secure hardware.',
             style: t.bodySmall?.copyWith(color: c.muted),
           ),
           value: s.auto,
@@ -246,5 +263,54 @@ class _BackupSectionState extends State<BackupSection> {
         ),
       ],
     );
+  }
+}
+
+/// The pair of backup files: each one's name and when it was last written
+/// (or that it is still empty), and which the next backup replaces.
+class _Pair extends StatelessWidget {
+  const _Pair({required this.place, required this.a, required this.b, required this.next, required this.now});
+  final BackupPlace place;
+  final BackupRecord? a;
+  final BackupRecord? b;
+  final BackupSlot next;
+  final DateTime now;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = AppColors.of(context);
+    Widget row(BackupSlot slot, BackupRecord? r) => Padding(
+      key: ValueKey('backup-slot-${slot.name}'),
+      padding: const EdgeInsets.symmetric(vertical: Space.xs),
+      child: Row(
+        children: [
+          Icon(Icons.insert_drive_file_outlined, size: 16, color: c.muted),
+          const SizedBox(width: Space.sm),
+          Expanded(
+            child: Text(
+              place.of(slot).name.replaceFirst(RegExp(r'\.moneybackup$'), ''),
+              style: t.bodySmall,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          const SizedBox(width: Space.sm),
+          Text(
+            r == null ? 'empty' : _when(r.at),
+            style: t.bodySmall?.copyWith(color: r == null ? c.faint : c.muted, fontFeatures: tabularFigures),
+          ),
+          if (slot == next) ...[
+            const SizedBox(width: Space.xs),
+            Text('· next', style: t.bodySmall?.copyWith(color: c.faint)),
+          ],
+        ],
+      ),
+    );
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [row(BackupSlot.a, a), row(BackupSlot.b, b)]);
+  }
+
+  String _when(DateTime at) {
+    final ago = agoLabel(at, now);
+    return ago.startsWith('on ') ? ago.substring(3) : ago;
   }
 }

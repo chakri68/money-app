@@ -48,19 +48,72 @@ class BackupChannelTest {
 
     @Test
     fun aCommitSwitchesFileAndKeyOnceAndRemembersTheReplacedFile() {
-        val start = LedgerFiles.Pointer("ledger.db", null)
-        val after = LedgerFiles.commit(start, "ledger-5.db", hasNextKey = true)
-        assertEquals(LedgerFiles.Pointer("ledger-5.db", "ledger.db"), after)
+        val start = LedgerFiles.Pointer("ledger.db", null, next = "ledger-5.db")
+        val after = LedgerFiles.commit(start, "ledger-5.db", exists = true)
+        assertEquals(LedgerFiles.Pointer("ledger-5.db", "ledger.db", null), after)
         // Repeated after a cut (the key already moved): nothing to do.
-        assertNull(LedgerFiles.commit(after!!, "ledger-5.db", hasNextKey = false))
+        assertNull(LedgerFiles.commit(after!!, "ledger-5.db", exists = true))
         // A second restore replaces the first restored file.
         assertEquals(
             LedgerFiles.Pointer("ledger-9.db", "ledger-5.db"),
-            LedgerFiles.commit(after, "ledger-9.db", hasNextKey = true),
+            LedgerFiles.commit(after.copy(next = "ledger-9.db"), "ledger-9.db", exists = true),
         )
-        assertThrows(IllegalArgumentException::class.java) { LedgerFiles.commit(start, "ledger-5.db", hasNextKey = false) }
-        assertThrows(IllegalArgumentException::class.java) { LedgerFiles.commit(start, "ledger.db", hasNextKey = true) }
-        assertThrows(IllegalArgumentException::class.java) { LedgerFiles.commit(start, "../x.db", hasNextKey = true) }
+        assertThrows(IllegalArgumentException::class.java) { LedgerFiles.commit(start, "../x.db", exists = true) }
+    }
+
+    @Test
+    fun aKeyBelongsToOneFileAndOnlyAFileOnDiskIsCommitted() {
+        // The key held is another attempt's (a run that took over made its own).
+        val taken = LedgerFiles.Pointer("ledger.db", null, next = "ledger-7.db")
+        assertThrows(IllegalArgumentException::class.java) { LedgerFiles.commit(taken, "ledger-5.db", exists = true) }
+        // No key held at all (dropped with its file).
+        val none = LedgerFiles.Pointer("ledger.db", null)
+        assertThrows(IllegalArgumentException::class.java) { LedgerFiles.commit(none, "ledger-5.db", exists = true) }
+        // Its key, but the file is gone (deleted by a run that took over).
+        val gone = LedgerFiles.Pointer("ledger.db", null, next = "ledger-5.db")
+        assertThrows(IllegalArgumentException::class.java) { LedgerFiles.commit(gone, "ledger-5.db", exists = false) }
+        // Never a new key for the current or the replaced file.
+        val p = LedgerFiles.Pointer("ledger-5.db", "ledger.db")
+        assertEquals(false, LedgerFiles.mayWrite(p, "ledger-5.db"))
+        assertEquals(false, LedgerFiles.mayWrite(p, "ledger.db"))
+        assertEquals(true, LedgerFiles.mayWrite(p, "ledger-9.db"))
+    }
+
+    @Test
+    fun onlyFilesThePointerDoesNotNameAreDropped() {
+        val p = LedgerFiles.Pointer("ledger-5.db", "ledger.db", next = "ledger-9.db")
+        assertEquals(false, LedgerFiles.mayDrop(p, "ledger-5.db"))
+        assertEquals(false, LedgerFiles.mayDrop(p, "ledger.db"))
+        assertEquals(true, LedgerFiles.mayDrop(p, "ledger-9.db"))
+        assertEquals(true, LedgerFiles.mayDrop(p, "ledger-3.db"))
+        assertEquals(false, LedgerFiles.mayDrop(p, "../ledger-3.db"))
+    }
+
+    @Test
+    fun aMissingCurrentFileRevertsToTheReplacedOneNeverToNothing() {
+        val p = LedgerFiles.Pointer("ledger-5.db", "ledger.db")
+        val on = setOf("ledger.db")
+        assertEquals(LedgerFiles.Pointer("ledger.db", null), LedgerFiles.revert(p, true) { it in on })
+        // The current file is there: nothing to do.
+        assertNull(LedgerFiles.revert(p, true) { true })
+        // Without the replaced file or its key there is nothing to go back to.
+        assertNull(LedgerFiles.revert(p, true) { false })
+        assertNull(LedgerFiles.revert(p, false) { it in on })
+        assertNull(LedgerFiles.revert(LedgerFiles.Pointer("ledger-5.db", null), true) { true })
+    }
+
+    @Test
+    fun aDropAndAStaleCommitNeverBothHappen() {
+        // The reviewer's interleave, under the one lock: whichever comes
+        // first, the other is refused, so the pointer never names a deleted file.
+        val start = LedgerFiles.Pointer("ledger.db", null, next = "ledger-5.db")
+        // The drop first: the file and its key go; the stale commit is refused.
+        assertEquals(true, LedgerFiles.mayDrop(start, "ledger-5.db"))
+        val dropped = start.copy(next = null)
+        assertThrows(IllegalArgumentException::class.java) { LedgerFiles.commit(dropped, "ledger-5.db", exists = false) }
+        // The commit first: the drop is refused (it is current now).
+        val committed = LedgerFiles.commit(start, "ledger-5.db", exists = true)!!
+        assertEquals(false, LedgerFiles.mayDrop(committed, "ledger-5.db"))
     }
 
     @Test

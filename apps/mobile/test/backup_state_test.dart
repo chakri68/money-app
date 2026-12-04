@@ -41,7 +41,8 @@ void main() {
         'nudge:digest',
         HomeWidgetFigure.key,
         '${NudgeActionInbox.prefix}1',
-        BackupLog.lastKey,
+        BackupLog.lastKey(BackupSlot.a),
+        BackupLog.lastKey(BackupSlot.b),
         BackupLog.placeKey,
         BackupLog.restoreKey,
         'read:12',
@@ -196,16 +197,60 @@ void main() {
                 attempts: 2,
                 skipped: 3,
                 offset: 12,
+                lockWasOn: true,
               )
               .toJson(),
         ),
       ),
     )!;
-    expect((held.owner, held.attempts, held.skipped, held.offset), ('o1', 2, 3, 12));
+    expect((held.owner, held.attempts, held.skipped, held.offset, held.lockWasOn), ('o1', 2, 3, 12, true));
     expect(held.leaseOver(DateTime(2026, 12, 2).add(const Duration(minutes: 1))), isFalse);
     expect(held.leaseOver(DateTime(2026, 12, 2).add(restoreLease)), isTrue);
     expect(run.leaseOver(DateTime(2026, 12, 2)), isTrue, reason: 'no owner: free to take');
     expect(RestoreRun.fromJson('x'), isNull);
+  });
+
+  group('the pair of backup files (A and B)', () {
+    BackupRecord rec(BackupSlot slot, DateTime at) => BackupRecord(
+      at: at,
+      bytes: 1,
+      summary: BackupSummary(createdAt: at),
+      place: slot.name,
+      slot: slot,
+    );
+    const place = BackupPlace(
+      a: BackupDestination(uri: 'content://x/a', name: 'Money backup A.moneybackup'),
+      b: BackupDestination(uri: 'content://x/b', name: 'Money backup B.moneybackup'),
+    );
+
+    test('each backup replaces the one never written (A first), else the older', () {
+      final early = DateTime(2026, 11, 1), late = DateTime(2026, 11, 8);
+      expect(nextBackupSlot(null, null), BackupSlot.a);
+      expect(nextBackupSlot(rec(BackupSlot.a, early), null), BackupSlot.b);
+      expect(nextBackupSlot(null, rec(BackupSlot.b, early)), BackupSlot.a);
+      expect(nextBackupSlot(rec(BackupSlot.a, early), rec(BackupSlot.b, late)), BackupSlot.a);
+      expect(nextBackupSlot(rec(BackupSlot.a, late), rec(BackupSlot.b, early)), BackupSlot.b);
+    });
+
+    test('the place round trips; the same file twice, or one of them missing, is no place', () {
+      expect(BackupPlace.fromJson(jsonDecode(jsonEncode(place.toJson()))), place);
+      expect(BackupPlace.fromJson({'a': place.a.toJson(), 'b': place.a.toJson()}), isNull);
+      expect(BackupPlace.fromJson({'a': place.a.toJson()}), isNull);
+      expect(BackupPlace.fromJson({'uri': 'content://x/old', 'name': 'money.moneybackup'}), isNull);
+    });
+
+    test('the log keeps one record per file; last is the newer; a new place forgets both', () async {
+      final log = BackupLog(MemoryKeyValueStore());
+      await log.savePlace(place);
+      expect(await log.last(), isNull);
+      await log.saveLast(rec(BackupSlot.a, DateTime(2026, 11, 1)));
+      await log.saveLast(rec(BackupSlot.b, DateTime(2026, 11, 8)));
+      expect((await log.last())!.slot, BackupSlot.b);
+      await log.clearSlot(BackupSlot.b);
+      expect((await log.last())!.slot, BackupSlot.a, reason: 'a file being written no longer counts');
+      await log.savePlace(place);
+      expect((await log.slot(BackupSlot.a), await log.slot(BackupSlot.b)), (null, null));
+    });
   });
 
   test('a run saved as running long ago shows as interrupted, not running', () {

@@ -21,8 +21,10 @@ abstract interface class SetupActions {
   /// Saves the Track-from date of `trackChoices[index]`.
   Future<void> saveTrackFrom(int index);
 
-  /// Imports past SMS from the Track-from date (as Settings' import does).
-  Future<SetupImport> importMessages();
+  /// Imports past SMS from the Track-from date (as Settings' import does),
+  /// or from [since] when later (after a restore: the day the backup was
+  /// made; what it already holds is matched, not doubled).
+  Future<SetupImport> importMessages({DateTime? since});
 
   /// Opens the file picker for a .litertlm model; its name, or null when
   /// nothing was chosen.

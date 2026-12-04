@@ -103,8 +103,8 @@ class _PreviewAppState extends State<PreviewApp> {
     });
   late final _nudges = NudgeCenter(prefs: _prefs, store: _kv, notifier: MemoryNudgeNotifier(), interactive: true);
 
-  // ?backup=never|running|restoring: no backup yet, one being written, or a restore part way (else one
-  // three days ago, weekly on).
+  // ?backup=never|running|restoring|restored: no backup yet, one being written, a restore part way, or
+  // one done (else backups three and ten days ago in files A and B, weekly on).
   late final _backup = SampleBackup(Uri.base.queryParameters['backup'], now: _sampleNow);
 
   // ?link=money://… opens as if the app were started by that link.
@@ -171,11 +171,7 @@ class _PreviewAppState extends State<PreviewApp> {
             MaterialPageRoute<bool>(
               builder: (_) => what == 'restore'
                   ? RestorePage(service: _backup, now: () => _sampleNow)
-                  : RestorePage(
-                      service: _backup,
-                      picked: samplePicked,
-                      summary: sampleSummary(_sampleNow.subtract(const Duration(days: 3))),
-                    ),
+                  : RestorePage(service: _backup, inspected: sampleInspected(_sampleNow)),
             ),
           ),
         );

@@ -78,6 +78,16 @@ class CaptureMethodHandler(
         return l
     }
 
+    /** A ledger file name argument (checked: never a path). */
+    private fun MethodCall.ledgerName(): String {
+        val n = argument<String>("name")
+        require(LedgerFiles.validName(n)) { "bad ledger name" }
+        return n!!
+    }
+
+    /** Where the ledger files are (as `ledgerDirectory` answers). */
+    private fun ledgerDir() = java.io.File(PathUtils.getDataDirectory(context))
+
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         val queue = CaptureQueue.get(context)
         when (call.method) {
@@ -341,19 +351,20 @@ class CaptureMethodHandler(
 
             // The ledger to open: key, file name, and a replaced file to delete.
             "ledgerTarget" -> background(result) { KeystoreCrypto.ledgerTarget() }
-            "ledgerKeyNext" -> background(result) { KeystoreCrypto.ledgerKeyNext() }
+            "ledgerKeyNext" -> background(result) { KeystoreCrypto.ledgerKeyNext(call.ledgerName()) }
             "ledgerCommit" -> background(result) {
-                KeystoreCrypto.ledgerCommit(call.argument<String>("name") ?: throw IllegalArgumentException("name"))
+                KeystoreCrypto.ledgerCommit(ledgerDir(), call.ledgerName())
                 null
             }
             "ledgerDiscardNext" -> background(result) {
-                KeystoreCrypto.ledgerDiscardNext()
+                KeystoreCrypto.ledgerDiscardNext(call.ledgerName())
                 null
             }
-            "ledgerForgetPrevious" -> background(result) {
-                KeystoreCrypto.ledgerForgetPrevious(call.argument<String>("name") ?: throw IllegalArgumentException("name"))
-                null
+            "ledgerDrop" -> background(result) { KeystoreCrypto.ledgerDrop(ledgerDir(), call.ledgerName()) }
+            "ledgerDropPrevious" -> background(result) {
+                KeystoreCrypto.ledgerDropPrevious(ledgerDir(), call.ledgerName())
             }
+            "ledgerRevert" -> background(result) { KeystoreCrypto.ledgerRevert(ledgerDir(), call.ledgerName()) }
 
             // Backup passphrases, wrapped by the Keystore. Never logged.
             "secretPut" -> background(result) {
@@ -394,13 +405,6 @@ class CaptureMethodHandler(
                 }
                 Documents.open(act, result)
             }
-            "docFetch" -> background(result) {
-                Documents.fetch(
-                    context,
-                    call.argument<String>("uri") ?: throw IllegalArgumentException("uri"),
-                    call.argument<String>("path") ?: throw IllegalArgumentException("path"),
-                )
-            }
             "docWrite" -> background(result) {
                 Documents.write(
                     context,
@@ -424,7 +428,9 @@ class CaptureMethodHandler(
                 // A row that fails a check is skipped; the others go in.
                 queue.restoreEvents(rows.map(CaptureQueue.RestoredEvent::orNull))
             }
-            "queueMaxId" -> background(result) { queue.maxId() }
+            "queueReserveBlock" -> background(result) {
+                queue.reserveBlock((call.argument<Number>("count") ?: throw IllegalArgumentException("count")).toLong())
+            }
             "queueExport" -> background(result) {
                 queue.exportEvents(
                     (call.argument<Number>("after") ?: throw IllegalArgumentException("after")).toLong(),

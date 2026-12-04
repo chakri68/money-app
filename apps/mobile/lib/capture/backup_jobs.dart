@@ -38,10 +38,6 @@ class _Stop implements Exception {
   final BackupError error;
 }
 
-/// Where the backup at the place is kept while a new one is written over
-/// it (put back if the new one does not check out).
-String backupPreviousPath(String dir) => '$dir/backup/previous.moneybackup';
-
 /// A backup this much smaller (in payments) than the last one is not
 /// written over it by an automatic run (an emptied or damaged ledger).
 bool _farFewer(int payments, BackupRecord? last) =>
@@ -50,15 +46,18 @@ bool _farFewer(int payments, BackupRecord? last) =>
 /// The backup job: on "Back up now" (a run saved as waiting, the passphrase
 /// in [onceSlot]) or, with automatic backups on, when one is due (the
 /// passphrase in [autoSlot]). Writes the backup to a temporary file in the
-/// app's storage, opens and checks it with the passphrase, keeps a copy of
-/// the backup now at the place, copies the new one over it (Kotlin
-/// `Documents`), reads it back (size and SHA-256), and only then saves the
-/// result (`backup:last`); a copy that does not check out is replaced by the
-/// kept one. Saves each phase as it goes; a run cut off (the process died)
-/// runs again from the start (writing the file is seconds), keeping the
-/// copy it made. Not while a restore runs; an automatic run never writes a
-/// backup with far fewer payments over the last one. The temporary file
-/// and a one-time passphrase never outlive the run.
+/// app's storage and opens and checks it with the passphrase. Then it
+/// copies it over the older document of the pair ([BackupPlace],
+/// [nextBackupSlot]; that document's record is dropped first, so a run cut
+/// off mid-copy leaves it the one to write next), reads it back (size and
+/// SHA-256), and only then saves it as that document's backup. The newer
+/// document is never opened for writing: whatever happens to this run, the
+/// last good backup stays whole at the place, and no copy of it is kept on
+/// the phone. Saves each phase as it goes; a run cut off (the process died)
+/// runs again from the start (writing the file is seconds). Not while a
+/// restore runs; an automatic run never writes a backup with far fewer
+/// payments than the last one. The temporary file and a one-time
+/// passphrase never outlive the run.
 Future<void> runBackupJob(CaptureApi api, {DateTime Function() clock = DateTime.now, JobScheduler? scheduler}) async {
   final store = CaptureKeyValueStore(api);
   final log = BackupLog(store);
@@ -106,6 +105,7 @@ Future<void> runBackupJob(CaptureApi api, {DateTime Function() clock = DateTime.
       now: clock(),
       installId: await installId(store),
       settingsVersion: Prefs.version,
+      hints: {if ((await prefs.read(Prefs.lock)).on) 'lock'},
     );
     if (!requested && _farFewer(meta.count('txns'), last)) throw const _Stop(BackupError.fewerPayments);
     // What was written opens with the passphrase and is whole.
@@ -115,10 +115,14 @@ Future<void> runBackupJob(CaptureApi api, {DateTime Function() clock = DateTime.
     } finally {
       reader.close();
     }
+    final slot = nextBackupSlot(await log.slot(BackupSlot.a), await log.slot(BackupSlot.b));
+    final doc = place.of(slot);
+    // From here that document no longer holds a good backup.
+    await log.clearSlot(slot);
     await save(BackupPhase.copying);
-    final bytes = await _copyOut(api, temp, place.uri, backupPreviousPath(dir));
+    final bytes = await _copyOut(api, temp, doc.uri);
     final now = clock();
-    final record = BackupRecord(at: now, bytes: bytes, summary: backupSummaryOf(meta), place: place.name);
+    final record = BackupRecord(at: now, bytes: bytes, summary: backupSummaryOf(meta), place: doc.name, slot: slot);
     await log.saveLast(record);
     await save(BackupPhase.done);
     if (auto) await planAutoBackup(jobs, on: true, last: record, now: now);
@@ -134,52 +138,19 @@ Future<void> runBackupJob(CaptureApi api, {DateTime Function() clock = DateTime.
 }
 
 /// Copies [temp] over the document [uri] and checks what the provider then
-/// holds (size and SHA-256 read back). The backup there before is first
-/// copied to [previous] (unless a run cut off mid-copy already kept it) and
-/// written back when the new one does not check out. Its size.
-Future<int> _copyOut(CaptureApi api, String temp, String uri, String previous) async {
-  if (!File(previous).existsSync()) {
-    try {
-      await api.docFetch(uri, previous);
-    } on PlatformException catch (e) {
-      debugPrint('Backup place not read: ${e.code}');
-      throw const _Stop(BackupError.placeGone);
-    }
-  }
+/// holds (size and SHA-256 read back). Its size.
+Future<int> _copyOut(CaptureApi api, String temp, String uri) async {
   final size = File(temp).lengthSync();
   final hash = fileSha256(temp);
-  BackupError? error;
+  final ({int bytes, String sha256}) got;
   try {
-    final got = await api.docWrite(temp, uri);
-    if (got.bytes != size || got.sha256 != hash) error = BackupError.notSaved;
+    got = await api.docWrite(temp, uri);
   } on PlatformException catch (e) {
     debugPrint('Backup not copied: ${e.code}');
-    error = BackupError.placeGone;
+    throw const _Stop(BackupError.placeGone);
   }
-  if (error == null) {
-    _delete(previous);
-    return size;
-  }
-  await _putBack(api, previous, uri);
-  throw _Stop(error);
-}
-
-/// Writes the kept backup [previous] back over [uri] (nothing when the
-/// place was new and empty); keeps the copy when that does not check out
-/// either, for the next run.
-Future<void> _putBack(CaptureApi api, String previous, String uri) async {
-  final file = File(previous);
-  if (!file.existsSync()) return;
-  if (file.lengthSync() == 0) {
-    _delete(previous);
-    return;
-  }
-  try {
-    final got = await api.docWrite(previous, uri);
-    if (got.bytes == file.lengthSync() && got.sha256 == fileSha256(previous)) _delete(previous);
-  } on Object catch (e) {
-    debugPrint('Previous backup not put back: ${e.runtimeType}');
-  }
+  if (got.bytes != size || got.sha256 != hash) throw const _Stop(BackupError.notSaved);
+  return size;
 }
 
 Future<void> _failed(
@@ -249,7 +220,14 @@ class _RestoreLease {
     return (_RestoreLease(store, clock, mine, next), null);
   }
 
-  Future<void> save(RestorePhase phase, {String? ledgerName, BackupError? error, int? skipped, int? offset}) async {
+  Future<void> save(
+    RestorePhase phase, {
+    String? ledgerName,
+    BackupError? error,
+    int? skipped,
+    int? offset,
+    bool? lockWasOn,
+  }) async {
     final next = run.copyWith(
       phase: phase,
       at: _clock(),
@@ -257,6 +235,7 @@ class _RestoreLease {
       error: error,
       skipped: skipped,
       offset: offset,
+      lockWasOn: lockWasOn,
     );
     final json = jsonEncode(next.toJson());
     if (!await _store.update(BackupLog.restoreKey, _json, json)) throw const _LostLease();
@@ -266,20 +245,26 @@ class _RestoreLease {
 }
 
 /// The restore job: reads the backup the owner confirmed (copied into the
-/// app's storage, passphrase in [restoreSlot]), checks it, writes its
-/// ledger to a new file (a new name for each attempt) under a new
-/// Keystore-wrapped key, moving its message ids past this phone's queue
-/// when it came from another install, brings it to the current schema,
-/// keeps the queue's next ids above it, and only then switches to it
-/// (Kotlin's one commit of key and file name). Until that switch the
-/// phone's ledger is the old one, untouched: a failure before it deletes
-/// the new file (never one the pointer names) and its key; a run cut off
-/// is taken over after its lease and starts again with a new file. Ledger
-/// writes are refused while it runs ([LedgerWriteGate]), so nothing is
-/// written to the old file around the switch. After the switch, the
-/// settings and feature records, formats and (if the backup has them)
-/// message texts replace this phone's, each one best-effort (what cannot
-/// be put back is counted); the run always ends, done or failed (at most
+/// app's storage, passphrase in [restoreSlot]) and checks it. When it came
+/// from another install, reserves a block of queue ids first and moves its
+/// message ids into it, so no SMS captured meanwhile can take one. Then it
+/// writes its ledger to a new file (a new name for each attempt) under a
+/// new Keystore-wrapped key held for that file only, brings it to the
+/// current schema, and only then switches to it (Kotlin's one commit of key
+/// and file name, refused for a file that is gone or whose key is another
+/// attempt's). Until that switch the phone's ledger is the old one,
+/// untouched. Every deletion of a ledger file and every change to the
+/// pointer is Kotlin's, under one lock, so a run that took over never
+/// deletes a file another run just switched to, and a stale run never
+/// switches to a file that was deleted. A failure before the switch saves
+/// the run as failed first (a run that lost its lease touches nothing),
+/// then deletes the new file and its key; a run cut off is taken over
+/// after its lease and starts again with a new file. Ledger writes are
+/// refused while it runs ([LedgerWriteGate]), so nothing is written to the
+/// old file around the switch. After the switch, the settings and feature
+/// records, formats and (if the backup has them) message texts replace
+/// this phone's, each one best-effort (what cannot be put back is
+/// counted); the run always ends, done or failed (at most
 /// [restoreMaxAttempts] job runs). Then insights and the apply job run.
 /// The old ledger file is deleted after the next good open (`openLedger`).
 Future<void> runRestoreJob(
@@ -302,16 +287,18 @@ Future<void> runRestoreJob(
   String? name;
   BackupReader? reader;
   try {
+    // An earlier attempt's file goes, unless the pointer names it: a run
+    // that stalled may have switched to it just now (Kotlin decides under
+    // the lock its commit takes).
+    final old = first.ledgerName;
+    if (!switched && old != null && !await api.ledgerDrop(old)) {
+      switched = (await api.ledgerTarget()).name == old;
+    }
     if (first.attempts > restoreMaxAttempts) {
-      if (!switched) {
-        if (first.ledgerName case final old?) await _dropUnlessLive(api, dir, old);
-        throw const _Stop(BackupError.interrupted);
-      }
+      if (!switched) throw const _Stop(BackupError.interrupted);
     } else {
       final passphrase = await api.secretGet(restoreSlot) ?? (throw const _Stop(BackupError.noPassphrase));
       if (!switched) {
-        // An earlier attempt's file (never one the pointer names).
-        if (first.ledgerName case final old?) await _dropUnlessLive(api, dir, old);
         await lease.save(RestorePhase.verifying);
         try {
           reader = BackupReader.open(
@@ -324,28 +311,40 @@ Future<void> runRestoreJob(
         } on BackupException catch (e) {
           throw _Stop(_errorOf(e));
         }
+        // The queue's ids, reserved before anything is written: the
+        // backup's own (same install), or a fresh block above every id this
+        // phone gave, which its message ids move into.
         final ownBackup = reader.meta.installId != null && reader.meta.installId == await installId(store);
-        final offset = ownBackup ? 0 : await api.queueMaxId();
-        name = await _freshLedgerName(api, dir, clock());
-        await lease.save(RestorePhase.writing, ledgerName: name, offset: offset);
-        final key = await api.ledgerKeyNext();
-        final path = '$dir/$name';
+        final maxSms = reader.maxSmsEventId();
+        final int offset;
+        if (ownBackup) {
+          await api.queueReserve(maxSms);
+          offset = 0;
+        } else {
+          offset = await api.queueReserveBlock(maxSms);
+        }
+        final fresh = await _freshLedgerName(api, dir, clock());
+        name = fresh;
+        await lease.save(RestorePhase.writing, ledgerName: fresh, offset: offset);
+        final key = await api.ledgerKeyNext(fresh);
+        final path = '$dir/$fresh';
         reader.restoreLedger(path, hexKey: key, smsOffset: offset);
         // To the current schema now (drift's migrations), so every engine
         // opens the switched-in ledger as it is.
         final restored = await LedgerStore.openReady(() => ledgerConnection(path, key));
         await restored.close();
-        await api.queueReserve(reader.maxSmsEventId() + offset);
         await lease.save(RestorePhase.switching);
         // Writers that looked before the gate closed have looked again.
         if (gateWait > Duration.zero) await Future<void>.delayed(gateWait);
         await lease.save(RestorePhase.switching);
-        if (!File(path).existsSync()) throw StateError('the restored file is gone');
-        await api.ledgerCommit(name);
+        // Refused (nothing changes) if the file is gone or its key is not
+        // the one held: another run took over.
+        await api.ledgerCommit(fresh);
         switched = true;
       }
       await lease.save(RestorePhase.settings);
       var skipped = 0;
+      var lockWasOn = false;
       try {
         reader ??= BackupReader.open(
           first.file,
@@ -354,13 +353,14 @@ Future<void> runRestoreJob(
           currentSettingsVersion: Prefs.version,
         );
         skipped = await _restoreRecords(api, store, reader, messageOffset: lease.run.offset);
+        lockWasOn = reader.meta.hints.contains('lock') && !(await prefsOf(api).read(Prefs.lock)).on;
       } on _LostLease {
         rethrow;
       } on Object catch (e) {
         debugPrint('Restore records not read: ${e.runtimeType}');
         skipped = -1;
       }
-      await lease.save(RestorePhase.done, skipped: skipped < 0 ? 1 : skipped);
+      await lease.save(RestorePhase.done, skipped: skipped < 0 ? 1 : skipped, lockWasOn: lockWasOn);
       await _finishRestore(api, jobs, lease.run);
       return;
     }
@@ -374,14 +374,11 @@ Future<void> runRestoreJob(
     reader?.close();
     reader = null;
     // The pointer, as it is now (a commit may have gone through).
-    var live = false;
-    if (name != null) {
+    if (name != null && !switched) {
       try {
-        final t = await api.ledgerTarget();
-        live = t.name == name || t.previous == name;
-        if (t.name == name) switched = true;
+        if ((await api.ledgerTarget()).name == name) switched = true;
       } on Object {
-        live = true; // Unknown: leave the file.
+        // Unknown: the drop below leaves a file the pointer names.
       }
     }
     if (switched) {
@@ -392,12 +389,16 @@ Future<void> runRestoreJob(
       return;
     }
     debugPrint('Restore failed: ${e.runtimeType}');
-    if (name != null && !live) await _dropUnlessLive(api, dir, name);
-    await _quietly(api.ledgerDiscardNext);
+    // Saved first: a run that lost its lease stops here, touching nothing
+    // (the run that took over owns the files and the next key now).
     try {
       await lease.save(RestorePhase.failed, error: e is _Stop ? e.error : BackupError.restoreFailed);
     } on _LostLease {
       return;
+    }
+    if (name case final n?) {
+      await _quietly(() async => api.ledgerDrop(n));
+      await _quietly(() => api.ledgerDiscardNext(n));
     }
     await _cleanUpRestore(api, lease.run.file);
   } finally {
@@ -431,17 +432,6 @@ Future<String> _freshLedgerName(CaptureApi api, String dir, DateTime now) async 
     if (['', '-wal', '-shm', '-journal'].any((s) => File('$dir/$name$s').existsSync())) continue;
     return name;
   }
-}
-
-/// Deletes the ledger file [name] (and its journal files) unless the
-/// pointer, read now, names it (current or previous). Whether it deleted.
-Future<bool> _dropUnlessLive(CaptureApi api, String dir, String name) async {
-  final t = await api.ledgerTarget();
-  if (name == t.name || name == t.previous) return false;
-  for (final suffix in ['', '-wal', '-shm', '-journal']) {
-    _delete('$dir/$name$suffix');
-  }
-  return true;
 }
 
 BackupError _errorOf(BackupException e) => switch (e) {

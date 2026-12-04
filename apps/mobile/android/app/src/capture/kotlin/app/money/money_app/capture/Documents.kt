@@ -14,9 +14,10 @@ import java.io.File
 
 /**
  * Backup files through Android's own file picker (Storage Access Framework,
- * T16): the owner picks where a backup goes (`ACTION_CREATE_DOCUMENT`: Google
- * Drive, a USB stick, Downloads…) or which one to restore
- * (`ACTION_OPEN_DOCUMENT`). No Drive SDK, no sign-in, no network code: the
+ * T16): the owner picks where backups go (`ACTION_CREATE_DOCUMENT` twice: a
+ * pair of documents, A and B, on Google Drive, a USB stick, Downloads…,
+ * written in turn so the newest good backup is never the one being
+ * written) or which to restore (`ACTION_OPEN_DOCUMENT`, one or both). No Drive SDK, no sign-in, no network code: the
  * provider the owner picked moves the bytes. The chosen place is kept with a
  * persistable permission, so a backup job can write it again later without
  * a screen. Paths handed in must be inside the app's own storage; nothing
@@ -30,8 +31,11 @@ object Documents {
     /** A backup bigger than this is not copied in (a ledger is a few MB). */
     const val MAX_BYTES = 512L * 1024 * 1024
 
-    /** Where a picked backup is copied for reading (app cache, replaced each pick). */
-    const val INCOMING = "restore/incoming.moneybackup"
+    /** Where the [i]th picked backup is copied for reading (app cache, replaced each pick). */
+    fun incoming(i: Int) = "restore/incoming-$i.moneybackup"
+
+    /** Backups picked at once: the pair a backup place holds. */
+    const val MAX_OPEN = 2
 
     private val NAME = Regex("^[A-Za-z0-9 ._()-]{1,100}$")
     private var pendingCreate: MethodChannel.Result? = null
@@ -84,9 +88,10 @@ object Documents {
     }
 
     /**
-     * UI only: the picker to open a backup; the picked file is copied into
-     * the app's cache ([INCOMING]) and answered as {path, name, bytes}, or
-     * null (cancelled).
+     * UI only: the picker to open backups, one or both of a pair (A and B):
+     * each picked file is copied into the app's cache ([incoming]) and
+     * answered as a list of {path, name, bytes} (at most [MAX_OPEN]; more is
+     * refused), or null (cancelled).
      */
     fun open(activity: Activity, result: MethodChannel.Result) {
         if (pendingCreate != null || pendingOpen != null) {
@@ -96,6 +101,7 @@ object Documents {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
             type = "*/*"
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
         }
         try {
             @Suppress("DEPRECATION")
@@ -111,16 +117,21 @@ object Documents {
         if (requestCode != CREATE_REQUEST && requestCode != OPEN_REQUEST) return false
         val r = (if (requestCode == CREATE_REQUEST) pendingCreate else pendingOpen) ?: return true
         if (requestCode == CREATE_REQUEST) pendingCreate = null else pendingOpen = null
-        val uri = data?.data
-        if (resultCode != Activity.RESULT_OK || uri == null) {
+        val uris = picked(data)
+        if (resultCode != Activity.RESULT_OK || uris.isEmpty()) {
             r.success(null)
             return true
         }
+        if (requestCode == OPEN_REQUEST && uris.size > MAX_OPEN) {
+            r.error("TOO_MANY", "At most $MAX_OPEN files", null)
+            return true
+        }
+        val uri = uris.first()
         val context = activity.applicationContext
         val main = Handler(Looper.getMainLooper())
         Thread {
             try {
-                val answer: Map<String, Any?> = if (requestCode == CREATE_REQUEST) {
+                val answer: Any = if (requestCode == CREATE_REQUEST) {
                     // Kept across restarts, so the backup job can write it again.
                     context.contentResolver.takePersistableUriPermission(
                         uri,
@@ -128,7 +139,7 @@ object Documents {
                     )
                     mapOf("uri" to uri.toString(), "name" to (displayName(context, uri) ?: "Backup"))
                 } else {
-                    copyIn(context, uri)
+                    uris.mapIndexed { i, u -> copyIn(context, u, incoming(i)) }
                 }
                 main.post { r.success(answer) }
             } catch (e: Exception) {
@@ -137,6 +148,14 @@ object Documents {
             }
         }.start()
         return true
+    }
+
+    /** The picked documents: one ([Intent.getData]) or several ([Intent.getClipData]). */
+    private fun picked(data: Intent?): List<Uri> {
+        if (data == null) return emptyList()
+        val clip = data.clipData
+        if (clip != null && clip.itemCount > 0) return (0 until clip.itemCount).mapNotNull { clip.getItemAt(it).uri }
+        return listOfNotNull(data.data)
     }
 
     /** The activity went away with a picker open: the pick is cancelled. */
@@ -200,33 +219,6 @@ object Documents {
         return mapOf("bytes" to bytes, "sha256" to digest.digest().joinToString("") { "%02x".format(it) })
     }
 
-    /**
-     * Copies the document [uri]'s current content (the backup there now)
-     * into the app file [path], so a write that fails can put it back. Its
-     * size (0: an empty, new document).
-     */
-    fun fetch(context: Context, uri: String, path: String): Long {
-        val dest = appFile(path, roots(context))
-        dest.parentFile?.mkdirs()
-        val tmp = File(dest.path + ".part")
-        var bytes = 0L
-        (context.contentResolver.openInputStream(Uri.parse(documentUri(uri))) ?: throw IllegalStateException("cannot read"))
-            .use { input ->
-                tmp.outputStream().use { out ->
-                    val buf = ByteArray(64 * 1024)
-                    while (true) {
-                        val n = input.read(buf)
-                        if (n < 0) break
-                        bytes += n
-                        check(bytes <= MAX_BYTES) { "too large" }
-                        out.write(buf, 0, n)
-                    }
-                }
-            }
-        check(tmp.renameTo(dest)) { "could not keep the copy" }
-        return bytes
-    }
-
     /** Drops the kept permission to write [uri] (the owner chose another place). */
     fun forget(context: Context, uri: String) {
         runCatching {
@@ -244,8 +236,8 @@ object Documents {
         }
     }.getOrNull()
 
-    private fun copyIn(context: Context, uri: Uri): Map<String, Any?> {
-        val dest = File(context.cacheDir, INCOMING)
+    private fun copyIn(context: Context, uri: Uri, into: String): Map<String, Any?> {
+        val dest = File(context.cacheDir, into)
         dest.parentFile?.mkdirs()
         val tmp = File(dest.path + ".part")
         var bytes = 0L

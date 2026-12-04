@@ -245,18 +245,34 @@ class CaptureQueue private constructor(context: Context) :
     }
 
     /**
-     * The highest id this queue has given (T16): a restore from another
-     * install moves the backup's message ids above it.
+     * Reserves the next [count] ids (T16), in one transaction: the base (the
+     * highest id given so far) is returned and the counter raised past
+     * base + [count], so no SMS captured meanwhile takes one of them. A
+     * restore from another install moves the backup's message ids by the
+     * base before it writes anything.
      */
-    fun maxId(): Long {
-        val db = readableDatabase
-        val seq = db.rawQuery("SELECT seq FROM sqlite_sequence WHERE name = 'events'", null).use { c ->
-            if (c.moveToFirst()) c.getLong(0) else 0L
+    fun reserveBlock(count: Long): Long {
+        require(count >= 0) { "count" }
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val seq = db.rawQuery("SELECT seq FROM sqlite_sequence WHERE name = 'events'", null).use { c ->
+                if (c.moveToFirst()) c.getLong(0) else null
+            }
+            val max = db.rawQuery("SELECT max(id) FROM events", null).use { c ->
+                if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else 0L
+            }
+            val base = maxOf(seq ?: 0L, max)
+            if (seq == null) {
+                db.execSQL("INSERT INTO sqlite_sequence (name, seq) VALUES ('events', ?)", arrayOf(base + count))
+            } else {
+                db.execSQL("UPDATE sqlite_sequence SET seq = ? WHERE name = 'events'", arrayOf(base + count))
+            }
+            db.setTransactionSuccessful()
+            return base
+        } finally {
+            db.endTransaction()
         }
-        val max = db.rawQuery("SELECT max(id) FROM events", null).use { c ->
-            if (c.moveToFirst() && !c.isNull(0)) c.getLong(0) else 0L
-        }
-        return maxOf(seq, max)
     }
 
     /** The stored messages with these ids (any status), for a transaction's detail sheet. */

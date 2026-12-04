@@ -126,6 +126,9 @@ final class BackupMessage {
 }
 
 /// What a backup says about itself (`meta`): shown before a restore.
+/// A [BackupMeta.hints] word.
+final _hint = RegExp(r'^[a-z][a-zA-Z]{0,31}$');
+
 final class BackupMeta {
   const BackupMeta({
     required this.format,
@@ -137,6 +140,7 @@ final class BackupMeta {
     required this.includesMessages,
     this.installId,
     this.settingsVersion = 0,
+    this.hints = const {},
   });
 
   final int format;
@@ -163,6 +167,10 @@ final class BackupMeta {
   /// one is refused ([BackupTooNew]), as this build may misread its settings.
   final int settingsVersion;
 
+  /// What the phone that made it said about itself (words such as `lock`:
+  /// its app lock was on). Never restored; a restore may mention them.
+  final Set<String> hints;
+
   int count(String table) => counts[table] ?? 0;
 }
 
@@ -185,7 +193,9 @@ BackupMeta writeBackup({
   required DateTime now,
   String? installId,
   int settingsVersion = 0,
+  Set<String> hints = const {},
 }) {
+  if (hints.any((h) => !_hint.hasMatch(h))) throw ArgumentError('bad hint');
   if (passphraseRefused(passphrase) case final why?) throw ArgumentError('passphrase refused: $why');
   if (!_hexKey.hasMatch(ledgerHexKey)) throw ArgumentError('ledger key must be 64 lowercase hex characters');
   if (!File(ledgerPath).existsSync()) throw StateError('no ledger file');
@@ -257,6 +267,7 @@ BackupMeta writeBackup({
       includesMessages: messages != null,
       installId: installId,
       settingsVersion: settingsVersion,
+      hints: hints,
     );
     final metaInsert = db.prepare('INSERT INTO meta (key, value) VALUES (?, ?)');
     for (final e in _metaRows(meta).entries) {
@@ -587,6 +598,7 @@ Map<String, String> _metaRows(BackupMeta m) => {
   'messages': m.includesMessages ? '1' : '0',
   'installId': ?m.installId,
   'settingsVersion': '${m.settingsVersion}',
+  if (m.hints.isNotEmpty) 'hints': (m.hints.toList()..sort()).join(','),
 };
 
 BackupMeta _readMeta(Database db) {
@@ -605,6 +617,10 @@ BackupMeta _readMeta(Database db) {
       includesMessages: rows['messages'] == '1',
       installId: rows['installId'],
       settingsVersion: int.tryParse(rows['settingsVersion'] ?? '') ?? 0,
+      hints: {
+        for (final h in (rows['hints'] ?? '').split(','))
+          if (_hint.hasMatch(h)) h,
+      },
     );
   } on BackupException {
     rethrow;

@@ -266,6 +266,107 @@ class CaptureQueue private constructor(context: Context) :
         ) != -1L
     }
 
+    /**
+     * Messages from a backup made with "Include message texts" (T16), under
+     * their own ids (the restored ledger names them `sms:<id>`), sealed
+     * with this phone's keys. A message already here (same id, or the same
+     * message by its hash) is left as it is. Returns how many were added.
+     */
+    fun restoreEvents(rows: List<RestoredEvent>): Int {
+        val db = writableDatabase
+        var added = 0
+        db.beginTransaction()
+        try {
+            for (r in rows) {
+                val identity = "${SmsFilter.senderCore(r.sender)}\n${r.body}\n${r.sentAt / 1000}"
+                val payload = KeystoreCrypto.encrypt(
+                    JSONObject().put("sender", r.sender).put("body", r.body).put("sentAt", r.sentAt).toString().toByteArray(),
+                )
+                val values = ContentValues().apply {
+                    put("id", r.id)
+                    put("hash", KeystoreCrypto.hmacHex(identity.toByteArray()))
+                    put("source", r.source)
+                    put("received_at", r.receivedAt)
+                    put("iv", payload.iv)
+                    put("payload", payload.ciphertext)
+                    put("status", r.status)
+                    if (r.result != null) {
+                        val sealed = KeystoreCrypto.encrypt(r.result.toByteArray())
+                        put("result_iv", sealed.iv)
+                        put("result", sealed.ciphertext)
+                    }
+                    put("created_at", System.currentTimeMillis())
+                }
+                if (db.insertWithOnConflict("events", null, values, SQLiteDatabase.CONFLICT_IGNORE) != -1L) added++
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        return added
+    }
+
+    /** One restored message, checked ([from]): nothing a backup says is trusted blindly. */
+    data class RestoredEvent(
+        val id: Long,
+        val source: String,
+        val sender: String,
+        val body: String,
+        val sentAt: Long,
+        val receivedAt: Long,
+        val status: String,
+        val result: String?,
+    ) {
+        companion object {
+            fun from(m: Map<*, *>): RestoredEvent {
+                val id = (m["id"] as? Number)?.toLong() ?: throw IllegalArgumentException("id")
+                val source = m["source"] as? String ?: throw IllegalArgumentException("source")
+                val sender = m["sender"] as? String ?: throw IllegalArgumentException("sender")
+                val body = m["body"] as? String ?: throw IllegalArgumentException("body")
+                val status = m["status"] as? String ?: throw IllegalArgumentException("status")
+                val result = m["result"] as? String
+                require(id > 0) { "id" }
+                require(source in setOf("sms-live", "sms-history")) { "source" }
+                require(sender.length in 1..64 && body.length in 1..4_000) { "message size" }
+                require(status in setOf("pending", "processed", "rejected")) { "status" }
+                require(result == null || result.length < 10_000) { "result size" }
+                return RestoredEvent(
+                    id,
+                    source,
+                    sender,
+                    body,
+                    (m["sentAt"] as? Number)?.toLong() ?: throw IllegalArgumentException("sentAt"),
+                    (m["receivedAt"] as? Number)?.toLong() ?: throw IllegalArgumentException("receivedAt"),
+                    status,
+                    result,
+                )
+            }
+        }
+    }
+
+    /**
+     * Keeps the next queue ids above [atLeast] (T16): after a restore the
+     * ledger already names messages up to it, so a new SMS must not take one
+     * of their ids. Only ever raises the counter.
+     */
+    fun reserveIds(atLeast: Long) {
+        require(atLeast >= 0) { "atLeast" }
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val seq = db.rawQuery("SELECT seq FROM sqlite_sequence WHERE name = 'events'", null).use { c ->
+                if (c.moveToFirst()) c.getLong(0) else null
+            }
+            when {
+                seq == null -> db.execSQL("INSERT INTO sqlite_sequence (name, seq) VALUES ('events', ?)", arrayOf(atLeast))
+                seq < atLeast -> db.execSQL("UPDATE sqlite_sequence SET seq = ? WHERE name = 'events'", arrayOf(atLeast))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun pending(limit: Int): List<Map<String, Any?>> {
         val out = mutableListOf<Map<String, Any?>>()
         readableDatabase.rawQuery(

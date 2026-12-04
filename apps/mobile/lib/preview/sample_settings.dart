@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../app/backup/backup_section.dart';
+import '../app/backup/backup_service.dart';
 import '../app/jobs/job_kind.dart';
 import '../app/jobs/job_plan.dart';
 import '../app/jobs/job_runner.dart';
@@ -29,7 +31,11 @@ class SampleSettingsPage extends StatefulWidget {
     this.onBudgets,
     this.onSubscriptions,
     this.lock,
+    this.backup,
   });
+
+  /// The preview's backups (Settings → Backup).
+  final BackupService? backup;
 
   /// The preview's app lock (Settings → Security).
   final AppLock? lock;
@@ -61,11 +67,13 @@ class _SampleSettingsPageState extends State<SampleSettingsPage> {
   var _choice = 0;
   final _notifications = GlobalKey();
   final _security = GlobalKey();
+  final _backup = GlobalKey();
 
   /// The section a link names (`money://settings/<section>`).
   GlobalKey? get _focus => switch (widget.section) {
     SettingsRoute.notifications => _notifications,
     SettingsRoute.security => _security,
+    SettingsRoute.backup => _backup,
     _ => null,
   };
 
@@ -115,6 +123,7 @@ class _SampleSettingsPageState extends State<SampleSettingsPage> {
         if (widget.onSubscriptions case final open?) SubscriptionsSettingsSection(onOpen: open),
         PayToSettingsSection(prefs: widget.prefs),
         if (widget.lock case final lock?) SecuritySection(key: _security, prefs: widget.prefs, lock: lock),
+        if (widget.backup case final backup?) BackupSection(key: _backup, service: backup),
         NotificationsSection(key: _notifications, prefs: widget.prefs, nudges: widget.nudges, jobs: widget.jobs),
         SettingsSection(
           'Reading',

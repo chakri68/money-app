@@ -14,7 +14,10 @@
 /// notification buttons through `NudgeActionInbox` (`nudgeAction:`, written
 /// by Kotlin's receiver), when each person was last reminded through
 /// `ReminderLog` (`reminded:<person id>`, T12), what auto-settle decided per
-/// credit through `PaybackLog` (`payback:<credit txn id>`, T13).
+/// credit through `PaybackLog` (`payback:<credit txn id>`, T13), and
+/// backups through `BackupLog` (`backup:place`, `backup:last`, `backup:run`,
+/// `restore:run`, T16). What a backup carries is `BackupScope`'s list: a
+/// new prefix must be classified there.
 abstract interface class KeyValueStore {
   /// Every entry whose key starts with [prefix].
   Future<Map<String, String>> read(String prefix);

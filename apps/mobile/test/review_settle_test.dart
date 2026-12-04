@@ -209,5 +209,5 @@ void main() {
 /// A capture build whose ledger cannot be opened.
 class _NoLedgerApi extends _Api {
   @override
-  Future<String> ledgerKey() => throw MissingPluginException();
+  Future<LedgerTarget> ledgerTarget() => throw MissingPluginException();
 }

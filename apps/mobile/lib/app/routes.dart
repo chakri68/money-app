@@ -372,6 +372,7 @@ final class SettingsRoute extends AppRoute {
 
   static const notifications = 'notifications';
   static const security = 'security';
+  static const backup = 'backup';
 
   @override
   Uri _link() => AppRoute._uri('settings', arg: section);

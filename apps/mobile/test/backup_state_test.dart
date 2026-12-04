@@ -1,0 +1,206 @@
+// All values in this file are synthetic test data.
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:money_app/app/backup/backup_service.dart';
+import 'package:money_app/app/backup/backup_state.dart';
+import 'package:money_app/app/home_widget.dart';
+import 'package:money_app/app/jobs/job_kind.dart';
+import 'package:money_app/app/jobs/job_runner.dart';
+import 'package:money_app/app/nudges/nudge.dart';
+import 'package:money_app/app/nudges/nudge_actions.dart';
+import 'package:money_app/app/paybacks.dart';
+import 'package:money_app/app/prefs.dart';
+import 'package:money_app/app/reminders.dart';
+
+void main() {
+  group('what goes into a backup', () {
+    test('settings and feature records go in; device-only state stays out', () {
+      for (final key in [
+        Prefs.budgets.key,
+        Prefs.trackFrom.key,
+        Prefs.lock.key,
+        Prefs.privacyMode.key,
+        Prefs.ownerUpiId.key,
+        '${ReminderLog.prefix}4',
+        '${PaybackLog.prefix}txn:12',
+      ]) {
+        expect(BackupScope.includes(key), isTrue, reason: key);
+      }
+      for (final key in [
+        Prefs.backupAuto.key,
+        Prefs.backupMessages.key,
+        Prefs.notificationsAsked.key,
+        Prefs.setupDone.key,
+        JobLog.keyOf(JobKind.insights),
+        'nudge:digest',
+        HomeWidgetFigure.key,
+        '${NudgeActionInbox.prefix}1',
+        BackupLog.lastKey,
+        BackupLog.placeKey,
+        BackupLog.restoreKey,
+        'read:12',
+        'proposal:abc',
+        'selftest:m',
+        'unknown:thing',
+      ]) {
+        expect(BackupScope.includes(key), isFalse, reason: key);
+      }
+    });
+
+    test('every key prefix the app writes is classified (a new one must be added to BackupScope)', () {
+      // Every `static const prefix = '…'` and `static const key = '…'` in lib/.
+      final declared = <String>{};
+      for (final f in Directory('lib').listSync(recursive: true).whereType<File>()) {
+        if (!f.path.endsWith('.dart')) continue;
+        for (final m in RegExp(
+          r"static const (?:_?prefix|key|\w+Key) = '([A-Za-z.]+:[^']*)'",
+        ).allMatches(f.readAsStringSync())) {
+          declared.add(m[1]!);
+        }
+      }
+      // Kotlin and the model's stores write these directly.
+      declared.addAll(['read:', 'proposal:', 'selftest:', 'settings:privacyMode']);
+      expect(declared, containsAll(['settings:', 'job:', 'nudge:', 'reminded:', 'payback:', 'nudgeAction:']));
+      bool classified(String k) =>
+          BackupScope.included.any(k.startsWith) || BackupScope.deviceOnly.any((p) => k == p || k.startsWith(p));
+      expect([
+        for (final k in declared)
+          if (!classified(k)) k,
+      ], isEmpty);
+    });
+
+    test('filter keeps only what goes in', () {
+      expect(
+        BackupScope.filter({
+          'settings:budgets': '1',
+          'settings:backup.auto': '2',
+          'job:digest': '3',
+          'reminded:1': '4',
+        }),
+        {'settings:budgets': '1', 'reminded:1': '4'},
+      );
+    });
+  });
+
+  group('backup reminder', () {
+    final first = DateTime(2026, 10, 1, 12);
+
+    test('none without payments, or within 30 days of the first payment or the last backup', () {
+      final now = DateTime(2026, 12, 4, 9);
+      expect(backupNudge(lastBackupAt: null, firstPaymentAt: null, now: now), isNull);
+      expect(backupNudge(lastBackupAt: null, firstPaymentAt: now.subtract(const Duration(days: 29)), now: now), isNull);
+      expect(
+        backupNudge(lastBackupAt: now.subtract(const Duration(days: 10)), firstPaymentAt: first, now: now),
+        isNull,
+      );
+    });
+
+    test('after 30 days: once a week (keyed by its Monday), opening Settings → Backup', () {
+      final thu = DateTime(2026, 12, 3, 9);
+      final n = backupNudge(lastBackupAt: null, firstPaymentAt: first, now: thu)!;
+      expect(n.kind, NudgeKind.backup);
+      expect(n.dedupeKey, 'backup:2026-11-30');
+      expect(n.route?.toUri().toString(), 'money://settings/backup');
+      expect(n.body, contains('only on this phone'));
+      final sun = DateTime(2026, 12, 6, 9);
+      expect(backupNudge(lastBackupAt: null, firstPaymentAt: first, now: sun)!.dedupeKey, n.dedupeKey);
+      final nextMon = DateTime(2026, 12, 7, 9);
+      expect(backupNudge(lastBackupAt: null, firstPaymentAt: first, now: nextMon)!.dedupeKey, 'backup:2026-12-07');
+
+      final old = backupNudge(lastBackupAt: DateTime(2026, 10, 20, 9), firstPaymentAt: first, now: thu)!;
+      expect(old.body, contains('No backup for 44 days'));
+      // Nothing about money on the lock screen, as for every kind.
+      expect(NudgeKind.backup.lockScreen, 'Time to back up');
+      expect(NudgeKind.backup.dedupeFor, const Duration(days: 7));
+    });
+  });
+
+  group('automatic backups', () {
+    test('a week after the last one, or now when never or overdue', () {
+      final now = DateTime(2026, 12, 4, 9);
+      expect(nextAutoBackupAt(null, now), now);
+      expect(nextAutoBackupAt(DateTime(2026, 12, 1, 8), now), DateTime(2026, 12, 8, 8));
+      expect(nextAutoBackupAt(DateTime(2026, 11, 1), now), now);
+    });
+
+    test('planned when on, cancelled when off', () async {
+      final jobs = MemoryJobScheduler();
+      final now = DateTime(2026, 12, 4, 9);
+      final last = BackupRecord(
+        at: DateTime(2026, 12, 2),
+        bytes: 1,
+        summary: BackupSummary(createdAt: now),
+        place: 'x',
+      );
+      await planAutoBackup(jobs, on: true, last: last, now: now);
+      expect(jobs.scheduled[JobKind.backup], DateTime(2026, 12, 9));
+      await planAutoBackup(jobs, on: false, last: last, now: now);
+      expect(jobs.scheduled.containsKey(JobKind.backup), isFalse);
+    });
+  });
+
+  test('passphrase strength is a hint from length and kinds of characters', () {
+    expect(passphraseStrength(''), PassphraseStrength.tooShort);
+    expect(passphraseStrength('abcdefg'), PassphraseStrength.tooShort);
+    expect(passphraseStrength('aaaaaaaaaaaaaaaaaaaa'), PassphraseStrength.weak);
+    expect(passphraseStrength('abcdefgh'), PassphraseStrength.weak);
+    expect(passphraseStrength('abcdefghij'), PassphraseStrength.fair);
+    expect(passphraseStrength('Tr4m-Lamp-Q'), PassphraseStrength.fair);
+    expect(passphraseStrength('Tr4m-Lamp-Quay'), PassphraseStrength.strong);
+    expect(passphraseStrength('orange river quiet lamp'), PassphraseStrength.strong);
+  });
+
+  test('saved state round trips, and unreadable state reads as none', () {
+    final summary = BackupSummary(createdAt: DateTime(2026, 12, 1), payments: 3, people: 1, splits: 2, messages: 4);
+    final record = BackupRecord(at: DateTime(2026, 12, 2), bytes: 2048, summary: summary, place: 'a.moneybackup');
+    final again = BackupRecord.fromJson(jsonDecode(jsonEncode(record.toJson())))!;
+    expect((again.at, again.bytes, again.place, again.summary.line), (record.at, 2048, 'a.moneybackup', summary.line));
+    expect(summary.line, '3 payments · 1 person · 2 splits · 4 message texts');
+
+    final run = RestoreRun(
+      phase: RestorePhase.writing,
+      file: '/x',
+      updatedAt: DateTime(2026, 12, 2),
+      ledgerName: 'ledger-5.db',
+      summary: summary,
+    );
+    final r = RestoreRun.fromJson(jsonDecode(jsonEncode(run.toJson())))!;
+    expect((r.phase, r.file, r.ledgerName, r.summary?.payments), (RestorePhase.writing, '/x', 'ledger-5.db', 3));
+    final b = BackupRun.fromJson(
+      jsonDecode(
+        jsonEncode(
+          BackupRun(phase: BackupPhase.failed, updatedAt: DateTime(2026), error: BackupError.placeGone).toJson(),
+        ),
+      ),
+    )!;
+    expect((b.phase, b.error), (BackupPhase.failed, BackupError.placeGone));
+    expect(BackupRun.fromJson({'phase': 'nope', 'at': 1}), isNull);
+    expect(RestoreRun.fromJson('x'), isNull);
+  });
+
+  test('a run saved as running long ago shows as interrupted, not running', () {
+    final now = DateTime(2026, 12, 4, 9);
+    final fresh = BackupStatus(
+      run: BackupRun(phase: BackupPhase.writing, updatedAt: now),
+      now: now,
+    );
+    expect((fresh.running, fresh.error), (true, null));
+    final stale = BackupStatus(
+      run: BackupRun(phase: BackupPhase.writing, updatedAt: now.subtract(const Duration(hours: 1))),
+      now: now,
+    );
+    expect((stale.running, stale.error), (false, BackupError.interrupted));
+  });
+
+  test('labels', () {
+    final now = DateTime(2026, 12, 4, 9);
+    expect(agoLabel(DateTime(2026, 12, 4, 1), now), 'today');
+    expect(agoLabel(DateTime(2026, 12, 3, 23), now), 'yesterday');
+    expect(agoLabel(DateTime(2026, 12, 1), now), '3 days ago');
+    expect(agoLabel(DateTime(2026, 10, 1), now), 'on 1 Oct 2026');
+    expect(sizeLabel(1288490), '1.2 MB');
+    expect(sizeLabel(4096), '4 KB');
+  });
+}

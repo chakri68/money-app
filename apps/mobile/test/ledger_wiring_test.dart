@@ -49,7 +49,7 @@ class WiringApi extends JobApi {
   ];
 
   @override
-  Future<String> ledgerKey() async => throw PlatformException(code: ledgerKeyError ?? 'UNSUPPORTED');
+  Future<LedgerTarget> ledgerTarget() async => throw PlatformException(code: ledgerKeyError ?? 'UNSUPPORTED');
 
   /// The model also reads the UPI reference when the message has one.
   @override

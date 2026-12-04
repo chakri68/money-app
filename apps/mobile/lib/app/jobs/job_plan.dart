@@ -79,7 +79,7 @@ DateTime? dueRemindersAt(DateTime now) {
 
 /// The nudge kinds the reminders job posts: with all of them off, it is not
 /// scheduled.
-const reminderKinds = [NudgeKind.renewal, NudgeKind.billDue, NudgeKind.settled];
+const reminderKinds = [NudgeKind.renewal, NudgeKind.billDue, NudgeKind.settled, NudgeKind.backup];
 
 /// What the schedule depends on: when it changes, the jobs are scheduled
 /// again.

@@ -1,0 +1,196 @@
+// All values in this file are synthetic test data.
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:money_app/app/backup/backup_section.dart';
+import 'package:money_app/app/backup/backup_service.dart';
+import 'package:money_app/app/backup/backup_state.dart';
+import 'package:money_app/app/backup/restore_page.dart';
+import 'package:money_app/app/kv.dart';
+import 'package:money_app/app/prefs.dart';
+import 'package:money_app/app/security/app_lock.dart';
+import 'package:money_app/app/security/lock_screen.dart';
+import 'package:money_app/app/theme.dart';
+
+import 'app_lock_test.dart' show FakeLockPlatform;
+
+/// Records what the screens asked for; answers from fields.
+class _Service implements BackupService {
+  BackupStatus state = const BackupStatus();
+  BackupDestination? picked = const BackupDestination(uri: 'content://x/1', name: 'money.moneybackup');
+  final calls = <String>[];
+  String? passphrase;
+  RestoreRun? restore;
+
+  @override
+  Future<BackupStatus> status() async => state;
+  @override
+  Future<BackupDestination?> choosePlace() async {
+    calls.add('place');
+    return picked;
+  }
+
+  @override
+  Future<void> backUpNow({String? passphrase}) async {
+    calls.add('backup');
+    this.passphrase = passphrase;
+  }
+
+  @override
+  Future<void> setAuto(bool on, {String? passphrase}) async {
+    calls.add('auto:$on');
+    this.passphrase = passphrase;
+  }
+
+  @override
+  Future<void> setIncludeMessages(bool on) async => calls.add('messages:$on');
+  @override
+  Future<PickedBackup?> pickBackup() async => const PickedBackup(path: '/x', name: 'money.moneybackup', bytes: 2048);
+  @override
+  Future<BackupSummary> inspect(PickedBackup file, String passphrase) async {
+    if (passphrase != 'orange river quiet lamp') throw const BackupProblem(BackupError.wrongPassphrase);
+    return BackupSummary(
+      createdAt: DateTime(2026, 11, 21),
+      payments: 231,
+      people: 6,
+      splits: 14,
+      groups: 2,
+      settings: 18,
+    );
+  }
+
+  @override
+  Future<void> startRestore(PickedBackup file, String passphrase, BackupSummary summary) async {
+    calls.add('restore');
+    restore = RestoreRun(phase: RestorePhase.done, file: file.path, updatedAt: DateTime(2026, 12, 4), summary: summary);
+  }
+
+  @override
+  Future<RestoreRun?> restoreStatus() async => restore;
+  @override
+  Future<void> clearRestore() async => restore = null;
+}
+
+Widget _app(Widget home) => MaterialApp(theme: buildTheme(Brightness.dark), home: home);
+
+void main() {
+  late _Service service;
+  setUp(() => service = _Service());
+
+  Future<void> pumpSection(WidgetTester t) async {
+    await t.pumpWidget(
+      _app(
+        Scaffold(
+          body: ListView(children: [BackupSection(service: service)]),
+        ),
+      ),
+    );
+    await t.pumpAndSettle();
+  }
+
+  testWidgets('never backed up: Back up now picks a place, then asks a passphrase twice', (t) async {
+    await pumpSection(t);
+    expect(find.text('Not backed up yet'), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('backup-now')));
+    await t.pumpAndSettle();
+    expect(service.calls, ['place']);
+    expect(find.text('Choose a passphrase'), findsOneWidget);
+    expect(find.textContaining("can't recover a lost passphrase"), findsOneWidget);
+
+    await t.enterText(find.byKey(const ValueKey('passphrase')), 'short');
+    await t.pump();
+    expect(find.text('At least 8 characters'), findsOneWidget);
+    await t.enterText(find.byKey(const ValueKey('passphrase')), 'orange river quiet lamp');
+    await t.enterText(find.byKey(const ValueKey('passphrase-again')), 'orange river quiet');
+    await t.pump();
+    expect(find.text("Doesn't match"), findsOneWidget);
+    expect(t.widget<FilledButton>(find.widgetWithText(FilledButton, 'Back up')).onPressed, isNull);
+
+    await t.enterText(find.byKey(const ValueKey('passphrase-again')), 'orange river quiet lamp');
+    await t.pump();
+    await t.tap(find.widgetWithText(FilledButton, 'Back up'));
+    await t.pumpAndSettle();
+    expect(service.calls, ['place', 'backup']);
+    expect(service.passphrase, 'orange river quiet lamp');
+  });
+
+  testWidgets('weekly backups on: Back up now uses the kept passphrase; last backup and errors shown', (t) async {
+    final now = DateTime(2026, 12, 4, 10);
+    service.state = BackupStatus(
+      place: service.picked,
+      auto: true,
+      now: now,
+      last: BackupRecord(
+        at: DateTime(2026, 12, 1, 9),
+        bytes: 1288490,
+        summary: BackupSummary(createdAt: DateTime(2026, 12, 1), payments: 12, people: 2),
+        place: 'money.moneybackup',
+      ),
+      run: BackupRun(phase: BackupPhase.failed, updatedAt: now, error: BackupError.placeGone),
+    );
+    await pumpSection(t);
+    expect(find.text('Backed up 3 days ago'), findsOneWidget);
+    expect(find.text('1.2 MB · money.moneybackup'), findsOneWidget);
+    expect(find.text('12 payments · 2 people'), findsOneWidget);
+    expect(find.text(BackupError.placeGone.message), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('backup-now')));
+    await t.pumpAndSettle();
+    expect(service.calls, ['backup']);
+    expect(service.passphrase, isNull);
+
+    await t.tap(find.byKey(const ValueKey('backup-auto')));
+    await t.pumpAndSettle();
+    expect(service.calls.last, 'auto:false');
+  });
+
+  testWidgets('restore: wrong passphrase said; confirm shows what is in it and warns; then done', (t) async {
+    var done = false;
+    await t.pumpWidget(_app(RestorePage(service: service, onDone: () => done = true)));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('restore-choose')));
+    await t.pumpAndSettle();
+    await t.enterText(find.byKey(const ValueKey('restore-passphrase')), 'not it');
+    await t.pump();
+    await t.tap(find.byKey(const ValueKey('restore-open')));
+    await t.pumpAndSettle();
+    expect(find.text(BackupError.wrongPassphrase.message), findsOneWidget);
+
+    await t.enterText(find.byKey(const ValueKey('restore-passphrase')), 'orange river quiet lamp');
+    await t.pump();
+    await t.tap(find.byKey(const ValueKey('restore-open')));
+    await t.pumpAndSettle();
+    expect(find.text('Backup from 21 Nov 2026'), findsOneWidget);
+    expect(find.text('231'), findsOneWidget);
+    expect(find.textContaining('This replaces everything in Money on this phone'), findsOneWidget);
+    expect(service.calls, isEmpty, reason: 'nothing changes before the confirm');
+
+    await t.ensureVisible(find.byKey(const ValueKey('restore-confirm')));
+    await t.tap(find.byKey(const ValueKey('restore-confirm')));
+    await t.pumpAndSettle();
+    expect(service.calls, ['restore']);
+    expect(find.text('Restored'), findsOneWidget);
+    await t.ensureVisible(find.byKey(const ValueKey('restore-done')));
+    await t.tap(find.byKey(const ValueKey('restore-done')));
+    await t.pumpAndSettle();
+    expect(done, isTrue);
+  });
+
+  testWidgets('the restore page is behind the app lock like every page', (t) async {
+    final prefs = Prefs(MemoryKeyValueStore({Prefs.lock.key: Prefs.lock.encode(const LockPref(on: true))!}));
+    final platform = FakeLockPlatform();
+    final lock = AppLock(prefs: prefs, platform: platform, autoPrompt: false);
+    addTearDown(lock.dispose);
+    await lock.start();
+    await t.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        builder: (context, child) => LockGate(lock: lock, child: child!),
+        home: RestorePage(service: service),
+      ),
+    );
+    await t.pumpAndSettle();
+    expect(find.text('Money is locked'), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('restore-choose')), warnIfMissed: false);
+    await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey('restore-passphrase')), findsNothing, reason: 'taps never reach it');
+  });
+}

@@ -27,6 +27,7 @@ class JobContext {
     this.toReview = 0,
     this.payeeChoices = const {},
     this.cardBills = const [],
+    this.lastBackupAt,
   });
   final DateTime now;
   final PrefValues prefs;
@@ -46,6 +47,9 @@ class JobContext {
   /// The card bills, with what was paid and the user's marks (T11), as the
   /// screens' snapshot has them: the reminders job's card bill reminders.
   final List<CardBillView> cardBills;
+
+  /// When the last good backup was made (T16), or null: never.
+  final DateTime? lastBackupAt;
 
   /// What the insights job saved last (null before its first run). For the
   /// other jobs; the insights entry must not compare with it (it may be its

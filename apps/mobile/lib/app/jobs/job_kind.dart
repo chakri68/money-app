@@ -32,7 +32,15 @@ enum JobKind {
   /// Writes the home-screen widget's figure from saved state
   /// (`HomeWidget.publish`): started by the privacy tile (T15), whose
   /// setting it reads, when no app is open to do it.
-  widget(label: 'Home-screen widget', listed: false);
+  widget(label: 'Home-screen widget', listed: false),
+
+  /// Writes an encrypted backup and copies it to the place the owner picked
+  /// (T16, `backup_jobs.dart`): on "Back up now" and, when on, weekly.
+  backup(label: 'Automatic backup'),
+
+  /// Restores a backup the owner confirmed (T16): a new ledger, switched in
+  /// only once whole.
+  restore(label: 'Restore', listed: false);
 
   // Never rename a value: the name is the Kotlin job kind and a store key
   // (`job:<name>`).

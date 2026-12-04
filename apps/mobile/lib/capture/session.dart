@@ -11,6 +11,7 @@ import '../app/nudges/nudge_center.dart';
 import '../app/prefs.dart';
 import 'ai_jobs.dart';
 import 'app_jobs.dart';
+import 'backup_device.dart';
 import 'capture_api.dart';
 import 'capture_kv.dart';
 import 'ledger_snapshot.dart';
@@ -43,6 +44,15 @@ class DeviceSession {
   late final NudgeCenter nudges = nudgesOf(api, prefs: prefs, interactive: true);
   late final AiJobs jobs = AiJobs(api, onFinished: jobFinished)..addListener(_onJobs);
 
+  /// Backup and restore (T16) for Settings and first-run setup.
+  late final DeviceBackup backup = DeviceBackup(api, prefs: prefs);
+
+  /// A restore finished: every screen and setting reads again.
+  void restored() {
+    prefs.changedElsewhere();
+    source.changed();
+  }
+
   /// The light jobs' last runs (Settings shows them).
   late final JobLog jobLog = JobLog(CaptureKeyValueStore(api));
   late final JobPlanner _planner = JobPlanner(CaptureJobScheduler(api), log: jobLog);
@@ -74,6 +84,9 @@ class DeviceSession {
           // brought up to date with edits made in the app (a no-op when
           // nothing changed).
           await _planJobs();
+          // A backup or restore whose job was lost runs again; weekly
+          // backups are scheduled (T16).
+          await resumeBackups(api, prefs: prefs);
           await ledgerChanged(api);
           // The chained run is listed while it waits: the poll sees it end.
           await jobs.reload();

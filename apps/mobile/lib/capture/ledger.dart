@@ -10,22 +10,46 @@ import 'package:money_storage/money_storage.dart';
 import 'capture_api.dart';
 import 'track_from.dart';
 
-/// File name of the ledger in the app documents directory.
+/// File name of the ledger in the app documents directory, until a restore
+/// writes another (`ledger-<millis>.db`, [CaptureApi.ledgerTarget]).
 const ledgerFileName = 'ledger.db';
 
+final _ledgerName = RegExp(r'^ledger(-[0-9]{1,20})?\.db$');
+
 /// Opens the ledger: an encrypted file (SQLCipher format, key from the
-/// Keystore via [CaptureApi.ledgerKey]; see ADR-004) in the app documents
-/// directory (from Kotlin, [CaptureApi.ledgerDirectory], so it works in the
-/// headless engines too), with WAL and a 5 s busy timeout so the UI and the
-/// worker engines can both open it. Refuses to open it unencrypted.
-/// [directory] overrides the documents directory (tests).
+/// Keystore; see ADR-004) in the app documents directory (from Kotlin,
+/// [CaptureApi.ledgerDirectory], so it works in the headless engines too),
+/// with WAL and a 5 s busy timeout so the UI and the worker engines can both
+/// open it. Refuses to open it unencrypted. Which file and key come together
+/// from [CaptureApi.ledgerTarget]; once the file a restore wrote opened, the
+/// one it replaced is deleted (T16). [directory] overrides the documents
+/// directory (tests).
 Future<LedgerStore> openLedger(CaptureApi api, {Directory? directory}) async {
-  final key = await api.ledgerKey();
+  final target = await api.ledgerTarget();
+  if (!_ledgerName.hasMatch(target.name)) throw StateError('bad ledger name');
   final dir = directory?.path ?? await api.ledgerDirectory();
-  final file = File('$dir/$ledgerFileName');
-  return LedgerStore.openReady(
-    () => NativeDatabase.createInBackground(file, setup: (db) => prepareLedgerConnection(db, hexKey: key)),
+  final file = File('$dir/${target.name}');
+  final store = await LedgerStore.openReady(
+    () => NativeDatabase.createInBackground(file, setup: (db) => prepareLedgerConnection(db, hexKey: target.key)),
   );
+  if (target.previous case final previous? when previous != target.name) await _dropReplaced(api, dir, previous);
+  return store;
+}
+
+/// Deletes the ledger file a restore replaced (and its journal files), now
+/// that the restored one opened, and forgets it. Never throws: it is tried
+/// again at the next open.
+Future<void> _dropReplaced(CaptureApi api, String dir, String name) async {
+  if (!_ledgerName.hasMatch(name)) return;
+  try {
+    for (final suffix in ['', '-wal', '-shm', '-journal']) {
+      final f = File('$dir/$name$suffix');
+      if (f.existsSync()) await f.delete();
+    }
+    await api.ledgerForgetPrevious(name);
+  } on Object catch (e) {
+    debugPrint('Replaced ledger not removed: ${e.runtimeType}');
+  }
 }
 
 /// The ledger for a job or a screen, or null when there is none to use: the

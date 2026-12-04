@@ -22,7 +22,7 @@ void main() {
 
   void keyIs(String? key) => messenger().setMockMethodCallHandler(
     channel,
-    (call) async => call.method == 'ledgerKey' ? key : throw MissingPluginException(),
+    (call) async => call.method == 'ledgerTarget' ? (key == null ? null : {'key': key, 'name': 'ledger.db'}) : throw MissingPluginException(),
   );
 
   test('openLedger keeps an encrypted ledger in the directory, reopened with the same key', () async {

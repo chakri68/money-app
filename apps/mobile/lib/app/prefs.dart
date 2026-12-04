@@ -211,6 +211,15 @@ class Prefs extends ChangeNotifier {
   /// their sheet.
   static final autoSettle = Pref.flag('splits.autoSettle', true);
 
+  /// Back up every week to the place chosen (T16). On only while a
+  /// passphrase is kept for it (wrapped by the Keystore); never carried in a
+  /// backup (`settings:backup.` describes this phone).
+  static final backupAuto = Pref.flag('backup.auto', false);
+
+  /// Put the captured SMS texts in backups too (T16). Off: they stay on
+  /// this phone; payments, people and settings are backed up.
+  static final backupMessages = Pref.flag('backup.messages', false);
+
   static final _version = Pref<int>('version', 0, (v) => {'v': v}, (j) => switch (j) {
     {'v': final int v} => v,
     _ => 0,

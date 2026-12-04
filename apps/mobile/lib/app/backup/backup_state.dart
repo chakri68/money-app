@@ -1,0 +1,432 @@
+/// Backup and restore (T16, F9): what is saved about them, what goes into a
+/// backup, and when one is due. Capture-free (the preview shows it); the
+/// file itself is `packages/storage` (`writeBackup`, `BackupReader`) and the
+/// jobs that use it are `lib/capture/backup_jobs.dart` (ADR-002: screens only
+/// start them and show what they saved here).
+library;
+
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart' show immutable;
+
+import '../jobs/job_kind.dart';
+import '../jobs/job_plan.dart' show dayKey;
+import '../kv.dart';
+import '../nudges/nudge.dart';
+import '../routes.dart';
+
+/// Which key-value records a backup carries (and a restore replaces): the
+/// settings and the features' own records. Device-only state stays out:
+/// job runs, the nudge log, waiting notification taps, the widget's
+/// figure, the model's readings and proposals (tied to this phone's queue),
+/// backup state itself, and the settings that describe this phone rather
+/// than the owner (the backup place and its automatic schedule, whether
+/// the notification permission was asked, first-run setup).
+abstract final class BackupScope {
+  /// Carried: every setting, who was reminded when, what auto-settle did.
+  static const included = ['settings:', 'reminded:', 'payback:'];
+
+  /// Kept on the phone, whatever a backup holds.
+  static const deviceOnly = [
+    'settings:backup.',
+    'settings:nudges.asked',
+    'settings:setup',
+    'nudge:',
+    'job:',
+    'widget:',
+    'nudgeAction:',
+    'backup:',
+    'restore:',
+    'read:',
+    'proposal:',
+    'selftest:',
+  ];
+
+  /// Whether [key] goes into a backup (and is replaced by a restore). A key
+  /// under no listed prefix stays out: a new record must be classified here
+  /// (a test lists every prefix the app writes).
+  static bool includes(String key) =>
+      included.any(key.startsWith) && !deviceOnly.any((p) => key == p || key.startsWith(p));
+
+  /// [entries] without what stays on the phone.
+  static Map<String, String> filter(Map<String, String> entries) => {
+    for (final e in entries.entries)
+      if (includes(e.key)) e.key: e.value,
+  };
+}
+
+/// Where backups go: a document the owner picked in Android's file picker
+/// (Drive, a USB stick, Downloads…), written again by later backups.
+@immutable
+class BackupDestination {
+  const BackupDestination({required this.uri, required this.name});
+  final String uri;
+
+  /// The file's name as the picker showed it.
+  final String name;
+
+  Map<String, Object?> toJson() => {'uri': uri, 'name': name};
+
+  static BackupDestination? fromJson(Object? j) => switch (j) {
+    {'uri': final String uri, 'name': final String name} when uri.isNotEmpty => BackupDestination(uri: uri, name: name),
+    _ => null,
+  };
+
+  @override
+  bool operator ==(Object other) => other is BackupDestination && other.uri == uri && other.name == name;
+  @override
+  int get hashCode => Object.hash(uri, name);
+}
+
+/// What a backup holds, as the owner reads it (from the file's meta).
+@immutable
+class BackupSummary {
+  const BackupSummary({
+    required this.createdAt,
+    this.payments = 0,
+    this.people = 0,
+    this.splits = 0,
+    this.groups = 0,
+    this.entries = 0,
+    this.settings = 0,
+    this.messages,
+    this.appVersion = '',
+  });
+
+  final DateTime createdAt;
+  final int payments;
+  final int people;
+  final int splits;
+  final int groups;
+
+  /// Payments entered by hand.
+  final int entries;
+
+  /// Settings and feature records.
+  final int settings;
+
+  /// Message texts, or null when the backup was made without them.
+  final int? messages;
+  final String appVersion;
+
+  /// "231 payments · 6 people · 14 splits · 2 groups".
+  String get line => [
+    _n(payments, 'payment'),
+    if (people > 0) _n(people, 'person', 'people'),
+    if (splits > 0) _n(splits, 'split'),
+    if (groups > 0) _n(groups, 'group'),
+    if (messages case final m?) _n(m, 'message text'),
+  ].join(' · ');
+
+  static String _n(int n, String one, [String? many]) => '$n ${n == 1 ? one : many ?? '${one}s'}';
+
+  Map<String, Object?> toJson() => {
+    'at': createdAt.millisecondsSinceEpoch,
+    'payments': payments,
+    'people': people,
+    'splits': splits,
+    'groups': groups,
+    'entries': entries,
+    'settings': settings,
+    'messages': messages,
+    'app': appVersion,
+  };
+
+  static BackupSummary? fromJson(Object? j) {
+    if (j is! Map || j['at'] is! int) return null;
+    int n(String k) => switch (j[k]) {
+      final int v when v >= 0 => v,
+      _ => 0,
+    };
+    return BackupSummary(
+      createdAt: DateTime.fromMillisecondsSinceEpoch(j['at'] as int),
+      payments: n('payments'),
+      people: n('people'),
+      splits: n('splits'),
+      groups: n('groups'),
+      entries: n('entries'),
+      settings: n('settings'),
+      messages: switch (j['messages']) {
+        final int m => m,
+        _ => null,
+      },
+      appVersion: j['app'] is String ? j['app'] as String : '',
+    );
+  }
+}
+
+/// The last backup that was written, checked and copied to its place.
+@immutable
+class BackupRecord {
+  const BackupRecord({required this.at, required this.bytes, required this.summary, required this.place});
+  final DateTime at;
+  final int bytes;
+  final BackupSummary summary;
+
+  /// The place's name (the picked file).
+  final String place;
+
+  Map<String, Object?> toJson() => {
+    'at': at.millisecondsSinceEpoch,
+    'bytes': bytes,
+    'summary': summary.toJson(),
+    'place': place,
+  };
+
+  static BackupRecord? fromJson(Object? j) => switch (j) {
+    {'at': final int at, 'bytes': final int bytes, 'place': final String place} => switch (BackupSummary.fromJson(
+      (j as Map)['summary'],
+    )) {
+      final summary? => BackupRecord(
+        at: DateTime.fromMillisecondsSinceEpoch(at),
+        bytes: bytes,
+        summary: summary,
+        place: place,
+      ),
+      null => null,
+    },
+    _ => null,
+  };
+}
+
+/// Why a backup or restore stopped, in words the owner can act on.
+enum BackupError {
+  noPassphrase('The passphrase is needed again. Back up now to type it.'),
+  noPlace('Choose where backups go first.'),
+  nothingYet('Nothing to back up yet.'),
+  wrongPassphrase("That passphrase doesn't open this backup."),
+  damaged('This file is damaged or not a Money backup.'),
+  tooNew('This backup is from a newer version of Money. Update the app first.'),
+  placeGone("Couldn't write to the backup place. Choose it again."),
+  interrupted('It was interrupted. Try again.'),
+  failed("Something went wrong. Nothing was changed; try again.");
+
+  const BackupError(this.message);
+  final String message;
+}
+
+/// How far a backup job got (saved as it goes, `backup:run`).
+enum BackupPhase {
+  /// "Back up now" was pressed; the job has not started yet.
+  waiting,
+  writing,
+  copying,
+  done,
+  failed;
+
+  bool get running => this == waiting || this == writing || this == copying;
+}
+
+/// The latest backup run (requested, running, done or failed).
+@immutable
+class BackupRun {
+  const BackupRun({required this.phase, required this.updatedAt, this.error});
+  final BackupPhase phase;
+  final DateTime updatedAt;
+  final BackupError? error;
+
+  Map<String, Object?> toJson() => {'phase': phase.name, 'at': updatedAt.millisecondsSinceEpoch, 'error': ?error?.name};
+
+  static BackupRun? fromJson(Object? j) => switch (j) {
+    {'phase': final String p, 'at': final int at} when BackupPhase.values.asNameMap()[p] != null => BackupRun(
+      phase: BackupPhase.values.byName(p),
+      updatedAt: DateTime.fromMillisecondsSinceEpoch(at),
+      error: BackupError.values.asNameMap()[(j as Map)['error']],
+    ),
+    _ => null,
+  };
+}
+
+/// How far a restore got (saved as it goes, `restore:run`). Up to
+/// [switching] the phone's ledger is the old one, untouched; from
+/// [settings] on it is the restored one.
+enum RestorePhase {
+  /// Confirmed; the job has not started yet.
+  waiting,
+  verifying,
+  writing,
+  switching,
+  settings,
+  done,
+  failed;
+
+  bool get running => index < done.index;
+}
+
+/// A restore: the backup it reads (a copy in the app's storage), the new
+/// ledger file it writes, and how far it got.
+@immutable
+class RestoreRun {
+  const RestoreRun({
+    required this.phase,
+    required this.file,
+    required this.updatedAt,
+    this.summary,
+    this.ledgerName,
+    this.error,
+  });
+  final RestorePhase phase;
+  final String file;
+  final DateTime updatedAt;
+  final BackupSummary? summary;
+  final String? ledgerName;
+  final BackupError? error;
+
+  RestoreRun copyWith({required RestorePhase phase, required DateTime at, String? ledgerName, BackupError? error}) =>
+      RestoreRun(
+        phase: phase,
+        file: file,
+        updatedAt: at,
+        summary: summary,
+        ledgerName: ledgerName ?? this.ledgerName,
+        error: error,
+      );
+
+  Map<String, Object?> toJson() => {
+    'phase': phase.name,
+    'file': file,
+    'at': updatedAt.millisecondsSinceEpoch,
+    'summary': ?summary?.toJson(),
+    'ledger': ?ledgerName,
+    'error': ?error?.name,
+  };
+
+  static RestoreRun? fromJson(Object? j) => switch (j) {
+    {'phase': final String p, 'file': final String file, 'at': final int at}
+        when RestorePhase.values.asNameMap()[p] != null =>
+      RestoreRun(
+        phase: RestorePhase.values.byName(p),
+        file: file,
+        updatedAt: DateTime.fromMillisecondsSinceEpoch(at),
+        summary: BackupSummary.fromJson((j as Map)['summary']),
+        ledgerName: switch (j['ledger']) {
+          final String n => n,
+          _ => null,
+        },
+        error: BackupError.values.asNameMap()[j['error']],
+      ),
+    _ => null,
+  };
+}
+
+/// The saved backup state, in the shared encrypted store: the place
+/// (`backup:place`), the last good backup (`backup:last`), the latest run
+/// (`backup:run`) and the restore (`restore:run`). Each key has one writer
+/// at a time: the screen writes the place and a request, the job the rest.
+class BackupLog {
+  const BackupLog(this._store);
+  final KeyValueStore _store;
+
+  static const placeKey = 'backup:place';
+  static const lastKey = 'backup:last';
+  static const runKey = 'backup:run';
+  static const restoreKey = 'restore:run';
+
+  Future<Object?> _read(String key) async {
+    final stored = (await _store.read(key))[key];
+    if (stored == null) return null;
+    try {
+      return jsonDecode(stored);
+    } on FormatException {
+      return null;
+    }
+  }
+
+  Future<void> _write(String key, Map<String, Object?> json) => _store.write(key, jsonEncode(json));
+
+  Future<BackupDestination?> place() async => BackupDestination.fromJson(await _read(placeKey));
+  Future<void> savePlace(BackupDestination place) => _write(placeKey, place.toJson());
+
+  Future<BackupRecord?> last() async => BackupRecord.fromJson(await _read(lastKey));
+  Future<void> saveLast(BackupRecord record) => _write(lastKey, record.toJson());
+
+  Future<BackupRun?> run() async => BackupRun.fromJson(await _read(runKey));
+  Future<void> saveRun(BackupRun run) => _write(runKey, run.toJson());
+
+  Future<RestoreRun?> restore() async => RestoreRun.fromJson(await _read(restoreKey));
+  Future<void> saveRestore(RestoreRun run) => _write(restoreKey, run.toJson());
+  Future<void> clearRestore() => _store.delete(restoreKey);
+}
+
+/// A run saved as running this long ago was cut off (the process died
+/// before WorkManager ran it again): shown as interrupted, not running.
+const staleRunAfter = Duration(minutes: 20);
+
+/// Automatic backups come this often.
+const autoBackupEvery = Duration(days: 7);
+
+/// A failed automatic backup is tried again this much later.
+const autoBackupRetry = Duration(days: 1);
+
+/// When the next automatic backup runs, given the last good one: a week
+/// after it, or now (never backed up, or overdue).
+DateTime nextAutoBackupAt(DateTime? last, DateTime now) {
+  if (last == null) return now;
+  final due = last.add(autoBackupEvery);
+  return due.isAfter(now) ? due : now;
+}
+
+/// Schedules (or cancels) the automatic backup from the settings and the
+/// last backup. Called at app start, when the switch changes and after each
+/// run.
+Future<void> planAutoBackup(JobScheduler jobs, {required bool on, BackupRecord? last, required DateTime now}) =>
+    on ? jobs.schedule(JobKind.backup, nextAutoBackupAt(last?.at, now)) : jobs.cancel(JobKind.backup);
+
+/// With no backup for this long, a reminder comes.
+const backupReminderAfter = Duration(days: 30);
+
+/// The backup reminder (F3, kind `backup`), from the reminders job: when the
+/// ledger has payments and there has been no backup for 30 days (counted
+/// from the first payment when there never was one). At most once a week:
+/// keyed by the week (its Monday), which the kind's dedupe (7 days) and
+/// rate (one a day) hold to. Tapping it opens Settings → Backup.
+Nudge? backupNudge({required DateTime? lastBackupAt, required DateTime? firstPaymentAt, required DateTime now}) {
+  if (firstPaymentAt == null) return null;
+  final since = lastBackupAt ?? firstPaymentAt;
+  if (now.difference(since) < backupReminderAfter) return null;
+  final l = now.toLocal();
+  final monday = DateTime(l.year, l.month, l.day - (l.weekday - DateTime.monday));
+  return Nudge(
+    kind: NudgeKind.backup,
+    title: 'Back up Money',
+    body: lastBackupAt == null
+        ? 'Your payments are only on this phone. Back up to Drive, a USB stick or Downloads.'
+        : 'No backup for ${now.difference(lastBackupAt).inDays} days. Back up to keep your payments safe.',
+    dedupeKey: 'backup:${dayKey(monday)}',
+    createdAt: now,
+    route: const SettingsRoute(section: SettingsRoute.backup),
+  );
+}
+
+/// How strong a new passphrase looks: a hint, not a rule (the rule is
+/// [passphraseMinLength]).
+enum PassphraseStrength {
+  tooShort('At least 8 characters'),
+  weak('Weak: longer is better, or a few words'),
+  fair('Fair'),
+  strong('Strong');
+
+  const PassphraseStrength(this.label);
+  final String label;
+}
+
+/// The shortest passphrase a backup takes (as `packages/storage` checks).
+const passphraseMinLength = 8;
+
+/// A hint from length and kinds of characters: 16+ characters, or 12+ with
+/// three kinds (lower, upper, digits, other), is strong.
+PassphraseStrength passphraseStrength(String p) {
+  final n = p.runes.length;
+  if (n < passphraseMinLength) return PassphraseStrength.tooShort;
+  final kinds = [
+    RegExp('[a-z]'),
+    RegExp('[A-Z]'),
+    RegExp('[0-9]'),
+    RegExp(r'[^a-zA-Z0-9]'),
+  ].where((r) => r.hasMatch(p)).length;
+  final distinct = p.runes.toSet().length;
+  if (distinct <= 3) return PassphraseStrength.weak;
+  if (n >= 16 || (n >= 12 && kinds >= 3)) return PassphraseStrength.strong;
+  if (n >= 10 || kinds >= 3) return PassphraseStrength.fair;
+  return PassphraseStrength.weak;
+}

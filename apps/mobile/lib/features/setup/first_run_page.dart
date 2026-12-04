@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/backup/backup_service.dart';
+import '../../app/backup/restore_page.dart';
 import '../../app/setup_actions.dart';
 import '../../app/surfaces.dart';
 import '../../app/theme.dart';
@@ -11,9 +13,13 @@ import '../../app/theme.dart';
 /// [onDone]. Back goes to the previous step (the system back too).
 /// Capture-free, so the preview shows it with sample actions.
 class FirstRunPage extends StatefulWidget {
-  const FirstRunPage({super.key, required this.actions, required this.onDone});
+  const FirstRunPage({super.key, required this.actions, required this.onDone, this.backup});
   final SetupActions actions;
   final VoidCallback onDone;
+
+  /// Restore from a backup instead of starting fresh (T16); null: not
+  /// offered (a build without a ledger).
+  final BackupService? backup;
 
   @override
   State<FirstRunPage> createState() => _FirstRunPageState();
@@ -134,6 +140,20 @@ class _FirstRunPageState extends State<FirstRunPage> {
     widget.onDone();
   }
 
+  /// Restores a backup (its own page, behind the app lock); once done,
+  /// setup is done too.
+  Future<void> _restore(BackupService backup) => Navigator.of(context).push<void>(
+    MaterialPageRoute(
+      builder: (page) => RestorePage(
+        service: backup,
+        onDone: () {
+          Navigator.of(page).pop();
+          _finish();
+        },
+      ),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
@@ -173,6 +193,21 @@ class _FirstRunPageState extends State<FirstRunPage> {
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
                             ...body,
+                            if (_step == _Step.sms && widget.backup != null) ...[
+                              const SizedBox(height: Space.lg),
+                              const Divider(height: 1),
+                              const SizedBox(height: Space.sm),
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: TextButton.icon(
+                                  key: const ValueKey('setup-restore'),
+                                  style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                                  onPressed: _busy ? null : () => _restore(widget.backup!),
+                                  icon: const Icon(Icons.settings_backup_restore, size: 18),
+                                  label: const Text('Restore from a backup'),
+                                ),
+                              ),
+                            ],
                             if (_note != null) ...[
                               const SizedBox(height: Space.md),
                               Text(_note!, style: t.bodySmall?.copyWith(color: c.negative)),

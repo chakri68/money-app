@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../backup/backup_state.dart' show backupNudge;
 import '../budgets.dart';
 import '../card_bills.dart' as card_bills show billNudges;
 import '../digest.dart';
@@ -209,7 +210,10 @@ final class RemindersEntry extends JobEntry<RemindersState> {
 
   @override
   JobStep<RemindersState> run(JobContext c, RemindersState? saved) =>
-      JobStep(const RemindersState(), nudges: [...renewalNudges(c), ...billNudges(c), ...splitNudges(c)]);
+      JobStep(
+        const RemindersState(),
+        nudges: [...renewalNudges(c), ...billNudges(c), ...splitNudges(c), ...backupNudges(c)],
+      );
 
   /// T10: a heads-up two days before a subscription renews, several due the
   /// same day as one, and a price that went up (`subscriptions.dart`), from
@@ -231,6 +235,14 @@ final class RemindersEntry extends JobEntry<RemindersState> {
     final morning = dueRemindersAt(c.now);
     if (morning == null) return const [];
     return card_bills.billNudges(c.cardBills, morning: morning, now: c.now);
+  }
+
+  /// T16: a reminder to back up when the ledger has payments and there was
+  /// no backup for 30 days (`backup_state.dart`). Stateless: keyed by week.
+  List<Nudge> backupNudges(JobContext c) {
+    if (dueRemindersAt(c.now) == null) return const [];
+    final first = c.payments.isEmpty ? null : c.payments.map((p) => p.at).reduce((a, b) => a.isBefore(b) ? a : b);
+    return [?backupNudge(lastBackupAt: c.lastBackupAt, firstPaymentAt: first, now: c.now)];
   }
 
   /// Splits to remind (auto-settle, T13, runs in the insights job instead:

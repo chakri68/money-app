@@ -8,6 +8,7 @@ import 'package:money_ingestion/money_ingestion.dart' show smsEventId;
 import 'package:money_storage/money_storage.dart';
 
 import '../app/ask_once.dart';
+import '../app/backup/backup_state.dart' show BackupLog;
 import '../app/card_bills.dart' show BillPaidAnswers, settledBillTags, vanishedBillTags;
 import '../app/home_widget.dart';
 import '../app/insights.dart' show Payment, paymentsOf;
@@ -22,6 +23,7 @@ import '../app/nudges/nudge_center.dart';
 import '../app/paybacks.dart';
 import '../app/snapshot.dart';
 import '../app/prefs.dart';
+import 'backup_jobs.dart';
 import 'capture_api.dart';
 import 'capture_kv.dart';
 import 'ledger.dart';
@@ -132,11 +134,17 @@ Future<void> runAppJob(
     case JobKind.widget:
       await homeWidgetOf(api, prefs: prefs).publish();
       await _saveRun(log, kind, clock());
+    case JobKind.backup:
+      await runBackupJob(api, clock: clock, scheduler: jobs);
+      await _saveRun(log, kind, clock());
+    case JobKind.restore:
+      await runRestoreJob(api, clock: clock, scheduler: jobs);
+      await _saveRun(log, kind, clock());
     case JobKind.digest || JobKind.reminders:
       try {
         await _withSnapshot(api, ledger, clock, countReview: kind == JobKind.digest, (s, _) async {
           final runner = JobRunner(log: log, nudges: center);
-          final c = await _freshContext(prefs, log, clock(), s);
+          final c = await _freshContext(prefs, log, clock(), s, lastBackupAt: (await BackupLog(CaptureKeyValueStore(api)).last())?.at);
           if (kind == JobKind.digest) {
             await runner.run(const DigestEntry(), c);
           } else {
@@ -153,7 +161,14 @@ Future<void> runAppJob(
   }
 }
 
-Future<JobContext> _context(Prefs prefs, JobLog log, DateTime now, List<Payment> payments, {MoneySnapshot? from}) async =>
+Future<JobContext> _context(
+  Prefs prefs,
+  JobLog log,
+  DateTime now,
+  List<Payment> payments, {
+  MoneySnapshot? from,
+  DateTime? lastBackupAt,
+}) async =>
     JobContext(
       now: now,
       prefs: await prefs.readAll(),
@@ -163,6 +178,7 @@ Future<JobContext> _context(Prefs prefs, JobLog log, DateTime now, List<Payment>
       toReview: from?.review.where(toCheck).length ?? 0,
       payeeChoices: from?.payeeChoices ?? const {},
       cardBills: from?.cardBills ?? const [],
+      lastBackupAt: lastBackupAt,
     );
 
 /// The context for the digest and reminders: insights computed now for
@@ -171,8 +187,8 @@ Future<JobContext> _context(Prefs prefs, JobLog log, DateTime now, List<Payment>
 /// T4 re-review R2) and budget alerts come only from it. A bug in the
 /// insights entry falls back to the insights saved last, so it can never
 /// stop a digest or a reminder (R1).
-Future<JobContext> _freshContext(Prefs prefs, JobLog log, DateTime now, MoneySnapshot s) async =>
-    withFreshInsights(await _context(prefs, log, now, paymentsOf(s.txns), from: s));
+Future<JobContext> _freshContext(Prefs prefs, JobLog log, DateTime now, MoneySnapshot s, {DateTime? lastBackupAt}) async =>
+    withFreshInsights(await _context(prefs, log, now, paymentsOf(s.txns), from: s, lastBackupAt: lastBackupAt));
 
 /// [saved] with insights computed by [entry] now (not saved, nothing
 /// posted); [saved] itself when the entry throws (logged by type only).
@@ -189,6 +205,7 @@ JobContext withFreshInsights(JobContext saved, {JobEntry<SavedInsights> entry = 
       toReview: saved.toReview,
       payeeChoices: saved.payeeChoices,
       cardBills: saved.cardBills,
+      lastBackupAt: saved.lastBackupAt,
     );
   } on Object catch (e) {
     debugPrint('Insights for the digest not computed: ${e.runtimeType}');

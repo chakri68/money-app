@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:money_app/app/backup/backup_state.dart';
 import 'package:money_app/app/jobs/job_kind.dart';
 import 'package:money_app/app/insights.dart' show MoneyFlow, Payment;
 import 'package:money_app/app/jobs/job_runner.dart';
@@ -163,8 +164,10 @@ void main() {
     for (var i = 0; i < 2; i++) {
       await runAppJob(api, JobKind.reminders, ledger: store, clock: () => now, scheduler: jobs, nudges: center);
     }
-    final n = shown.shown.single;
+    final n = shown.shown.where((n) => n.kind == NudgeKind.renewal).single;
     expect((n.kind, n.title, n.route), (NudgeKind.renewal, 'Streamco renews in 2 days · ₹649', 'money://subscriptions'));
+    // Never backed up, with payments since August: the backup reminder too (T16).
+    expect(shown.shown.where((n) => n.kind == NudgeKind.backup).single.route, 'money://settings/backup');
     expect(jobs.scheduled[JobKind.reminders], DateTime(2026, 12, 4, 9));
 
     // Marked: the next renewal is not told (without the mark it would be).
@@ -173,7 +176,18 @@ void main() {
     await store.record(message('sms:12', o), o);
     now = DateTime(2027, 1, 3, 9, 0, 30);
     await runAppJob(api, JobKind.reminders, ledger: store, clock: () => now, scheduler: jobs, nudges: center);
-    expect(shown.shown, hasLength(1));
+    expect(shown.shown.where((n) => n.kind == NudgeKind.renewal), hasLength(1));
+  });
+
+  test('reminders: no backup reminder within 30 days of the last backup (T16)', () async {
+    now = DateTime(2026, 12, 3, 9, 0, 30);
+    await BackupLog(api.kv).saveLast(
+      BackupRecord(at: DateTime(2026, 11, 20), bytes: 1, summary: BackupSummary(createdAt: DateTime(2026, 11, 20)), place: 'x'),
+    );
+    final shown = MemoryNudgeNotifier();
+    final center = NudgeCenter(prefs: prefsOf(api), store: api.kv, notifier: shown, jobs: jobs, now: () => now);
+    await runAppJob(api, JobKind.reminders, ledger: store, clock: () => now, scheduler: jobs, nudges: center);
+    expect(shown.shown.where((n) => n.kind == NudgeKind.backup), isEmpty);
   });
 
   test('the digest keeps the Track-from date and the Review count when it computes insights', () {

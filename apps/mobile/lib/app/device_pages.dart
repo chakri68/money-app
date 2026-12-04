@@ -130,7 +130,7 @@ class _DeviceShellState extends State<DeviceShell> {
   @override
   Widget build(BuildContext context) => switch (_setup) {
     null => const Scaffold(body: SizedBox.expand()),
-    SetupState.show => FirstRunPage(actions: _setupActions, onDone: _setupDone),
+    SetupState.show => FirstRunPage(actions: _setupActions, onDone: _setupDone, backup: _session.backup),
     _ => _tabs(),
   };
 

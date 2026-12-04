@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:money_domain/money_domain.dart';
 import 'package:money_ingestion/money_ingestion.dart';
 
+import '../../app/backup/backup_section.dart';
 import '../../app/nudges/notifications_section.dart';
 import '../../app/routes.dart';
 import '../../app/security/app_lock.dart';
@@ -76,11 +77,13 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _busy = false;
   final _notifications = GlobalKey();
   final _security = GlobalKey();
+  final _backup = GlobalKey();
 
   /// The section a link names (`money://settings/<section>`).
   GlobalKey? get _focus => switch (widget.section) {
     SettingsRoute.notifications => _notifications,
     SettingsRoute.security => _security,
+    SettingsRoute.backup => _backup,
     _ => null,
   };
 
@@ -248,6 +251,7 @@ class _SettingsPageState extends State<SettingsPage> {
         if (widget.onSubscriptions case final open?) SubscriptionsSettingsSection(onOpen: open),
         PayToSettingsSection(prefs: widget.session.prefs),
         if (widget.lock case final lock?) SecuritySection(key: _security, prefs: widget.session.prefs, lock: lock),
+        BackupSection(key: _backup, service: widget.session.backup, onRestored: widget.session.restored),
         NotificationsSection(
           key: _notifications,
           prefs: widget.session.prefs,

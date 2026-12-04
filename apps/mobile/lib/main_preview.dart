@@ -3,6 +3,8 @@ import 'dart:ui' show PointerDeviceKind;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'app/backup/passphrase_sheet.dart';
+import 'app/backup/restore_page.dart';
 import 'app/budgets.dart';
 import 'app/jobs/job_runner.dart';
 import 'app/kv.dart';
@@ -32,6 +34,7 @@ import 'features/splits/group_sheets.dart';
 import 'features/splits/remind.dart';
 import 'features/splits/split_editor.dart';
 import 'features/splits/splits_page.dart';
+import 'preview/sample_backup.dart';
 import 'preview/sample_nudge.dart';
 import 'preview/sample_security.dart';
 import 'preview/sample_settings.dart';
@@ -100,6 +103,10 @@ class _PreviewAppState extends State<PreviewApp> {
     });
   late final _nudges = NudgeCenter(prefs: _prefs, store: _kv, notifier: MemoryNudgeNotifier(), interactive: true);
 
+  // ?backup=never|running: no backup yet, or one being written (else one
+  // three days ago, weekly on).
+  late final _backup = SampleBackup(Uri.base.queryParameters['backup'], now: _sampleNow);
+
   // ?link=money://… opens as if the app were started by that link.
   final _links = StaticLinks.parse(Uri.base.queryParameters['link']);
   final _activity = RouteFocus<ActivityRoute>();
@@ -123,7 +130,7 @@ class _PreviewAppState extends State<PreviewApp> {
   @override
   void initState() {
     super.initState();
-    // ?open=settings|security|txn|message|split|splitask|person|payback|nudge|remind|add|entry|category|budget|budgetsheet|subscriptions|bill|billpaid
+    // ?open=settings|security|backup|restore|restoreconfirm|passphrase|txn|message|split|splitask|person|payback|nudge|remind|add|entry|category|budget|budgetsheet|subscriptions|bill|billpaid
     // |group|groupsettle|groupadd|groupexpense|newgroup
     // opens that page or sheet (screenshots).
     final open = Uri.base.queryParameters['open'];
@@ -156,6 +163,24 @@ class _PreviewAppState extends State<PreviewApp> {
         _openSettings(context);
       case 'security':
         _openSettings(context, section: SettingsRoute.security);
+      case 'backup':
+        _openSettings(context, section: SettingsRoute.backup);
+      case 'restore' || 'restoreconfirm':
+        unawaited(
+          Navigator.of(context).push(
+            MaterialPageRoute<bool>(
+              builder: (_) => what == 'restore'
+                  ? RestorePage(service: _backup)
+                  : RestorePage(
+                      service: _backup,
+                      picked: samplePicked,
+                      summary: sampleSummary(_sampleNow.subtract(const Duration(days: 3))),
+                    ),
+            ),
+          ),
+        );
+      case 'passphrase':
+        unawaited(showNewPassphraseSheet(context));
       case 'txn' when data.txns.isNotEmpty:
         showTxnSheet(
           context,
@@ -323,6 +348,7 @@ class _PreviewAppState extends State<PreviewApp> {
         nudges: _nudges,
         jobs: JobLog(_kv),
         lock: _lock,
+        backup: _backup,
         section: section,
         onBudgets: () => _opener(context, const BudgetRoute()),
         onSubscriptions: () => _opener(context, const SubscriptionsRoute()),
@@ -371,7 +397,7 @@ class _PreviewAppState extends State<PreviewApp> {
         ),
       ),
       home: _firstRun
-          ? FirstRunPage(actions: SampleSetup(), onDone: () => setState(() => _firstRun = false))
+          ? FirstRunPage(actions: SampleSetup(), backup: _backup, onDone: () => setState(() => _firstRun = false))
           : AppShell(
               initialTab: int.tryParse(Uri.base.queryParameters['tab'] ?? '') ?? 0,
               links: _links,

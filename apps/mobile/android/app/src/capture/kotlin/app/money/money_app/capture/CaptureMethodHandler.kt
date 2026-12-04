@@ -39,6 +39,7 @@ class CaptureMethodHandler(
         const val NOTIFY_REQUEST = 4203
         private const val MAX_LIMIT = 5000
         private const val MAX_MESSAGES = 100
+        private const val MAX_RESTORE = 500
         private const val MAX_HISTORY_DAYS = 730L
     }
 
@@ -335,6 +336,90 @@ class CaptureMethodHandler(
             // Where the ledger file lives: the app documents directory, as
             // path_provider names it, without needing a plugin in headless engines.
             "ledgerDirectory" -> background(result) { PathUtils.getDataDirectory(context) }
+
+            // --- Backup and restore (T16) -----------------------------------
+
+            // The ledger to open: key, file name, and a replaced file to delete.
+            "ledgerTarget" -> background(result) { KeystoreCrypto.ledgerTarget() }
+            "ledgerKeyNext" -> background(result) { KeystoreCrypto.ledgerKeyNext() }
+            "ledgerCommit" -> background(result) {
+                KeystoreCrypto.ledgerCommit(call.argument<String>("name") ?: throw IllegalArgumentException("name"))
+                null
+            }
+            "ledgerDiscardNext" -> background(result) {
+                KeystoreCrypto.ledgerDiscardNext()
+                null
+            }
+            "ledgerForgetPrevious" -> background(result) {
+                KeystoreCrypto.ledgerForgetPrevious(call.argument<String>("name") ?: throw IllegalArgumentException("name"))
+                null
+            }
+
+            // Backup passphrases, wrapped by the Keystore. Never logged.
+            "secretPut" -> background(result) {
+                KeystoreCrypto.secretPut(
+                    call.argument<String>("slot") ?: throw IllegalArgumentException("slot"),
+                    call.argument<String>("value") ?: throw IllegalArgumentException("value"),
+                )
+                null
+            }
+            "secretGet" -> background(result) {
+                KeystoreCrypto.secretGet(call.argument<String>("slot") ?: throw IllegalArgumentException("slot"))
+            }
+            "secretDelete" -> background(result) {
+                KeystoreCrypto.secretDelete(call.argument<String>("slot") ?: throw IllegalArgumentException("slot"))
+                null
+            }
+
+            // The file picker (UI only) and writing a backup to the picked place (jobs).
+            "docCreate" -> {
+                val act = activity
+                if (act == null) {
+                    result.error("NO_ACTIVITY", "UI only", null)
+                    return
+                }
+                val name = try {
+                    Documents.suggestedName(call.argument<String>("name"))
+                } catch (e: IllegalArgumentException) {
+                    result.error("BAD_ARGS", e.message, null)
+                    return
+                }
+                Documents.create(act, name, result)
+            }
+            "docOpen" -> {
+                val act = activity
+                if (act == null) {
+                    result.error("NO_ACTIVITY", "UI only", null)
+                    return
+                }
+                Documents.open(act, result)
+            }
+            "docWrite" -> background(result) {
+                Documents.write(
+                    context,
+                    call.argument<String>("path") ?: throw IllegalArgumentException("path"),
+                    call.argument<String>("uri") ?: throw IllegalArgumentException("uri"),
+                )
+            }
+            "docForget" -> background(result) {
+                Documents.forget(context, call.argument<String>("uri") ?: throw IllegalArgumentException("uri"))
+                null
+            }
+
+            // The capture queue after a restore: its ids, and the messages a backup carried.
+            "queueReserve" -> background(result) {
+                queue.reserveIds((call.argument<Number>("atLeast") ?: throw IllegalArgumentException("atLeast")).toLong())
+                null
+            }
+            "queueRestore" -> background(result) {
+                val rows = (call.argument<List<Map<*, *>>>("messages") ?: throw IllegalArgumentException("messages"))
+                require(rows.size <= MAX_RESTORE) { "too many messages" }
+                queue.restoreEvents(rows.map(CaptureQueue.RestoredEvent::from))
+            }
+
+            "appVersion" -> background(result) {
+                context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: ""
+            }
 
             else -> result.notImplemented()
         }

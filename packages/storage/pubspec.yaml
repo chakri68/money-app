@@ -8,6 +8,7 @@ environment:
   sdk: ^3.14.0
 
 dependencies:
+  crypto: ^3.0.6
   drift: ^2.35.4
   money_domain:
     path: ../domain

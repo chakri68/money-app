@@ -113,7 +113,8 @@ enum NudgeKind {
     live: true,
   ),
 
-  /// No backup in 30 days (T16).
+  /// No backup in 30 days (T16, `backup_state.dart`): from the reminders
+  /// job, at most once a week.
   backup(
     label: 'Backup reminders',
     detail: 'When there has been no backup for 30 days.',
@@ -122,6 +123,7 @@ enum NudgeKind {
     rateLimit: 1,
     rateWindow: Duration(days: 1),
     staleAfter: Duration(days: 7),
+    live: true,
   );
 
   // Never rename a value: the name is a storage and platform key

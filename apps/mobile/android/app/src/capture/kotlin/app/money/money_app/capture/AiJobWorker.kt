@@ -53,7 +53,7 @@ import java.util.concurrent.TimeUnit
  * runs it again later and saved readings make it resume.
  *
  * Light jobs (F6, [LIGHT]: insights, digest, reminders, nudgeFlush, ask,
- * nudgeAction, widget) run here too, each in its own lane (unique work per kind): seconds of Dart over
+ * nudgeAction, widget, backup, restore) run here too, each in its own lane (unique work per kind): seconds of Dart over
  * saved state, no model, no foreground notification, no constraints. They
  * are scheduled with [schedule] (a time, or "soon" for a chained insights
  * run) and never started by a screen.
@@ -111,11 +111,13 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
             "ask" to "ask",
             "nudgeAction" to "nudgeAction",
             "widget" to "widget",
+            "backup" to "backup",
+            "restore" to "restore",
         )
         val KINDS = LANES.keys
 
         /** Light jobs: no foreground notification, no model, run at a time. */
-        val LIGHT = setOf("insights", "digest", "reminders", "nudgeFlush", "ask", "nudgeAction", "widget")
+        val LIGHT = setOf("insights", "digest", "reminders", "nudgeFlush", "ask", "nudgeAction", "widget", "backup", "restore")
 
         /** A chained insights run waits this long, so a burst of passes makes one run. */
         const val CHAIN_DELAY_SECONDS = 10L

@@ -106,6 +106,74 @@ class CaptureApi {
     return d;
   }
 
+  /// The ledger to open, read at once (a restore switches key and file
+  /// together): its key, its file name in [ledgerDirectory], and the file a
+  /// restore replaced (deleted after the next good open). Capture flavor only.
+  Future<LedgerTarget> ledgerTarget() async {
+    final m = await _ch.invokeMapMethod<String, Object?>('ledgerTarget');
+    final key = m?['key'];
+    final name = m?['name'];
+    if (key is! String || name is! String) throw StateError('no ledger key');
+    final previous = m?['previous'];
+    return LedgerTarget(key: key, name: name, previous: previous is String ? previous : null);
+  }
+
+  // --- Backup and restore (T16) -------------------------------------------
+
+  /// The key a restore writes its new ledger with (made once, kept wrapped
+  /// until [ledgerCommit] or [ledgerDiscardNext]).
+  Future<String> ledgerKeyNext() async =>
+      await _ch.invokeMethod<String>('ledgerKeyNext') ?? (throw StateError('no ledger key'));
+
+  /// Makes the restored file [name] the ledger (its key, its name and the
+  /// file it replaces, in one commit). Again once done: nothing changes.
+  Future<void> ledgerCommit(String name) => _ch.invokeMethod('ledgerCommit', {'name': name});
+
+  Future<void> ledgerDiscardNext() => _ch.invokeMethod('ledgerDiscardNext');
+
+  /// The replaced ledger file [name] was deleted.
+  Future<void> ledgerForgetPrevious(String name) => _ch.invokeMethod('ledgerForgetPrevious', {'name': name});
+
+  /// A backup passphrase in [slot] (`backup.auto`, `backup.once`,
+  /// `restore.once`), wrapped by the Keystore. Never logged.
+  Future<void> secretPut(String slot, String value) => _ch.invokeMethod('secretPut', {'slot': slot, 'value': value});
+  Future<String?> secretGet(String slot) => _ch.invokeMethod<String>('secretGet', {'slot': slot});
+  Future<void> secretDelete(String slot) => _ch.invokeMethod('secretDelete', {'slot': slot});
+
+  /// UI only: Android's file picker to create the backup file [name] (Drive,
+  /// a USB stick, Downloads…), kept writable for later backups; null when
+  /// cancelled.
+  Future<({String uri, String name})?> docCreate(String name) async {
+    final m = await _ch.invokeMapMethod<String, Object?>('docCreate', {'name': name});
+    if (m == null) return null;
+    return (uri: m['uri']! as String, name: m['name']! as String);
+  }
+
+  /// UI only: the picker to open a backup, copied into the app's cache;
+  /// null when cancelled.
+  Future<({String path, String name, int bytes})?> docOpen() async {
+    final m = await _ch.invokeMapMethod<String, Object?>('docOpen');
+    if (m == null) return null;
+    return (path: m['path']! as String, name: m['name']! as String, bytes: (m['bytes']! as num).toInt());
+  }
+
+  /// Copies the app file [path] over the picked document [uri]; its size.
+  Future<int> docWrite(String path, String uri) async =>
+      (await _ch.invokeMethod<num>('docWrite', {'path': path, 'uri': uri}) ?? 0).toInt();
+
+  /// Drops the kept permission to write [uri].
+  Future<void> docForget(String uri) => _ch.invokeMethod('docForget', {'uri': uri});
+
+  /// Keeps the capture queue's next ids above [atLeast].
+  Future<void> queueReserve(int atLeast) => _ch.invokeMethod('queueReserve', {'atLeast': atLeast});
+
+  /// Adds backed-up messages to the queue under their ids (at most 500 per
+  /// call); how many were new.
+  Future<int> queueRestore(List<Map<String, Object?>> messages) async =>
+      await _ch.invokeMethod<int>('queueRestore', {'messages': messages}) ?? 0;
+
+  Future<String> appVersion() async => await _ch.invokeMethod<String>('appVersion') ?? '';
+
   // --- Local model (LiteRT-LM) -------------------------------------------
 
   Future<List<LlmModel>> llmModels() async {
@@ -177,6 +245,14 @@ class CaptureApi {
 
   Future<Map<String, String>> aiGet(String prefix) async =>
       await _ch.invokeMapMethod<String, String>('aiGet', {'prefix': prefix}) ?? const {};
+}
+
+/// The ledger file to open and its key ([CaptureApi.ledgerTarget]).
+class LedgerTarget {
+  const LedgerTarget({required this.key, required this.name, this.previous});
+  final String key;
+  final String name;
+  final String? previous;
 }
 
 /// The phone's state, as a backlog read sees it.

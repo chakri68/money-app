@@ -367,6 +367,10 @@ class GroupMembers extends Table {
   Set<Column> get primaryKey => {groupId, personId};
 }
 
+/// The ledger's schema version ([LedgerDatabase.schemaVersion]); a backup of
+/// a later one is refused (T16).
+const ledgerSchemaVersion = 9;
+
 @DriftDatabase(
   tables: [
     Observations,
@@ -401,7 +405,7 @@ class LedgerDatabase extends _$LedgerDatabase {
   /// `kind`, `title`, `occurred_at` (index `splits_group`): groups and
   /// trips.
   @override
-  int get schemaVersion => 9;
+  int get schemaVersion => ledgerSchemaVersion;
 
   /// Creating the schema is idempotent (`IF NOT EXISTS` for tables and
   /// indexes): another engine may be creating it in the same file right now.

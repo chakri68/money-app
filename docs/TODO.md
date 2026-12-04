@@ -106,6 +106,21 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   cancels it at once).
   Note: a phone whose screen lock is cleared without its credential (MDM,
   some OEM recovery paths) opens Money and turns the lock off (M4).
+- **Encrypted backup on the phone** (T16): Settings → Backup → Back up
+  now: the picker opens (choose Drive and a USB stick or Downloads), the
+  passphrase sheet asks twice (strength hint, lost-passphrase warning),
+  "Backing up…" then "Backed up today" with size and place; the file opens
+  nowhere without the passphrase. Turn on "Back up every week": the
+  passphrase is asked once; check the next run happens on its own a week
+  later (or force the job) and that removing the Drive file says "The backup
+  place is gone". Leave the app during a backup: it finishes. Time the
+  backup of the real ledger (KDF 256000 on the phone). Restore only by the
+  owner's choice and with a backup made just before (never uninstall or
+  clear the app): pick it, wrong passphrase said, the summary matches,
+  confirm, Money opens on the restored data, the old ledger file is gone
+  after the next start; new SMS still post. The backup reminder shows 30
+  days after the first payment without a backup and opens Settings →
+  Backup.
 - **A UPI QR image with a reminder** (T12 review I2): send a QR of the same
   `upi://pay` link as an image with the text (`ACTION_SEND` image/png with
   `EXTRA_TEXT`, a `FileProvider` URI with a read grant), since GPay,
@@ -503,6 +518,7 @@ Branch `everyday` ([ADR-005](architecture/adr-005-shared-foundations.md)):
 - T15 App lock and privacy tile: `lib/app/security/` `AppLock` (the phone's biometric or screen lock through Kotlin `AppLock` on `money/security`, framework BiometricPrompt / keyguard confirm, no new dependency; locks at start and after the timeout in the background, injected clock; turning on needs a screen lock and an unlock) with `LockGate` over the whole Navigator and `RouteGate` holding every route until unlocked (newest wins); `FLAG_SECURE` while locked and with "Hide in Recents and screenshots", Recents blank with the lock on (API 33+ `setRecentsScreenshotEnabled`, else secure on pause); privacy mode persisted (`PrivacySwitch` over `Prefs.privacyMode`); Settings → Security (device and preview, `?state=locked`, `?open=security`, `?lock=on`); quick-settings "Privacy mode" tile writing the setting from Kotlin (`PrivacyPref`, contract file shared with Dart), widget hides at once, `widget` light job republishes, running app told (`273669c`)
 - T15 review fixes: time away from Kotlin `onStop`/`onStart` on `elapsedRealtime` (a clock set back or unknown time locks; no re-lock loop around the prompt's activity); `ExcludeFocus` under the lock and Back kept from Flutter while locked; a settings change never opens a locked app and turning the lock off asks first; an unreadable lock value counts as on; privacy off from the tile with the app lock on opens Settings → Security behind the lock (Kotlin reads `settings:lock` via the contract file, org.json decoders); tile I/O on one thread; privacy starts hidden; window push retried; widget job not listed (`9f74d5d`)
 - T15 re-review fixes: stops and starts during the unlock prompt are recorded (Kotlin) and held by Dart until it answers; a cancelled prompt from the open app (turning the lock off) counts as a trip away, so leaving it or Back on its PIN screen later locks; a prompt from the lock screen never loops; the prompt waits for `onResume`; Kotlin reads strict JSON only; tile I/O survives a late unlock; KDoc fixed (`560893a`)
+- T16 Encrypted backup and restore: a passphrase-keyed SQLCipher-4 `.moneybackup` (sqlite3mc; storage `writeBackup`/`BackupReader`: ledger tables, `kv` without device-only state, confirmed formats, `meta` with format, versions, counts and a SHA-256 per table, empty `blobs`, message texts only when "Include message texts" is on); saved with the SAF picker (persistable URI, no network); light resumable `backup` and `restore` jobs; restore writes a new ledger file under a new Keystore key and switches the pointer in one commit (the old file deleted after the next good open); weekly automatic backups with a Keystore-wrapped passphrase; the `backup` reminder (30 days, weekly); Settings → Backup and Restore from setup or Settings (`TBD`)
 
 Branch `real-ui`:
 - Web preview builds again: device tabs moved to `lib/app/device_pages.dart` (only `lib/main.dart` imports it); `AppShell` takes its pages; `test/preview_imports_test.dart` guards the preview's import graph (`32c79ef`)

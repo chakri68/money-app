@@ -30,6 +30,16 @@ import java.security.SecureRandom
  *
  * The ledger database key ([ledgerKeyHex]) uses the same envelope: 32 random
  * bytes made once, stored only wrapped by the Keystore key.
+ *
+ * A restore (T16) writes the backed-up ledger to a new file under a new key
+ * ([ledgerKeyNext]) and then switches to it in one SharedPreferences commit
+ * ([ledgerCommit]: key, file name and the file it replaces together, so no
+ * engine ever pairs a key with the wrong file). Until that commit the old
+ * file and key stay current; the replaced file is deleted by Dart after the
+ * next successful open ([ledgerForgetPrevious]).
+ *
+ * Backup passphrases ([secretPut]) are wrapped the same way, one per slot
+ * ([SecretSlots]): never stored in plain text.
  */
 object KeystoreCrypto {
     private const val AES_ALIAS = "money.capture.queue.aes.v1"
@@ -38,6 +48,10 @@ object KeystoreCrypto {
     private const val PREFS = "money.crypto"
     private const val WRAPPED_KEY = "data_key_v2"
     private const val WRAPPED_LEDGER_KEY = "ledger_key_v1"
+    private const val WRAPPED_LEDGER_NEXT = "ledger_key_next"
+    private const val LEDGER_FILE = "ledger_file"
+    private const val LEDGER_PREVIOUS = "ledger_previous"
+    private const val SECRET_PREFIX = "secret_"
     private const val V2: Byte = 2
     private val random = SecureRandom()
 
@@ -65,9 +79,117 @@ object KeystoreCrypto {
     @Synchronized
     fun ledgerKeyHex(): String {
         ledgerKey?.let { return it }
-        val hex = wrappedSecret(WRAPPED_LEDGER_KEY).joinToString("") { "%02x".format(it) }
-        ledgerKey = hex
-        return hex
+        val key = hex(wrappedSecret(WRAPPED_LEDGER_KEY))
+        ledgerKey = key
+        return key
+    }
+
+    /**
+     * The ledger to open, read in one go so a restore's switch is never seen
+     * half way: {key (hex), name (file in the documents directory),
+     * previous (the file a restore replaced, still on disk, or null)}.
+     */
+    @Synchronized
+    fun ledgerTarget(): Map<String, Any?> {
+        val prefs = prefs()
+        return mapOf(
+            "key" to ledgerKeyHex(),
+            "name" to (prefs.getString(LEDGER_FILE, null) ?: LedgerFiles.DEFAULT),
+            "previous" to prefs.getString(LEDGER_PREVIOUS, null),
+        )
+    }
+
+    /**
+     * The key of the ledger a restore is writing (hex): made and stored
+     * wrapped on first call, the same one until [ledgerCommit] or
+     * [ledgerDiscardNext], so a restore cut short resumes with it.
+     */
+    @Synchronized
+    fun ledgerKeyNext(): String = hex(wrappedSecret(WRAPPED_LEDGER_NEXT))
+
+    /**
+     * Makes [name] (written with [ledgerKeyNext]'s key) the ledger, in one
+     * commit: its key, its name, and the file it replaces. Calling it again
+     * once done changes nothing.
+     */
+    @Synchronized
+    fun ledgerCommit(name: String) {
+        require(LedgerFiles.validName(name)) { "bad ledger name" }
+        val prefs = prefs()
+        val current = LedgerFiles.Pointer(
+            prefs.getString(LEDGER_FILE, null) ?: LedgerFiles.DEFAULT,
+            prefs.getString(LEDGER_PREVIOUS, null),
+        )
+        val next = prefs.getString(WRAPPED_LEDGER_NEXT, null)
+        val to = LedgerFiles.commit(current, name, hasNextKey = next != null) ?: return
+        val key = hex(unwrap(next!!))
+        check(
+            prefs.edit()
+                .putString(WRAPPED_LEDGER_KEY, next)
+                .putString(LEDGER_FILE, to.name)
+                .apply { if (to.previous == null) remove(LEDGER_PREVIOUS) else putString(LEDGER_PREVIOUS, to.previous) }
+                .remove(WRAPPED_LEDGER_NEXT)
+                .commit(),
+        ) { "could not switch the ledger" }
+        ledgerKey = key
+    }
+
+    /** A restore that failed: its key is dropped (its file is Dart's to delete). */
+    @Synchronized
+    fun ledgerDiscardNext() {
+        check(prefs().edit().remove(WRAPPED_LEDGER_NEXT).commit()) { "could not drop the next key" }
+    }
+
+    /** The replaced ledger [name] was deleted: forget it. */
+    @Synchronized
+    fun ledgerForgetPrevious(name: String) {
+        val prefs = prefs()
+        if (prefs.getString(LEDGER_PREVIOUS, null) == name) {
+            check(prefs.edit().remove(LEDGER_PREVIOUS).commit()) { "could not forget the previous ledger" }
+        }
+    }
+
+    /** Stores [value] (a backup passphrase) in [slot], wrapped by the Keystore key. */
+    @Synchronized
+    fun secretPut(slot: String, value: String) {
+        SecretSlots.check(slot)
+        SecretSlots.checkValue(value)
+        check(prefs().edit().putString(SECRET_PREFIX + slot, wrap(value.toByteArray(Charsets.UTF_8))).commit()) {
+            "could not store the secret"
+        }
+    }
+
+    @Synchronized
+    fun secretGet(slot: String): String? {
+        SecretSlots.check(slot)
+        val stored = prefs().getString(SECRET_PREFIX + slot, null) ?: return null
+        return String(unwrap(stored), Charsets.UTF_8)
+    }
+
+    @Synchronized
+    fun secretDelete(slot: String) {
+        SecretSlots.check(slot)
+        check(prefs().edit().remove(SECRET_PREFIX + slot).commit()) { "could not delete the secret" }
+    }
+
+    private fun prefs() = (appContext ?: throw IllegalStateException("crypto not initialised"))
+        .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
+
+    /** `iv:ciphertext` (Base64) of [plain] sealed by the Keystore key. */
+    private fun wrap(plain: ByteArray): String {
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.ENCRYPT_MODE, aesKey())
+        return Base64.encodeToString(c.iv, Base64.NO_WRAP) + ":" +
+            Base64.encodeToString(c.doFinal(plain), Base64.NO_WRAP)
+    }
+
+    private fun unwrap(stored: String): ByteArray {
+        val (iv, ct) = stored.split(":").map { Base64.decode(it, Base64.NO_WRAP) }
+        val c = Cipher.getInstance("AES/GCM/NoPadding")
+        c.init(Cipher.DECRYPT_MODE, aesKey(), GCMParameterSpec(128, iv))
+        return c.doFinal(ct)
     }
 
     /**
@@ -75,22 +197,12 @@ object KeystoreCrypto {
      * key: unwrapped if present, else made and stored.
      */
     private fun wrappedSecret(pref: String): ByteArray {
-        val ctx = appContext ?: throw IllegalStateException("crypto not initialised")
-        val prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val prefs = prefs()
         val stored = prefs.getString(pref, null)
-        if (stored != null) {
-            val (iv, ct) = stored.split(":").map { Base64.decode(it, Base64.NO_WRAP) }
-            val c = Cipher.getInstance("AES/GCM/NoPadding")
-            c.init(Cipher.DECRYPT_MODE, aesKey(), GCMParameterSpec(128, iv))
-            return c.doFinal(ct)
-        }
+        if (stored != null) return unwrap(stored)
         val raw = ByteArray(32).also { random.nextBytes(it) }
-        val c = Cipher.getInstance("AES/GCM/NoPadding")
-        c.init(Cipher.ENCRYPT_MODE, aesKey())
-        val wrapped = Base64.encodeToString(c.iv, Base64.NO_WRAP) + ":" +
-            Base64.encodeToString(c.doFinal(raw), Base64.NO_WRAP)
         // commit(), not apply(): the key must be on disk before anything uses it.
-        check(prefs.edit().putString(pref, wrapped).commit()) { "could not store $pref" }
+        check(prefs.edit().putString(pref, wrap(raw)).commit()) { "could not store $pref" }
         return raw
     }
 

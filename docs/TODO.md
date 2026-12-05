@@ -6,6 +6,11 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
 
 ## Next
 
+- **T19 receipt photos: paused by the owner (2026-12-05).** The unfinished,
+  unreviewed work (blob store F8, schema v10, receipt screens) is in
+  `git stash` as "T19 receipts WIP (stopped 2026-12-04, unreviewed)" on
+  branch `everyday`. Resume with `git stash pop`, finish, then review. The UI
+  exploration with the owner comes after.
 - **Pick people from contacts on the phone** (T11b): in a payment's split
   editor tap "From contacts", pick someone (no contacts permission is
   asked), check they are added by name and that picking them again (or the

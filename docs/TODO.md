@@ -12,7 +12,7 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   branch `everyday`. Resume with `git stash pop`, finish, then review. The UI
   exploration with the owner comes after.
 - **App icon redesign, with the UI exploration** (owner, 2026-12-05): the
-  current emerald ₹ mark is a placeholder. Ideas shown to the owner: a serif
+  current emerald ₹ mark is a placeholder. Ideas shown to the owner (sketches in `docs/design/icon-*.html`, open in a browser): a serif
   ₹ (Gelasio) in emerald or gold, a chat bubble with a ₹ (SMS → money), a
   spending ring, an "M" monogram as a line chart, a shield with a ₹, a
   card/wallet. Decide together with the new UI direction.

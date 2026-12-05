@@ -378,7 +378,7 @@ class _EntrySheetState extends State<EntrySheet> {
                         style: heroAmountStyle(
                           context,
                           size: 44,
-                        ).copyWith(color: _typed.isEmpty ? c.faint : (_credit ? c.accent : null)),
+                        ).copyWith(color: _typed.isEmpty ? c.faint : (_credit ? c.positive : null)),
                       ),
                     ),
                   ),

@@ -411,14 +411,15 @@ void main() {
       Color? ink(String label) =>
           t.widget<RichText>(find.descendant(of: find.text(label), matching: find.byType(RichText))).text.style?.color;
       final c = AppColors.of(t.element(find.text('Spent')));
-      expect(fill('Spent'), c.text);
-      expect(ink('Spent'), c.background);
-      expect(fill('Received'), isNot(c.text));
+      // The action colour with its text colour (forest in light, pear in dark).
+      expect(fill('Spent'), c.accent);
+      expect(ink('Spent'), c.onAccent);
+      expect(fill('Received'), isNot(c.accent));
       expect(ink('Received'), c.text);
       await t.tap(find.text('Received'));
       await t.pumpAndSettle();
-      expect(fill('Received'), c.text);
-      expect(fill('Spent'), isNot(c.text));
+      expect(fill('Received'), c.accent);
+      expect(fill('Spent'), isNot(c.accent));
     });
   }
 

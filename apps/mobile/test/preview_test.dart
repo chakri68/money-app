@@ -76,7 +76,7 @@ void main() {
     expect(find.byType(BackdropFilter), findsNWidgets(2));
 
     // Each tab keeps its own scroll: an unscrolled tab shows a clear bar.
-    await t.tap(find.descendant(of: find.byType(FrostedNavBar), matching: find.text('Splits')));
+    await t.tap(find.descendant(of: find.byType(FrostedNavBar), matching: find.text('Spaces')));
     await t.pumpAndSettle();
     expect(frost(), 0);
     await t.tap(find.descendant(of: find.byType(FrostedNavBar), matching: find.text('Overview')));

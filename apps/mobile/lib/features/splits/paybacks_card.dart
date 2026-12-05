@@ -120,7 +120,7 @@ class _PaybacksCardState extends State<PaybacksCard> {
     return _PaybackRow(
       key: ValueKey('payback-${by.creditId}'),
       icon: Icons.handshake_outlined,
-      color: c.accent,
+      color: c.positive,
       title: titlesAbout([for (final s in shares) s.payment.title]),
       amountMinor: by.amountMinor,
       detail: done ?? '${part ? 'Part paid' : 'Settled'} by their payment on ${shortDate(by.at)}',
@@ -144,7 +144,7 @@ class _PaybacksCardState extends State<PaybacksCard> {
     return _PaybackRow(
       key: ValueKey('payback-${g.creditId}'),
       icon: Icons.groups_2_outlined,
-      color: c.accent,
+      color: c.positive,
       title: g.about,
       amountMinor: g.amountMinor,
       detail: done ?? 'Paid in the group by their payment on ${shortDate(g.at)}',

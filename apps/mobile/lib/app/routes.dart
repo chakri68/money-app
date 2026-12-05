@@ -11,6 +11,10 @@
 /// - `money://split/<txnId>`
 /// - `money://splits`, `money://splits/<personId>`
 /// - `money://splits/group/<groupId>` (a group or trip, T14)
+/// - `money://spaces`, `money://spaces/<personId>`,
+///   `money://spaces/group/<groupId>`: aliases of the `splits` forms (the
+///   tab is called Spaces since UI-1); links are still written as `splits`,
+///   so older builds and saved notifications keep opening.
 /// - `money://budget`, `money://ask`, `money://subscriptions`
 /// - `money://bill/<card last 4>?due=YYYY-MM-DD` (a card bill's sheet, T11)
 /// - `money://activity?day=YYYY-MM-DD&filter=<filter>`,
@@ -54,8 +58,8 @@ sealed class AppRoute {
   static AppRoute? _parse(Uri uri) {
     if (uri.scheme != appScheme) return null;
     final segs = uri.pathSegments.where((s) => s.isNotEmpty).toList();
-    // One two-segment form: a group on the Splits tab.
-    if (uri.host == 'splits' && segs.length == 2 && segs.first == 'group') {
+    // One two-segment form: a group on the Spaces tab.
+    if ((uri.host == 'splits' || uri.host == 'spaces') && segs.length == 2 && segs.first == 'group') {
       return _groupId.hasMatch(segs.last) ? GroupRoute(int.parse(segs.last)) : null;
     }
     if (segs.length > 1) return null;
@@ -67,7 +71,7 @@ sealed class AppRoute {
       'txn' when arg != null => _txn(arg, q['section']),
       'review' => ReviewRoute(id: arg),
       'split' when arg != null => SplitRoute(arg),
-      'splits' => SplitsRoute(personId: arg),
+      'splits' || 'spaces' => SplitsRoute(personId: arg),
       'budget' when arg == null => const BudgetRoute(),
       'ask' when arg == null => const AskRoute(),
       'subscriptions' when arg == null => const SubscriptionsRoute(),

@@ -1,10 +1,15 @@
 import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:material_ui/material_ui.dart';
 
-/// Design tokens (2026-12-03 restyle): solid surfaces with hairline borders,
-/// one emerald accent, a muted red for "over", greys for charts and a small
-/// muted category set. Light and dark follow the system. Feature code takes
-/// colours from here ([AppColors.of], the [ColorScheme]), never literals.
+/// Design tokens (UI-1, 2026-12-05; `docs/design/philosophy.md` §4–5): Warm
+/// Paper (light) and Midnight Forest (dark). Solid surfaces with hairline
+/// borders, one action colour (forest in light, pear in dark), pear as the
+/// brand surface, lavender for the model's suggestions, semantic positive /
+/// negative / attention, and an organic category set. Type is Manrope
+/// (display, headings, titles) over Geist (body, labels), both bundled
+/// (SIL OFL). Light and dark follow the system. Feature code takes colours
+/// from here ([AppColors.of], the [ColorScheme]), never literals. Every
+/// text-on-surface pairing is checked by `test/contrast_test.dart`.
 
 /// Colours that the [ColorScheme] has no good slot for, per brightness.
 @immutable
@@ -26,6 +31,11 @@ class AppColors extends ThemeExtension<AppColors> {
     required this.negativeSoft,
     required this.onNegativeSoft,
     required this.attention,
+    required this.positive,
+    required this.brand,
+    required this.onBrand,
+    required this.intelligence,
+    required this.onIntelligence,
     required this.chart,
     required this.chrome,
     required this.sheet,
@@ -53,8 +63,8 @@ class AppColors extends ThemeExtension<AppColors> {
   /// Placeholders, future days on a chart.
   final Color faint;
 
-  /// Emerald: selected tab, primary buttons, income, chart highlight. Dark
-  /// enough in light mode for small text and white button labels (WCAG AA).
+  /// The action colour: selected tab, primary buttons, chart highlight.
+  /// Forest in light, pear in dark. Never for money coming in ([positive]).
   final Color accent;
   final Color onAccent;
 
@@ -75,6 +85,20 @@ class AppColors extends ThemeExtension<AppColors> {
   /// Things to check (amber).
   final Color attention;
 
+  /// Money coming in (a credit, a refund, someone paying you back) and
+  /// "done" states. Always with a sign or an icon too, never colour alone.
+  final Color positive;
+
+  /// Electric pear in both themes: the brand surface (the budget hero, the
+  /// icon). A surface, never text on paper; text on it is [onBrand].
+  final Color brand;
+  final Color onBrand;
+
+  /// Lavender: the model's suggestions, Ask. A surface; text on it is
+  /// [onIntelligence].
+  final Color intelligence;
+  final Color onIntelligence;
+
   /// Chart bars that are not highlighted.
   final Color chart;
 
@@ -89,48 +113,58 @@ class AppColors extends ThemeExtension<AppColors> {
 
   static const dark = AppColors(
     brightness: Brightness.dark,
-    background: Color(0xFF0B0C0E),
-    card: Color(0xFF17191C),
-    raised: Color(0xFF202327),
-    border: Color(0xFF272A2F),
-    text: Color(0xFFF2F3F5),
-    muted: Color(0xFF9BA1A8),
-    faint: Color(0xFF4A4F56),
-    accent: Color(0xFF2BD47D),
-    onAccent: Color(0xFF03150B),
-    accentSoft: Color(0x262BD47D),
-    onAccentSoft: Color(0xFF2BD47D),
-    negative: Color(0xFFE57B72),
-    negativeSoft: Color(0x24E57B72),
-    onNegativeSoft: Color(0xFFE57B72),
-    attention: Color(0xFFE3AE57),
-    chart: Color(0xFF41464D),
-    chrome: Color(0xD91A1C20),
-    sheet: Color(0xF21A1C20),
-    shadow: Color(0x2E000000),
+    background: Color(0xFF151915),
+    card: Color(0xFF202720),
+    raised: Color(0xFF2A342B),
+    border: Color(0xFF465247),
+    text: Color(0xFFF6F4EC),
+    muted: Color(0xFFAAB5A9),
+    faint: Color(0xFF7A8679),
+    accent: Color(0xFFDDF58A),
+    onAccent: Color(0xFF202A20),
+    accentSoft: Color(0x29DDF58A),
+    onAccentSoft: Color(0xFFDDF58A),
+    negative: Color(0xFFFFADA1),
+    negativeSoft: Color(0x29FFADA1),
+    onNegativeSoft: Color(0xFFFFADA1),
+    attention: Color(0xFFF1C98D),
+    positive: Color(0xFFB9D4AD),
+    brand: Color(0xFFDDF58A),
+    onBrand: Color(0xFF202A20),
+    intelligence: Color(0xFFBDB1E1),
+    onIntelligence: Color(0xFF202A20),
+    chart: Color(0xFF364238),
+    chrome: Color(0xF5202720),
+    sheet: Color(0xFC202720),
+    shadow: Color(0x52000000),
   );
 
   static const light = AppColors(
     brightness: Brightness.light,
-    background: Color(0xFFF4F5F7),
+    background: Color(0xFFF6F4EC),
     card: Color(0xFFFFFFFF),
-    raised: Color(0xFFF4F5F7),
-    border: Color(0xFFE3E5E9),
-    text: Color(0xFF111315),
-    muted: Color(0xFF656B73),
-    faint: Color(0xFFC3C7CD),
-    accent: Color(0xFF09804A),
+    raised: Color(0xFFE9EBDD),
+    border: Color(0xFFD5D9CC),
+    text: Color(0xFF202A20),
+    muted: Color(0xFF586254),
+    faint: Color(0xFF7A8475),
+    accent: Color(0xFF193C32),
     onAccent: Color(0xFFFFFFFF),
-    accentSoft: Color(0x1F09804A),
-    onAccentSoft: Color(0xFF066B3D),
-    negative: Color(0xFFC4473D),
-    negativeSoft: Color(0x1FC4473D),
-    onNegativeSoft: Color(0xFFA3352C),
-    attention: Color(0xFFB7791F),
-    chart: Color(0xFFD9DCE1),
-    chrome: Color(0xE0FFFFFF),
-    sheet: Color(0xF7FFFFFF),
-    shadow: Color(0x2E000000),
+    accentSoft: Color(0x1F193C32),
+    onAccentSoft: Color(0xFF193C32),
+    negative: Color(0xFFA23B31),
+    negativeSoft: Color(0x1FA23B31),
+    onNegativeSoft: Color(0xFF8A2F27),
+    attention: Color(0xFF79501D),
+    positive: Color(0xFF366640),
+    brand: Color(0xFFDDF58A),
+    onBrand: Color(0xFF202A20),
+    intelligence: Color(0xFFBDB1E1),
+    onIntelligence: Color(0xFF202A20),
+    chart: Color(0xFFDDE1D0),
+    chrome: Color(0xF5FFFFFF),
+    sheet: Color(0xFCFFFFFF),
+    shadow: Color(0x24202A20),
   );
 
   static AppColors of(BuildContext context) {
@@ -180,6 +214,11 @@ class AppColors extends ThemeExtension<AppColors> {
       negativeSoft: l(negativeSoft, other.negativeSoft),
       onNegativeSoft: l(onNegativeSoft, other.onNegativeSoft),
       attention: l(attention, other.attention),
+      positive: l(positive, other.positive),
+      brand: l(brand, other.brand),
+      onBrand: l(onBrand, other.onBrand),
+      intelligence: l(intelligence, other.intelligence),
+      onIntelligence: l(onIntelligence, other.onIntelligence),
       chart: l(chart, other.chart),
       chrome: l(chrome, other.chrome),
       sheet: l(sheet, other.sheet),
@@ -188,25 +227,35 @@ class AppColors extends ThemeExtension<AppColors> {
   }
 }
 
-/// Category colours: a small muted set, readable on both themes. Used for
-/// category dots, bar segments and icon tints only.
+/// Category colours: an organic set (terracotta, pear, dusty blue, rose,
+/// teal, lavender, periwinkle, sage, grey-green), one hue per category and
+/// stable across screens. Each has a deeper light-mode tone and a softer
+/// dark-mode one (the guide's pastels), so its icon reaches 3:1 on its own
+/// tint in both themes (`test/category_colors_test.dart`). Used for category
+/// dots, bar segments and icon tints only.
 abstract final class CategoryColors {
-  static const food = Color(0xFFD9975B);
-  // Olive groceries and indigo investments: away from the emerald accent,
-  // income and the purples (investments is ΔE ≥ 25 from every other one).
-  static const groceries = Color(0xFF9AA64F);
-  static const transport = Color(0xFF6E95C9);
-  static const shopping = Color(0xFFC57F9E);
-  static const bills = Color(0xFF5FA4B5);
-  static const subscriptions = Color(0xFF9585C6);
-  static const investments = Color(0xFF4F63C2);
+  static const food = Color(0xFFB5602F);
+  static const foodDark = Color(0xFFE9AE85);
+  static const groceries = Color(0xFF6B7A1E);
+  static const groceriesDark = Color(0xFFDDF58A);
+  static const transport = Color(0xFF3F6E94);
+  static const transportDark = Color(0xFFA9C3D9);
+  static const shopping = Color(0xFFA8506A);
+  static const shoppingDark = Color(0xFFE3A9B8);
+  static const bills = Color(0xFF2F7A6E);
+  static const billsDark = Color(0xFF9FCFC4);
+  static const subscriptions = Color(0xFF6E5BA8);
+  static const subscriptionsDark = Color(0xFFBDB1E1);
+  static const investments = Color(0xFF4A5BB0);
+  static const investmentsDark = Color(0xFFA7B4F0);
+  static const transfers = Color(0xFF6B7468);
+  static const transfersDark = Color(0xFFAAB5A9);
 
-  /// Investments in dark mode: lighter, so its icon reaches 3:1 on its tint
-  /// (#4F63C2 is 2.8:1 there).
-  static const investmentsDark = Color(0xFF7183DA);
-  static const transfers = Color(0xFF8D949C);
-  static const income = Color(0xFF3DBA78);
-  static const other = Color(0xFF8D949C);
+  /// Income: the [AppColors.positive] hues (forest-sage).
+  static const income = Color(0xFF366640);
+  static const incomeDark = Color(0xFFB9D4AD);
+  static const other = Color(0xFF6B7468);
+  static const otherDark = Color(0xFFAAB5A9);
 }
 
 /// Spacing steps (logical px).
@@ -249,7 +298,7 @@ EdgeInsets pagePadding(BuildContext context, {double top = Space.sm}) {
 /// A list row's amount (Activity, Review): one size everywhere.
 TextStyle rowAmountStyle(BuildContext context) => Theme.of(context).textTheme.titleSmall!.copyWith(fontSize: 15);
 
-/// Tabular figures so amounts line up.
+/// Tabular figures so amounts line up (both bundled fonts have `tnum`).
 const tabularFigures = [FontFeature.tabularFigures()];
 
 /// The big number on Overview and in a transaction's sheet.
@@ -266,6 +315,47 @@ TextStyle heroAmountStyle(BuildContext context, {double size = 44}) => Theme.of(
 TextStyle labelStyle(BuildContext context) =>
     Theme.of(context).textTheme.labelLarge!
         .copyWith(color: AppColors.of(context).muted, fontWeight: FontWeight.w500, letterSpacing: 0.1);
+
+/// The bundled font families (`pubspec.yaml`, `assets/fonts/`, SIL OFL).
+abstract final class AppFonts {
+  /// Display, headings, titles and the big figures.
+  static const display = 'Manrope';
+
+  /// Body text, labels, lists, forms.
+  static const body = 'Geist';
+}
+
+/// The type scale (guide §5): Manrope for display / headline / title, Geist
+/// for body and labels; sizes stay on the Material 3 scale, weights from the
+/// guide. Both fonts are variable: the engine sets their `wght` axis from
+/// [FontWeight], so a `copyWith(fontWeight: …)` renders that weight
+/// (`test/fonts_test.dart`).
+TextTheme appTextTheme(AppColors c) {
+  final base = Typography.material2021(platform: TargetPlatform.android).englishLike;
+  TextStyle? d(TextStyle? s, FontWeight w, [double? spacing]) =>
+      s?.copyWith(fontFamily: AppFonts.display, fontWeight: w, letterSpacing: spacing ?? s.letterSpacing);
+  TextStyle? b(TextStyle? s, FontWeight w, [double? spacing]) =>
+      s?.copyWith(fontFamily: AppFonts.body, fontWeight: w, letterSpacing: spacing ?? s.letterSpacing);
+  return base
+      .copyWith(
+        displayLarge: d(base.displayLarge, FontWeight.w700, -1.2),
+        displayMedium: d(base.displayMedium, FontWeight.w700, -1),
+        displaySmall: d(base.displaySmall, FontWeight.w700, -0.8),
+        headlineLarge: d(base.headlineLarge, FontWeight.w700, -0.8),
+        headlineMedium: d(base.headlineMedium, FontWeight.w700, -0.6),
+        headlineSmall: d(base.headlineSmall, FontWeight.w700, -0.4),
+        titleLarge: d(base.titleLarge, FontWeight.w700, -0.2),
+        titleMedium: d(base.titleMedium, FontWeight.w600, 0),
+        titleSmall: d(base.titleSmall, FontWeight.w600, 0),
+        bodyLarge: b(base.bodyLarge, FontWeight.w400, 0),
+        bodyMedium: b(base.bodyMedium, FontWeight.w400, 0),
+        bodySmall: b(base.bodySmall, FontWeight.w400, 0),
+        labelLarge: b(base.labelLarge, FontWeight.w600, 0),
+        labelMedium: b(base.labelMedium, FontWeight.w500, 0),
+        labelSmall: b(base.labelSmall, FontWeight.w500, 0.1),
+      )
+      .apply(bodyColor: c.text, displayColor: c.text);
+}
 
 ThemeData buildTheme(Brightness brightness) {
   final dark = brightness == Brightness.dark;
@@ -295,17 +385,7 @@ ThemeData buildTheme(Brightness brightness) {
     outline: c.muted,
     outlineVariant: c.border,
   );
-  final base = Typography.material2021(platform: TargetPlatform.android).englishLike;
-  final text = base
-      .copyWith(
-        headlineMedium: base.headlineMedium?.copyWith(fontWeight: FontWeight.w700, letterSpacing: -0.6),
-        headlineSmall: base.headlineSmall?.copyWith(fontWeight: FontWeight.w700, letterSpacing: -0.4),
-        titleLarge: base.titleLarge?.copyWith(fontWeight: FontWeight.w600, letterSpacing: -0.2),
-        titleMedium: base.titleMedium?.copyWith(fontWeight: FontWeight.w600),
-        titleSmall: base.titleSmall?.copyWith(fontWeight: FontWeight.w600, letterSpacing: 0),
-        labelLarge: base.labelLarge?.copyWith(fontWeight: FontWeight.w600),
-      )
-      .apply(bodyColor: c.text, displayColor: c.text);
+  final text = appTextTheme(c);
   const pill = StadiumBorder();
   final hairline = BorderSide(color: c.border);
   const buttonPadding = EdgeInsets.symmetric(horizontal: 20, vertical: 12);
@@ -357,34 +437,35 @@ ThemeData buildTheme(Brightness brightness) {
     iconButtonTheme: IconButtonThemeData(style: IconButton.styleFrom(foregroundColor: c.text)),
     chipTheme: ChipThemeData(
       shape: pill,
-      // Selected: an inverted pill (text colour), so the accent stays for
-      // the tab bar, buttons and income.
+      // Selected: the action colour (forest in light, pear in dark), as in
+      // the approved mockup's filters.
       side: WidgetStateBorderSide.resolveWith(
-        (s) => s.contains(WidgetState.selected) ? BorderSide(color: c.text) : hairline,
+        (s) => s.contains(WidgetState.selected) ? BorderSide(color: c.accent) : hairline,
       ),
       backgroundColor: c.card,
-      selectedColor: c.text,
+      selectedColor: c.accent,
       // Material 3 chips resolve the label colour by state.
       labelStyle: text.labelLarge?.copyWith(
-        color: WidgetStateColor.resolveWith((s) => s.contains(WidgetState.selected) ? c.background : c.text),
+        color: WidgetStateColor.resolveWith((s) => s.contains(WidgetState.selected) ? c.onAccent : c.text),
         fontWeight: FontWeight.w500,
       ),
       showCheckmark: false,
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
     ),
-    // Like the chips: the selected segment is an inverted pill (Material's
-    // default, secondaryContainer = raised, is invisible on a sheet).
+    // Like the chips: the selected segment is an action-colour pill
+    // (Material's default, secondaryContainer = raised, is invisible on a
+    // sheet).
     segmentedButtonTheme: SegmentedButtonThemeData(
       style: ButtonStyle(
         shape: WidgetStatePropertyAll(pill),
         side: WidgetStateBorderSide.resolveWith(
-          (s) => s.contains(WidgetState.selected) ? BorderSide(color: c.text) : hairline,
+          (s) => s.contains(WidgetState.selected) ? BorderSide(color: c.accent) : hairline,
         ),
         backgroundColor: WidgetStateColor.resolveWith(
-          (s) => s.contains(WidgetState.selected) ? c.text : Colors.transparent,
+          (s) => s.contains(WidgetState.selected) ? c.accent : Colors.transparent,
         ),
-        foregroundColor: WidgetStateColor.resolveWith((s) => s.contains(WidgetState.selected) ? c.background : c.text),
-        iconColor: WidgetStateColor.resolveWith((s) => s.contains(WidgetState.selected) ? c.background : c.text),
+        foregroundColor: WidgetStateColor.resolveWith((s) => s.contains(WidgetState.selected) ? c.onAccent : c.text),
+        iconColor: WidgetStateColor.resolveWith((s) => s.contains(WidgetState.selected) ? c.onAccent : c.text),
         // Selected a step bolder, like the chips (dark text on a light pill
         // reads thinner).
         textStyle: WidgetStateProperty.resolveWith(
@@ -413,7 +494,8 @@ ThemeData buildTheme(Brightness brightness) {
       behavior: SnackBarBehavior.floating,
       backgroundColor: dark ? c.raised : c.text,
       contentTextStyle: text.bodyMedium?.copyWith(color: dark ? c.text : c.background),
-      actionTextColor: c.accent,
+      // Pear on the ink snackbar in light (forest would vanish there).
+      actionTextColor: dark ? c.accent : c.brand,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.tile)),
     ),
     progressIndicatorTheme: ProgressIndicatorThemeData(color: c.accent, linearTrackColor: c.border),

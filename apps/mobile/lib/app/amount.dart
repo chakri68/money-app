@@ -13,10 +13,11 @@ class PrivacyMode extends InheritedNotifier<ValueNotifier<bool>> {
       context.dependOnInheritedWidgetOfExactType<PrivacyMode>()?.notifier;
 }
 
-/// Incoming money: the accent (emerald).
-Color creditColor(BuildContext context) => AppColors.of(context).accent;
+/// Incoming money: [AppColors.positive], never the accent.
+Color creditColor(BuildContext context) => AppColors.of(context).positive;
 
-/// An amount in paise, with tabular figures. Credits get "+" and the accent.
+/// An amount in paise, with tabular figures. Credits get "+" and
+/// [creditColor].
 class Amount extends StatelessWidget {
   const Amount(
     this.minor, {

@@ -7,6 +7,7 @@ import 'app/ask.dart';
 import 'app/backup/passphrase_sheet.dart';
 import 'app/backup/restore_page.dart';
 import 'app/budgets.dart';
+import 'app/fonts.dart';
 import 'app/insights.dart' show AskVocabulary;
 import 'app/jobs/job_runner.dart';
 import 'app/kv.dart';
@@ -48,7 +49,10 @@ import 'preview/sample_source.dart';
 /// UI preview with made-up data, for working on screens without a phone:
 ///   flutter run -d chrome -t lib/main_preview.dart
 /// No capture, no model, no stored messages.
-void main() => runApp(const PreviewApp());
+void main() {
+  registerFontLicences();
+  runApp(const PreviewApp());
+}
 
 class PreviewApp extends StatefulWidget {
   const PreviewApp({super.key, this.state, this.firstRun});
@@ -516,7 +520,7 @@ class _PreviewAppState extends State<PreviewApp> {
                 ),
                 MoneyView(
                   model: _money,
-                  title: 'Splits',
+                  title: 'Spaces',
                   builder: (_, data) => SplitsPage(
                     people: data.people,
                     txns: data.txns,

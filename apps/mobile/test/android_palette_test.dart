@@ -40,11 +40,17 @@ void main() {
       for (final m in RegExp('<color name="([a-z_]+)">([^<]+)</color>').allMatches(text)) m[1]!: m[2]!.trim(),
     };
     expect(main, {
-      'ic_launcher_background': hex(AppColors.dark.background),
-      'ic_launcher_mark': hex(AppColors.dark.accent),
+      // The m monogram: ink on electric pear, the same in both themes.
+      'ic_launcher_background': hex(AppColors.dark.brand),
+      'ic_launcher_mark': hex(AppColors.dark.onBrand),
       'splash_background_light': hex(AppColors.light.background),
       'splash_background_dark': hex(AppColors.dark.background),
     });
+  });
+
+  test('the brand colours are the same in both themes (one launcher icon)', () {
+    expect(AppColors.light.brand, AppColors.dark.brand);
+    expect(AppColors.light.onBrand, AppColors.dark.onBrand);
   });
 
   test('dimens equal Space and Radii', () {

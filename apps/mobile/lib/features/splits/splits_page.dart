@@ -80,7 +80,7 @@ class SplitsPage extends StatelessWidget {
     return ListView(
       padding: pagePadding(context),
       children: [
-        const PageHeader('Splits'),
+        const PageHeader('Spaces'),
         const SizedBox(height: Space.md),
         if (people.isEmpty && groups.isEmpty)
           const StateCard(
@@ -152,7 +152,7 @@ class SplitsPage extends StatelessWidget {
                     borderRadius: BorderRadius.circular(Radii.tile),
                     child: Row(
                       children: [
-                        _Initial(p.name, color: p.amountMinor > 0 ? c.accent : c.muted),
+                        _Initial(p.name, color: p.amountMinor > 0 ? c.positive : c.muted),
                         const SizedBox(width: Space.md),
                         Expanded(
                           child: Column(

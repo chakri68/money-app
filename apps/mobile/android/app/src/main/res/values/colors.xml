@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Launcher icon and splash: the app's dark background and emerald
-         accent (lib/app/theme.dart, dark palette). -->
-    <color name="ic_launcher_background">#FF0B0C0E</color>
-    <color name="ic_launcher_mark">#FF2BD47D</color>
-    <color name="splash_background_light">#FFF4F5F7</color>
-    <color name="splash_background_dark">#FF0B0C0E</color>
+    <!-- Launcher icon (the m monogram: ink on electric pear, AppColors.brand /
+         onBrand) and splash (the app background, light and dark), from
+         lib/app/theme.dart; test/android_palette_test.dart keeps them equal. -->
+    <color name="ic_launcher_background">#FFDDF58A</color>
+    <color name="ic_launcher_mark">#FF202A20</color>
+    <color name="splash_background_light">#FFF6F4EC</color>
+    <color name="splash_background_dark">#FF151915</color>
 </resources>

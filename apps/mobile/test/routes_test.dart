@@ -57,6 +57,12 @@ void main() {
       expect(const SettingsRoute(section: SettingsRoute.security).toString(), 'money://settings/security');
       expect(AppRoute.parseString('money://splits'), const SplitsRoute());
       expect(AppRoute.parseString('money://splits/group/12'), const GroupRoute(12));
+      // The tab is Spaces since UI-1: `spaces` links are aliases; links are
+      // still written as `splits` (saved notifications, older builds).
+      expect(AppRoute.parseString('money://spaces'), const SplitsRoute());
+      expect(AppRoute.parseString('money://spaces/p7'), const SplitsRoute(personId: 'p7'));
+      expect(AppRoute.parseString('money://spaces/group/12'), const GroupRoute(12));
+      expect(const SplitsRoute(personId: 'p7').toUri().toString(), 'money://splits/p7');
       // Not a group id: refused (a person's link is one segment).
       for (final bad in [
         'money://splits/group/0',

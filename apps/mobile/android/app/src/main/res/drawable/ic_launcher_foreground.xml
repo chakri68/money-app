@@ -1,9 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The ₹ mark, in the 108dp adaptive-icon grid (safe zone 21–87). -->
+<!-- The m monogram (docs/design/philosophy.md §3: two arches, stroke 13 on a
+     140 artboard) in the 108dp adaptive-icon grid: scaled 0.646 about the
+     mark's centre so its farthest point (a bottom cap) sits on the 66dp safe
+     circle; stroke 13 × 0.646. Ink on the pear background. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <path android:pathData="M39,35 H69 M39,45 H69 M47,35 C57,35 62,39 62,45 C62,51 57,55 47,55 H39 M47,55 L67,75"
-        android:strokeColor="@color/ic_launcher_mark" android:strokeWidth="6.5"
+    <path android:pathData="M30.74,70.96 V48.35 C30.74,33.49 52.06,33.49 54,48.35 V70.96 M54,48.35 C55.94,33.49 77.26,33.49 77.26,48.35 V70.96"
+        android:strokeColor="@color/ic_launcher_mark" android:strokeWidth="8.4"
         android:strokeLineCap="round" android:strokeLineJoin="round" />
 </vector>

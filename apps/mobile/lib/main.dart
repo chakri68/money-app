@@ -4,6 +4,7 @@ import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:material_ui/material_ui.dart';
 
 import 'app/device_pages.dart';
+import 'app/fonts.dart';
 import 'app/jobs/job_kind.dart';
 import 'app/links.dart';
 import 'app/security/app_lock.dart';
@@ -20,6 +21,7 @@ import 'capture/process_queue.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  registerFontLicences();
   // The app lock (T15) over the UI engine's settings; a setting the privacy
   // tile writes in Kotlin reaches the screens through the same Prefs.
   final prefs = prefsOf(const CaptureApi());

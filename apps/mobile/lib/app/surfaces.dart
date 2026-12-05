@@ -2,6 +2,7 @@ import 'dart:ui' show ImageFilter;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'motion.dart';
 import 'theme.dart';
 
 /// Surfaces (2026-12-03 restyle): content sits on solid [Surface] cards with
@@ -128,7 +129,7 @@ class TopBar extends StatelessWidget {
             Expanded(
               child: AnimatedOpacity(
                 opacity: showTitle ? 1 : 0,
-                duration: const Duration(milliseconds: 160),
+                duration: Motion.of(context, Motion.fast),
                 child: Text(
                   title ?? '',
                   style: Theme.of(context).textTheme.titleMedium,
@@ -151,7 +152,7 @@ class TopBar extends StatelessWidget {
           child: IgnorePointer(
             child: AnimatedOpacity(
               opacity: scrolled ? 1 : 0,
-              duration: const Duration(milliseconds: 160),
+              duration: Motion.of(context, Motion.fast),
               child: Frosted(
                 border: Border(bottom: BorderSide(color: c.border)),
                 child: const SizedBox.expand(),
@@ -214,8 +215,8 @@ class FrostedNavBar extends StatelessWidget {
                           customBorder: const StadiumBorder(),
                           onTap: () => onSelect(i),
                           child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 200),
-                            curve: Curves.easeOutCubic,
+                            duration: Motion.of(context, Motion.fast),
+                            curve: Motion.enter,
                             padding: const EdgeInsets.symmetric(vertical: 7),
                             decoration: ShapeDecoration(
                               shape: const StadiumBorder(),

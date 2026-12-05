@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- AppColors.dark (lib/app/theme.dart); see values/colors.xml. -->
 <resources>
-    <color name="money_card">#FF17191C</color>
-    <color name="money_raised">#FF202327</color>
-    <color name="money_border">#FF272A2F</color>
-    <color name="money_text">#FFF2F3F5</color>
-    <color name="money_muted">#FF9BA1A8</color>
-    <color name="money_accent">#FF2BD47D</color>
-    <color name="money_on_accent">#FF03150B</color>
+    <color name="money_card">#FF202720</color>
+    <color name="money_raised">#FF2A342B</color>
+    <color name="money_border">#FF465247</color>
+    <color name="money_text">#FFF6F4EC</color>
+    <color name="money_muted">#FFAAB5A9</color>
+    <color name="money_accent">#FFDDF58A</color>
+    <color name="money_on_accent">#FF202A20</color>
 </resources>

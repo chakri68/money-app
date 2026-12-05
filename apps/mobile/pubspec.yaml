@@ -74,6 +74,19 @@ flutter:
   assets:
     - assets/llm_selftest.jsonl
     - assets/ask_selftest.jsonl
+    # The bundled fonts' licences (SIL OFL), shown in Settings → licences.
+    - assets/fonts/manrope/OFL.txt
+    - assets/fonts/geist/OFL.txt
+
+  # Manrope (display, headings, titles) and Geist (body, labels): variable
+  # fonts, SIL OFL 1.1. The engine sets the wght axis from FontWeight.
+  fonts:
+    - family: Manrope
+      fonts:
+        - asset: assets/fonts/manrope/Manrope-Variable.ttf
+    - family: Geist
+      fonts:
+        - asset: assets/fonts/geist/Geist-Variable.ttf
 
   # To add assets to your application, add an assets section, like this:
   # assets:

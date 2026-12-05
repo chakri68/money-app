@@ -195,7 +195,7 @@ class OverviewPage extends StatelessWidget {
               icon: Icons.south_west,
               label: 'Income',
               minor: data.incomeMinor,
-              color: c.accent,
+              color: c.positive,
               credit: true,
             ),
           ),

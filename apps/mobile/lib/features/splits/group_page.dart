@@ -428,7 +428,7 @@ class _Header extends StatelessWidget {
                 ? Icons.north_east
                 : Icons.check,
             color: net > 0
-                ? c.accent
+                ? c.positive
                 : net < 0
                 ? c.negative
                 : c.muted,
@@ -620,7 +620,7 @@ class _LineRow extends StatelessWidget {
     final (text, color, settleLabel) = l.youPay
         ? ('You pay ${l.to!.name}', c.negative, 'Mark paid')
         : l.youGet
-        ? ('${l.from!.name} pays you', c.accent, 'Mark received')
+        ? ('${l.from!.name} pays you', c.positive, 'Mark received')
         : ('${l.from!.name} pays ${l.to!.name}', c.muted, 'Mark settled');
     final mine = l.youPay || l.youGet;
     return Padding(

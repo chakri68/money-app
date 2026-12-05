@@ -192,7 +192,7 @@ class _DeviceShellState extends State<DeviceShell> {
       ),
       MoneyView(
         model: _money,
-        title: 'Splits',
+        title: 'Spaces',
         builder: (_, data) => SplitsPage(
           people: data.people,
           txns: data.txns,

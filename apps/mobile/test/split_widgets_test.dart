@@ -401,7 +401,7 @@ void main() {
     // Let "Split saved." go.
     await t.pump(const Duration(seconds: 5));
     await t.pumpAndSettle();
-    await t.tap(find.descendant(of: find.byType(FrostedNavBar), matching: find.text('Splits')));
+    await t.tap(find.descendant(of: find.byType(FrostedNavBar), matching: find.text('Spaces')));
     await t.pumpAndSettle();
     await t.scrollUntilVisible(find.text('Kabir'), 200, scrollable: find.byType(Scrollable).first);
     final kabir = find.ancestor(of: find.text('Kabir'), matching: find.byType(Surface)).first;

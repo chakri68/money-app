@@ -34,7 +34,7 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Splits'));
+    await tester.tap(find.text('Spaces'));
     await tester.pumpAndSettle();
     // The core build has no ledger, so Splits shows the unavailable state too.
     expect(find.text('No ledger in this build'), findsWidgets);

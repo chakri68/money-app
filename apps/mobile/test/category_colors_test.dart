@@ -10,13 +10,26 @@ double _contrast(Color a, Color b) {
 }
 
 void main() {
-  test('in dark mode every category icon reaches 3:1 on its tint, on cards and raised tiles', () {
-    const c = AppColors.dark;
-    for (final cat in Category.values) {
-      final colour = cat.darkColor ?? cat.color;
-      for (final under in [c.card, c.raised]) {
-        final tint = Color.alphaBlend(c.tint(colour), under);
-        expect(_contrast(colour, tint), greaterThanOrEqualTo(3), reason: cat.name);
+  for (final (c, dark) in [(AppColors.light, false), (AppColors.dark, true)]) {
+    test('${c.brightness.name}: every category icon reaches 3:1 on its tint, on cards and raised tiles', () {
+      for (final cat in Category.values) {
+        final colour = dark ? cat.darkColor ?? cat.color : cat.color;
+        for (final under in [c.card, c.raised]) {
+          final tint = Color.alphaBlend(c.tint(colour), under);
+          expect(_contrast(colour, tint), greaterThanOrEqualTo(3), reason: cat.name);
+        }
+      }
+    });
+  }
+
+  test('categories stay distinct: no two (but transfers and other) share a colour', () {
+    for (final dark in [false, true]) {
+      final seen = <Color, Category>{};
+      for (final cat in Category.values) {
+        if (cat == Category.other) continue;
+        final colour = dark ? cat.darkColor ?? cat.color : cat.color;
+        expect(seen.containsKey(colour), isFalse, reason: '${cat.name} = ${seen[colour]?.name}');
+        seen[colour] = cat;
       }
     }
   });

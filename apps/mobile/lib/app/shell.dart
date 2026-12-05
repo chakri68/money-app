@@ -15,7 +15,7 @@ typedef ShellPages = List<Widget> Function(void Function(int tab) go);
 const _tabs = [
   (Icons.space_dashboard_outlined, Icons.space_dashboard, 'Overview'),
   (Icons.receipt_long_outlined, Icons.receipt_long, 'Activity'),
-  (Icons.call_split_outlined, Icons.call_split, 'Splits'),
+  (Icons.workspaces_outlined, Icons.workspaces, 'Spaces'),
   (Icons.inbox_outlined, Icons.inbox, 'Review'),
 ];
 

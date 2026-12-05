@@ -21,16 +21,16 @@ export 'groups.dart' show GroupView, PersonGroupLine;
 /// `money_source.dart`), from sample data in the web preview (`lib/preview/`).
 
 enum Category {
-  food('Food', Icons.restaurant, CategoryColors.food),
-  groceries('Groceries', Icons.local_grocery_store, CategoryColors.groceries),
-  transport('Transport', Icons.directions_car, CategoryColors.transport),
-  shopping('Shopping', Icons.shopping_bag, CategoryColors.shopping),
-  bills('Bills', Icons.receipt, CategoryColors.bills),
-  subscriptions('Subscriptions', Icons.autorenew, CategoryColors.subscriptions),
+  food('Food', Icons.restaurant, CategoryColors.food, CategoryColors.foodDark),
+  groceries('Groceries', Icons.local_grocery_store, CategoryColors.groceries, CategoryColors.groceriesDark),
+  transport('Transport', Icons.directions_car, CategoryColors.transport, CategoryColors.transportDark),
+  shopping('Shopping', Icons.shopping_bag, CategoryColors.shopping, CategoryColors.shoppingDark),
+  bills('Bills', Icons.receipt, CategoryColors.bills, CategoryColors.billsDark),
+  subscriptions('Subscriptions', Icons.autorenew, CategoryColors.subscriptions, CategoryColors.subscriptionsDark),
   investments('Investments', Icons.trending_up, CategoryColors.investments, CategoryColors.investmentsDark),
-  transfers('Transfers', Icons.swap_horiz, CategoryColors.transfers),
-  income('Income', Icons.south_west, CategoryColors.income),
-  other('Other', Icons.more_horiz, CategoryColors.other);
+  transfers('Transfers', Icons.swap_horiz, CategoryColors.transfers, CategoryColors.transfersDark),
+  income('Income', Icons.south_west, CategoryColors.income, CategoryColors.incomeDark),
+  other('Other', Icons.more_horiz, CategoryColors.other, CategoryColors.otherDark);
 
   const Category(this.label, this.icon, this.color, [this.darkColor]);
   final String label;

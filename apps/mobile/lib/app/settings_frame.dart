@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'motion.dart';
 import 'surfaces.dart';
 import 'theme.dart';
 
@@ -49,17 +50,19 @@ class _SettingsFrameState extends State<SettingsFrame> {
   }
 
   Future<void> _scrollToFocus() async {
+    final scroll = Motion.of(context, Motion.standard);
+    final settle = Motion.of(context, Motion.fast);
     // Sections above it read their settings first (their height changes).
     await Future<void>.delayed(const Duration(milliseconds: 300));
     for (var step = 0; step < 40 && mounted && _scroll.hasClients; step++) {
       final c = widget.focus?.currentContext;
       if (c != null && c.mounted) {
-        await Scrollable.ensureVisible(c, duration: const Duration(milliseconds: 300), alignment: 0.02);
+        await Scrollable.ensureVisible(c, duration: scroll, alignment: 0.02);
         // Once more, in case a section above it grew meanwhile (a late read).
         await Future<void>.delayed(const Duration(milliseconds: 300));
         final again = widget.focus?.currentContext;
         if (again != null && again.mounted) {
-          await Scrollable.ensureVisible(again, duration: const Duration(milliseconds: 200), alignment: 0.02);
+          await Scrollable.ensureVisible(again, duration: settle, alignment: 0.02);
         }
         return;
       }

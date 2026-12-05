@@ -1,0 +1,78 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:money_app/app/theme.dart';
+
+/// WCAG 2 contrast of every text-on-surface pairing the tokens define, in
+/// both themes (guide §4): 4.5:1 for text, 3:1 for non-text ([AppColors.faint]
+/// placeholders and outlines). Translucent fills are composited over the
+/// surfaces they sit on. Adjust the tokens, never a screen, to pass.
+double contrast(Color a, Color b) {
+  final la = a.computeLuminance();
+  final lb = b.computeLuminance();
+  return (la > lb ? la + 0.05 : lb + 0.05) / (la > lb ? lb + 0.05 : la + 0.05);
+}
+
+void main() {
+  for (final c in [AppColors.light, AppColors.dark]) {
+    final name = c.brightness.name;
+    final surfaces = {'background': c.background, 'card': c.card, 'raised': c.raised};
+    final chromes = {'chrome': Color.alphaBlend(c.chrome, c.background), 'sheet': Color.alphaBlend(c.sheet, c.background)};
+
+    void atLeast(double min, String fg, Color f, String bg, Color b) {
+      expect(contrast(f, b), greaterThanOrEqualTo(min), reason: '$name: $fg on $bg is ${contrast(f, b).toStringAsFixed(2)}');
+    }
+
+    test('$name: text and muted text on every surface and on chrome', () {
+      for (final s in {...surfaces, ...chromes}.entries) {
+        atLeast(4.5, 'text', c.text, s.key, s.value);
+        atLeast(4.5, 'muted', c.muted, s.key, s.value);
+      }
+    });
+
+    test('$name: status colours (negative, positive, attention, accent) on every surface', () {
+      for (final s in surfaces.entries) {
+        atLeast(4.5, 'negative', c.negative, s.key, s.value);
+        atLeast(4.5, 'positive', c.positive, s.key, s.value);
+        atLeast(4.5, 'attention', c.attention, s.key, s.value);
+        // The accent is text in places (a text button, "Review").
+        atLeast(4.5, 'accent', c.accent, s.key, s.value);
+      }
+    });
+
+    test('$name: text on the filled surfaces', () {
+      atLeast(4.5, 'onAccent', c.onAccent, 'accent', c.accent);
+      atLeast(4.5, 'onBrand', c.onBrand, 'brand', c.brand);
+      atLeast(4.5, 'onIntelligence', c.onIntelligence, 'intelligence', c.intelligence);
+    });
+
+    test('$name: text on the soft tints, over a card and over chrome', () {
+      for (final under in {'card': c.card, 'chrome': chromes['chrome']!}.entries) {
+        atLeast(4.5, 'onAccentSoft', c.onAccentSoft, 'accentSoft/${under.key}', Color.alphaBlend(c.accentSoft, under.value));
+        atLeast(
+          4.5,
+          'onNegativeSoft',
+          c.onNegativeSoft,
+          'negativeSoft/${under.key}',
+          Color.alphaBlend(c.negativeSoft, under.value),
+        );
+      }
+    });
+
+    test('$name: faint (placeholders, outlines, the sheet handle) reaches 3:1', () {
+      for (final s in surfaces.entries) {
+        atLeast(3, 'faint', c.faint, s.key, s.value);
+      }
+    });
+
+    test('$name: the snackbar (inverted in light) and its action', () {
+      final theme = buildTheme(c.brightness).snackBarTheme;
+      atLeast(4.5, 'snackbar text', theme.contentTextStyle!.color!, 'snackbar', theme.backgroundColor!);
+      atLeast(4.5, 'snackbar action', theme.actionTextColor!, 'snackbar', theme.backgroundColor!);
+    });
+  }
+
+  test('pear is never text on paper: the light accent is forest, not the brand', () {
+    expect(AppColors.light.accent, isNot(AppColors.light.brand));
+    expect(contrast(AppColors.light.brand, AppColors.light.background), lessThan(3));
+  });
+}

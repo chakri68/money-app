@@ -43,7 +43,7 @@ class AiReadCard extends StatelessWidget {
             },
       child: const Text('Read now'),
     );
-    return Card.outlined(
+    return Card(
       margin: EdgeInsets.zero,
       child: Padding(
         padding: const EdgeInsets.all(16),

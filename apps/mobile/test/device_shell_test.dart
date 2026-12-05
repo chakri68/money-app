@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:money_app/app/prefs.dart';
 import 'package:money_app/app/device_pages.dart';
+import 'package:money_app/app/controls.dart';
 import 'package:money_app/app/surfaces.dart';
 import 'package:money_app/app/theme.dart';
 import 'package:money_app/capture/capture_api.dart';
@@ -229,7 +230,7 @@ void main() {
     expect((await t.runAsync(() => store!.userDecision('sms:4'))), const NotPayment());
 
     // Undo from the settled list: back in review.
-    final settledUndo = find.descendant(of: find.byType(ListTile), matching: find.text('Undo'));
+    final settledUndo = find.descendant(of: find.byType(ListRow), matching: find.text('Undo'));
     await t.ensureVisible(settledUndo);
     await t.pumpAndSettle();
     await t.tap(settledUndo);

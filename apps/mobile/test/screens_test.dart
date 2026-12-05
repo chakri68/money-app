@@ -7,6 +7,7 @@ import 'package:money_app/app/money_view.dart';
 import 'package:money_app/app/shell.dart';
 import 'package:money_app/app/snapshot.dart';
 import 'package:money_app/app/surfaces.dart';
+import 'package:money_app/app/controls.dart';
 import 'package:money_app/app/theme.dart';
 import 'package:money_app/features/activity/transactions_page.dart';
 import 'package:money_app/features/budgets/budget_widgets.dart';
@@ -50,10 +51,24 @@ void main() {
       expect(find.text('Nothing matches.'), findsNothing);
     });
 
-    testWidgets('Review is all clear', (t) async {
+    testWidgets("Review with an empty queue says you're all caught up, once", (t) async {
       await show(t, ReviewPage(items: empty.review));
-      expect(find.text('All clear.'), findsOneWidget);
-      expect(find.text('Nothing to check'), findsOneWidget);
+      expect(find.text("You're all caught up."), findsOneWidget);
+      expect(find.byKey(const ValueKey('review-empty')), findsOneWidget);
+      // No count line over it: the card says it.
+      expect(find.textContaining('to check'), findsNothing);
+      expect(find.textContaining('Nothing needs you'), findsNothing);
+    });
+
+    testWidgets('Review is not "caught up" while anything waits, even with nothing to check', (t) async {
+      const waiting = ReviewItem(id: 'sms:1', kind: ReviewKind.waiting, title: 'Not read yet', detail: 'Waits.');
+      const held = ReviewItem(id: 'sms:2', kind: ReviewKind.held, title: 'Maybe not completed', detail: 'Held.');
+      await show(t, const ReviewPage(items: [waiting]));
+      expect(find.text("You're all caught up."), findsNothing);
+      expect(find.text('Nothing needs you now. 1 waiting for the model.'), findsOneWidget);
+      await show(t, const ReviewPage(items: [held]));
+      expect(find.text("You're all caught up."), findsNothing);
+      expect(find.text('Nothing needs you now.'), findsOneWidget);
     });
 
     testWidgets('Splits shows its empty state', (t) async {
@@ -417,9 +432,9 @@ void main() {
       expect(find.text('No ledger in this build'), findsOneWidget);
       expect(find.text('Try again'), findsNothing);
       expect(find.byTooltip('Settings'), findsOneWidget);
-      // Not good news: a muted icon, not the accent.
-      final c = AppColors.of(t.element(find.byIcon(Icons.cloud_off_outlined)));
-      expect(t.widget<Icon>(find.byIcon(Icons.cloud_off_outlined)).color, c.muted);
+      // Not good news: the app's mark (UI-3b), not an accent "all clear" icon.
+      expect(find.byType(AppMark), findsOneWidget);
+      expect(find.byIcon(Icons.cloud_off_outlined), findsNothing);
     });
 
     testWidgets('loading', (t) async {

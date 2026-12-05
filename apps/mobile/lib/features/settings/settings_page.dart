@@ -6,6 +6,7 @@ import 'package:money_domain/money_domain.dart';
 import 'package:money_ingestion/money_ingestion.dart';
 
 import '../../app/backup/backup_section.dart';
+import '../../app/controls.dart';
 import '../../app/nudges/notifications_section.dart';
 import '../../app/routes.dart';
 import '../../app/security/app_lock.dart';
@@ -219,7 +220,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   child: const Text('Allow SMS access'),
                 ),
               if (s.smsGranted)
-                OutlinedButton(
+                TonalButton(
                   onPressed: _busy
                       ? null
                       : () => _run(() async {
@@ -227,7 +228,7 @@ class _SettingsPageState extends State<SettingsPage> {
                             return 'Scanned ${r.scanned} SMS · '
                                 '${r.candidates} from bank · ${r.added} new';
                           }),
-                  child: Text(_trackFrom == null ? 'Import past messages' : 'Import since ${dayLabel(_trackFrom!)}'),
+                  label: _trackFrom == null ? 'Import past messages' : 'Import since ${dayLabel(_trackFrom!)}',
                 ),
             ]),
             if (_trackFrom != null) ...[
@@ -259,7 +260,7 @@ class _SettingsPageState extends State<SettingsPage> {
           jobs: widget.session.jobLog,
         ),
         if (s != null && s.supported) ...[
-          const SectionTitle('Reading'),
+          const SectionHeading('Reading'),
           ModelCard(api: _api, jobs: _jobs, onChanged: _refresh),
           const SizedBox(height: 16),
           AiReadCard(
@@ -268,7 +269,7 @@ class _SettingsPageState extends State<SettingsPage> {
             hasModel: _hasModel,
             review: _items.where((i) => i.$2.status == ObservationStatus.needsReview).length,
           ),
-          const SectionTitle('Formats'),
+          const SectionHeading('Formats'),
           FormatsCard(
             key: ValueKey(_formats.length),
             api: _api,

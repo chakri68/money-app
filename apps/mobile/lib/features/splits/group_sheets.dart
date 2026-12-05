@@ -36,8 +36,6 @@ class _SheetBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final t = Theme.of(context).textTheme;
-    final c = AppColors.of(context);
     return DraggableScrollableSheet(
       expand: false,
       initialChildSize: 0.85,
@@ -51,12 +49,7 @@ class _SheetBody extends StatelessWidget {
                 controller: scroll,
                 padding: const EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.lg),
                 children: [
-                  const SheetHandle(),
-                  Text(title, style: t.titleLarge),
-                  if (subtitle != null) ...[
-                    const SizedBox(height: Space.xs),
-                    Text(subtitle!, style: t.bodyMedium?.copyWith(color: c.muted)),
-                  ],
+                  SheetHeader(title: title, subtitle: subtitle == null ? null : Text(subtitle!)),
                   ...children,
                 ],
               ),

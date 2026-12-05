@@ -72,7 +72,7 @@ class BudgetsView extends StatelessWidget {
             style: t.bodyMedium?.copyWith(color: c.muted),
           ),
         ),
-        const SectionTitle('This month'),
+        const SectionHeading('This month'),
         Surface(
           key: const ValueKey('budget-total'),
           padding: const EdgeInsets.all(Space.xl),
@@ -117,7 +117,7 @@ class BudgetsView extends StatelessWidget {
                   ],
                 ),
         ),
-        const SectionTitle('By category'),
+        const SectionHeading('By category'),
         Surface(
           padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.xs),
           child: RowGroup(
@@ -351,7 +351,7 @@ class BudgetsSettingsSection extends StatelessWidget {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const SectionTitle('Budgets'),
+              const SectionHeading('Budgets'),
               Surface(
                 key: const ValueKey('settings-budgets'),
                 onTap: onOpen,

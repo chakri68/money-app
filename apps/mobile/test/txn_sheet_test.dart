@@ -133,7 +133,7 @@ void main() {
     expect(inSheet(find.text('Verified')), findsWidgets);
     // No last 4 digits: the linked message names a card.
     expect(inSheet(find.text('Test Bank card')), findsOneWidget);
-    expect(inSheet(find.text('Not named')), findsNothing);
+    expect(inSheet(find.text('Account not named')), findsNothing);
   });
 
   testWidgets('the date and the account sit under the amount; an unnamed account says so', (t) async {

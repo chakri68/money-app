@@ -15,6 +15,10 @@ import 'theme.dart';
 /// ring on focus); switches are the theme's. On a sheet all of them take
 /// the fills of what they sit on by themselves (`fillOn`).
 
+/// Text is set large (over 1.3×): rows stack their parts instead of
+/// squeezing them side by side (DetailRow, Spaces' cards and rows).
+bool largeText(BuildContext context) => MediaQuery.textScalerOf(context).scale(16) / 16 > 1.3;
+
 /// A secondary action: a tonal pill one step off what it sits on ([fillOn]:
 /// raised on a sheet or in a card, card on the page or in a raised group)
 /// with text-coloured label and icon. [expand] fills the width.
@@ -189,7 +193,7 @@ class DetailRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final c = AppColors.of(context);
-    final stacked = MediaQuery.textScalerOf(context).scale(16) / 16 > 1.3;
+    final stacked = largeText(context);
     final labelText = Text(label, style: t.bodyMedium?.copyWith(color: c.muted));
     final valueStyle = t.bodyMedium?.copyWith(fontWeight: FontWeight.w500);
     final value = switch (this.value) {
@@ -307,5 +311,204 @@ class GroupedRows extends StatelessWidget {
     radius: Radii.card,
     padding: EdgeInsets.symmetric(horizontal: horizontalPadding, vertical: Space.xs),
     child: RowGroup(indent: indent, children: children),
+  );
+}
+
+/// A person's initial on a round tint of [color] (muted by default; the
+/// owner in the accent, someone who owes you in positive): the one avatar
+/// for people in Spaces, a group's members and its balances (UI-3b).
+class PersonAvatar extends StatelessWidget {
+  const PersonAvatar(this.name, {super.key, this.color, this.size = Sizes.avatar});
+  final String name;
+  final Color? color;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AppColors.of(context);
+    final color = this.color ?? c.muted;
+    final t = Theme.of(context).textTheme;
+    final style = (size < 32 ? t.labelMedium : t.titleSmall)?.copyWith(color: color, fontWeight: FontWeight.w700);
+    return SizedBox.square(
+      dimension: size,
+      child: DecoratedBox(
+        decoration: BoxDecoration(shape: BoxShape.circle, color: c.tint(color)),
+        // The initial never grows past its disc at large text.
+        child: Center(
+          child: MediaQuery.withNoTextScaling(
+            child: Text(name.trim().isEmpty ? '?' : name.trim().characters.first.toUpperCase(), style: style),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Up to [max] people's avatars overlapping in a row, then "+N" (a space's
+/// members on its card). Each disc is ringed in [ring] (what it sits on) so
+/// they read apart. Read as "[names] and N more".
+class AvatarStack extends StatelessWidget {
+  const AvatarStack({super.key, required this.names, this.max = 4, this.size = Sizes.avatarSmall, this.ring});
+  final List<String> names;
+  final int max;
+  final double size;
+
+  /// The fill under the stack; defaults to [AppColors.card].
+  final Color? ring;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AppColors.of(context);
+    final shown = names.take(max).toList();
+    final more = names.length - shown.length;
+    final step = size * 0.7;
+    final count = shown.length + (more > 0 ? 1 : 0);
+    if (count == 0) return const SizedBox.shrink();
+    Widget ringed(Widget child) => Container(
+      padding: const EdgeInsets.all(Space.xxs),
+      decoration: BoxDecoration(shape: BoxShape.circle, color: ring ?? c.card),
+      child: child,
+    );
+    final outer = size + Space.xxs * 2;
+    return Semantics(
+      label: [shown.join(', '), if (more > 0) 'and $more more'].join(' '),
+      child: ExcludeSemantics(
+        child: SizedBox(
+          width: outer + step * (count - 1),
+          height: outer,
+          child: Stack(
+            children: [
+              for (final (i, n) in shown.indexed)
+                Positioned(
+                  left: step * i,
+                  child: ringed(PersonAvatar(n, size: size)),
+                ),
+              if (more > 0)
+                Positioned(
+                  left: step * shown.length,
+                  child: ringed(
+                    SizedBox.square(
+                      dimension: size,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(shape: BoxShape.circle, color: c.raised),
+                        child: Center(
+                          child: MediaQuery.withNoTextScaling(
+                            child: Text(
+                              '+$more',
+                              style: Theme.of(context).textTheme.labelSmall?.copyWith(color: c.text),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A space's cover badge: its icon in its cover [hue] on that hue's tint, a
+/// rounded square like a category badge.
+class CoverBadge extends StatelessWidget {
+  const CoverBadge({super.key, required this.hue, this.icon = Icons.groups_2_outlined, this.size = Sizes.avatar});
+  final Color hue;
+  final IconData icon;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    width: size,
+    height: size,
+    decoration: BoxDecoration(
+      color: AppColors.of(context).tint(hue),
+      borderRadius: BorderRadius.circular(Radii.avatar * size / Sizes.avatar),
+    ),
+    child: Icon(icon, size: size * 0.5, color: hue),
+  );
+}
+
+/// The `m` monogram (guide §3): two arches in [AppColors.onBrand] on a
+/// pear ([AppColors.brand]) rounded square, as the launcher icon draws it.
+/// Decorative: read by its [semanticLabel] only when given.
+class AppMark extends StatelessWidget {
+  const AppMark({super.key, this.size = 56, this.semanticLabel});
+  final double size;
+  final String? semanticLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AppColors.of(context);
+    final mark = Container(
+      width: size,
+      height: size,
+      decoration: BoxDecoration(color: c.brand, borderRadius: BorderRadius.circular(size * 0.3)),
+      child: CustomPaint(painter: _MonogramPainter(c.onBrand)),
+    );
+    return semanticLabel == null
+        ? ExcludeSemantics(child: mark)
+        : Semantics(label: semanticLabel, image: true, child: mark);
+  }
+}
+
+/// The launcher's `m` path (`ic_launcher_foreground.xml`, a 108 grid) drawn
+/// at the square's size, a little larger than in the adaptive icon's safe
+/// zone.
+class _MonogramPainter extends CustomPainter {
+  const _MonogramPainter(this.color);
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // The mark spans 30.74–77.26 × 37.2–70.96 of 108; scale it to 62% of
+    // the square's width, centred.
+    const left = 30.74, right = 77.26, top = 37.2, bottom = 70.96;
+    final scale = size.width * 0.62 / (right - left);
+    canvas
+      ..save()
+      ..translate(
+        (size.width - (right - left) * scale) / 2 - left * scale,
+        (size.height - (bottom - top) * scale) / 2 - top * scale,
+      )
+      ..scale(scale);
+    final path = Path()
+      ..moveTo(30.74, 70.96)
+      ..lineTo(30.74, 48.35)
+      ..cubicTo(30.74, 33.49, 52.06, 33.49, 54, 48.35)
+      ..lineTo(54, 70.96)
+      ..moveTo(54, 48.35)
+      ..cubicTo(55.94, 33.49, 77.26, 33.49, 77.26, 48.35)
+      ..lineTo(77.26, 70.96);
+    canvas
+      ..drawPath(
+        path,
+        Paint()
+          ..color = color
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 8.4
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round,
+      )
+      ..restore();
+  }
+
+  @override
+  bool shouldRepaint(_MonogramPainter old) => old.color != color;
+}
+
+/// The `money.` wordmark ([wordmarkStyle]) at [size]; read as "Money".
+class Wordmark extends StatelessWidget {
+  const Wordmark({super.key, this.size = 24});
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    label: 'Money',
+    child: ExcludeSemantics(
+      child: Text('money.', style: wordmarkStyle(context).copyWith(fontSize: size)),
+    ),
   );
 }

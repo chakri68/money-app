@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
+import '../../app/controls.dart';
 import '../../app/paybacks.dart';
 import '../../app/reminders.dart' show SplitReminder;
 import '../../app/snapshot.dart';
@@ -186,16 +187,16 @@ class _PaybacksCardState extends State<PaybacksCard> {
             child: const Text('Not for splits'),
           ),
           if (exact && (x.groupId == null || line != null))
-            FilledButton.tonal(
+            TonalButton(
               key: ValueKey('payback-settle-${x.creditId}'),
               onPressed: _busy != null ? null : () => line != null ? _inGroup(x, line) : _apply(x, x.matches),
-              child: Text('Settle ${x.about}', maxLines: 1, overflow: TextOverflow.ellipsis),
+              label: 'Settle ${x.about}',
             )
           else
-            FilledButton.tonal(
+            TonalButton(
               key: ValueKey('payback-settle-${x.creditId}'),
               onPressed: _busy != null || (_open.isEmpty && _lines.isEmpty) ? null : () => _choose(x),
-              child: const Text('Apply…'),
+              label: 'Apply…',
             ),
         ],
       ],
@@ -251,14 +252,15 @@ class _PaybackRow extends StatelessWidget {
               ),
               if (amountMinor case final a?) ...[
                 const SizedBox(width: Space.sm),
-                Amount(a, paiseIfAny: true, style: t.bodyMedium),
+                // Money they sent: coming in.
+                Amount(a, paiseIfAny: true, credit: true, style: rowAmountStyle(context)),
               ],
             ],
           ),
           if (actions.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.only(top: Space.xs),
-              child: Wrap(alignment: WrapAlignment.end, spacing: Space.xs, children: actions),
+              padding: const EdgeInsets.only(top: Space.sm, left: 36 + Space.md),
+              child: Wrap(alignment: WrapAlignment.end, spacing: Space.sm, runSpacing: Space.sm, children: actions),
             ),
         ],
       ),

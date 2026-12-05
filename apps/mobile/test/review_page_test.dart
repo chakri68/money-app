@@ -1,6 +1,7 @@
 // All data in this file is synthetic test data, not real messages.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:money_app/app/controls.dart';
 import 'package:money_app/app/surfaces.dart';
 import 'package:money_app/app/review_actions.dart';
 import 'package:money_app/app/snapshot.dart';
@@ -106,10 +107,15 @@ void main() {
     expect(actions.calls.last, 'settle email:1 Settlement(notPayment)');
   });
 
-  testWidgets('buttons sit at the right of the card', (t) async {
+  testWidgets('the actions share one row: Not a payment (tonal) then It\'s a payment (primary) at the right', (t) async {
     await show(t, ReviewPage(items: [duplicate], actions: FakeActions()));
-    expect(t.getTopRight(find.text("It's a payment")).dx, greaterThan(412 * 0.75));
-    expect(t.getTopLeft(find.text('Not a payment')).dx, greaterThan(412 * 0.3));
+    final payment = find.widgetWithText(FilledButton, "It's a payment");
+    final notPayment = find.widgetWithText(FilledButton, 'Not a payment');
+    expect(t.getTopRight(payment).dx, greaterThan(412 * 0.85));
+    expect(t.getTopRight(notPayment).dx, lessThan(t.getTopLeft(payment).dx));
+    expect(t.getTopLeft(notPayment).dy, t.getTopLeft(payment).dy);
+    expect(find.ancestor(of: find.text('Not a payment'), matching: find.byType(TonalButton)), findsOneWidget);
+    expect(t.getSize(payment).height, greaterThanOrEqualTo(48));
   });
 
   testWidgets('an item back in review under your decision offers "Undo your decision"', (t) async {
@@ -142,7 +148,7 @@ void main() {
     await t.tap(find.text('Not a payment'));
     await t.pumpAndSettle();
     expect(find.text("Couldn't save. Try again."), findsOneWidget);
-    final button = t.widget<OutlinedButton>(find.widgetWithText(OutlinedButton, 'Not a payment'));
+    final button = t.widget<FilledButton>(find.widgetWithText(FilledButton, 'Not a payment'));
     expect(button.onPressed, isNotNull);
   });
 

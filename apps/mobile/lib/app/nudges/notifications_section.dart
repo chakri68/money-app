@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../features/quick_labels/quick_labels_page.dart' show showQuickLabels;
+import '../controls.dart';
 import '../digest.dart' show digestSumsUpPreviousDay;
 import '../jobs/job_kind.dart';
 import '../jobs/job_runner.dart';
@@ -303,15 +304,11 @@ class _NotificationsSectionState extends State<NotificationsSection> {
             style: t.bodySmall?.copyWith(color: muted),
           ),
           const SizedBox(height: Space.md),
-          SegmentedButton<DigestCadence?>(
-            showSelectedIcon: false,
-            segments: const [
-              ButtonSegment(value: null, label: Text('Off')),
-              ButtonSegment(value: DigestCadence.daily, label: Text('Daily')),
-              ButtonSegment(value: DigestCadence.weekly, label: Text('Weekly')),
-            ],
-            selected: {on ? schedule.cadence : null},
-            onSelectionChanged: (s) => _setDigest(schedule, s.first),
+          SegmentedControl<DigestCadence?>(
+            expand: true,
+            segments: const [(null, 'Off'), (DigestCadence.daily, 'Daily'), (DigestCadence.weekly, 'Weekly')],
+            selected: on ? schedule.cadence : null,
+            onChanged: (c) => _setDigest(schedule, c),
           ),
           if (on) ...[
             const SizedBox(height: Space.md),

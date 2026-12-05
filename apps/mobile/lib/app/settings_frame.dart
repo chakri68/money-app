@@ -16,8 +16,19 @@ class SettingsFrame extends StatefulWidget {
     this.title = 'Settings',
     this.actions = const [],
     this.focus,
+    this.largeTitle = true,
+    this.header,
   });
   final List<Widget> children;
+
+  /// The page's title large above its content (UI-3b: Manrope, as the
+  /// tabs' titles), the top bar's own title fading in once it scrolls away.
+  /// False: the top bar shows the title all along.
+  final bool largeTitle;
+
+  /// In place of the large title (a group's cover header); it should name
+  /// the page itself.
+  final Widget? header;
 
   /// A section to scroll to on open (a `money://settings/<section>` link):
   /// the key of one of [children]. The list builds lazily, so it steps down
@@ -75,7 +86,11 @@ class _SettingsFrameState extends State<SettingsFrame> {
 
   bool _onScroll(ScrollNotification n) {
     final offset = pageScrollOffset(n);
-    if (offset != null && (offset > 4) != (_offset > 4)) setState(() => _offset = offset);
+    // Rebuilt only when the bar changes: it frosts past 4, and the large
+    // title's place in it shows past 56 (TopBar).
+    if (offset != null && ((offset > 4) != (_offset > 4) || (offset > 56) != (_offset > 56))) {
+      setState(() => _offset = offset);
+    }
     return false;
   }
 
@@ -89,7 +104,7 @@ class _SettingsFrameState extends State<SettingsFrame> {
         child: TopBar(
           offset: _offset,
           title: widget.title,
-          alwaysTitle: true,
+          alwaysTitle: !widget.largeTitle,
           height: kToolbarHeight,
           leading: Navigator.canPop(context) ? const BackButton() : null,
           actions: widget.actions,
@@ -101,7 +116,10 @@ class _SettingsFrameState extends State<SettingsFrame> {
           Widget list = ListView(
             controller: _scroll,
             padding: pagePadding(context, top: 0),
-            children: widget.children,
+            children: [
+              if (widget.largeTitle) widget.header ?? PageTitle(widget.title),
+              ...widget.children,
+            ],
           );
           if (widget.onRefresh != null) {
             list = RefreshIndicator(
@@ -117,23 +135,75 @@ class _SettingsFrameState extends State<SettingsFrame> {
   }
 }
 
-/// A titled group of settings on one card.
+/// A pushed page's large title (Settings, Budgets, a group without its
+/// cover): Manrope, as the tabs' titles ([PageTitle.style]), under the back
+/// button.
+class PageTitle extends StatelessWidget {
+  const PageTitle(this.title, {super.key, this.subtitle});
+  final String title;
+  final String? subtitle;
+
+  static TextStyle? style(BuildContext context) => Theme.of(context).textTheme.headlineMedium;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(Space.xs, Space.xs, Space.xs, 0),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(title, style: style(context)),
+        if (subtitle case final s?)
+          Padding(
+            padding: const EdgeInsets.only(top: Space.xxs),
+            child: Text(s, style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: AppColors.of(context).muted)),
+          ),
+      ],
+    ),
+  );
+}
+
+/// A titled group of settings on one card (UI-3b): a Manrope section
+/// heading ([SectionHeading]) over one [Surface] whose rows (switch tiles,
+/// [ListRow]s) run edge to edge inside its padding.
 class SettingsSection extends StatelessWidget {
-  const SettingsSection(this.title, {super.key, required this.children});
+  const SettingsSection(this.title, {super.key, required this.children, this.action});
   final String title;
   final List<Widget> children;
+
+  /// At the end of the heading.
+  final Widget? action;
 
   @override
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      SectionTitle(title),
+      SectionHeading(title, action: action),
       Surface(
-        padding: const EdgeInsets.all(Space.xl),
+        padding: const EdgeInsets.fromLTRB(Space.lg, Space.md, Space.lg, Space.md),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children),
       ),
     ],
   );
+}
+
+/// A settings row that changes what can't be taken back (delete, remove,
+/// forget): red text, the action's own confirmation unchanged.
+class DestructiveButton extends StatelessWidget {
+  const DestructiveButton({super.key, required this.label, this.onPressed, this.icon});
+  final String label;
+  final VoidCallback? onPressed;
+  final IconData? icon;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = TextButton.styleFrom(
+      foregroundColor: AppColors.of(context).negative,
+      minimumSize: const Size(64, Sizes.target),
+    );
+    return icon == null
+        ? TextButton(onPressed: onPressed, style: style, child: Text(label))
+        : TextButton.icon(onPressed: onPressed, style: style, icon: Icon(icon, size: 18), label: Text(label));
+  }
 }
 
 /// "Track from" date and its choices. Messages before it are kept but not

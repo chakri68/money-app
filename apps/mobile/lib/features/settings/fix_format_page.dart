@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:money_domain/money_domain.dart';
 import 'package:money_ingestion/money_ingestion.dart';
 
+import '../../app/controls.dart';
+import '../../app/settings_frame.dart';
 import '../../app/theme.dart';
 import '../../capture/ai_jobs.dart';
 import '../../capture/capture_api.dart';
@@ -205,104 +207,103 @@ class _FixFormatPageState extends State<FixFormatPage> {
       ],
     ];
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('Fix reading')),
-      body: ListView(
-        padding: const EdgeInsets.all(20),
-        children: [
-          Text('$n messages in this format. Example:', style: t.labelMedium),
-          const SizedBox(height: 6),
-          Card.outlined(
-            margin: EdgeInsets.zero,
-            child: Padding(
-              padding: const EdgeInsets.all(12),
-              child: SelectableText.rich(
-                _highlighted(body, highlights, t.bodyLarge!),
-                key: const ValueKey('message'),
-                contextMenuBuilder: _menu,
-              ),
+    return SettingsFrame(
+      title: 'Fix reading',
+      children: [
+        const SizedBox(height: Space.lg),
+        Text('$n messages in this format. Example:', style: t.labelMedium),
+        const SizedBox(height: 6),
+        Card(
+          margin: EdgeInsets.zero,
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: SelectableText.rich(
+              _highlighted(body, highlights, t.bodyLarge!),
+              key: const ValueKey('message'),
+              contextMenuBuilder: _menu,
             ),
           ),
-          if (meaning != _Meaning.notTransaction)
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Text(
-                'Something missing below? Long-press the message, drag to select it, then choose what it is.',
-                style: t.bodySmall,
-              ),
-            ),
-          const SizedBox(height: 20),
-          Text('This message is', style: t.titleSmall),
-          const SizedBox(height: 8),
-          SegmentedButton<_Meaning>(
-            segments: const [
-              ButtonSegment(value: _Meaning.moneyOut, label: Text('Money out')),
-              ButtonSegment(value: _Meaning.moneyIn, label: Text('Money in')),
-              ButtonSegment(value: _Meaning.notTransaction, label: Text('Not a payment')),
-            ],
-            selected: {meaning},
-            onSelectionChanged: (s) => setState(() => meaning = s.single),
-          ),
-          if (meaning == _Meaning.notTransaction)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Text(
-                'Offers, reminders and notices. All $n messages of this format will be ignored; '
-                'you can undo this under Confirmed formats.',
-                style: t.bodySmall,
-              ),
-            )
-          else ...[
-            const SizedBox(height: 16),
-            _Picker(
-              label: 'Amount',
-              choices: c.amounts,
-              value: amount,
-              optional: false,
-              onChanged: (v) => setState(() => amount = v),
-            ),
-            _Picker(
-              label: 'Paid to / received from',
-              choices: c.payees,
-              value: payee,
-              onChanged: (v) => setState(() => payee = v),
-            ),
-            _Picker(
-              label: 'Your account or card',
-              choices: c.accounts,
-              value: account,
-              onChanged: (v) => setState(() => account = v),
-            ),
-            _Picker(
-              label: 'Reference number',
-              choices: c.references,
-              value: reference,
-              onChanged: (v) => setState(() => reference = v),
-            ),
-            const SizedBox(height: 8),
-            if (problem != null)
-              Text(problem, style: t.bodySmall?.copyWith(color: scheme.error))
-            else if (others.isNotEmpty) ...[
-              Text('Other messages will read as:', style: t.labelMedium),
-              for (final e in others)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Text(
-                    _describe(rule!.apply(e.body)),
-                    style: t.bodyMedium?.copyWith(fontFeatures: tabularFigures),
-                  ),
-                ),
-            ],
-          ],
-          const SizedBox(height: 24),
-          FilledButton(
-            onPressed: rule == null || saving ? null : () => _save(rule),
+        ),
+        if (meaning != _Meaning.notTransaction)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
             child: Text(
-              meaning == _Meaning.notTransaction ? 'Ignore $n messages' : 'Save — apply to $n messages',
+              'Something missing below? Long-press the message, drag to select it, then choose what it is.',
+              style: t.bodySmall,
             ),
           ),
+        const SizedBox(height: 20),
+        Text('This message is', style: t.titleSmall),
+        const SizedBox(height: 8),
+        SegmentedControl<_Meaning>(
+          expand: true,
+          segments: const [
+            (_Meaning.moneyOut, 'Money out'),
+            (_Meaning.moneyIn, 'Money in'),
+            (_Meaning.notTransaction, 'Not a payment'),
+          ],
+          selected: meaning,
+          onChanged: (m) => setState(() => meaning = m),
+        ),
+        if (meaning == _Meaning.notTransaction)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Text(
+              'Offers, reminders and notices. All $n messages of this format will be ignored; '
+              'you can undo this under Confirmed formats.',
+              style: t.bodySmall,
+            ),
+          )
+        else ...[
+          const SizedBox(height: 16),
+          _Picker(
+            label: 'Amount',
+            choices: c.amounts,
+            value: amount,
+            optional: false,
+            onChanged: (v) => setState(() => amount = v),
+          ),
+          _Picker(
+            label: 'Paid to / received from',
+            choices: c.payees,
+            value: payee,
+            onChanged: (v) => setState(() => payee = v),
+          ),
+          _Picker(
+            label: 'Your account or card',
+            choices: c.accounts,
+            value: account,
+            onChanged: (v) => setState(() => account = v),
+          ),
+          _Picker(
+            label: 'Reference number',
+            choices: c.references,
+            value: reference,
+            onChanged: (v) => setState(() => reference = v),
+          ),
+          const SizedBox(height: 8),
+          if (problem != null)
+            Text(problem, style: t.bodySmall?.copyWith(color: scheme.error))
+          else if (others.isNotEmpty) ...[
+            Text('Other messages will read as:', style: t.labelMedium),
+            for (final e in others)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  _describe(rule!.apply(e.body)),
+                  style: t.bodyMedium?.copyWith(fontFeatures: tabularFigures),
+                ),
+              ),
+          ],
         ],
-      ),
+        const SizedBox(height: 24),
+        FilledButton(
+          onPressed: rule == null || saving ? null : () => _save(rule),
+          child: Text(
+            meaning == _Meaning.notTransaction ? 'Ignore $n messages' : 'Save — apply to $n messages',
+          ),
+        ),
+      ],
     );
   }
 }

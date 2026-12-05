@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
+import '../../app/controls.dart';
 import '../../app/entry_actions.dart';
 import '../../app/groups.dart';
 import '../../app/payee_memory.dart';
@@ -74,7 +75,6 @@ class SplitsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
-    final c = AppColors.of(context);
     final owed = owedToYou(people);
     final owe = youOwe(people);
     return ListView(
@@ -93,29 +93,35 @@ class SplitsPage extends StatelessWidget {
           if (people.isNotEmpty)
             Surface(
               padding: const EdgeInsets.all(Space.xl),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Owed to you', style: labelStyle(context)),
-                        const SizedBox(height: Space.xs),
-                        Amount(owed, credit: owed > 0, style: t.titleLarge),
-                      ],
-                    ),
-                  ),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('You owe', style: labelStyle(context)),
-                        const SizedBox(height: Space.xs),
-                        Amount(owe, style: t.titleLarge),
-                      ],
-                    ),
-                  ),
-                ],
+              child: Builder(
+                builder: (context) {
+                  Widget figure(String label, Widget amount) => Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(label, style: labelStyle(context)),
+                      const SizedBox(height: Space.xs),
+                      amount,
+                    ],
+                  );
+                  final owedTo = figure('Owed to you', Amount(owed, credit: owed > 0, style: t.headlineSmall));
+                  final youOweThem = figure('You owe', Amount(owe, style: t.headlineSmall));
+                  // At large text one over the other, so neither amount breaks.
+                  return largeText(context)
+                      ? Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            owedTo,
+                            const SizedBox(height: Space.lg),
+                            youOweThem,
+                          ],
+                        )
+                      : Row(
+                          children: [
+                            Expanded(child: owedTo),
+                            Expanded(child: youOweThem),
+                          ],
+                        );
+                },
               ),
             ),
           _Groups(
@@ -128,74 +134,30 @@ class SplitsPage extends StatelessWidget {
                     if (id != null && context.mounted) await openGroup!(context, id);
                   },
           ),
-          if (people.isNotEmpty && groups.isNotEmpty) const SectionTitle('People'),
-          for (final p in people) ...[
-            const SizedBox(height: Space.md),
-            Surface(
-              padding: const EdgeInsets.fromLTRB(Space.lg, Space.md, Space.lg, Space.xs),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  InkWell(
-                    // Their sheet (F7): balance and Remind, rename, phone,
-                    // UPI ids, merge.
-                    onTap: actions?.people == null
-                        ? null
-                        : () => showSplitsPerson(
-                            context,
-                            people: actions!.people!,
-                            name: p.name,
-                            balance: p,
-                            reminders: reminders,
-                            paybacks: actions!.paybacks,
-                          ),
-                    borderRadius: BorderRadius.circular(Radii.tile),
-                    child: Row(
-                      children: [
-                        _Initial(p.name, color: p.amountMinor > 0 ? c.positive : c.muted),
-                        const SizedBox(width: Space.md),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(p.name, style: t.titleMedium),
-                              Text(
-                                [
-                                  p.amountMinor > 0
-                                      ? 'owes you'
-                                      : p.amountMinor < 0
-                                      ? 'you owe'
-                                      : 'settled up',
-                                  // Money they sent that waits on their sheet (T13).
-                                  if (p.suggestions.isNotEmpty)
-                                    '${SplitReminder.rupees(p.suggestions.fold(0, (a, x) => a + x.amountMinor))} to match',
-                                  if (p.amountMinor > 0 && p.remindedAt != null)
-                                    remindedLabel(p.remindedAt!, reminders?.now() ?? DateTime.now()),
-                                ].join(' · '),
-                                style: t.bodySmall?.copyWith(color: c.muted),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ],
-                          ),
-                        ),
-                        Amount(p.amountMinor.abs(), credit: p.amountMinor > 0, style: t.titleMedium),
-                        if (actions?.people != null) Icon(Icons.chevron_right, color: c.muted),
-                      ],
+          if (people.isNotEmpty && groups.isNotEmpty) const SectionHeading('People'),
+          for (final (i, p) in people.indexed) ...[
+            if (i > 0 || groups.isEmpty) const SizedBox(height: Space.md),
+            _PersonCard(
+              person: p,
+              reminders: reminders,
+              onOpen: actions?.people == null
+                  ? null
+                  // Their sheet (F7): balance and Remind, rename, phone,
+                  // UPI ids, merge.
+                  : () => showSplitsPerson(
+                      context,
+                      people: actions!.people!,
+                      name: p.name,
+                      balance: p,
+                      reminders: reminders,
+                      paybacks: actions!.paybacks,
                     ),
-                  ),
-                  const SizedBox(height: Space.sm),
-                  const Divider(height: 1),
-                  RowGroup(
-                    children: [
-                      for (final g in p.groups)
-                        _GroupLineRow(line: g, onOpen: openGroup == null ? null : () => openGroup!(context, g.groupId)),
-                      for (final s in p.loosePayments)
-                        _ShareRow(person: p.name, share: s, actions: actions, onOpen: () => _open(context, s.payment)),
-                    ],
-                  ),
-                ],
-              ),
+              children: [
+                for (final g in p.groups)
+                  _GroupLineRow(line: g, onOpen: openGroup == null ? null : () => openGroup!(context, g.groupId)),
+                for (final s in p.loosePayments)
+                  _ShareRow(person: p.name, share: s, actions: actions, onOpen: () => _open(context, s.payment)),
+              ],
             ),
           ],
         ],
@@ -255,8 +217,9 @@ class SplitsPage extends StatelessWidget {
   }
 }
 
-/// The Groups section: each open group on its card (name, dates, where the
-/// owner stands), New group, and the archived ones in one quiet card.
+/// The Groups section: each open group on its card (its cover badge, name,
+/// dates, members and where the owner stands), New group, and the archived
+/// ones in one quiet group of rows.
 class _Groups extends StatelessWidget {
   const _Groups({required this.groups, this.onOpen, this.onNew});
   final List<GroupView> groups;
@@ -271,7 +234,7 @@ class _Groups extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SectionTitle(
+        SectionHeading(
           'Groups',
           action: onNew == null
               ? null
@@ -287,7 +250,7 @@ class _Groups extends StatelessWidget {
             padding: const EdgeInsets.all(Space.lg),
             child: Text(
               'A trip, a flat or an event: put its payments in a group to see who pays whom at the end.',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: AppColors.of(context).muted),
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: AppColors.of(context).muted),
             ),
           ),
         for (final (i, g) in open.indexed) ...[
@@ -296,13 +259,11 @@ class _Groups extends StatelessWidget {
         ],
         if (archived.isNotEmpty) ...[
           if (open.isNotEmpty) const SizedBox(height: Space.md),
-          Surface(
-            padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.xs),
-            child: RowGroup(
-              children: [
-                for (final g in archived) _GroupRow(group: g, onTap: onOpen == null ? null : () => onOpen!(g.id)),
-              ],
-            ),
+          GroupedRows(
+            indent: 18 + Space.md,
+            children: [
+              for (final g in archived) _GroupRow(group: g, onTap: onOpen == null ? null : () => onOpen!(g.id)),
+            ],
           ),
         ],
       ],
@@ -310,7 +271,9 @@ class _Groups extends StatelessWidget {
   }
 }
 
-/// An open group: name, dates and people, and the owner's net in it.
+/// An open group: its cover badge (a hue of its own, stable per id), name,
+/// dates and people, the members' avatars, and the owner's net in it:
+/// owed in positive, owing in the text colour (owing is not an error).
 class _GroupCard extends StatelessWidget {
   const _GroupCard({required this.group, this.onTap});
   final GroupView group;
@@ -323,6 +286,26 @@ class _GroupCard extends StatelessWidget {
     final f = group.figures;
     final net = f.yourNetMinor;
     final dates = groupDates(group);
+    final hue = CategoryColors.cover(group.id, c.brightness);
+    // At large text the net goes under the name, so the name keeps its room.
+    final large = largeText(context);
+    final netLine = Column(
+      crossAxisAlignment: large ? CrossAxisAlignment.start : CrossAxisAlignment.end,
+      children: [
+        if (net == 0)
+          Text(f.settled && group.entries.isNotEmpty ? 'Settled' : '—', style: t.titleSmall?.copyWith(color: c.muted))
+        else
+          Amount(net.abs(), credit: net > 0, style: t.titleMedium),
+        Text(
+          net > 0
+              ? "you're owed"
+              : net < 0
+              ? 'you owe'
+              : 'of ${SplitReminder.rupees(f.totalMinor)}',
+          style: t.bodySmall?.copyWith(color: net > 0 ? c.positive : c.muted),
+        ),
+      ],
+    );
     return Surface(
       key: ValueKey('group-card-${group.id}'),
       padding: EdgeInsets.zero,
@@ -333,43 +316,28 @@ class _GroupCard extends StatelessWidget {
           padding: const EdgeInsets.all(Space.lg),
           child: Row(
             children: [
-              IconDisc(Icons.groups_2_outlined, color: c.accent, size: 40),
+              CoverBadge(key: ValueKey('group-cover-${group.id}'), hue: hue),
               const SizedBox(width: Space.md),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(group.name, style: t.titleMedium, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    Text(group.name, style: t.titleMedium, maxLines: large ? 2 : 1, overflow: TextOverflow.ellipsis),
                     Text(
                       [if (dates.isNotEmpty) dates, '${1 + group.members.length} people'].join(' · '),
                       style: t.bodySmall?.copyWith(color: c.muted),
-                      maxLines: 1,
+                      maxLines: large ? 2 : 1,
                       overflow: TextOverflow.ellipsis,
                     ),
+                    if (group.members.isNotEmpty) ...[
+                      const SizedBox(height: Space.tight),
+                      AvatarStack(names: ['You', for (final m in group.members) m.name]),
+                    ],
+                    if (large) ...[const SizedBox(height: Space.sm), netLine],
                   ],
                 ),
               ),
-              const SizedBox(width: Space.sm),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  if (net == 0)
-                    Text(
-                      f.settled && group.entries.isNotEmpty ? 'Settled' : '—',
-                      style: t.titleSmall?.copyWith(color: c.muted),
-                    )
-                  else
-                    Amount(net.abs(), credit: net > 0, style: t.titleMedium),
-                  Text(
-                    net > 0
-                        ? "you're owed"
-                        : net < 0
-                        ? 'you owe'
-                        : 'of ${SplitReminder.rupees(f.totalMinor)}',
-                    style: t.bodySmall?.copyWith(color: c.muted),
-                  ),
-                ],
-              ),
+              if (!large) ...[const SizedBox(width: Space.sm), netLine],
               Icon(Icons.chevron_right, color: c.muted),
             ],
           ),
@@ -392,23 +360,107 @@ class _GroupRow extends StatelessWidget {
     return InkWell(
       key: ValueKey('group-row-${group.id}'),
       onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: Space.md),
-        child: Row(
-          children: [
-            Icon(Icons.inventory_2_outlined, size: 18, color: c.muted),
-            const SizedBox(width: Space.md),
-            Expanded(
-              child: Text(
-                group.name,
-                style: t.bodyMedium?.copyWith(color: c.muted),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: Sizes.target),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: Space.md),
+          child: Row(
+            children: [
+              Icon(Icons.inventory_2_outlined, size: 18, color: c.muted),
+              const SizedBox(width: Space.md),
+              Expanded(
+                child: Text(
+                  group.name,
+                  style: t.bodyMedium?.copyWith(color: c.muted),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              Text('Archived', style: t.bodySmall?.copyWith(color: c.muted)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A person on the Spaces tab: their initial, name and where they stand
+/// (opens their sheet), their net (owed in positive, owing muted), then
+/// their group lines and payments with Settle.
+class _PersonCard extends StatelessWidget {
+  const _PersonCard({required this.person, required this.children, this.onOpen, this.reminders});
+  final PersonBalance person;
+  final List<Widget> children;
+  final VoidCallback? onOpen;
+  final Reminders? reminders;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = AppColors.of(context);
+    final p = person;
+    final owes = p.amountMinor > 0;
+    // At large text the net goes under the name.
+    final large = largeText(context);
+    final amount = Amount(
+      p.amountMinor.abs(),
+      credit: owes,
+      style: rowAmountStyle(context).copyWith(color: p.amountMinor < 0 ? c.muted : null),
+    );
+    return Surface(
+      key: ValueKey('person-card-${p.name}'),
+      padding: const EdgeInsets.fromLTRB(Space.lg, Space.md, Space.lg, Space.xs),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            onTap: onOpen,
+            borderRadius: BorderRadius.circular(Radii.tile),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: Sizes.target),
+              child: Row(
+                children: [
+                  PersonAvatar(p.name, color: owes ? c.positive : c.muted),
+                  const SizedBox(width: Space.md),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(p.name, style: t.titleMedium),
+                        Text(
+                          [
+                            owes
+                                ? 'owes you'
+                                : p.amountMinor < 0
+                                ? 'you owe'
+                                : 'settled up',
+                            // Money they sent that waits on their sheet (T13).
+                            if (p.suggestions.isNotEmpty)
+                              '${SplitReminder.rupees(p.suggestions.fold(0, (a, x) => a + x.amountMinor))} to match',
+                            if (owes && p.remindedAt != null)
+                              remindedLabel(p.remindedAt!, reminders?.now() ?? DateTime.now()),
+                          ].join(' · '),
+                          style: t.bodySmall?.copyWith(color: c.muted),
+                          maxLines: large ? 3 : 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        if (large) amount,
+                      ],
+                    ),
+                  ),
+                  if (!large) ...[const SizedBox(width: Space.sm), amount],
+                  if (onOpen != null) Icon(Icons.chevron_right, color: c.muted),
+                ],
               ),
             ),
-            Text('Archived', style: t.bodySmall?.copyWith(color: c.muted)),
+          ),
+          if (children.isNotEmpty) ...[
+            const SizedBox(height: Space.sm),
+            const Divider(height: 1),
+            RowGroup(children: children),
           ],
-        ),
+        ],
       ),
     );
   }
@@ -425,40 +477,61 @@ class _GroupLineRow extends StatelessWidget {
     final t = Theme.of(context).textTheme;
     final c = AppColors.of(context);
     final owes = line.amountMinor > 0;
+    final info = Expanded(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            line.name,
+            style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w500),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          Text(
+            owes ? 'Owes you in the group' : 'You owe them in the group',
+            style: t.bodySmall?.copyWith(color: c.muted),
+          ),
+        ],
+      ),
+    );
+    final badge = CoverBadge(hue: CategoryColors.cover(line.groupId, c.brightness), size: Sizes.avatarSmall);
+    final trailing = [
+      Amount(
+        line.amountMinor.abs(),
+        credit: owes,
+        style: t.bodyMedium?.copyWith(color: owes ? null : c.muted),
+      ),
+      if (onOpen != null) ...[const SizedBox(width: Space.sm), TonalButton(label: 'Open', onPressed: onOpen)],
+    ];
     return InkWell(
       onTap: onOpen,
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: Space.sm),
-        child: Row(
-          children: [
-            Icon(Icons.groups_2_outlined, size: 18, color: c.muted),
-            const SizedBox(width: Space.sm),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+        // At large text the amount and Open go under the group.
+        child: largeText(context)
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(
-                    line.name,
-                    style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w500),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                  Row(
+                    children: [
+                      badge,
+                      const SizedBox(width: Space.sm),
+                      info,
+                    ],
                   ),
-                  Text(
-                    owes ? 'Owes you in the group' : 'You owe them in the group',
-                    style: t.bodySmall?.copyWith(color: c.muted),
-                  ),
+                  const SizedBox(height: Space.xs),
+                  Row(mainAxisAlignment: MainAxisAlignment.end, children: trailing),
+                ],
+              )
+            : Row(
+                children: [
+                  badge,
+                  const SizedBox(width: Space.sm),
+                  info,
+                  const SizedBox(width: Space.sm),
+                  ...trailing,
                 ],
               ),
-            ),
-            const SizedBox(width: Space.sm),
-            Amount(line.amountMinor.abs(), credit: owes, style: t.bodyMedium),
-            if (onOpen != null)
-              SizedBox(
-                width: 76,
-                child: TextButton(onPressed: onOpen, child: const Text('Open')),
-              ),
-          ],
-        ),
       ),
     );
   }
@@ -564,85 +637,82 @@ class _ShareRowState extends State<_ShareRow> {
     ].join(' · ');
     // Not counted in any balance: muted, and deleted rather than settled.
     final quiet = s.settled || p.orphaned;
+    final info = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          p.title,
+          style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w500, color: quiet ? c.muted : null),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        Text.rich(
+          TextSpan(
+            children: [
+              if (note != null) ...[
+                TextSpan(
+                  text: note,
+                  style: TextStyle(color: c.attention),
+                ),
+                if (meta.isNotEmpty) const TextSpan(text: ' · '),
+              ],
+              TextSpan(text: meta),
+            ],
+          ),
+          style: t.bodySmall?.copyWith(color: c.muted),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+      ],
+    );
+    final trailing = [
+      // What is still owed: a part paid shows its rest.
+      Amount(
+        s.partPaid ? s.openMinor : s.amountMinor,
+        credit: !quiet && !p.credit,
+        style: t.bodyMedium?.copyWith(color: quiet ? c.muted : null),
+      ),
+      if (widget.actions != null) ...[
+        const SizedBox(width: Space.sm),
+        // Settle is the row's action (a tonal pill); Undo and Delete
+        // are quiet.
+        if (p.orphaned)
+          TextButton(onPressed: widget.onOpen, child: const Text('Delete'))
+        else if (s.settled)
+          TextButton(
+            onPressed: _busy
+                ? null
+                : s.settledByPayment
+                ? () => _undoPayback(s.settledBy!.creditId)
+                : () => _settle(false),
+            child: const Text('Undo'),
+          )
+        else
+          TonalButton(label: 'Settle', onPressed: _busy ? null : () => _settle(true)),
+      ],
+    ];
     return InkWell(
       onTap: widget.onOpen,
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: Space.sm),
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+        // At large text the amount and the action go under the payment.
+        child: largeText(context)
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(
-                    p.title,
-                    style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w500, color: quiet ? c.muted : null),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                  Text.rich(
-                    TextSpan(
-                      children: [
-                        if (note != null) ...[
-                          TextSpan(
-                            text: note,
-                            style: TextStyle(color: c.attention),
-                          ),
-                          if (meta.isNotEmpty) const TextSpan(text: ' · '),
-                        ],
-                        TextSpan(text: meta),
-                      ],
-                    ),
-                    style: t.bodySmall?.copyWith(color: c.muted),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
+                  info,
+                  const SizedBox(height: Space.xs),
+                  Row(mainAxisAlignment: MainAxisAlignment.end, children: trailing),
+                ],
+              )
+            : Row(
+                children: [
+                  Expanded(child: info),
+                  const SizedBox(width: Space.sm),
+                  ...trailing,
                 ],
               ),
-            ),
-            const SizedBox(width: Space.sm),
-            // What is still owed: a part paid shows its rest.
-            Amount(
-              s.partPaid ? s.openMinor : s.amountMinor,
-              credit: !quiet && !p.credit,
-              style: t.bodyMedium?.copyWith(color: quiet ? c.muted : null),
-            ),
-            if (widget.actions != null)
-              SizedBox(
-                width: 76,
-                child: p.orphaned
-                    ? TextButton(onPressed: widget.onOpen, child: const Text('Delete'))
-                    : TextButton(
-                        onPressed: _busy
-                            ? null
-                            : s.settledByPayment
-                            ? () => _undoPayback(s.settledBy!.creditId)
-                            : () => _settle(!s.settled),
-                        child: Text(s.settled ? 'Undo' : 'Settle'),
-                      ),
-              ),
-          ],
-        ),
       ),
     );
   }
-}
-
-/// A person's initial on a round tint.
-class _Initial extends StatelessWidget {
-  const _Initial(this.name, {required this.color});
-  final String name;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    width: 40,
-    height: 40,
-    alignment: Alignment.center,
-    decoration: BoxDecoration(shape: BoxShape.circle, color: AppColors.of(context).tint(color)),
-    child: Text(
-      name.isEmpty ? '?' : name.characters.first.toUpperCase(),
-      style: Theme.of(context).textTheme.titleSmall?.copyWith(color: color),
-    ),
-  );
 }

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/controls.dart';
 import '../../app/prefs.dart';
 import '../../app/settings_frame.dart';
 import '../../app/snapshot.dart';
@@ -149,11 +150,11 @@ class _QuickLabelsPageState extends State<QuickLabelsPage> {
           const SizedBox(height: Space.lg),
           Align(
             alignment: Alignment.centerLeft,
-            child: OutlinedButton.icon(
+            child: TonalButton(
               key: const ValueKey('quick-label-add'),
               onPressed: labels.length >= QuickLabel.max ? null : () => _edit(labels, null),
-              icon: const Icon(Icons.add),
-              label: const Text('Add a label'),
+              icon: Icons.add,
+              label: 'Add a label',
             ),
           ),
           if (labels.length >= QuickLabel.max) ...[
@@ -220,11 +221,10 @@ class _QuickLabelSheetState extends State<QuickLabelSheet> {
         shrinkWrap: true,
         padding: const EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.lg),
         children: [
-          const SheetHandle(),
-          Text(editing ? 'Edit label' : 'New label', style: t.titleLarge),
-          const SizedBox(height: Space.xs),
-          Text('What a payment to a person was: a ride, a tip, a shop.', style: t.bodyMedium?.copyWith(color: c.muted)),
-          const SizedBox(height: Space.lg),
+          SheetHeader(
+            title: editing ? 'Edit label' : 'New label',
+            subtitle: const Text('What a payment to a person was: a ride, a tip, a shop.'),
+          ),
           TextField(
             key: const ValueKey('quick-label-name'),
             controller: _name,
@@ -272,10 +272,10 @@ class _QuickLabelSheetState extends State<QuickLabelSheet> {
           Row(
             children: [
               if (editing)
-                TextButton(
+                DestructiveButton(
                   key: const ValueKey('quick-label-delete'),
                   onPressed: () => Navigator.of(context).pop((null,)),
-                  child: const Text('Delete'),
+                  label: 'Delete',
                 ),
               const Spacer(),
               FilledButton(

@@ -197,6 +197,12 @@ class AppColors extends ThemeExtension<AppColors> {
   /// 4.5:1 (`test/contrast_test.dart`).
   Color highlight(Color color) => color.withValues(alpha: brightness == Brightness.dark ? 0.3 : 0.26);
 
+  /// A space's cover (UI-3b: a group page's header) in [hue]
+  /// ([CategoryColors.cover]): a light, opaque wash of it over [card], so
+  /// text and muted text keep 4.5:1 on it and the hue itself 3:1
+  /// (`test/contrast_test.dart`).
+  Color coverFill(Color hue) => Color.alphaBlend(hue.withValues(alpha: brightness == Brightness.dark ? 0.18 : 0.16), card);
+
   /// Status and navigation bar icons readable on [background].
   SystemUiOverlayStyle get systemBars => brightness == Brightness.dark
       ? SystemUiOverlayStyle.light.copyWith(
@@ -281,6 +287,28 @@ abstract final class CategoryColors {
   static const incomeDark = Color(0xFFB9D4AD);
   static const other = Color(0xFF6B7468);
   static const otherDark = Color(0xFFA3ABA6);
+
+  /// Cover hues for spaces (a group or trip, UI-3b): the category set
+  /// without income (it reads as money coming in) and the greys, ordered so
+  /// neighbouring ids get far-apart hues. Light tones, then dark tones.
+  static const covers = [transport, food, bills, shopping, investments, groceries, subscriptions];
+  static const coversDark = [
+    transportDark,
+    foodDark,
+    billsDark,
+    shoppingDark,
+    investmentsDark,
+    groceriesDark,
+    subscriptionsDark,
+  ];
+
+  /// The cover hue of the space with [id] in [brightness]: the same for an
+  /// id on every screen and every run (a plain modulo of the id, which is
+  /// stable where a `hashCode` might not be).
+  static Color cover(int id, Brightness brightness) {
+    final hues = brightness == Brightness.dark ? coversDark : covers;
+    return hues[id.abs() % hues.length];
+  }
 }
 
 /// Spacing steps (logical px).
@@ -312,6 +340,9 @@ abstract final class Sizes {
 
   /// A list row's avatar / category badge.
   static const avatar = 44.0;
+
+  /// A small avatar in a row of people (a space's members).
+  static const avatarSmall = 26.0;
 
   /// A small mark beside text (Ask's lavender disc) and the icon in it.
   static const mark = 26.0;

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'controls.dart';
 import 'money_source.dart';
 import 'snapshot.dart';
 import 'surfaces.dart';
@@ -57,8 +58,12 @@ class StateCard extends StatelessWidget {
     this.action,
     this.busy = false,
     this.tone = StateTone.accent,
+    this.mark,
   });
   final IconData icon;
+
+  /// Drawn in place of [icon] (the app's mark for "not in this build").
+  final Widget? mark;
 
   /// The icon's colour.
   final StateTone tone;
@@ -83,6 +88,8 @@ class StateCard extends StatelessWidget {
               height: 56,
               child: Padding(padding: EdgeInsets.all(14), child: CircularProgressIndicator(strokeWidth: 2.5)),
             )
+          else if (mark case final m?)
+            m
           else
             IconDisc(
               icon,
@@ -147,14 +154,15 @@ class MoneyView extends StatelessWidget {
           tone: StateTone.muted,
           title: title,
           detail: detail,
-          action: canRetry ? OutlinedButton(onPressed: model.refresh, child: const Text('Try again')) : null,
+          mark: const AppMark(),
+          action: canRetry ? TonalButton(onPressed: model.refresh, label: 'Try again') : null,
         ),
         _ => StateCard(
           icon: Icons.error_outline,
           tone: StateTone.negative,
           title: "Couldn't read your payments",
           detail: 'Nothing is lost; try again in a moment.',
-          action: OutlinedButton(onPressed: model.refresh, child: const Text('Try again')),
+          action: TonalButton(onPressed: model.refresh, label: 'Try again'),
         ),
       };
       return ListView(

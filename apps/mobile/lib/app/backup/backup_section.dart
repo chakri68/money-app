@@ -252,8 +252,9 @@ class _BackupSectionState extends State<BackupSection> {
         ListTile(
           key: const ValueKey('backup-restore'),
           contentPadding: EdgeInsets.zero,
-          leading: Icon(Icons.settings_backup_restore, color: c.text),
-          title: const Text('Restore from a backup'),
+          // It replaces what is here: said in red (its page confirms).
+          leading: Icon(Icons.settings_backup_restore, color: c.negative),
+          title: Text('Restore from a backup', style: TextStyle(color: c.negative)),
           subtitle: Text(
             s.restoring ? 'Restoring… tap to see how far it got.' : 'Replaces what is in Money on this phone.',
             style: t.bodySmall?.copyWith(color: c.muted),

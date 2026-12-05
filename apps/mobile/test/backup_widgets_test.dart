@@ -205,7 +205,7 @@ void main() {
     expect(find.textContaining('This replaces everything in Money on this phone'), findsOneWidget);
     expect(service.calls, isEmpty, reason: 'nothing changes before the confirm');
 
-    await t.ensureVisible(find.byKey(const ValueKey('restore-confirm')));
+    await t.scrollUntilVisible(find.byKey(const ValueKey('restore-confirm')), 200, scrollable: find.byType(Scrollable).first);
     await t.pumpAndSettle();
     await t.tap(find.byKey(const ValueKey('restore-confirm')));
     await t.pumpAndSettle();
@@ -298,7 +298,7 @@ void main() {
     await t.pump();
     await t.tap(find.byKey(const ValueKey('restore-open')));
     await t.pumpAndSettle();
-    await t.ensureVisible(find.byKey(const ValueKey('restore-confirm')));
+    await t.scrollUntilVisible(find.byKey(const ValueKey('restore-confirm')), 200, scrollable: find.byType(Scrollable).first);
     await t.pumpAndSettle();
     await t.tap(find.byKey(const ValueKey('restore-confirm')));
     await t.pumpAndSettle();

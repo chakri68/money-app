@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:money_domain/money_domain.dart' show formatInr;
 
+import 'controls.dart';
 import 'people.dart';
 import 'shell.dart' show keepOnLink;
 import 'surfaces.dart';
@@ -215,8 +216,7 @@ class _PersonSheetState extends State<PersonSheet> {
           controller: scroll,
           padding: const EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.xl),
           children: [
-            const SheetHandle(),
-            Text(p?.name ?? widget.name, style: t.titleLarge),
+            SheetHeader(title: p?.name ?? widget.name, leading: PersonAvatar(p?.name ?? widget.name)),
             if (!_loaded)
               const Padding(
                 padding: EdgeInsets.all(Space.xl),

@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/backup/backup_service.dart';
 import '../../app/backup/restore_page.dart';
+import '../../app/controls.dart';
 import '../../app/setup_actions.dart';
 import '../../app/surfaces.dart';
 import '../../app/theme.dart';
@@ -195,10 +196,29 @@ class _FirstRunPageState extends State<FirstRunPage> {
       child: Scaffold(
         body: SafeArea(
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(Space.page, Space.xl, Space.page, Space.lg),
+            padding: const EdgeInsets.fromLTRB(Space.page, Space.lg, Space.page, Space.lg),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                // The brand moment (guide §6): the mark and the wordmark,
+                // with the tagline on the first step.
+                Row(
+                  children: [
+                    const AppMark(size: Sizes.control),
+                    const SizedBox(width: Space.md),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Wordmark(),
+                          if (_step == _Step.sms)
+                            Text('Money, minus the noise.', style: t.bodyMedium?.copyWith(color: c.muted)),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: Space.xxl),
                 _Dots(count: _steps.length, at: _steps.indexOf(_step)),
                 const SizedBox(height: Space.md),
                 Text(
@@ -207,7 +227,7 @@ class _FirstRunPageState extends State<FirstRunPage> {
                 ),
                 const SizedBox(height: Space.xs),
                 Text(title, style: t.headlineMedium),
-                const SizedBox(height: Space.xl),
+                const SizedBox(height: Space.lg),
                 Expanded(
                   child: SingleChildScrollView(
                     child: Surface(
@@ -226,7 +246,10 @@ class _FirstRunPageState extends State<FirstRunPage> {
                                 alignment: Alignment.centerLeft,
                                 child: TextButton.icon(
                                   key: const ValueKey('setup-restore'),
-                                  style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                                  style: TextButton.styleFrom(
+                                    padding: EdgeInsets.zero,
+                                    minimumSize: const Size(0, Sizes.target),
+                                  ),
                                   onPressed: _busy ? null : () => _restore(widget.backup!),
                                   icon: const Icon(Icons.settings_backup_restore, size: 18),
                                   label: const Text('Restore from a backup'),
@@ -244,43 +267,41 @@ class _FirstRunPageState extends State<FirstRunPage> {
                   ),
                 ),
                 const SizedBox(height: Space.md),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    if (_step != _Step.sms)
-                      TextButton(
-                        style: TextButton.styleFrom(foregroundColor: c.text),
-                        onPressed: _busy ? null : _back,
-                        child: const Text('Back'),
-                      ),
-                    Expanded(
-                      child: Wrap(
-                        alignment: WrapAlignment.end,
-                        spacing: 8,
-                        runSpacing: 4,
-                        children: [
-                          // Neutral: emerald is for the main button.
-                          if (skip != null)
-                            TextButton(
-                              style: TextButton.styleFrom(foregroundColor: c.text),
-                              onPressed: _busy ? null : skip.$2,
-                              child: Text(skip.$1),
-                            ),
-                          FilledButton(
-                            onPressed: _busy ? null : primary.$2,
-                            child: _busy
-                                ? const SizedBox(
-                                    width: 18,
-                                    height: 18,
-                                    child: CircularProgressIndicator(strokeWidth: 2),
-                                  )
-                                : Text(primary.$1),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
+                // One main button per step, full width; Back and the skip
+                // under it, quiet.
+                FilledButton(
+                  onPressed: _busy ? null : primary.$2,
+                  child: _busy
+                      ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                      : Text(primary.$1),
                 ),
+                if (_step != _Step.sms || skip != null) ...[
+                  const SizedBox(height: Space.xs),
+                  Row(
+                    children: [
+                      if (_step != _Step.sms)
+                        TextButton(
+                          style: TextButton.styleFrom(
+                            foregroundColor: c.text,
+                            minimumSize: const Size(64, Sizes.target),
+                          ),
+                          onPressed: _busy ? null : _back,
+                          child: const Text('Back'),
+                        ),
+                      const Spacer(),
+                      // Neutral: the accent is for the main button.
+                      if (skip != null)
+                        TextButton(
+                          style: TextButton.styleFrom(
+                            foregroundColor: c.text,
+                            minimumSize: const Size(64, Sizes.target),
+                          ),
+                          onPressed: _busy ? null : skip.$2,
+                          child: Text(skip.$1),
+                        ),
+                    ],
+                  ),
+                ],
               ],
             ),
           ),
@@ -297,12 +318,11 @@ class _FirstRunPageState extends State<FirstRunPage> {
     return (
       'Read your bank messages',
       [
-        Text(
-          'Money records your payments from the SMS your banks, cards and wallets send. '
-          'It reads them on this phone only; nothing is uploaded.',
-          style: t.bodyMedium,
-        ),
-        const SizedBox(height: 12),
+        // What is read, and that it stays here.
+        const _Fact(Icons.sms_outlined, 'Money records your payments from the SMS your banks, cards and wallets send.'),
+        const SizedBox(height: Space.md),
+        const _Fact(Icons.phone_android, 'It reads them on this phone only. Nothing is uploaded.'),
+        const SizedBox(height: Space.lg),
         if (_restored) ...[
           _Status(Icons.settings_backup_restore, 'Restored from your backup. Now let Money read new messages.'),
           const SizedBox(height: 8),
@@ -314,6 +334,7 @@ class _FirstRunPageState extends State<FirstRunPage> {
             Icons.info_outline,
             'SMS access was not allowed. You can go on: the app works, with nothing captured. '
             'Allow it later in Settings.',
+            done: false,
           )
         else
           Text(
@@ -451,8 +472,10 @@ class _FirstRunPageState extends State<FirstRunPage> {
   );
 }
 
-class _Status extends StatelessWidget {
-  const _Status(this.icon, this.text);
+/// A plain fact about what setup asks for: a muted icon on a tint, the
+/// sentence beside it.
+class _Fact extends StatelessWidget {
+  const _Fact(this.icon, this.text);
   final IconData icon;
   final String text;
 
@@ -462,7 +485,34 @@ class _Status extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Icon(icon, size: 20, color: c.accent),
+        IconDisc(icon, color: c.accent, size: 36),
+        const SizedBox(width: Space.md),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.only(top: Space.xs),
+            child: Text(text, style: Theme.of(context).textTheme.bodyMedium),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _Status extends StatelessWidget {
+  const _Status(this.icon, this.text, {this.done = true});
+  final IconData icon;
+  final String text;
+
+  /// Done (positive), or only a note (muted).
+  final bool done;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AppColors.of(context);
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, size: 20, color: done ? c.positive : c.muted),
         const SizedBox(width: 8),
         Expanded(child: Text(text, style: Theme.of(context).textTheme.bodyMedium)),
       ],
@@ -485,7 +535,7 @@ class _Dots extends StatelessWidget {
           Expanded(
             child: Container(
               height: 4,
-              margin: EdgeInsets.only(right: i == count - 1 ? 0 : 6),
+              margin: EdgeInsets.only(right: i == count - 1 ? 0 : Space.tight),
               decoration: BoxDecoration(borderRadius: BorderRadius.circular(2), color: i <= at ? c.accent : c.chart),
             ),
           ),

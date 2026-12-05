@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../controls.dart';
 import '../surfaces.dart';
 import '../theme.dart';
 import 'app_lock.dart';
@@ -89,9 +90,10 @@ class LockScreen extends StatelessWidget {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const IconDisc(Icons.lock_outline, size: 56),
+                    // The app's mark, not a padlock: it is Money asking.
+                    const AppMark(),
                     const SizedBox(height: Space.lg),
-                    Text('Money is locked', style: t.titleMedium, textAlign: TextAlign.center),
+                    Text('Money is locked', style: sectionHeadingStyle(context), textAlign: TextAlign.center),
                     const SizedBox(height: Space.xs),
                     Text(
                       'Unlock with your fingerprint, face or screen lock.',

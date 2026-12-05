@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../controls.dart';
 import '../prefs.dart';
 import '../settings_frame.dart';
 import '../theme.dart';
@@ -139,11 +140,11 @@ class _SecuritySectionState extends State<SecuritySection> {
           const SizedBox(height: Space.xs),
           Text('Time away from Money before it asks again.', style: t.bodySmall?.copyWith(color: muted)),
           const SizedBox(height: Space.md),
-          SegmentedButton<Duration>(
-            showSelectedIcon: false,
-            segments: [for (final d in timeouts) ButtonSegment(value: d, label: Text(_timeoutLabel(d)))],
-            selected: {lock.timeout},
-            onSelectionChanged: (s) => widget.lock.setTimeout(s.first),
+          SegmentedControl<Duration>(
+            expand: true,
+            segments: [for (final d in timeouts) (d, _timeoutLabel(d))],
+            selected: lock.timeout,
+            onChanged: widget.lock.setTimeout,
           ),
           const SizedBox(height: Space.sm),
         ],

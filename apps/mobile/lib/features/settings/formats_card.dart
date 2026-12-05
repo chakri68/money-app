@@ -60,7 +60,7 @@ class _FormatsCardState extends State<FormatsCard> {
     final verifiedMsgs = verified.fold<int>(0, (a, f) => a + f.events.length);
     final notPayments = formats.where(hasNoTransactionWording).toList();
 
-    return Card.outlined(
+    return Card(
       margin: EdgeInsets.zero,
       child: Padding(
         padding: const EdgeInsets.all(16),

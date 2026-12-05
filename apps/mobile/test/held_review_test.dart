@@ -279,6 +279,7 @@ void main() {
     expect(find.text('Waiting for the model'), findsOneWidget);
     expect(find.text('Confirm a format'), findsOneWidget);
     expect(find.text('Held back, no action needed'), findsOneWidget);
+    await t.scrollUntilVisible(find.text('Maybe not completed'), 200, scrollable: find.byType(Scrollable).first);
     final heldCard = find.ancestor(of: find.text('Maybe not completed'), matching: find.byType(Surface)).first;
     await t.ensureVisible(heldCard);
     await t.pumpAndSettle();

@@ -1,6 +1,7 @@
 // All payments and names in this file are synthetic test data.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:money_app/app/controls.dart';
 import 'package:money_app/app/groups.dart' show Groups;
 import 'package:money_app/app/paybacks.dart';
 import 'package:money_app/app/snapshot.dart';
@@ -294,7 +295,7 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Asha'), findsOneWidget);
     expect(find.text('settled up'), findsOneWidget, reason: "Ravi's only share is settled");
-    await t.tap(find.widgetWithText(TextButton, 'Settle'));
+    await t.tap(find.widgetWithText(TonalButton, 'Settle'));
     await t.pumpAndSettle();
     expect(splits.settled, [('txn-1', 'Asha', true)]);
     expect(find.text('Settled with Asha.'), findsOneWidget);
@@ -361,7 +362,7 @@ void main() {
     await t.pumpAndSettle();
     expect(find.textContaining('No longer recorded, not counted'), findsNWidgets(2));
     // An orphan is deleted, not settled: only the live open share has Settle.
-    expect(find.widgetWithText(TextButton, 'Settle'), findsOneWidget);
+    expect(find.widgetWithText(TonalButton, 'Settle'), findsOneWidget);
     await t.tap(find.widgetWithText(TextButton, 'Delete').first);
     await t.pumpAndSettle();
     expect(find.text('Payment no longer recorded'), findsOneWidget);

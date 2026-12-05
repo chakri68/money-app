@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/theme.dart';
 import '../../capture/ai_jobs.dart';
 import '../../capture/capture_api.dart';
 
@@ -71,7 +72,7 @@ class _ModelCardState extends State<ModelCard> {
     final locked = _busy || jobs.modelBusy;
     final testing = jobs.runningKind('selftest');
 
-    return Card.outlined(
+    return Card(
       margin: EdgeInsets.zero,
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -114,7 +115,8 @@ class _ModelCardState extends State<ModelCard> {
                       ].join('\n')),
                       secondary: IconButton(
                         tooltip: 'Delete',
-                        icon: const Icon(Icons.delete_outline),
+                        // Deleting the file can't be undone: said in red.
+                        icon: Icon(Icons.delete_outline, color: locked ? null : AppColors.of(context).negative),
                         onPressed: locked
                             ? null
                             : () => _do('Deleting…', () async {

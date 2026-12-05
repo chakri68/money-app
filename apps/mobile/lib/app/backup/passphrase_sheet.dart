@@ -71,14 +71,11 @@ class _NewPassphraseSheetState extends State<NewPassphraseSheet> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const SheetHandle(),
-            Text(widget.title, style: t.titleLarge),
-            const SizedBox(height: Space.xs),
-            Text(
-              'The backup is encrypted with it. You need it to restore.',
-              style: t.bodyMedium?.copyWith(color: c.muted),
+            SheetHeader(
+              title: widget.title,
+              subtitle: const Text('The backup is encrypted with it. You need it to restore.'),
             ),
-            const SizedBox(height: Space.xl),
+            const SizedBox(height: Space.xs),
             TextField(
               key: const ValueKey('passphrase'),
               controller: _first,

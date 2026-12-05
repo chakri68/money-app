@@ -1,12 +1,14 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
+import '../../app/controls.dart';
 import '../../app/paybacks.dart';
 import '../../app/people.dart';
 import '../../app/person_sheet.dart';
 import '../../app/prefs.dart';
 import '../../app/reminders.dart';
 import '../../app/share.dart';
+import '../../app/settings_frame.dart';
 import '../../app/shell.dart' show keepOnLink;
 import '../../app/snapshot.dart';
 import '../../app/surfaces.dart';
@@ -103,11 +105,11 @@ class _BalanceCardState extends State<BalanceCard> {
             ),
           ),
           if (owes && widget.reminders != null)
-            FilledButton.icon(
+            TonalButton(
               key: const ValueKey('remind'),
               onPressed: _remind,
-              icon: const Icon(Icons.notifications_active_outlined, size: 18),
-              label: const Text('Remind'),
+              icon: Icons.notifications_active_outlined,
+              label: 'Remind',
             ),
         ],
       ),
@@ -218,8 +220,7 @@ class _RemindSheetState extends State<RemindSheet> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const SheetHandle(),
-            Text('Remind $first', style: t.titleLarge),
+            SheetHeader(title: 'Remind $first'),
             if (!_loaded)
               const Padding(
                 padding: EdgeInsets.all(Space.xl),
@@ -289,11 +290,12 @@ class _RemindSheetState extends State<RemindSheet> {
                   label: const Text('Send on WhatsApp'),
                 ),
                 const SizedBox(height: Space.sm),
-                OutlinedButton.icon(
+                TonalButton(
                   key: const ValueKey('remind-share'),
+                  expand: true,
                   onPressed: _busy ? null : () => _send(whatsApp: false),
-                  icon: const Icon(Icons.share_outlined, size: 18),
-                  label: const Text('Other apps'),
+                  icon: Icons.share_outlined,
+                  label: 'Other apps',
                 ),
               ] else
                 FilledButton.icon(
@@ -562,52 +564,30 @@ class PayToSettingsSection extends StatelessWidget {
           final vpa = snap.data?[0] as String?;
           final name = snap.data?[1] as String?;
           final auto = snap.data?[2] as bool? ?? Prefs.autoSettle.defaultValue;
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+          return SettingsSection(
+            'Reminders',
             children: [
-              const SectionTitle('Reminders'),
-              Surface(
+              ListRow(
                 key: const ValueKey('settings-payto'),
                 onTap: () => _edit(context, vpa == null ? null : PayTo(vpa, name: name)),
-                padding: const EdgeInsets.symmetric(horizontal: Space.xl, vertical: Space.lg),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('Your UPI ID', style: t.titleSmall),
-                          const SizedBox(height: Space.xxs),
-                          Text(
-                            vpa == null
-                                ? 'Not set. Asked the first time you remind someone.'
-                                : [vpa, ?name].join(' · '),
-                            style: t.bodySmall?.copyWith(color: c.muted),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Icon(Icons.chevron_right, color: c.muted),
-                  ],
-                ),
+                title: 'Your UPI ID',
+                subtitle: vpa == null ? 'Not set. Asked the first time you remind someone.' : [vpa, ?name].join(' · '),
+                trailing: Icon(Icons.chevron_right, color: c.muted),
               ),
-              const SizedBox(height: Space.md),
-              Surface(
-                padding: const EdgeInsets.symmetric(horizontal: Space.xl, vertical: Space.xs),
-                child: SwitchListTile(
-                  key: const ValueKey('settings-autosettle'),
-                  contentPadding: EdgeInsets.zero,
-                  title: Text('Settle automatically when a friend pays back', style: t.titleSmall),
-                  subtitle: Text(
-                    auto
-                        ? 'A payment from their UPI ID that matches one split exactly settles it, with Undo. '
-                              'Anything else is only suggested on their page.'
-                        : 'Off: their payments are only suggested on their page.',
-                    style: t.bodySmall?.copyWith(color: c.muted),
-                  ),
-                  value: auto,
-                  onChanged: snap.hasData ? (on) => prefs.write(Prefs.autoSettle, on) : null,
+              const Divider(height: 1),
+              SwitchListTile(
+                key: const ValueKey('settings-autosettle'),
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Settle automatically when a friend pays back'),
+                subtitle: Text(
+                  auto
+                      ? 'A payment from their UPI ID that matches one split exactly settles it, with Undo. '
+                            'Anything else is only suggested on their page.'
+                      : 'Off: their payments are only suggested on their page.',
+                  style: t.bodySmall?.copyWith(color: c.muted),
                 ),
+                value: auto,
+                onChanged: snap.hasData ? (on) => prefs.write(Prefs.autoSettle, on) : null,
               ),
             ],
           );
@@ -624,9 +604,7 @@ class PayToSettingsSection extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const SheetHandle(),
-            Text('Your UPI ID', style: Theme.of(context).textTheme.titleLarge),
-            const SizedBox(height: Space.lg),
+            const SheetHeader(title: 'Your UPI ID'),
             PayToForm(
               initial: current,
               save: (vpa, name) => Reminders.savePayTo(prefs, vpa, name: name),

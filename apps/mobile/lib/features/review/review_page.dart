@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
+import '../../app/controls.dart';
 import '../../app/money_view.dart';
 import '../../app/review_actions.dart';
 import '../../app/snapshot.dart';
@@ -56,23 +57,28 @@ class ReviewPage extends StatelessWidget {
       padding: pagePadding(context),
       children: [
         const PageHeader('Review'),
-        Padding(
-          padding: const EdgeInsets.only(left: Space.xs),
-          child: Text(
-            count == 0 ? 'All clear.' : '$count to check · about ${count * 10} s in all',
-            style: t.bodyMedium?.copyWith(color: c.muted),
+        // What is waiting, in a line; nothing when the queue is empty (the
+        // card below says so).
+        if (items.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(left: Space.xs),
+            child: Text(
+              reviewSummary(count, waiting: waiting.length),
+              style: t.bodyMedium?.copyWith(color: c.muted),
+            ),
           ),
-        ),
         const SizedBox(height: Space.lg),
+        // "All caught up" only when nothing at all waits (guide §9).
         if (items.isEmpty)
           const StateCard(
-            icon: Icons.inbox_outlined,
-            title: 'Nothing to check',
+            key: ValueKey('review-empty'),
+            icon: Icons.check,
+            title: "You're all caught up.",
             detail: 'Payments the app is unsure about wait here for you.',
           ),
         for (final i in todo) ...[card(i), const SizedBox(height: Space.md)],
         if (waiting.isNotEmpty) ...[
-          const SectionTitle('Waiting for the model'),
+          const SectionHeading('Waiting for the model'),
           Padding(
             padding: const EdgeInsets.fromLTRB(Space.xs, 0, Space.xs, Space.md),
             child: Text(
@@ -84,22 +90,29 @@ class ReviewPage extends StatelessWidget {
           for (final i in waiting) ...[card(i), const SizedBox(height: Space.md)],
         ],
         if (held.isNotEmpty) ...[
-          const SectionTitle('Held back, no action needed'),
+          const SectionHeading('Held back, no action needed'),
           // Show message and Not a payment only (no checked amount: nothing to post or match).
           for (final i in held) ...[card(i), const SizedBox(height: Space.md)],
         ],
         if (settled.isNotEmpty) ...[
-          const SectionTitle('Not payments (settled by you)'),
-          Surface(
-            padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.xs),
-            child: RowGroup(
-              children: [for (final s in settled) _SettledRow(s, key: ValueKey('settled-${s.id}'), actions: actions)],
-            ),
+          const SectionHeading('Not payments (settled by you)'),
+          GroupedRows(
+            indent: 24 + Space.md,
+            children: [for (final s in settled) _SettledRow(s, key: ValueKey('settled-${s.id}'), actions: actions)],
           ),
         ],
       ],
     );
   }
+}
+
+/// Review's line under its title: how many to check and how long that takes,
+/// or, with none to check, that nothing needs the user now (parser holds
+/// waiting for the model are not counted).
+String reviewSummary(int count, {int waiting = 0}) {
+  if (count > 0) return '$count to check · about ${count * 10} s in all';
+  if (waiting > 0) return 'Nothing needs you now. $waiting waiting for the model.';
+  return 'Nothing needs you now.';
 }
 
 /// Runs [write] (a settle or undo) and tells the user how it went. No
@@ -176,46 +189,57 @@ class _ReviewCardState extends State<_ReviewCard> {
       ReviewKind.waiting => (Icons.hourglass_empty, c.muted),
     };
     final messages = widget.messages;
+    // The model's guess is never a fact: "It's a payment" is offered only
+    // when it can post (a checked amount and a direction).
+    final notPayment = TonalButton(
+      label: 'Not a payment',
+      expand: true,
+      onPressed: _busy ? null : () => _settle(const Settlement.notPayment(), 'Marked as not a payment.'),
+    );
+    final payment = item.canPost
+        ? FilledButton(
+            onPressed: _busy
+                ? null
+                : () => _settle(
+                    const Settlement.payment(),
+                    item.maybeByHand ? 'Kept as two payments.' : 'Recorded as a payment.',
+                  ),
+            child: Text(item.maybeByHand ? 'Not the same' : "It's a payment", textAlign: TextAlign.center),
+          )
+        : null;
     return Surface(
-      padding: const EdgeInsets.fromLTRB(Space.lg, Space.lg, Space.lg, Space.md),
+      padding: const EdgeInsets.all(Space.lg),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              IconDisc(icon, color: color, size: 36),
+              IconDisc(icon, color: color, size: _disc),
               const SizedBox(width: Space.md),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const SizedBox(height: 2),
                     Text(item.title, style: t.titleSmall),
-                    const SizedBox(height: 2),
+                    const SizedBox(height: Space.xxs),
+                    // Why it is here: the evidence, in words.
                     Text(item.detail, style: t.bodySmall?.copyWith(color: c.muted, height: 1.35)),
                   ],
                 ),
               ),
               if (item.amountMinor != null) ...[
                 const SizedBox(width: Space.sm),
-                Padding(
-                  padding: const EdgeInsets.only(top: 2),
-                  child: Amount(item.amountMinor!, style: rowAmountStyle(context)),
-                ),
+                Amount(item.amountMinor!, style: rowAmountStyle(context)),
               ],
             ],
           ),
           if (messages != null)
             Padding(
-              padding: const EdgeInsets.only(left: _indent),
-              // Neutral: emerald is for the primary action.
+              padding: const EdgeInsets.only(left: _indent - Space.sm),
+              // Quiet: the message shows only when asked for.
               child: TextButton.icon(
-                style: TextButton.styleFrom(
-                  padding: EdgeInsets.zero,
-                  visualDensity: VisualDensity.compact,
-                  foregroundColor: c.muted,
-                ),
+                style: TextButton.styleFrom(foregroundColor: c.muted, minimumSize: const Size(0, Sizes.target)),
                 onPressed: () => showMessageSheet(context, () => messages.message(item.id!)),
                 icon: const Icon(Icons.sms_outlined, size: 18),
                 label: const Text('Show message'),
@@ -225,7 +249,7 @@ class _ReviewCardState extends State<_ReviewCard> {
             if (item.candidates.isNotEmpty)
               // Under the title, like the detail and "Show message".
               Padding(
-                padding: const EdgeInsets.only(left: _indent, top: Space.md),
+                padding: EdgeInsets.only(left: _indent, top: messages == null ? Space.md : Space.xs),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -244,40 +268,24 @@ class _ReviewCardState extends State<_ReviewCard> {
                   ],
                 ),
               ),
-            const SizedBox(height: Space.md),
-            Align(
-              alignment: Alignment.centerRight,
-              child: Wrap(
-                alignment: WrapAlignment.end,
-                spacing: Space.sm,
-                runSpacing: 4,
-                children: [
-                  if (item.decided)
-                    TextButton(onPressed: _busy ? null : _undo, child: const Text('Undo your decision')),
-                  OutlinedButton(
-                    onPressed: _busy ? null : () => _settle(const Settlement.notPayment(), 'Marked as not a payment.'),
-                    child: const Text('Not a payment'),
-                  ),
-                  // Offered only when it can post: a checked amount and a
-                  // direction. The app does not post what it did not read.
-                  if (item.canPost)
-                    FilledButton(
-                      onPressed: _busy
-                          ? null
-                          : () => _settle(
-                              const Settlement.payment(),
-                              item.maybeByHand ? 'Kept as two payments.' : 'Recorded as a payment.',
-                            ),
-                      child: Text(item.maybeByHand ? 'Not the same' : "It's a payment"),
-                    ),
-                ],
+            if (item.decided)
+              Padding(
+                padding: const EdgeInsets.only(left: _indent - Space.sm),
+                child: TextButton(onPressed: _busy ? null : _undo, child: const Text('Undo your decision')),
               ),
+            const SizedBox(height: Space.md),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: notPayment),
+                if (payment != null) ...[const SizedBox(width: Space.sm), Expanded(child: payment)],
+              ],
             ),
           ] else if (item.kind != ReviewKind.held && widget.onCheck != null) ...[
             const SizedBox(height: Space.md),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [FilledButton(onPressed: widget.onCheck, child: const Text('Check'))],
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(onPressed: widget.onCheck, child: const Text('Check')),
             ),
           ],
         ],
@@ -286,8 +294,11 @@ class _ReviewCardState extends State<_ReviewCard> {
   }
 }
 
-/// Where a review card's text starts: past its icon disc (36) and the gap.
-const _indent = 36 + Space.md;
+/// A review card's icon disc.
+const _disc = 40.0;
+
+/// Where a review card's text starts: past its icon disc and the gap.
+const _indent = _disc + Space.md;
 
 /// A candidate payment: payee, time and account, amount, and "Same".
 class _CandidateRow extends StatelessWidget {
@@ -351,15 +362,14 @@ class _SettledRowState extends State<_SettledRow> {
     final s = widget.item;
     final t = Theme.of(context).textTheme;
     final muted = AppColors.of(context).muted;
-    return ListTile(
-      contentPadding: EdgeInsets.zero,
+    return ListRow(
       leading: Icon(Icons.block, color: muted),
-      title: Text(s.title, style: t.bodyMedium),
-      subtitle: Text(s.detail, style: t.bodySmall?.copyWith(color: muted)),
+      title: s.title,
+      subtitle: s.detail,
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (s.amountMinor != null) Amount(s.amountMinor!, style: t.bodyMedium),
+          if (s.amountMinor != null) Amount(s.amountMinor!, style: t.bodyMedium?.copyWith(color: muted)),
           if (widget.actions != null) TextButton(onPressed: _busy ? null : _undo, child: const Text('Undo')),
         ],
       ),

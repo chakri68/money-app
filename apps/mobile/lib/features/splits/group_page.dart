@@ -2,6 +2,7 @@ import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
+import '../../app/controls.dart';
 import '../../app/groups.dart';
 import '../../app/money_source.dart';
 import '../../app/money_view.dart' show StateCard, StateTone;
@@ -278,6 +279,7 @@ class _GroupScreenState extends State<GroupScreen> {
     final open = !g.archived;
     return SettingsFrame(
       title: g.name,
+      header: _Header(group: g, figures: f, now: widget.data.asOf),
       actions: [
         if (widget.groups.sharer != null)
           IconButton(
@@ -299,8 +301,6 @@ class _GroupScreenState extends State<GroupScreen> {
       ],
       children: [
         const SizedBox(height: Space.lg),
-        _Header(group: g, figures: f, now: widget.data.asOf),
-        const SizedBox(height: Space.md),
         _Members(
           group: g,
           busy: _busy,
@@ -309,7 +309,7 @@ class _GroupScreenState extends State<GroupScreen> {
               : null,
           onRemove: open ? (m) => _write(() => widget.groups.actions.removeMember(g.id, m.personId)) : null,
         ),
-        SectionTitle(f.settled ? 'Settled' : 'Settle up', key: const ValueKey('group-settle-title')),
+        SectionHeading(f.settled ? 'Settled' : 'Settle up', key: const ValueKey('group-settle-title')),
         _SettleCard(
           group: g,
           busy: _busy,
@@ -324,16 +324,17 @@ class _GroupScreenState extends State<GroupScreen> {
               : null,
         ),
         if (f.people.any((p) => p.paidMinor != 0 || p.shareMinor != 0)) ...[
-          const SectionTitle('Who paid what'),
+          const SectionHeading('Who paid what'),
           _Balances(figures: f),
         ],
-        SectionTitle('Payments', action: Text('${g.entries.length}', style: labelStyle(context))),
+        SectionHeading('Payments', action: Text('${g.entries.length}', style: labelStyle(context))),
         if (open) ...[
           Row(
             children: [
               Expanded(
-                child: FilledButton.tonalIcon(
+                child: TonalButton(
                   key: const ValueKey('group-add-payments'),
+                  expand: true,
                   onPressed: _busy
                       ? null
                       : () => showAddPayments(
@@ -343,19 +344,20 @@ class _GroupScreenState extends State<GroupScreen> {
                           txns: widget.data.txns,
                           now: widget.data.asOf,
                         ),
-                  icon: const Icon(Icons.playlist_add, size: 18),
-                  label: const Text('Your payments'),
+                  icon: Icons.playlist_add,
+                  label: 'Your payments',
                 ),
               ),
               const SizedBox(width: Space.sm),
               Expanded(
-                child: FilledButton.tonalIcon(
+                child: TonalButton(
                   key: const ValueKey('group-add-expense'),
+                  expand: true,
                   onPressed: _busy || g.members.isEmpty
                       ? null
                       : () => showExpenseSheet(context, groups: widget.groups, group: g, now: widget.data.asOf),
-                  icon: const Icon(Icons.person_add_alt, size: 18),
-                  label: const Text('Someone paid'),
+                  icon: Icons.person_add_alt,
+                  label: 'Someone paid',
                 ),
               ),
             ],
@@ -376,7 +378,9 @@ class _GroupScreenState extends State<GroupScreen> {
   }
 }
 
-/// What was spent, by how many, and where the owner stands.
+/// The group's cover: a light wash of its own hue (stable per id, the same
+/// as its card's badge) with its name, dates and people, what was spent
+/// together, and where the owner stands. Owing is said plainly, not in red.
 class _Header extends StatelessWidget {
   const _Header({required this.group, required this.figures, required this.now});
   final GroupView group;
@@ -390,59 +394,73 @@ class _Header extends StatelessWidget {
     final net = figures.yourNetMinor;
     final dates = groupDates(group, now: now);
     final people = 1 + group.members.length;
-    return Surface(
+    final hue = CategoryColors.cover(group.id, c.brightness);
+    return Material(
       key: const ValueKey('group-header'),
-      padding: const EdgeInsets.all(Space.xl),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            [if (dates.isNotEmpty) dates, '$people people', if (group.archived) 'Archived'].join(' · '),
-            style: labelStyle(context),
-          ),
-          const SizedBox(height: Space.xs),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.baseline,
-            textBaseline: TextBaseline.alphabetic,
-            children: [
-              Flexible(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Amount(
-                    figures.totalMinor,
-                    paiseIfAny: true,
-                    style: t.headlineMedium?.copyWith(fontWeight: FontWeight.w700),
+      color: c.coverFill(hue),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.card)),
+      child: Padding(
+        padding: const EdgeInsets.all(Space.xl),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.groups_2_outlined, size: 20, color: hue),
+                const SizedBox(width: Space.sm),
+                Expanded(
+                  child: Text(
+                    [if (dates.isNotEmpty) dates, '$people people', if (group.archived) 'Archived'].join(' · '),
+                    style: labelStyle(context),
                   ),
                 ),
-              ),
-              const SizedBox(width: Space.xs),
-              Text('spent together', style: t.titleSmall?.copyWith(color: c.muted)),
-            ],
-          ),
-          const SizedBox(height: Space.md),
-          _Pill(
-            icon: net > 0
-                ? Icons.south_west
-                : net < 0
-                ? Icons.north_east
-                : Icons.check,
-            color: net > 0
-                ? c.positive
-                : net < 0
-                ? c.negative
-                : c.muted,
-            child: net == 0
-                ? Text('You are settled up', style: t.labelLarge?.copyWith(color: c.muted))
-                : Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(net > 0 ? "You're owed " : 'You owe ', style: t.labelLarge),
-                      Amount(net.abs(), paiseIfAny: true, style: t.labelLarge),
-                    ],
+              ],
+            ),
+            const SizedBox(height: Space.sm),
+            Text(group.name, style: PageTitle.style(context)),
+            const SizedBox(height: Space.md),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Amount(
+                      figures.totalMinor,
+                      paiseIfAny: true,
+                      style: t.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
+                    ),
                   ),
-          ),
-        ],
+                ),
+                const SizedBox(width: Space.xs),
+                Text('spent together', style: t.titleSmall?.copyWith(color: c.muted)),
+              ],
+            ),
+            const SizedBox(height: Space.md),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: _Pill(
+                icon: net > 0
+                    ? Icons.south_west
+                    : net < 0
+                    ? Icons.north_east
+                    : Icons.check,
+                color: net > 0 ? c.positive : c.muted,
+                child: net == 0
+                    ? Text('You are settled up', style: t.labelLarge)
+                    : Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(net > 0 ? "You're owed " : 'You owe ', style: t.labelLarge),
+                          Amount(net.abs(), paiseIfAny: true, style: t.labelLarge),
+                        ],
+                      ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -457,7 +475,7 @@ class _Pill extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Container(
-    padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.xs + Space.xxs),
+    padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.tight),
     decoration: BoxDecoration(
       color: AppColors.of(context).tint(color),
       borderRadius: BorderRadius.circular(Radii.pill),
@@ -466,8 +484,8 @@ class _Pill extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         Icon(icon, size: 16, color: color),
-        const SizedBox(width: Space.xs + Space.xxs),
-        child,
+        const SizedBox(width: Space.tight),
+        Flexible(child: child),
       ],
     ),
   );
@@ -493,13 +511,13 @@ class _Members extends StatelessWidget {
       runSpacing: Space.sm,
       children: [
         Chip(
-          avatar: _Initial('You', color: c.accent, size: 24),
+          avatar: PersonAvatar('You', color: c.accent, size: 24),
           label: const Text('You'),
         ),
         for (final m in group.members)
           Chip(
             key: ValueKey('group-member-${m.personId}'),
-            avatar: _Initial(m.name, color: c.muted, size: 24),
+            avatar: PersonAvatar(m.name, size: 24),
             label: Text(m.name),
             // Only someone with nothing in the group can go.
             onDeleted: onRemove == null || busy || _inEntries(m) ? null : () => onRemove!(m),
@@ -551,7 +569,7 @@ class _SettleCard extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(Space.lg, Space.md, Space.md, Space.md),
         child: Row(
           children: [
-            IconDisc(Icons.check, color: c.accent, size: 36),
+            IconDisc(Icons.check, color: c.positive, size: 36),
             const SizedBox(width: Space.md),
             Expanded(
               child: Text(
@@ -559,7 +577,7 @@ class _SettleCard extends StatelessWidget {
                 style: t.bodyMedium,
               ),
             ),
-            if (onArchive != null) TextButton(onPressed: busy ? null : onArchive, child: const Text('Archive')),
+            if (onArchive != null) TonalButton(label: 'Archive', onPressed: busy ? null : onArchive),
           ],
         ),
       );
@@ -618,7 +636,7 @@ class _LineRow extends StatelessWidget {
     final c = AppColors.of(context);
     final l = line;
     final (text, color, settleLabel) = l.youPay
-        ? ('You pay ${l.to!.name}', c.negative, 'Mark paid')
+        ? ('You pay ${l.to!.name}', c.text, 'Mark paid')
         : l.youGet
         ? ('${l.from!.name} pays you', c.positive, 'Mark received')
         : ('${l.from!.name} pays ${l.to!.name}', c.muted, 'Mark settled');
@@ -681,23 +699,24 @@ class _LineRow extends StatelessWidget {
             const SizedBox(height: Space.xs),
             Wrap(
               alignment: WrapAlignment.end,
-              spacing: Space.xs,
+              spacing: Space.sm,
+              runSpacing: Space.sm,
               children: [
                 if (canPay)
-                  TextButton.icon(
+                  TonalButton(
                     key: const ValueKey('group-pay'),
                     onPressed: busy ? null : () => onPay(l),
-                    icon: const Icon(Icons.open_in_new, size: 16),
-                    label: const Text('Pay'),
+                    icon: Icons.open_in_new,
+                    label: 'Pay',
                   ),
                 if (canRemind)
-                  TextButton.icon(
+                  TonalButton(
                     key: const ValueKey('group-remind'),
                     onPressed: busy ? null : () => onRemind(l),
-                    icon: const Icon(Icons.notifications_none, size: 16),
-                    label: const Text('Remind'),
+                    icon: Icons.notifications_none,
+                    label: 'Remind',
                   ),
-                TextButton(onPressed: busy ? null : () => onSettle!(l), child: Text(settleLabel)),
+                TonalButton(label: settleLabel, onPressed: busy ? null : () => onSettle!(l)),
               ],
             ),
           ],
@@ -727,7 +746,7 @@ class _Balances extends StatelessWidget {
               padding: const EdgeInsets.symmetric(vertical: Space.md),
               child: Row(
                 children: [
-                  _Initial(p.member?.name ?? 'You', color: p.member == null ? c.accent : c.muted, size: 28),
+                  PersonAvatar(p.member?.name ?? 'You', color: p.member == null ? c.accent : c.muted, size: 32),
                   const SizedBox(width: Space.md),
                   Expanded(
                     child: Column(
@@ -810,105 +829,94 @@ class _Entries extends StatelessWidget {
         ),
       );
     }
-    return Surface(
-      key: const ValueKey('group-entries'),
-      padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.xs),
-      child: RowGroup(
-        indent: 52,
-        children: [
-          for (final e in group.entries)
-            InkWell(
-              key: ValueKey('group-entry-${e.id}'),
-              onTap: () => onOpen(e),
-              onLongPress: onMore == null ? null : () => onMore!(e),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: Space.md),
-                child: Row(
-                  children: [
-                    IconDisc(
+    // A compact timeline: the days, newest first, each with its entries.
+    final days = <DateTime, List<GroupEntry>>{};
+    for (final e in group.entries) {
+      days.putIfAbsent(DateTime(e.at.year, e.at.month, e.at.day), () => []).add(e);
+    }
+    Widget row(GroupEntry e) => InkWell(
+      key: ValueKey('group-entry-${e.id}'),
+      onTap: () => onOpen(e),
+      onLongPress: onMore == null ? null : () => onMore!(e),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: Space.md),
+        child: Row(
+          children: [
+            IconDisc(
+              switch (e.kind) {
+                GroupEntryKind.payment => Icons.receipt_long_outlined,
+                GroupEntryKind.expense => Icons.person_outline,
+                GroupEntryKind.settlement => Icons.swap_horiz,
+              },
+              color: e.kind == GroupEntryKind.payment ? c.accent : c.muted,
+              size: 36,
+            ),
+            const SizedBox(width: Space.md),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    e.kind == GroupEntryKind.settlement
+                        ? '${e.paidBy?.name ?? 'You'} paid ${e.paidTo?.name ?? 'you'}'
+                        : e.title,
+                    style: t.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w500,
+                      color: e.orphaned || e.kind == GroupEntryKind.settlement ? c.muted : null,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  Text(
+                    [
+                      if (e.orphaned) 'No longer recorded, not counted',
                       switch (e.kind) {
-                        GroupEntryKind.payment => Icons.receipt_long_outlined,
-                        GroupEntryKind.expense => Icons.person_outline,
-                        GroupEntryKind.settlement => Icons.swap_horiz,
+                        GroupEntryKind.payment => e.credit ? 'You received' : 'You paid',
+                        GroupEntryKind.expense => '${e.paidBy?.name ?? 'Someone'} paid',
+                        GroupEntryKind.settlement => 'Settled up',
                       },
-                      color: e.kind == GroupEntryKind.payment ? c.accent : c.muted,
-                      size: 36,
-                    ),
-                    const SizedBox(width: Space.md),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            e.kind == GroupEntryKind.settlement
-                                ? '${e.paidBy?.name ?? 'You'} paid ${e.paidTo?.name ?? 'you'}'
-                                : e.title,
-                            style: t.bodyMedium?.copyWith(
-                              fontWeight: FontWeight.w500,
-                              color: e.orphaned || e.kind == GroupEntryKind.settlement ? c.muted : null,
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          Text(
-                            [
-                              if (e.orphaned) 'No longer recorded, not counted',
-                              switch (e.kind) {
-                                GroupEntryKind.payment => e.credit ? 'You received' : 'You paid',
-                                GroupEntryKind.expense => '${e.paidBy?.name ?? 'Someone'} paid',
-                                GroupEntryKind.settlement => 'Settled up',
-                              },
-                              shortDate(e.at),
-                            ].join(' · '),
-                            style: t.bodySmall?.copyWith(color: e.orphaned ? c.attention : c.muted),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: Space.sm),
-                    Amount(
-                      e.totalMinor,
-                      paiseIfAny: true,
-                      style: rowAmountStyle(context)
-                          .copyWith(color: e.orphaned || e.kind == GroupEntryKind.settlement ? c.muted : null),
-                    ),
-                    if (onMore != null)
-                      IconButton(
-                        tooltip: e.kind == GroupEntryKind.payment ? 'Take out of the group' : 'Delete',
-                        visualDensity: VisualDensity.compact,
-                        icon: Icon(Icons.more_vert, size: 18, color: c.muted),
-                        onPressed: () => onMore!(e),
-                      ),
-                  ],
-                ),
+                    ].join(' · '),
+                    style: t.bodySmall?.copyWith(color: e.orphaned ? c.attention : c.muted),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
               ),
             ),
+            const SizedBox(width: Space.sm),
+            Amount(
+              e.totalMinor,
+              paiseIfAny: true,
+              style: rowAmountStyle(context)
+                  .copyWith(color: e.orphaned || e.kind == GroupEntryKind.settlement ? c.muted : null),
+            ),
+            if (onMore != null)
+              IconButton(
+                tooltip: e.kind == GroupEntryKind.payment ? 'Take out of the group' : 'Delete',
+                visualDensity: VisualDensity.compact,
+                icon: Icon(Icons.more_vert, size: 18, color: c.muted),
+                onPressed: () => onMore!(e),
+              ),
+          ],
+        ),
+      ),
+    );
+    return Surface(
+      key: const ValueKey('group-entries'),
+      padding: const EdgeInsets.fromLTRB(Space.lg, Space.xs, Space.lg, Space.xs),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final (i, MapEntry(key: day, value: entries)) in days.entries.indexed) ...[
+            if (i > 0) const Divider(height: 1),
+            Padding(
+              padding: const EdgeInsets.only(top: Space.md, bottom: Space.xxs),
+              child: Text(shortDate(day), style: t.labelMedium?.copyWith(color: c.muted)),
+            ),
+            RowGroup(indent: 52, children: [for (final e in entries) row(e)]),
+          ],
         ],
       ),
     );
   }
-}
-
-/// A person's initial on a round tint.
-class _Initial extends StatelessWidget {
-  const _Initial(this.name, {required this.color, this.size = 40});
-  final String name;
-  final Color color;
-  final double size;
-
-  @override
-  Widget build(BuildContext context) => Container(
-    width: size,
-    height: size,
-    alignment: Alignment.center,
-    decoration: BoxDecoration(shape: BoxShape.circle, color: AppColors.of(context).tint(color)),
-    child: Text(
-      name.isEmpty ? '?' : name.characters.first.toUpperCase(),
-      style: (size < 32 ? Theme.of(context).textTheme.labelMedium : Theme.of(context).textTheme.titleSmall)?.copyWith(
-        color: color,
-      ),
-    ),
-  );
 }

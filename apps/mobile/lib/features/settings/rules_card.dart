@@ -24,7 +24,7 @@ class RulesCard extends StatelessWidget {
     final t = Theme.of(context).textTheme;
     final scheme = Theme.of(context).colorScheme;
     final total = rules.fold<int>(0, (a, r) => a + r.messages.length);
-    return Card.outlined(
+    return Card(
       margin: EdgeInsets.zero,
       child: ExpansionTile(
         shape: const Border(),

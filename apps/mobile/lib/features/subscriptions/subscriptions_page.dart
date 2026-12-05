@@ -157,7 +157,7 @@ class _SubscriptionsViewState extends State<SubscriptionsView> {
             ),
           ),
           if (subs.live.isNotEmpty) ...[
-            const SectionTitle('Renewing'),
+            const SectionHeading('Renewing'),
             Surface(
               padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.xs),
               child: RowGroup(indent: 52, children: [for (final s in subs.live) row(s)]),
@@ -382,7 +382,7 @@ class SubscriptionsSettingsSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SectionTitle('Subscriptions'),
+        const SectionHeading('Subscriptions'),
         Surface(
           key: const ValueKey('settings-subscriptions'),
           onTap: onOpen,

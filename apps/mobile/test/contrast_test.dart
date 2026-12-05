@@ -92,6 +92,32 @@ void main() {
         }
       }
     });
+
+    test('${b.name}: a space\'s cover (group header): text, muted and the status colours 4.5:1, its hue 3:1', () {
+      for (var id = 0; id < CategoryColors.covers.length; id++) {
+        final hue = CategoryColors.cover(id, b);
+        final fill = c.coverFill(hue);
+        for (final (name, fg) in [
+          ('text', c.text),
+          ('muted', c.muted),
+          ('positive', c.positive),
+          ('attention', c.attention),
+        ]) {
+          expect(contrast(fg, fill), greaterThanOrEqualTo(4.5), reason: '${b.name}: $name on cover $id');
+        }
+        // The pill in the header: the net's tint over the cover.
+        for (final status in [c.positive, c.muted]) {
+          expect(
+            contrast(c.text, Color.alphaBlend(c.tint(status), fill)),
+            greaterThanOrEqualTo(4.5),
+            reason: '${b.name}: text on a status pill on cover $id',
+          );
+        }
+        // The cover badge's icon on its tint, and the hue on the cover.
+        expect(contrast(hue, Color.alphaBlend(c.tint(hue), c.card)), greaterThanOrEqualTo(3), reason: '${b.name}: badge $id');
+        expect(contrast(hue, fill), greaterThanOrEqualTo(3), reason: '${b.name}: hue on cover $id');
+      }
+    });
   }
 
   test('pear is never text on paper: the light accent is forest, not the brand', () {

@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:money_app/app/settings_frame.dart';
 import 'package:money_app/main.dart';
 
 void main() {
@@ -29,7 +30,7 @@ void main() {
 
     await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
-    expect(find.text('Settings'), findsOneWidget);
+    expect(find.widgetWithText(PageTitle, 'Settings'), findsOneWidget);
     expect(find.text('SMS capture is not included in this build (core).'), findsOneWidget);
     await tester.pageBack();
     await tester.pumpAndSettle();

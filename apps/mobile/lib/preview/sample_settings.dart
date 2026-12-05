@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../app/backup/backup_section.dart';
 import '../app/backup/backup_service.dart';
+import '../app/controls.dart';
 import '../app/jobs/job_kind.dart';
 import '../app/jobs/job_plan.dart';
 import '../app/jobs/job_runner.dart';
@@ -107,7 +108,7 @@ class _SampleSettingsPageState extends State<SampleSettingsPage> {
             const SizedBox(height: 12),
             Align(
               alignment: Alignment.centerLeft,
-              child: OutlinedButton(onPressed: () {}, child: const Text('Import since 1 Nov 2026')),
+              child: TonalButton(onPressed: () {}, label: 'Import since 1 Nov 2026'),
             ),
             const SizedBox(height: 12),
             TrackFromRow(

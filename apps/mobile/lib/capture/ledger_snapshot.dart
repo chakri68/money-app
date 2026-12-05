@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart' hide Category;
 import 'package:flutter/services.dart';
+import 'package:money_domain/money_domain.dart' show PersonHandles;
 import 'package:money_ingestion/money_ingestion.dart';
 import 'package:money_reconciliation/money_reconciliation.dart';
 import 'package:money_storage/money_storage.dart';
@@ -22,6 +23,7 @@ import '../app/payee.dart';
 import '../app/payee_memory.dart';
 import '../app/people.dart';
 import '../app/prefs.dart';
+import '../app/quick_labels.dart';
 import '../app/reminders.dart';
 import '../app/review_actions.dart';
 import '../app/share.dart';
@@ -70,6 +72,8 @@ Future<MoneySnapshot> snapshotFromLedger(
   Map<int, DateTime> remindedAt = const {},
   Iterable<PaybackRecord> paybacks = const [],
   Map<String, UnusualRecord> unusual = const {},
+  Map<String, PaymentLabel> labels = const {},
+  List<QuickLabel> quickLabels = const [],
 }) async {
   final today = DateTime(now.year, now.month, now.day);
   final posted = await ledger.postedBetween(since: trackFrom);
@@ -86,8 +90,32 @@ Future<MoneySnapshot> snapshotFromLedger(
   // payees of the payments listed.
   final choices = await ledger.categoryChoices();
   final payeeChoices = await payeeChoicesOf(ledger, [for (final p in posted) ?payeeRefOf(p)]);
+  // Quick labels (T20): a payment's own label, else the name remembered for
+  // its UPI id; a labelled payment's payee is the label, whose stored
+  // choices are read too.
+  final labelled = <String, TxnLabel>{
+    for (final p in posted)
+      p.txn.id: ?labelFor(
+        record: labels[p.txn.id],
+        amountMinor: p.txn.amountMinor,
+        paidAt: p.txn.occurredAt.toLocal(),
+        payee: payeeRefOf(p),
+        stored: payeeRefOf(p) == null ? null : payeeChoices[payeeRefOf(p)],
+        byHand: p.manual != null,
+      ),
+  };
+  final labelRefs = {
+    for (final p in posted)
+      if (labelled[p.txn.id] case final l?) ?PayeeRef.named(l.name, credit: p.txn.direction == Direction.credit),
+  };
+  if (labelRefs.isNotEmpty) {
+    payeeChoices.addAll({
+      for (final MapEntry(:key, :value) in (await payeeChoicesOf(ledger, labelRefs)).entries)
+        if (!payeeChoices.containsKey(key)) key: value,
+    });
+  }
 
-  final txns = <Txn>[];
+  var txns = <Txn>[];
   for (final p in posted) {
     final t = p.txn;
     final at = t.occurredAt.toLocal();
@@ -96,50 +124,65 @@ Future<MoneySnapshot> snapshotFromLedger(
     final payee = payeeRefOf(p);
     final entry = p.manual;
     final paysCard = ownCardPaid(p, ownCards);
+    final label = labelled[t.id];
+    final labelRef = label == null ? null : PayeeRef.named(label.name, credit: credit);
+    final derivedChoices = payee == null ? null : payeeChoices[payee];
+    // A labelled payment's payee is the label: its choice first, then the
+    // one remembered for the UPI id.
+    final payeeChoice = labelRef != null && payeeChoices[labelRef]?.category != null
+        ? payeeChoices[labelRef]
+        : derivedChoices;
     // The user's choice (for this payment, else for its payee) wins; then
     // the model's category; the keyword table is the fallback. An entry's
     // own choice (made without a payee) is keyed by the entry, so it
     // survives review and Undo.
     final (category, chosen) = shownCategory(
       forPayment: categoryNamed(choices[txnCategoryKey(t.id)] ?? (entry == null ? null : choices[entry.messageId])),
-      payee: payee == null ? null : payeeChoices[payee],
+      payee: payeeChoice,
       suggested: p.category,
       text: [?p.merchant, ?t.counterparty].join(' '),
       credit: credit,
     );
-    txns.add(
-      Txn(
-        id: t.id,
-        at: at,
-        title: name ?? (credit ? 'Money received' : 'Payment'),
-        named: name != null,
-        payeeRef: payee,
-        payee: t.counterparty,
-        merchant: p.merchant,
+    final txn = Txn(
+      id: t.id,
+      at: at,
+      title: name ?? (credit ? 'Money received' : 'Payment'),
+      named: name != null,
+      payeeRef: payee,
+      payee: t.counterparty,
+      merchant: p.merchant,
+      amountMinor: t.amountMinor,
+      credit: credit,
+      category: category,
+      categoryChosen: chosen,
+      account: accountLabel(p.account) ?? (entry?.accountId == cashAccountId ? 'Cash' : null),
+      source: sourceOf(p.readers),
+      verified: t.verified,
+      mandate: p.mandate || isMandateCounterparty(t.counterparty),
+      paysCard: paysCard,
+      transfer: paysCard != null,
+      split: txnSplitOf(stored[t.id]),
+      payback: paid.paidBack[t.id],
+      unusual: unusualMarkOf(
+        unusual[t.id],
+        labelRef == null ? derivedChoices : payeeChoices[labelRef] ?? derivedChoices,
         amountMinor: t.amountMinor,
-        credit: credit,
-        category: category,
-        categoryChosen: chosen,
-        account: accountLabel(p.account) ?? (entry?.accountId == cashAccountId ? 'Cash' : null),
-        source: sourceOf(p.readers),
-        verified: t.verified,
-        mandate: p.mandate || isMandateCounterparty(t.counterparty),
-        paysCard: paysCard,
-        transfer: paysCard != null,
-        split: txnSplitOf(stored[t.id]),
-        payback: paid.paidBack[t.id],
-        unusual: unusualMarkOf(
-          unusual[t.id],
-          payee == null ? null : payeeChoices[payee],
-          amountMinor: t.amountMinor,
-          paidAt: at,
-        ),
-        entry: entry == null
-            ? null
-            : TxnEntry(id: entry.messageId, payee: entry.payee, accountId: entry.accountId, note: entry.note),
+        paidAt: at,
       ),
+      entry: entry == null
+          ? null
+          : TxnEntry(id: entry.messageId, payee: entry.payee, accountId: entry.accountId, note: entry.note),
     );
+    txns.add(label == null ? txn : txn.labelledAs(label));
   }
+  // The quick labels each person-like payment's sheet offers (T20).
+  txns = withLabelOptions(
+    txns,
+    quickLabels,
+    stored: payeeChoices,
+    people: [for (final x in people) PersonHandles(x.id, phone: x.phone, vpas: x.vpas)],
+    now: now,
+  );
   // The figures come from insights (ADR-005), over the same transactions
   // the screens list.
   final payments = paymentsOf(txns);
@@ -359,6 +402,46 @@ Future<Map<PayeeRef, PayeeChoices>> payeeChoicesOf(LedgerStore ledger, Iterable<
     }
   }
   return {for (final MapEntry(:key, :value) in best.entries) key: payeeChoicesFrom(value)};
+}
+
+/// Quick labels' saved state for a snapshot (T20): the labelled payments'
+/// records and the labels (Prefs); none when they cannot be read (payments
+/// then show unlabelled, and no labels are offered).
+Future<({Map<String, PaymentLabel> labels, List<QuickLabel> quickLabels})> quickLabelState(CaptureApi api) async {
+  try {
+    return (
+      labels: await PaymentLabels(CaptureKeyValueStore(api)).all(),
+      quickLabels: await prefsOf(api).read(Prefs.quickLabels),
+    );
+  } on Object catch (e) {
+    debugPrint('Quick labels not read: ${e.runtimeType}');
+    return (labels: const <String, PaymentLabel>{}, quickLabels: const <QuickLabel>[]);
+  }
+}
+
+/// Labelling's writes on the ledger (`quick_labels.dart`): the payment's
+/// own category choice and payee memory, each its own transaction.
+final class _LedgerLabelWrites implements LabelWrites {
+  const _LedgerLabelWrites(this.store);
+  final LedgerStore store;
+
+  @override
+  Future<Category?> paymentCategory(String txnId) async =>
+      categoryNamed((await store.categoryChoices())[txnCategoryKey(txnId)]);
+
+  @override
+  Future<void> setPaymentCategory(String txnId, Category? category) =>
+      store.chooseCategory(txnCategoryKey(txnId), category?.name);
+
+  @override
+  Future<PayeeChoices?> payeeChoices(PayeeRef payee) async => (await payeeChoicesOf(store, [payee]))[payee];
+
+  @override
+  Future<void> setPayeeName(PayeeRef payee, String? name) => store.setPayeeDisplayName(payeeKeyOf(payee), name);
+
+  @override
+  Future<void> setPayeeCategory(PayeeRef payee, Category? category) =>
+      store.setPayeeCategory(payeeKeyOf(payee), category?.name);
 }
 
 /// [p] as the ledger keys it.
@@ -760,6 +843,7 @@ class LedgerMoneySource extends ChangeNotifier
     final reminded = await _remindedAt();
     final paid = await _paybackRecords();
     final unusual = await _unusualRecords();
+    final (:labels, :quickLabels) = await quickLabelState(api);
     return _read((store) async {
       final s = await snapshotFromLedger(
         store,
@@ -774,6 +858,8 @@ class LedgerMoneySource extends ChangeNotifier
         remindedAt: reminded,
         paybacks: paid,
         unusual: unusual,
+        labels: labels,
+        quickLabels: quickLabels,
       );
       // Upkeep, not long work: notes each listed payee's raw counterparty on
       // its profile, so a later change of display name still finds it
@@ -1412,6 +1498,27 @@ class LedgerMoneySource extends ChangeNotifier
     // Category budgets (T8) and saved insights follow.
     await _paymentsChanged();
   }
+
+  // Quick labels (T20): one payment's name and category; Undo.
+
+  @override
+  Future<Undo> labelPayment(Txn txn, QuickLabel label) async {
+    final id = txn.id ?? (throw ArgumentError.value(txn, 'txn', 'no id'));
+    await _read((store) => applyLabel(_LedgerLabelWrites(store), _labels, txn, label, now: now()));
+    if (nudges case final center?) await quickLabelAnswered(center, id, taps: taps);
+    // Its payee, category and budgets change: insights follows.
+    await _paymentsChanged();
+    return () => unlabelPayment(txn);
+  }
+
+  @override
+  Future<void> unlabelPayment(Txn txn) async {
+    await _read((store) => removeLabel(_LedgerLabelWrites(store), _labels, txn));
+    if (nudges case final center? when txn.id != null) await quickLabelAnswered(center, txn.id!, taps: taps);
+    await _paymentsChanged();
+  }
+
+  PaymentLabels get _labels => PaymentLabels(CaptureKeyValueStore(api));
 
   // Payee memory (PayeeActions): one small write each, then the screens reload.
 

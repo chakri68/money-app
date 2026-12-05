@@ -6,7 +6,9 @@ import 'package:money_app/app/paybacks.dart';
 import 'package:money_app/app/entry_actions.dart';
 import 'package:money_app/app/review_actions.dart';
 import 'package:money_app/app/snapshot.dart';
+import 'package:money_app/app/payee_memory.dart' show Undo;
 import 'package:money_app/app/people.dart';
+import 'package:money_app/app/prefs.dart' show QuickLabel;
 import 'package:money_app/app/split_actions.dart';
 import 'package:money_app/app/surfaces.dart';
 import 'package:money_app/app/theme.dart';
@@ -52,6 +54,18 @@ class FakeEntries implements EntryActions {
 
   @override
   Future<void> choosePaymentCategory(String txnId, Category? category) async {}
+
+  final labelled = <(String?, String)>[];
+  final unlabelled = <String?>[];
+
+  @override
+  Future<Undo> labelPayment(Txn txn, QuickLabel label) async {
+    labelled.add((txn.id, label.name));
+    return () async => unlabelled.add(txn.id);
+  }
+
+  @override
+  Future<void> unlabelPayment(Txn txn) async => unlabelled.add(txn.id);
 }
 
 void main() {

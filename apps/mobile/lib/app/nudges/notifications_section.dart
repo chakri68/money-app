@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../features/quick_labels/quick_labels_page.dart' show showQuickLabels;
 import '../digest.dart' show digestSumsUpPreviousDay;
 import '../jobs/job_kind.dart';
 import '../jobs/job_runner.dart';
@@ -201,6 +202,8 @@ class _NotificationsSectionState extends State<NotificationsSection> {
             _digest(values, quiet, time)
           else if (kind == NudgeKind.unusual)
             _unusual(values)
+          else if (kind == NudgeKind.quickLabel)
+            _quickLabels(values)
           else
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
@@ -419,6 +422,46 @@ class _NotificationsSectionState extends State<NotificationsSection> {
             onChanged: (v) => _write(Prefs.alertOddHour, v),
           ),
         ],
+      ],
+    );
+  }
+
+  /// Quick labels (T20): on or off (the kind's toggle; the payment's sheet
+  /// offers them either way) and the labels, edited on their own page.
+  Widget _quickLabels(PrefValues values) {
+    final t = Theme.of(context).textTheme;
+    final muted = AppColors.of(context).muted;
+    final labels = values.get(Prefs.quickLabels);
+    return Column(
+      key: const ValueKey('quick-label-settings'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(NudgeKind.quickLabel.label),
+          subtitle: Text(NudgeKind.quickLabel.detail, style: t.bodySmall?.copyWith(color: muted)),
+          value: values.get(Prefs.nudgeOn(NudgeKind.quickLabel)),
+          onChanged: (v) => _setKind(NudgeKind.quickLabel, v),
+        ),
+        Wrap(
+          spacing: Space.sm,
+          runSpacing: Space.sm,
+          children: [
+            ActionChip(
+              key: const ValueKey('quick-labels-edit'),
+              avatar: Icon(Icons.sell_outlined, size: 18, color: muted),
+              label: Text(
+                labels.isEmpty
+                    ? 'Add labels'
+                    : labels.length <= 3
+                    ? labels.map((l) => l.name).join(', ')
+                    : '${labels.take(2).map((l) => l.name).join(', ')} and ${labels.length - 2} more',
+              ),
+              onPressed: () => showQuickLabels(context, prefs: widget.prefs),
+            ),
+          ],
+        ),
+        const SizedBox(height: Space.xs),
       ],
     );
   }

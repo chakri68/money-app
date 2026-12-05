@@ -24,6 +24,9 @@ object NudgeChannels {
     private val byKind = linkedMapOf(
         "newPayment" to NudgeChannel("transactions", "Transactions", NotificationManagerCompat.IMPORTANCE_DEFAULT),
         "askCategory" to NudgeChannel("ask", "Questions about payments", NotificationManagerCompat.IMPORTANCE_DEFAULT),
+        // Takes the place of a payment's own notification once its reading
+        // settled (T20): quiet, so the payment never sounds twice.
+        "quickLabel" to NudgeChannel("labels", "Quick labels", NotificationManagerCompat.IMPORTANCE_LOW),
         "budget" to NudgeChannel("budget", "Budget alerts", NotificationManagerCompat.IMPORTANCE_DEFAULT),
         "digest" to NudgeChannel("digest", "Spending summary", NotificationManagerCompat.IMPORTANCE_LOW),
         "renewal" to NudgeChannel("renewals", "Renewals", NotificationManagerCompat.IMPORTANCE_DEFAULT),

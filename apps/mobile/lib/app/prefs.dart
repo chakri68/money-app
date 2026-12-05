@@ -1,11 +1,12 @@
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/foundation.dart' hide Category;
 import 'package:money_domain/money_domain.dart' show normaliseVpa;
 
 import 'insights.dart' show MonthlyBudget;
 import 'kv.dart';
 import 'nudges/nudge.dart';
+import 'snapshot.dart' show Category;
 
 /// Prefs (F5, ADR-005): the app's settings, typed, with defaults, in one
 /// schema. Stored in the shared encrypted key-value store under `settings:`,
@@ -256,6 +257,25 @@ class Prefs extends ChangeNotifier {
   /// this phone; payments, people and settings are backed up.
   static final backupMessages = Pref.flag('backup.messages', false);
 
+  /// Quick labels (T20): what a person-like UPI payment was, in one tap
+  /// (on its notification and its sheet). Ordered as the owner arranged
+  /// them; at most [QuickLabel.max]. Stored
+  /// `{"v": [{"name", "category", "remember"}]}`; an entry that cannot be
+  /// read (no name, too long, a category this build does not offer, a name
+  /// already listed) is skipped. Whether the notification asks at all is
+  /// the kind's toggle (`nudgeOn(NudgeKind.quickLabel)`).
+  static final quickLabels = Pref<List<QuickLabel>>(
+    'quickLabels',
+    QuickLabel.defaults,
+    (v) => {
+      'v': [for (final l in v) l.toJson()],
+    },
+    (j) => switch (j) {
+      {'v': final List l} => QuickLabel.cleaned([for (final x in l) ?QuickLabel.fromJson(x)]),
+      _ => QuickLabel.defaults,
+    },
+  );
+
   static final _version = Pref<int>('version', 0, (v) => {'v': v}, (j) => switch (j) {
     {'v': final int v} => v,
     _ => 0,
@@ -307,6 +327,17 @@ class Prefs extends ChangeNotifier {
     await write(ownerUpiId, vpa);
     await write(ownerName, n == null || n.isEmpty ? null : n);
     return vpa;
+  }
+
+  /// Saves the quick labels (T20) in [labels]' order. Throws
+  /// [ArgumentError] for more than [QuickLabel.max] or two of one name
+  /// (case aside); nothing is written then.
+  Future<void> setQuickLabels(List<QuickLabel> labels) async {
+    if (labels.length > QuickLabel.max) throw ArgumentError.value(labels.length, 'labels', 'too many');
+    if (labels.map((l) => l.key).toSet().length != labels.length) {
+      throw ArgumentError.value(labels, 'labels', 'two of one name');
+    }
+    await write(quickLabels, labels);
   }
 
   /// A setting was written outside this engine's [Prefs] (the privacy tile,
@@ -372,6 +403,80 @@ class PrefValues {
 
   /// Whether anything is stored for [pref] (set, as opposed to defaulted).
   bool has(Pref<Object?> pref) => _stored.containsKey(pref.key);
+}
+
+/// A quick label (T20): a payment to a person's UPI id was [name] (a ride,
+/// a tip, a small shop), in [category]. With [remember], labelling a
+/// payment also names its UPI id so for every later payment to it (payee
+/// memory); off by default, since each ride is a different driver.
+@immutable
+class QuickLabel {
+  QuickLabel(String name, this.category, {this.remember = false}) : name = cleanName(name) {
+    if (this.name.isEmpty || this.name.length > maxName) throw ArgumentError.value(name, 'name');
+    if (!offered.contains(category)) throw ArgumentError.value(category, 'category');
+  }
+
+  /// A notification button's text is at most this long.
+  static const maxName = 24;
+
+  /// At most this many labels.
+  static const max = 8;
+
+  /// The categories a label may give: spending ones (never income, a card
+  /// bill's transfers or other).
+  static final offered = [
+    for (final c in Category.values)
+      if (c != Category.income && c != Category.transfers && c != Category.other) c,
+  ];
+
+  static final defaults = List<QuickLabel>.unmodifiable([
+    QuickLabel('Rapido', Category.transport),
+    QuickLabel('Uber', Category.transport),
+    QuickLabel('Ola', Category.transport),
+  ]);
+
+  final String name;
+  final Category category;
+  final bool remember;
+
+  /// [name] trimmed, inner spaces collapsed.
+  static String cleanName(String name) => name.trim().replaceAll(RegExp(r'\s+'), ' ');
+
+  /// The key two labels' names are compared by (case aside).
+  String get key => name.toLowerCase();
+
+  QuickLabel copyWith({String? name, Category? category, bool? remember}) =>
+      QuickLabel(name ?? this.name, category ?? this.category, remember: remember ?? this.remember);
+
+  Map<String, Object?> toJson() => {'name': name, 'category': category.name, if (remember) 'remember': true};
+
+  static QuickLabel? fromJson(Object? j) {
+    if (j case {'name': final String name, 'category': final String c}) {
+      final category = Category.values.asNameMap()[c];
+      final clean = cleanName(name);
+      if (category == null || !offered.contains(category) || clean.isEmpty || clean.length > maxName) return null;
+      return QuickLabel(clean, category, remember: (j as Map)['remember'] == true);
+    }
+    return null;
+  }
+
+  /// [labels] without a second label of the same name (the first is kept),
+  /// at most [max].
+  static List<QuickLabel> cleaned(Iterable<QuickLabel> labels) {
+    final seen = <String>{};
+    return List.unmodifiable([
+      for (final l in labels)
+        if (seen.add(l.key)) l,
+    ].take(max));
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is QuickLabel && other.name == name && other.category == category && other.remember == remember;
+  @override
+  int get hashCode => Object.hash(name, category, remember);
+  @override
+  String toString() => 'QuickLabel(${category.name})';
 }
 
 /// Hours when nudges wait (or, low priority, are dropped): from

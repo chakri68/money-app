@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:money_domain/money_domain.dart' show checkSplit, splitEqually;
+import 'package:money_domain/money_domain.dart' show PersonHandles, checkSplit, splitEqually;
 
 import '../app/budgets.dart';
 import '../app/card_bills.dart';
@@ -17,6 +17,7 @@ import '../app/payee_memory.dart';
 import '../app/people.dart';
 import '../app/kv.dart';
 import '../app/prefs.dart';
+import '../app/quick_labels.dart';
 import '../app/reminders.dart';
 import '../app/review_actions.dart';
 import '../app/share.dart';
@@ -220,12 +221,15 @@ class SampleMoneySource extends ChangeNotifier
     SampleState.data => _readBudgets().then((b) async {
       await (_paybacksSeeded ??= _seedPaybacks());
       await (_groupsSeeded ??= _seedGroups());
+      await (_labelsSeeded ??= _seedLabels());
       return _settled(
         sampleSnapshot(),
         b,
         await _people(),
         paybackMarks((await paybacks.log.all()).values),
         await _book.allPeople(),
+        labels: await _labels.all(),
+        quickLabels: await prefs?.read(Prefs.quickLabels) ?? QuickLabel.defaults,
       );
     }),
     SampleState.empty => Future.value(MoneySnapshot.empty(month: DateTime(2026, 11), trackedFrom: DateTime(2026, 11))),
@@ -251,8 +255,10 @@ class SampleMoneySource extends ChangeNotifier
     List<MonthlyBudget> budgets,
     (Map<String, int>, Map<int, DateTime>) people,
     PaybackMarks marks,
-    List<KnownPerson> everyone,
-  ) {
+    List<KnownPerson> everyone, {
+    Map<String, PaymentLabel> labels = const {},
+    List<QuickLabel> quickLabels = const [],
+  }) {
     final items = {for (final i in s.review) i.id: i};
     final paid = [
       for (final MapEntry(:key, :value) in _decisions.entries)
@@ -262,9 +268,9 @@ class SampleMoneySource extends ChangeNotifier
       for (final MapEntry(:key, value: (input, deleted)) in _entries.entries)
         if (!deleted) _entryTxn(key, input),
     ];
-    final txns = [
+    final listed = [
       for (final t in [...paid, ...entries, ...s.txns]..sort((a, b) => b.at.compareTo(a.at)))
-        _chosen(t.id != null && _splits.containsKey(t.id) ? t.withSplit(_splits[t.id]) : t)
+        _chosen(_labelled(t.id != null && _splits.containsKey(t.id) ? t.withSplit(_splits[t.id]) : t, labels))
             .copyWith(
               payback: t.id == null ? null : marks.paidBack[t.id],
               unusual: () => unusualMarkOf(
@@ -275,6 +281,14 @@ class SampleMoneySource extends ChangeNotifier
               ),
             ),
     ];
+    // The quick labels a person-like payment's sheet offers (T20).
+    final txns = withLabelOptions(
+      listed,
+      quickLabels,
+      stored: _payees,
+      people: [for (final p in everyone) PersonHandles(p.id, phone: p.phone, vpas: p.vpas)],
+      now: s.asOf,
+    );
     // The sample month's figures plus what the preview added (payments
     // settled from review, entries by hand), by insights.
     final days = s.dailySpendMinor.length;
@@ -337,16 +351,67 @@ class SampleMoneySource extends ChangeNotifier
     );
   }
 
-  /// [t] with the category the user chose for it (or its payee).
+  /// [t] with the category the user chose for it (or its payee: a
+  /// labelled payment's label, else the UPI id's remembered one, T20).
   Txn _chosen(Txn t) {
     final payee = t.payeeRef;
+    final own = payee == null ? null : _payees[payee];
     final (category, chosen) = shownCategory(
       forPayment: t.id == null ? null : _paymentChoices[t.id],
-      payee: payee == null ? null : _payees[payee],
+      payee: own?.category != null ? own : switch (t.label?.payee) {
+        final p? => _payees[p],
+        null => own,
+      },
       text: null,
       credit: t.credit,
     );
     return chosen ? t.copyWith(category: category, categoryChosen: true) : t;
+  }
+
+  /// [t] as its quick label names it, if it has one (the loader's rule).
+  Txn _labelled(Txn t, Map<String, PaymentLabel> labels) {
+    final l = labelFor(
+      record: labels[t.id],
+      amountMinor: t.amountMinor,
+      paidAt: t.at,
+      payee: t.payeeRef,
+      stored: t.payeeRef == null ? null : _payees[t.payeeRef],
+      byHand: t.entry != null,
+    );
+    return l == null ? t : t.labelledAs(l);
+  }
+
+  // Quick labels (T20), in memory: one sample payment labelled Auto.
+
+  final _labels = PaymentLabels(MemoryKeyValueStore());
+  Future<void>? _labelsSeeded;
+
+  Future<void> _seedLabels() async {
+    final t = sampleSnapshot().txns.firstWhere((t) => t.id == sampleLabelled);
+    await _labels.save(
+      PaymentLabel(
+        txnId: sampleLabelled,
+        name: 'Auto',
+        category: Category.transport,
+        at: t.at.add(const Duration(minutes: 2)),
+        paidAt: t.at,
+        amountMinor: t.amountMinor,
+      ),
+    );
+    _paymentChoices[sampleLabelled] = Category.transport;
+  }
+
+  @override
+  Future<Undo> labelPayment(Txn txn, QuickLabel label) async {
+    await applyLabel(_SampleLabelWrites(this), _labels, txn, label, now: sampleSnapshot().asOf);
+    notifyListeners();
+    return () => unlabelPayment(txn);
+  }
+
+  @override
+  Future<void> unlabelPayment(Txn txn) async {
+    await removeLabel(_SampleLabelWrites(this), _labels, txn);
+    notifyListeners();
   }
 
   static Txn _entryTxn(String id, EntryInput i) {
@@ -1099,4 +1164,29 @@ class _SampleEntry {
   final String title;
   final DateTime at;
   final int? paidBy;
+}
+
+/// Labelling's writes in the preview's memory.
+final class _SampleLabelWrites implements LabelWrites {
+  const _SampleLabelWrites(this.source);
+  final SampleMoneySource source;
+
+  @override
+  Future<Category?> paymentCategory(String txnId) async => source._paymentChoices[txnId];
+
+  @override
+  Future<void> setPaymentCategory(String txnId, Category? category) async => category == null
+      ? source._paymentChoices.remove(txnId)
+      : source._paymentChoices[txnId] = category;
+
+  @override
+  Future<PayeeChoices?> payeeChoices(PayeeRef payee) async => source._payees[payee];
+
+  @override
+  Future<void> setPayeeName(PayeeRef payee, String? name) async =>
+      source._payees[payee] = SampleMoneySource._with(source._payees[payee] ?? PayeeChoices.none, displayName: () => name);
+
+  @override
+  Future<void> setPayeeCategory(PayeeRef payee, Category? category) async =>
+      source._payees[payee] = SampleMoneySource._with(source._payees[payee] ?? PayeeChoices.none, category: () => category);
 }

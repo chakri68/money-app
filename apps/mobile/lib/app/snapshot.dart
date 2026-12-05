@@ -8,6 +8,7 @@ import 'groups.dart';
 import 'insights.dart';
 import 'jobs/saved_insights.dart';
 import 'payee_memory.dart';
+import 'prefs.dart' show QuickLabel;
 import 'theme.dart';
 import 'unusual_charges.dart' show UnusualMark;
 
@@ -70,6 +71,8 @@ class Txn {
     this.transfer = false,
     this.payback,
     this.unusual,
+    this.label,
+    this.labelOptions = const [],
   });
 
   /// The ledger's transaction id (null in sample data).
@@ -142,6 +145,41 @@ class Txn {
   /// reasons the owner has not said are fine since; null: nothing to show.
   final UnusualMark? unusual;
 
+  /// The name the owner gave it with a quick label (T20, `quick_labels.dart`):
+  /// [title] is that name and [payeeRef] its payee; null: none.
+  final TxnLabel? label;
+
+  /// The quick labels its sheet offers, most used first (T20): a person-like
+  /// UPI payment not labelled yet (`quickLabelable`); empty: none offered.
+  final List<QuickLabel> labelOptions;
+
+  /// This transaction as the owner labelled it [l]: titled and keyed (for
+  /// insights, Ask and payee memory's later choices) by the label's name, so
+  /// "Rapido" rides paid to different drivers are one payee.
+  Txn labelledAs(TxnLabel l) => Txn(
+    id: id,
+    at: at,
+    title: l.name,
+    amountMinor: amountMinor,
+    category: category,
+    credit: credit,
+    account: account,
+    source: source,
+    split: split,
+    verified: verified,
+    payee: payee,
+    merchant: merchant,
+    entry: entry,
+    payeeRef: PayeeRef.named(l.name, credit: credit),
+    categoryChosen: categoryChosen,
+    mandate: mandate,
+    paysCard: paysCard,
+    transfer: transfer,
+    payback: payback,
+    unusual: unusual,
+    label: l,
+  );
+
   /// This transaction split as [split] (null: not split).
   Txn withSplit(TxnSplit? split) => copyWith(split: () => split);
 
@@ -153,6 +191,7 @@ class Txn {
     bool? categoryChosen,
     TxnPayback? payback,
     UnusualMark? Function()? unusual,
+    List<QuickLabel>? labelOptions,
   }) => Txn(
     id: id,
     at: at,
@@ -175,6 +214,8 @@ class Txn {
     transfer: transfer,
     payback: payback ?? this.payback,
     unusual: unusual == null ? this.unusual : unusual(),
+    label: label,
+    labelOptions: labelOptions ?? this.labelOptions,
   );
 
   /// The split as the Splits tab lists it (null when not split or without
@@ -196,6 +237,20 @@ class Txn {
 
   /// Backed by a confirmed format or a validated model reading.
   final bool verified;
+}
+
+/// A quick label on a payment (T20): its [name], and where it comes from:
+/// the payment's own label, or ([remembered]) the name payee memory keeps
+/// for the UPI id it was paid to ("Remember this UPI ID"). [payee] is the
+/// payee the message names (payee memory's key for that UPI id).
+final class TxnLabel {
+  const TxnLabel(this.name, {this.payee, this.remembered = false});
+  final String name;
+  final PayeeRef? payee;
+  final bool remembered;
+
+  @override
+  String toString() => 'TxnLabel(${remembered ? 'remembered' : 'payment'})';
 }
 
 /// A payment the user entered by hand, as its sheet shows and edits it.

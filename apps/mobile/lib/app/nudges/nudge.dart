@@ -34,6 +34,22 @@ enum NudgeKind {
     live: true,
   ),
 
+  /// "₹120 to Ramesh K: what was it?" with up to three quick labels (T20,
+  /// `quick_labels.dart`): a live UPI payment to a person, once its reading
+  /// settled. Takes the place of that payment's new-payment notification
+  /// (one per payment); its channel is quiet (no second sound) and, as new
+  /// payments, it shows in quiet hours.
+  quickLabel(
+    label: 'Quick labels',
+    detail: 'A UPI payment to a person: say what it was (Rapido, Uber…) in one tap.',
+    lockScreen: 'A payment to label',
+    dedupeFor: Duration(days: 3),
+    rateLimit: 10,
+    rateWindow: Duration(hours: 1),
+    quietHours: false,
+    live: true,
+  ),
+
   /// 80% and 100% of a budget (T8, `budgets.dart`): once a month per
   /// budget and threshold; held in quiet hours.
   budget(

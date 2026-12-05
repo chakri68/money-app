@@ -14,7 +14,7 @@ class NudgeChannelsTest {
     fun everyDartKindHasItsOwnChannel() {
         // Dart NudgeKind.values, by name.
         val dart = listOf(
-            "newPayment", "askCategory", "budget", "digest", "renewal", "billDue", "unusual", "settled", "backup",
+            "newPayment", "askCategory", "quickLabel", "budget", "digest", "renewal", "billDue", "unusual", "settled", "backup",
         )
         assertEquals(dart.toSet(), NudgeChannels.kinds)
         val ids = dart.map { NudgeChannels.forKind(it)!!.id }
@@ -33,6 +33,15 @@ class NudgeChannelsTest {
         )) {
             assertTrue(f and flag != 0)
         }
+    }
+
+    @Test
+    fun quickLabelsAreQuiet() {
+        // They take the place of a payment's own notification: no second sound.
+        assertEquals(
+            androidx.core.app.NotificationManagerCompat.IMPORTANCE_LOW,
+            NudgeChannels.forKind("quickLabel")!!.importance,
+        )
     }
 
     @Test

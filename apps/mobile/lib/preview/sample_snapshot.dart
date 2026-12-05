@@ -43,6 +43,11 @@ LinkedMessage? sampleReviewMessage(String id) => switch (id) {
   _ => null,
 };
 
+/// The sample's person-like UPI payment (quick labels offered, T20) and
+/// the one labelled Auto.
+const samplePersonLike = 'sample-person';
+const sampleLabelled = 'sample-person-labelled';
+
 /// Made-up data for the web preview. Never real messages or people.
 MoneySnapshot sampleSnapshot() {
   final now = DateTime(2026, 11, 24, 20, 15);
@@ -54,6 +59,8 @@ MoneySnapshot sampleSnapshot() {
       at: ago(0, 19, 42),
       title: 'Swiggy',
       payee: 'swiggy.food@mybank',
+      // The model's merchant name: a business, never offered quick labels.
+      merchant: 'Swiggy',
       amountMinor: 64800,
       category: Category.food,
       account: 'Card ••2391',
@@ -70,6 +77,28 @@ MoneySnapshot sampleSnapshot() {
       title: 'Rapido',
       amountMinor: 11200,
       category: Category.transport,
+      account: 'UPI ••2539',
+    ),
+    // A UPI payment to a person (T20): a ride paid to the driver's own UPI
+    // id; its sheet offers the quick labels.
+    Txn(
+      id: samplePersonLike,
+      at: ago(0, 18, 5),
+      title: 'Ramesh Kumar',
+      payee: 'ramesh.kumar.sample@okexample',
+      amountMinor: 14000,
+      category: Category.other,
+      account: 'UPI ••2539',
+    ),
+    // Another, labelled Auto by the owner (the preview's source applies
+    // its label: "Auto last month" counts it).
+    Txn(
+      id: sampleLabelled,
+      at: ago(1, 8, 40),
+      title: 'Suresh Rao',
+      payee: 'suresh.rao.sample@okexample',
+      amountMinor: 9500,
+      category: Category.other,
       account: 'UPI ••2539',
     ),
     Txn(

@@ -4,7 +4,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
 import '../../app/entry_actions.dart';
+import '../../app/payee.dart' show displayPayee;
 import '../../app/payee_memory.dart';
+import '../../app/prefs.dart' show QuickLabel;
 import '../../app/reminders.dart' show SplitReminder;
 import '../../app/review_actions.dart';
 import '../../app/snapshot.dart';
@@ -15,6 +17,7 @@ import '../../app/txn_detail.dart';
 import '../../app/unusual_charges.dart';
 import '../entry/entry_sheet.dart';
 import '../splits/split_editor.dart';
+import 'quick_label_card.dart';
 import 'txn_row.dart';
 
 const _days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -144,6 +147,19 @@ class _TxnSheetState extends State<TxnSheet> {
   /// the card then says it was noted.
   Undo? _fineUndo;
 
+  /// Its quick label (T20) as shown: changed here, before the screens
+  /// reload; and the Undo of one given here.
+  late TxnLabel? _label = widget.txn.label;
+  Undo? _labelUndo;
+
+  /// The name shown: the label's, else the payee's.
+  String get _title => switch (_label) {
+    final l? => l.name,
+    null when widget.txn.label != null =>
+      displayPayee(widget.txn.payee, merchant: widget.txn.merchant) ?? (widget.txn.credit ? 'Money received' : 'Payment'),
+    null => widget.txn.title,
+  };
+
   /// The name of the group the payment is in (T14), archived ones too.
   String? get _groupName => widget.groups.where((g) => g.id == widget.txn.split?.groupId).firstOrNull?.name;
 
@@ -162,7 +178,8 @@ class _TxnSheetState extends State<TxnSheet> {
   /// Remembers a category and completes with its Undo.
   Future<Undo> Function(Category?)? get _remember {
     final txn = widget.txn;
-    final payee = txn.payeeRef;
+    // Labelled here (T20): the label is its payee now.
+    final payee = _label != null && txn.label == null ? PayeeRef.named(_label!.name, credit: txn.credit) : txn.payeeRef;
     final payees = widget.payees;
     // Chosen on this payment: its own earlier choice goes (the newer shows).
     if (payee != null) return payees == null ? null : (c) => payees.chooseCategory(payee, c, on: txn);
@@ -199,7 +216,7 @@ class _TxnSheetState extends State<TxnSheet> {
       _chosen = category != null;
     });
     final who = widget.txn.payeeRef != null
-        ? ' for every payment ${widget.txn.credit ? 'from' : 'to'} ${widget.txn.title}'
+        ? ' for every payment ${widget.txn.credit ? 'from' : 'to'} $_title'
         : '';
     messenger?.showSnackBar(
       SnackBar(
@@ -235,6 +252,62 @@ class _TxnSheetState extends State<TxnSheet> {
     } on Object catch (e) {
       debugPrint('Unusual mark not saved: ${e.runtimeType}');
       messenger?.showSnackBar(const SnackBar(content: Text("Couldn't save that. Try again.")));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// A quick label tapped (T20): this payment is that label now, with its
+  /// category; the card then says so, with Undo.
+  Future<void> _pickLabel(BuildContext context, QuickLabel label) async {
+    final entries = widget.entries;
+    if (entries == null) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    setState(() => _busy = true);
+    try {
+      final undo = await entries.labelPayment(widget.txn, label);
+      if (mounted) {
+        setState(() {
+          _labelUndo = undo;
+          _label = TxnLabel(label.name, payee: widget.txn.payeeRef);
+          _category = label.category;
+          _chosen = true;
+        });
+      }
+    } on Object catch (e) {
+      debugPrint('Quick label not saved: ${e.runtimeType}');
+      messenger?.showSnackBar(const SnackBar(content: Text("Couldn't label it. Try again.")));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// Takes the label back: the one given here by its Undo, one given
+  /// earlier (or remembered for the UPI id) through the source.
+  Future<void> _undoLabel(BuildContext context) async {
+    final entries = widget.entries;
+    if (entries == null) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    setState(() => _busy = true);
+    try {
+      await (_labelUndo ?? () => entries.unlabelPayment(widget.txn))();
+      if (mounted) {
+        setState(() {
+          _labelUndo = null;
+          _label = null;
+          // Back to what it showed before the label (the app's pick shows
+          // once the screens reload).
+          if (widget.txn.label == null) {
+            _category = widget.txn.category;
+            _chosen = widget.txn.categoryChosen;
+          } else {
+            _chosen = false;
+          }
+        });
+      }
+    } on Object catch (e) {
+      debugPrint('Quick label undo failed: ${e.runtimeType}');
+      messenger?.showSnackBar(const SnackBar(content: Text("Couldn't undo that. Try again.")));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -396,9 +469,9 @@ class _TxnSheetState extends State<TxnSheet> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(txn.title, style: t.titleLarge, maxLines: 2, overflow: TextOverflow.ellipsis),
+                      Text(_title, style: t.titleLarge, maxLines: 2, overflow: TextOverflow.ellipsis),
                       // As the message wrote it, when the name shown differs.
-                      if (txn.payee case final raw? when raw.trim().isNotEmpty && raw != txn.title)
+                      if (txn.payee case final raw? when raw.trim().isNotEmpty && raw != _title)
                         Text(
                           raw,
                           style: t.bodySmall?.copyWith(color: c.muted),
@@ -436,6 +509,18 @@ class _TxnSheetState extends State<TxnSheet> {
                 busy: _busy,
                 onFine: widget.payees == null || txn.payeeRef == null ? null : () => _markFine(context, mark),
                 onUndo: () => _undoFine(context),
+              ),
+            ],
+            // Quick labels (T20): offered on a person-like UPI payment; a
+            // labelled one says so, with Undo.
+            if (widget.entries != null && txn.id != null && (_label != null || txn.labelOptions.isNotEmpty)) ...[
+              const SizedBox(height: Space.lg),
+              QuickLabelCard(
+                label: _label,
+                options: txn.labelOptions,
+                busy: _busy,
+                onPick: (l) => _pickLabel(context, l),
+                onUndo: () => _undoLabel(context),
               ),
             ],
             const SizedBox(height: Space.xl),

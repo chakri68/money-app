@@ -1,6 +1,9 @@
+import 'payee_memory.dart' show Undo;
+import 'prefs.dart' show QuickLabel;
 import 'snapshot.dart';
 
-/// Payments entered by hand and categories the user picks: written to the
+/// Payments entered by hand, and what the user picks for one payment (its
+/// category, a quick label's name): written to the
 /// ledger on the phone (`LedgerMoneySource`, device-only) and kept in memory
 /// in the web preview (`SampleMoneySource`). Shared code knows only this
 /// interface, so it never imports storage. Each call is one small
@@ -35,6 +38,18 @@ abstract interface class EntryActions {
   /// null forgets it, so the model's or the keyword table's category shows
   /// again.
   Future<void> choosePaymentCategory(String txnId, Category? category);
+
+  /// Labels payment [txn] [label] (T20, `quick_labels.dart`): this payment
+  /// only is titled and keyed by the label's name, with the label's category
+  /// (its own category choice); with `QuickLabel.remember`, every later
+  /// payment to its UPI id too (payee memory). Its notification goes.
+  /// Completes with the Undo ([unlabelPayment]).
+  Future<Undo> labelPayment(Txn txn, QuickLabel label);
+
+  /// Takes [txn]'s label back: as it was before the label (category, and
+  /// the UPI id's remembered name), or, for a label remembered for its UPI
+  /// id, forgets it for that payee.
+  Future<void> unlabelPayment(Txn txn);
 }
 
 /// What the user entered for a payment.

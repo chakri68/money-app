@@ -30,6 +30,7 @@ import 'features/activity/txn_sheet.dart';
 import 'features/budgets/budgets_page.dart';
 import 'features/entry/entry_sheet.dart';
 import 'features/overview/overview_page.dart';
+import 'features/quick_labels/quick_labels_page.dart';
 import 'features/review/review_page.dart';
 import 'features/setup/first_run_page.dart';
 import 'features/splits/group_sheets.dart';
@@ -97,6 +98,12 @@ class _PreviewAppState extends State<PreviewApp> {
     ...sampleLock(locked: Uri.base.queryParameters['state'] == 'locked' || Uri.base.queryParameters['lock'] == 'on'),
     // ?open=ask|askunknown|askfresh: Ask's saved question (T18).
     ...sampleAskRuns(Uri.base.queryParameters['open'], _sampleNow),
+    // Quick labels (T20): the defaults and two more, one remembering its UPI ID.
+    Prefs.quickLabels.key: Prefs.quickLabels.encode([
+      ...QuickLabel.defaults,
+      QuickLabel('Auto', Category.transport),
+      QuickLabel('Chai stall', Category.food, remember: true),
+    ])!,
   });
   late final _prefs = Prefs(_kv);
 
@@ -153,7 +160,7 @@ class _PreviewAppState extends State<PreviewApp> {
   void initState() {
     super.initState();
     // ?open=settings|security|notifications|backup|restore|restoreconfirm|passphrase|txn|unusual|message|split|splitask|person|payback|nudge|remind|add|entry|category|budget|budgetsheet|subscriptions|bill|billpaid
-    // |group|groupsettle|groupadd|groupexpense|newgroup|ask|askunknown|askfresh
+    // |group|groupsettle|groupadd|groupexpense|newgroup|ask|askunknown|askfresh|label|labelled|quicklabels
     // opens that page or sheet (screenshots).
     final open = Uri.base.queryParameters['open'];
     if (open != null) WidgetsBinding.instance.addPostFrameCallback((_) => _open(open));
@@ -224,6 +231,29 @@ class _PreviewAppState extends State<PreviewApp> {
           payeeMemory: data.payees,
           groups: data.groups,
         );
+      case 'label' || 'labelled':
+        // A person-like UPI payment with its quick labels, or one labelled
+        // Auto (T20).
+        final txn = data.txns
+            .where((t) => what == 'label' ? t.labelOptions.isNotEmpty : t.label != null)
+            .firstOrNull;
+        if (txn == null) return;
+        showTxnSheet(
+          context,
+          txn,
+          details: _source,
+          decisions: _source,
+          splits: _source,
+          knownPeople: data.knownPeople,
+          entries: _source,
+          payees: _source,
+          payeeMemory: data.payees,
+          accounts: data.accounts,
+          trackedFrom: data.trackedFrom,
+          groups: data.groups,
+        );
+      case 'quicklabels':
+        unawaited(showQuickLabels(context, prefs: _prefs));
       case 'split' when data.txns.isNotEmpty:
         // The split editor on a split payment (screenshots).
         final txn = data.txns.firstWhere((t) => t.split != null, orElse: () => data.txns.first);

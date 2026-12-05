@@ -56,6 +56,8 @@ void main() {
     expect((await prefs.read(Prefs.quietHours)).on, isFalse);
     expect(find.text('From 10:30 PM'), findsNothing);
 
+    await t.ensureVisible(find.text('Details on the lock screen'));
+    await t.pumpAndSettle();
     await t.tap(find.text('Details on the lock screen'));
     await t.pumpAndSettle();
     expect(await prefs.read(Prefs.lockScreenDetails), isTrue);

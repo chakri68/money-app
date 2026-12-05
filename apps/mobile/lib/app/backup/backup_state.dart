@@ -29,8 +29,9 @@ import '../routes.dart';
 abstract final class BackupScope {
   /// Carried: every setting, who was reminded when, what auto-settle did,
   /// which payments were scored for unusual charges (so a restore does not
-  /// alert again, T17).
-  static const included = ['settings:', 'reminded:', 'payback:', 'alert:'];
+  /// alert again, T17), and the payments the owner labelled (quick labels,
+  /// T20: their choice, as a category is).
+  static const included = ['settings:', 'reminded:', 'payback:', 'alert:', 'label:'];
 
   /// Kept on the phone, whatever a backup holds.
   static const deviceOnly = [

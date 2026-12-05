@@ -125,6 +125,7 @@ List<Category> likelyCategories(List<Payment> payments, {required DateTime now})
 /// - a business ([looksLikeBusiness]: the model named them; never a person,
 ///   never a masked "UPI ••0101");
 /// - never transfers or investments (none of their payments shows one);
+/// - never a payee with a payment the owner labelled (T20, quick labels);
 /// - never a payee of a payment entered by hand (the user typed the payee,
 ///   often a person, and saw the category when saving it).
 /// Hand entries without a payee have no [Txn.payeeRef]: never asked. A
@@ -147,7 +148,13 @@ List<AskCandidate> askCandidates(List<Txn> txns, Map<PayeeRef, PayeeChoices> sto
     if (now.difference(list.last.at) > askNewFor) continue;
     if (list.any(
       (t) =>
-          t.categoryChosen || t.entry != null || t.transfer || t.category == Category.transfers || t.category == Category.investments,
+          t.categoryChosen ||
+          t.entry != null ||
+          // Labelled by the owner (T20): their answer already.
+          t.label != null ||
+          t.transfer ||
+          t.category == Category.transfers ||
+          t.category == Category.investments,
     )) {
       continue;
     }

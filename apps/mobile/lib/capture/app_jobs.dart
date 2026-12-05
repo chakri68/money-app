@@ -22,6 +22,7 @@ import '../app/nudges/nudge_actions.dart';
 import '../app/nudges/nudge_center.dart';
 import '../app/paybacks.dart';
 import '../app/prefs.dart';
+import '../app/quick_labels.dart';
 import '../app/snapshot.dart';
 import '../app/unusual_charges.dart';
 import 'backup_jobs.dart';
@@ -82,6 +83,8 @@ Future<void> runAppJob(
         await _unusual(api, s, prefs: prefs, log: log, center: center, jobs: jobs, now: clock());
         // Ask once: a question about the newest new payee in Other.
         await _ask(api, store, s, center: center, jobs: jobs, now: clock());
+        // Quick labels (T20): a settled live payment to a person.
+        await _quickLabels(api, store, s, center: center, now: clock());
         // A bill payment that posted takes its reminder back (T11).
         await _clearPaidBills(s, center, now: clock());
         // A friend's payment settles their share (T13).
@@ -90,12 +93,12 @@ Future<void> runAppJob(
       // The widget's figure from what insights saved (chained update).
       await homeWidgetOf(api, prefs: prefs).publish();
     case JobKind.unusual:
-      await _withSnapshot(
-        api,
-        ledger,
-        clock,
-        (s, _) => _unusual(api, s, prefs: prefs, log: log, center: center, jobs: jobs, now: clock()),
-      );
+      // Scheduled when a payment's reading was still settling: quick labels
+      // (T20) wait for the same hour, so they are asked here too.
+      await _withSnapshot(api, ledger, clock, (s, store) async {
+        await _unusual(api, s, prefs: prefs, log: log, center: center, jobs: jobs, now: clock());
+        await _quickLabels(api, store, s, center: center, now: clock());
+      });
       await _saveRun(log, kind, clock());
     case JobKind.ask:
       await _withSnapshot(
@@ -113,6 +116,8 @@ Future<void> runAppJob(
           // Without a ledger (it cannot be opened now) the taps wait.
           if (store == null) return;
           final payees = LedgerMoneySource(api, ledger: store, jobs: jobs, nudges: center, now: clock);
+          // The payments as listed, read once for this run's label taps.
+          Future<MoneySnapshot>? listed;
           await applyNudgeActions(
             inbox,
             center: center,
@@ -127,6 +132,14 @@ Future<void> runAppJob(
               NudgeKind.askCategory: AskCategoryAnswers(
                 payees,
                 choicesOf: (p) async => (await payeeChoicesOf(store, [p]))[p],
+                startedAt: startedAt,
+              ),
+              NudgeKind.quickLabel: QuickLabelAnswers(
+                labels: () => prefs.read(Prefs.quickLabels),
+                txnOf: (id) async =>
+                    (await (listed ??= _snapshotOf(api, store, clock))).txns.where((t) => t.id == id).firstOrNull,
+                recordOf: PaymentLabels(CaptureKeyValueStore(api)).of,
+                label: payees.labelPayment,
                 startedAt: startedAt,
               ),
             },
@@ -244,25 +257,48 @@ Future<void> _withSnapshot(
   bool countReview = false,
 }) => withLedger(api, ledger, (ledger) async {
   if (ledger == null) return;
+  return body(await _snapshotOf(api, ledger, clock, countReview: countReview), ledger);
+});
+
+/// The screens' snapshot in a job (as `LedgerMoneySource.load` builds it:
+/// quick labels too), after payee memory's upkeep.
+Future<MoneySnapshot> _snapshotOf(
+  CaptureApi api,
+  LedgerStore ledger,
+  DateTime Function() clock, {
+  bool countReview = false,
+}) async {
   final from = await loadTrackFrom(api, now: clock);
   await notePostedPayees(ledger, trackFrom: from);
   final model = countReview && await modelInstalled(api);
-  final s = await snapshotFromLedger(ledger, trackFrom: from, now: clock(), modelInstalled: model);
-  return body(s, ledger);
-});
+  final (:labels, :quickLabels) = await quickLabelState(api);
+  return snapshotFromLedger(
+    ledger,
+    trackFrom: from,
+    now: clock(),
+    modelInstalled: model,
+    labels: labels,
+    quickLabels: quickLabels,
+  );
+}
 
 /// Whether payment [txnId] was captured live: one of its messages came as
 /// an SMS (`sms-live`, never a history import) queued within
 /// [askLiveWindow] of [now] (an old one read late from the backlog is not).
 /// Reads the messages' metadata from the capture queue; logs nothing.
-Future<bool> capturedLive(CaptureApi api, LedgerStore store, String txnId, {required DateTime now}) async {
+Future<bool> capturedLive(CaptureApi api, LedgerStore store, String txnId, {required DateTime now}) async =>
+    (await liveEventsOf(api, store, txnId, now: now)).isNotEmpty;
+
+/// The capture queue events of payment [txnId] that came as a live SMS
+/// queued within [askLiveWindow] of [now] (empty: not captured live), by
+/// event id: their new-payment notifications' tags (`newPaymentTag`).
+Future<List<int>> liveEventsOf(CaptureApi api, LedgerStore store, String txnId, {required DateTime now}) async {
   final ids = [for (final e in await store.evidenceOf(txnId)) ?smsEventId(e.messageId)];
-  if (ids.isEmpty) return false;
-  for (final m in await api.messages(ids.take(maxLinkedMessages).toList())) {
-    final at = m.receivedAt;
-    if (m.source == 'sms-live' && at != null && now.difference(at) < askLiveWindow) return true;
-  }
-  return false;
+  if (ids.isEmpty) return const [];
+  return [
+    for (final m in await api.messages(ids.take(maxLinkedMessages).toList()))
+      if (m.source == 'sms-live' && m.receivedAt != null && now.difference(m.receivedAt!) < askLiveWindow) m.id,
+  ];
 }
 
 /// Takes back the reminders of bills now settled (`settledBillTags`: a
@@ -331,6 +367,26 @@ Future<void> _unusual(
     );
   } on Object catch (e) {
     debugPrint('Unusual charges not scored: ${e.runtimeType}');
+  }
+}
+
+/// Quick labels (T20) over [s]: a settled, live payment to a person gets
+/// its question, in place of its new-payment notification. Never fails
+/// the job that runs it; logs no payee.
+Future<void> _quickLabels(
+  CaptureApi api,
+  LedgerStore store,
+  MoneySnapshot s, {
+  required NudgeCenter center,
+  required DateTime now,
+}) async {
+  try {
+    await QuickLabelAsk(
+      center: center,
+      liveEvents: (txnId) => liveEventsOf(api, store, txnId, now: now),
+    ).run(s.txns, now: now, modelInstalled: await modelInstalled(api));
+  } on Object catch (e) {
+    debugPrint('Quick labels not asked: ${e.runtimeType}');
   }
 }
 

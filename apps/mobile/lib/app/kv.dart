@@ -17,8 +17,10 @@
 /// credit through `PaybackLog` (`payback:<credit txn id>`, T13), and
 /// backups through `BackupLog` (`backup:place`, `backup:last`, `backup:run`,
 /// `restore:run`, T16), and Ask's last question and recent ones through
-/// `AskLog` (`ask:run`, `ask:recent`, T18). What a backup carries is `BackupScope`'s list: a
-/// new prefix must be classified there.
+/// `AskLog` (`ask:run`, `ask:recent`, T18), and the payments labelled with
+/// a quick label through `PaymentLabels` (`label:<txn id>`, T20). What a
+/// backup carries is `BackupScope`'s list: a new prefix must be classified
+/// there.
 abstract interface class KeyValueStore {
   /// Every entry whose key starts with [prefix].
   Future<Map<String, String>> read(String prefix);

@@ -150,10 +150,10 @@ void main() {
     expect(notifier.shown, hasLength(1));
   });
 
-  test('a person paid by UPI is never asked', () async {
+  test('a person paid by UPI is never asked (quick labels offer theirs instead, T20)', () async {
     await rec('sms:1', spend(50000, DateTime(2026, 12, 15, 10), 'rahul.sharma@okaxis'));
     await run(JobKind.insights);
-    expect(notifier.shown, isEmpty);
+    expect([for (final n in notifier.shown) n.kind], [NudgeKind.quickLabel]);
   });
 
   test('two waiting: the newest now, the other from the ask job an hour later', () async {

@@ -59,7 +59,9 @@ Future<void> runQuestionJob(
   final vocab = await withLedger(api, ledger, (store) async {
     if (store == null) return const AskVocabulary();
     final from = await loadTrackFrom(api, now: clock);
-    return askVocabularyOf(await snapshotFromLedger(store, trackFrom: from, now: clock()));
+    // Labelled payments by their label (T20): "Rapido last month".
+    final (:labels, quickLabels: _) = await quickLabelState(api);
+    return askVocabularyOf(await snapshotFromLedger(store, trackFrom: from, now: clock(), labels: labels));
   });
   final AskRun next;
   if (!await (modelReady ?? () => modelInstalled(api))()) {

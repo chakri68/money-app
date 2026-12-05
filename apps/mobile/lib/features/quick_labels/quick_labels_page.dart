@@ -268,8 +268,8 @@ class _QuickLabelSheetState extends State<QuickLabelSheet> {
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Remember this UPI ID'),
                 subtitle: Text(
-                  'Off: only the payment you label. On: every later payment to the same UPI ID gets this label too '
-                  '(for a shop you pay often, not a ride: each driver is different).',
+                  'Off: only the payment you label. On: every later payment to the same UPI ID gets this label too, '
+                  'when the bank names the UPI ID (for a shop you pay often, not a ride: each driver is different).',
                   style: t.bodySmall?.copyWith(color: c.muted),
                 ),
                 value: _remember,

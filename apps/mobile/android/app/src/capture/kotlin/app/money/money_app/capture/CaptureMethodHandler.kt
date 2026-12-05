@@ -173,6 +173,8 @@ class CaptureMethodHandler(
                 result.success(null)
             }
 
+            "nudgeActive" -> result.success(Notifier.active(context))
+
             // Asked in context (a Settings toggle, a nudge from a screen), never at start.
             "requestNotifications" -> {
                 val act = activity

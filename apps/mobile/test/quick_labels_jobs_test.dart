@@ -41,6 +41,14 @@ class _Api extends CaptureApi {
   String source = 'sms-live';
   DateTime Function() receivedAt = DateTime.now;
 
+  /// A local model is installed (and active).
+  bool model = false;
+
+  @override
+  Future<List<LlmModel>> llmModels() async => [
+    if (model) LlmModel.fromMap({'name': 'm', 'bytes': 1, 'active': true, 'loaded': false}),
+  ];
+
   @override
   Future<List<QueuedMessage>> messages(List<int> ids) async => [
     for (final id in ids)
@@ -80,13 +88,22 @@ void main() {
   Future<void> rec(String id, Observation o) => store.record(message(id, o), o);
   LedgerMoneySource source() => LedgerMoneySource(api, now: () => now, ledger: store, jobs: jobs, nudges: nudges);
   final driver = PayeeKey(Direction.debit, 'ramesh kumar', raw: 'ramesh.kumar@okexample');
+  // "Remember this UPI ID" keys the UPI id itself.
+  final upiId = PayeeKey(Direction.debit, 'upi:ramesh.kumar@okexample');
   final rapido = QuickLabel('Rapido', Category.transport);
 
   // `load()` needs the capture build's capabilities: the jobs' snapshot
   // reads the same saved state.
   Future<MoneySnapshot> snapshot() async {
-    final (:labels, :quickLabels) = await quickLabelState(api);
-    return snapshotFromLedger(store, trackFrom: DateTime(2026, 8), now: now, labels: labels, quickLabels: quickLabels);
+    final (:labels, :quickLabels, :ownUpiId) = await quickLabelState(api);
+    return snapshotFromLedger(
+      store,
+      trackFrom: DateTime(2026, 8),
+      now: now,
+      labels: labels,
+      quickLabels: quickLabels,
+      ownUpiId: ownUpiId,
+    );
   }
 
   test('a live UPI payment to a person: its question replaces its new-payment notification, once', () async {
@@ -122,7 +139,7 @@ void main() {
     'a tapped label: the payment is Rapido (Transport) for insights and Ask; the UPI id is not remembered',
     () async {
       await rec('sms:1', spend(14000, DateTime(2026, 12, 15, 11, 30), 'ramesh.kumar@okexample'));
-      await rec('sms:2', spend(21000, DateTime(2026, 12, 15, 9), 'suresh.rao@okexample'));
+      await rec('sms:2', spend(21000, DateTime(2026, 12, 15, 10), 'suresh.rao@okexample'));
       await run(JobKind.insights);
       final tags = [for (final n in notifier.shown) n.tag];
       expect(tags, hasLength(2));
@@ -187,8 +204,9 @@ void main() {
     await rec('sms:1', spend(2000, DateTime(2026, 12, 14, 8), 'ramesh.kumar@okexample'));
     final first = (await snapshot()).txns.single;
     await source().labelPayment(first, chai);
-    expect((await store.payeeProfile(driver))?.displayName, 'Chai stall');
-    expect((await store.payeeProfile(driver))?.category, 'food');
+    expect((await store.payeeProfile(upiId))?.displayName, 'Chai stall');
+    expect((await store.payeeProfile(upiId))?.category, 'food');
+    expect((await store.payeeProfile(driver))?.displayName, isNull, reason: 'not by the name shown');
     await rec('sms:2', spend(2500, DateTime(2026, 12, 15, 8), 'ramesh.kumar@okexample'));
     final s = await snapshot();
     final later = s.txns.firstWhere((t) => t.amountMinor == 2500);
@@ -198,7 +216,7 @@ void main() {
     expect(notifier.shown.where((n) => n.kind == NudgeKind.quickLabel), isEmpty);
     // "Forget" on the later one: the UPI id is no longer remembered.
     await source().unlabelPayment(later);
-    expect((await store.payeeProfile(driver))?.displayName, isNull);
+    expect((await store.payeeProfile(upiId))?.displayName, isNull);
     final again = await snapshot();
     expect(again.txns.firstWhere((t) => t.amountMinor == 2500).label, isNull);
     expect(again.txns.firstWhere((t) => t.amountMinor == 2000).title, 'Chai stall', reason: 'its own label stays');
@@ -218,6 +236,80 @@ void main() {
       expect(s.txns.firstWhere((t) => t.amountMinor == 9000).labelOptions, isEmpty);
     },
   );
+
+  /// A confirmed format's reading of a spend: never a merchant name.
+  Observation byFormat(int amount, DateTime at, String counterparty, {String? reference}) => Observation(
+    status: ObservationStatus.parsed,
+    parser: 'rule:testbk-upi',
+    kind: ObservationKind.transaction,
+    amountMinor: amount,
+    direction: Direction.debit,
+    accountLast4: '1234',
+    counterparty: counterparty,
+    reference: reference,
+    occurredAt: at,
+    institutionId: 'hdfc',
+    source: MessageSource.sms,
+  );
+
+  test('read by a confirmed format with a model installed: asked only once the model read it, or an hour on', () async {
+    api.model = true;
+    await rec('sms:1', byFormat(14000, DateTime(2026, 12, 15, 11, 40), 'ramesh.kumar@okexample'));
+    await run(JobKind.insights);
+    expect(notifier.shown, isEmpty, reason: 'the model may still name a business');
+    now = DateTime(2026, 12, 15, 12, 41);
+    await run(JobKind.unusual);
+    expect([for (final n in notifier.shown) n.kind], [NudgeKind.quickLabel]);
+  });
+
+  test('"Sent Rs… To NAME … Ref <12 digits>": a UPI payment by its reference, offered by the name', () async {
+    await rec('sms:1', byFormat(14000, DateTime(2026, 12, 15, 11, 30), 'REKHA', reference: '512345678901'));
+    await rec('sms:2', byFormat(9000, DateTime(2026, 12, 15, 11, 35), 'SURESH', reference: 'AB1234'));
+    final s = await snapshot();
+    expect(s.txns.firstWhere((t) => t.amountMinor == 14000).labelOptions, isNotEmpty);
+    expect(s.txns.firstWhere((t) => t.amountMinor == 9000).labelOptions, isEmpty, reason: 'not a UPI reference');
+    // Someone the owner knows by that name: not offered.
+    await store.personNamed('Rekha Sharma');
+    expect((await snapshot()).txns.firstWhere((t) => t.amountMinor == 14000).labelOptions, isEmpty);
+  });
+
+  test('only while its new-payment notification is on screen: never one swiped away or in a summary', () async {
+    final own = NudgeCenter.notificationId(NudgeKind.newPayment, newPaymentTag(1));
+    notifier.onScreen = {};
+    await rec('sms:1', spend(14000, DateTime(2026, 12, 15, 11, 30), 'ramesh.kumar@okexample'));
+    await run(JobKind.insights);
+    expect(notifier.shown, isEmpty, reason: 'swiped away');
+    notifier.onScreen = {NudgeCenter.notificationId(NudgeKind.newPayment, 'sms:summary')};
+    await run(JobKind.insights);
+    expect(notifier.shown, isEmpty, reason: 'a summary announced it');
+    notifier.onScreen = {own};
+    await run(JobKind.insights);
+    expect(notifier.shown.single.kind, NudgeKind.quickLabel);
+    expect(notifier.cancelled, [own]);
+    // New-payment notifications off: nothing to replace, so asked anyway.
+    await rec('sms:2', spend(9000, DateTime(2026, 12, 15, 11, 40), 'suresh.rao@okexample'));
+    notifier.onScreen = {};
+    await prefsOf(api).write(Prefs.nudgeOn(NudgeKind.newPayment), false);
+    await run(JobKind.insights);
+    expect(notifier.shown, hasLength(2));
+  });
+
+  test('a question that no longer applies is taken back (someone added with that UPI id)', () async {
+    await rec('sms:1', spend(14000, DateTime(2026, 12, 15, 11, 30), 'ramesh.kumar@okexample'));
+    await run(JobKind.insights);
+    final tag = notifier.shown.single.tag!;
+    final person = await store.personNamed('Ramesh');
+    await store.addPersonVpa(person.id, 'ramesh.kumar@okexample');
+    notifier.cancelled.clear();
+    await run(JobKind.insights);
+    expect(notifier.cancelled, [NudgeCenter.notificationId(NudgeKind.quickLabel, tag)]);
+  });
+
+  test("never the owner's own UPI id", () async {
+    await prefsOf(api).setOwnerUpi('ramesh.kumar@okexample');
+    await rec('sms:1', spend(14000, DateTime(2026, 12, 15, 11, 30), 'ramesh.kumar@okexample'));
+    expect((await snapshot()).txns.single.labelOptions, isEmpty);
+  });
 
   test('labels travel with a backup (their own key prefix)', () {
     expect(BackupScope.includes('${PaymentLabels.prefix}7'), isTrue);

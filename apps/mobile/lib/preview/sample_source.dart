@@ -287,6 +287,7 @@ class SampleMoneySource extends ChangeNotifier
       quickLabels,
       stored: _payees,
       people: [for (final p in everyone) PersonHandles(p.id, phone: p.phone, vpas: p.vpas)],
+      names: [for (final p in everyone) p.name],
       now: s.asOf,
     );
     // The sample month's figures plus what the preview added (payments
@@ -374,8 +375,8 @@ class SampleMoneySource extends ChangeNotifier
       record: labels[t.id],
       amountMinor: t.amountMinor,
       paidAt: t.at,
-      payee: t.payeeRef,
-      stored: t.payeeRef == null ? null : _payees[t.payeeRef],
+      payee: upiPayeeOf(t),
+      stored: upiPayeeOf(t) == null ? null : _payees[upiPayeeOf(t)],
       byHand: t.entry != null,
     );
     return l == null ? t : t.labelledAs(l);

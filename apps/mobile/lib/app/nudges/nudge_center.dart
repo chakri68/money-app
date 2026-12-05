@@ -38,6 +38,10 @@ abstract interface class NudgeNotifier {
 
   /// Removes the notification with [id] (shown or not).
   Future<void> cancel(int id);
+
+  /// The ids of this app's notifications on screen now; null when the
+  /// platform cannot tell.
+  Future<Set<int>?> active();
 }
 
 /// What the platform shows: the nudge's text, the redacted lock-screen line,
@@ -216,9 +220,19 @@ class NudgeCenter {
     }
   });
 
+  /// The ids of the notifications on screen now (`notificationId`); null
+  /// when the platform cannot tell. Never throws.
+  Future<Set<int>?> activeIds() async {
+    try {
+      return await notifier.active();
+    } on Object {
+      return null;
+    }
+  }
+
   /// The dedupe keys of [kind] recently shown (within its dedupe window, as
   /// last pruned): what a feature may need to take back.
-  Future<Set<String>> sentKeys(NudgeKind kind) => _locked(() async => (await _load(kind)).$2.sent.keys.toSet());
+    Future<Set<String>> sentKeys(NudgeKind kind) => _locked(() async => (await _load(kind)).$2.sent.keys.toSet());
 
   /// When the first nudge of [kind] held for quiet hours is due, or null
   /// when none of that kind waits (a feature that posts one at a time, like
@@ -527,6 +541,12 @@ class MemoryNudgeNotifier implements NudgeNotifier {
 
   @override
   Future<void> show(ShownNudge n) async => shown.add(n);
+
+  /// What [active] answers (null: cannot tell).
+  Set<int>? onScreen;
+
+  @override
+  Future<Set<int>?> active() async => onScreen;
 
   @override
   Future<void> cancel(int id) async => cancelled.add(id);

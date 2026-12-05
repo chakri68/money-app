@@ -73,7 +73,9 @@ class Txn {
     this.unusual,
     this.label,
     this.labelOptions = const [],
-  });
+    bool? modelRead,
+    this.upi = false,
+  }) : modelRead = modelRead ?? source == TxnSource.ai;
 
   /// The ledger's transaction id (null in sample data).
   final String? id;
@@ -149,6 +151,16 @@ class Txn {
   /// [title] is that name and [payeeRef] its payee; null: none.
   final TxnLabel? label;
 
+  /// The model has read it (an `ai:` reading is among its readers, whatever
+  /// reading ranks first): only then has it had its say on the merchant's
+  /// name (T20's settle rule). Sample data: read by the model.
+  final bool modelRead;
+
+  /// Its reading says it was paid by UPI beyond its counterparty (a 12-digit
+  /// UPI reference; T20): "Sent Rs… To NAME Ref 123456789012" names no UPI
+  /// id. See `isUpiPayment`.
+  final bool upi;
+
   /// The quick labels its sheet offers, most used first (T20): a person-like
   /// UPI payment not labelled yet (`quickLabelable`); empty: none offered.
   final List<QuickLabel> labelOptions;
@@ -178,6 +190,8 @@ class Txn {
     payback: payback,
     unusual: unusual,
     label: l,
+    modelRead: modelRead,
+    upi: upi,
   );
 
   /// This transaction split as [split] (null: not split).
@@ -216,6 +230,8 @@ class Txn {
     unusual: unusual == null ? this.unusual : unusual(),
     label: label,
     labelOptions: labelOptions ?? this.labelOptions,
+    modelRead: modelRead,
+    upi: upi,
   );
 
   /// The split as the Splits tab lists it (null when not split or without
@@ -241,8 +257,9 @@ class Txn {
 
 /// A quick label on a payment (T20): its [name], and where it comes from:
 /// the payment's own label, or ([remembered]) the name payee memory keeps
-/// for the UPI id it was paid to ("Remember this UPI ID"). [payee] is the
-/// payee the message names (payee memory's key for that UPI id).
+/// for the UPI id it was paid to ("Remember this UPI ID"). [payee] is that
+/// UPI id's own payee memory entry (`upiPayeeOf`), which Remember writes
+/// and Forget clears; null when the payment names no UPI id.
 final class TxnLabel {
   const TxnLabel(this.name, {this.payee, this.remembered = false});
   final String name;

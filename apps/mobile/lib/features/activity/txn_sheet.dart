@@ -7,6 +7,7 @@ import '../../app/entry_actions.dart';
 import '../../app/payee.dart' show displayPayee;
 import '../../app/payee_memory.dart';
 import '../../app/prefs.dart' show QuickLabel;
+import '../../app/quick_labels.dart' show upiPayeeOf;
 import '../../app/reminders.dart' show SplitReminder;
 import '../../app/review_actions.dart';
 import '../../app/snapshot.dart';
@@ -178,8 +179,11 @@ class _TxnSheetState extends State<TxnSheet> {
   /// Remembers a category and completes with its Undo.
   Future<Undo> Function(Category?)? get _remember {
     final txn = widget.txn;
-    // Labelled here (T20): the label is its payee now.
-    final payee = _label != null && txn.label == null ? PayeeRef.named(_label!.name, credit: txn.credit) : txn.payeeRef;
+    // Labelled (T20): this payment alone, as its label set it (other rides
+    // with that label keep theirs: "for every payment to Rapido" would not
+    // hold).
+    final labelled = _label != null || txn.label != null;
+    final payee = labelled ? null : txn.payeeRef;
     final payees = widget.payees;
     // Chosen on this payment: its own earlier choice goes (the newer shows).
     if (payee != null) return payees == null ? null : (c) => payees.chooseCategory(payee, c, on: txn);
@@ -215,7 +219,7 @@ class _TxnSheetState extends State<TxnSheet> {
       if (category != null) _category = category;
       _chosen = category != null;
     });
-    final who = widget.txn.payeeRef != null
+    final who = widget.txn.payeeRef != null && _label == null && widget.txn.label == null
         ? ' for every payment ${widget.txn.credit ? 'from' : 'to'} $_title'
         : '';
     messenger?.showSnackBar(
@@ -269,7 +273,7 @@ class _TxnSheetState extends State<TxnSheet> {
       if (mounted) {
         setState(() {
           _labelUndo = undo;
-          _label = TxnLabel(label.name, payee: widget.txn.payeeRef);
+          _label = TxnLabel(label.name, payee: label.remember ? upiPayeeOf(widget.txn) : null);
           _category = label.category;
           _chosen = true;
         });

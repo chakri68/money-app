@@ -92,4 +92,14 @@ class CaptureNotifier implements NudgeNotifier {
 
   @override
   Future<void> cancel(int id) => api.nudgeCancel(id);
+
+  @override
+  Future<Set<int>?> active() async {
+    try {
+      return await api.nudgeActive();
+    } on Object {
+      // The core build, or an older platform side: cannot tell.
+      return null;
+    }
+  }
 }

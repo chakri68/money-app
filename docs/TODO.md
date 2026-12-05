@@ -24,7 +24,9 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   itself (and Forget on its sheet stops that). Ask "Rapido last month".
   Reorder labels and check the notification's buttons follow use, not
   order. A payment to a shop (a merchant UPI ID) or a friend in People is
-  never offered labels.
+  never offered labels. Note which shape the ride's SMS has: with the UPI
+  ID, or "To NAME … Ref <12 digits>" (both should be offered); a question
+  never comes for a notification already swiped away or a summary.
 - **Pick people from contacts on the phone** (T11b): in a payment's split
   editor tap "From contacts", pick someone (no contacts permission is
   asked), check they are added by name and that picking them again (or the
@@ -592,6 +594,7 @@ Branch `everyday` ([ADR-005](architecture/adr-005-shared-foundations.md)):
 - T18 review fixes: the model's spec read strictly (an unknown field or none → rules); resume busy/no model → rules, a question job ending unread → stopped (CAS), "Use simple rules" while waiting; suggestions answered without the model; card bills/transfers explained with "Show transfers" (`direction: transfer`); rules keep "over rs 500" and names before periods; self-test cases unlike the prompt, scored on the query, Ask time per question; count total hidden in privacy mode; field 200 characters; Ask card below "things to check" (`ca9b0a8`)
 - T18 re-review minors: Ask's transfers = ledger transfers + the Transfers category, note and prompt say only card bills; "Use simple rules" on an unreadable question says so; edited runs normalised (`ccd73b2`)
 - T20 Quick labels: a live UPI payment to a person-like payee (not a business, no stored payee name or category, not someone in People, settled reading, within 24 h) gets a `quickLabel` notification with the three most-used labels (30 days) replacing its new-payment one, and "What was it?" on its sheet with all labels; a label names that payment only (KV `label:<txn id>` + the per-payment category), or remembers the UPI ID (payee memory name + category); Undo/Forget; labelled payments are the label for insights and Ask, never asked by ask-once; Settings → Notifications → Quick labels (add, edit, reorder, delete, ≤ 8; Rapido/Uber/Ola by default) (`e1c4b66`)
+- T20 review fixes: settled only once the model read it (a format's reading waits), questions no longer applying taken back; UPI by a 12-digit reference ("To NAME … Ref" shape), known people by name; asked only while the new-payment notification is on screen (none under a summary or swiped away); 3 h window; no mandates or own UPI id; Remember keyed by the UPI id; a labelled payment's category picked for it alone (`HASH`)
 
 Branch `real-ui`:
 - Web preview builds again: device tabs moved to `lib/app/device_pages.dart` (only `lib/main.dart` imports it); `AppShell` takes its pages; `test/preview_imports_test.dart` guards the preview's import graph (`32c79ef`)

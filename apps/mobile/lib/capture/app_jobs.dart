@@ -271,7 +271,7 @@ Future<MoneySnapshot> _snapshotOf(
   final from = await loadTrackFrom(api, now: clock);
   await notePostedPayees(ledger, trackFrom: from);
   final model = countReview && await modelInstalled(api);
-  final (:labels, :quickLabels) = await quickLabelState(api);
+  final (:labels, :quickLabels, :ownUpiId) = await quickLabelState(api);
   return snapshotFromLedger(
     ledger,
     trackFrom: from,
@@ -279,6 +279,7 @@ Future<MoneySnapshot> _snapshotOf(
     modelInstalled: model,
     labels: labels,
     quickLabels: quickLabels,
+    ownUpiId: ownUpiId,
   );
 }
 

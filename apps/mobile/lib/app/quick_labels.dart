@@ -26,7 +26,7 @@ library;
 
 import 'dart:convert';
 
-import 'package:money_domain/money_domain.dart' show PersonHandles, personForVpa, vpasIn;
+import 'package:money_domain/money_domain.dart' show PersonHandles, normaliseVpa, personForVpa, vpasIn;
 
 import 'kv.dart';
 import 'nudges/nudge.dart';
@@ -37,12 +37,13 @@ import 'payee_memory.dart';
 import 'prefs.dart';
 import 'routes.dart';
 import 'snapshot.dart';
-import 'unusual_charges.dart' show amountText, unusualSettling;
+import 'unusual_charges.dart' show amountText, unusualSettleWait;
 
-/// Only payments captured live (an SMS queued at most this long ago, as ask
-/// once's `askLiveWindow`) and made at most this long ago are asked about:
-/// never a history import, a backfill or an old message read late.
-const quickLabelWindow = Duration(hours: 24);
+/// Only payments captured live (an SMS queued at most this long ago) and
+/// made at most this long ago are asked about: never a history import, a
+/// backfill or an old message read late; a question about yesterday's ride
+/// is mostly noise (the sheet still offers labels).
+const quickLabelWindow = Duration(hours: 3);
 
 /// Labels are ordered by how often they were used over this long.
 const quickLabelUseWindow = Duration(days: 30);
@@ -51,31 +52,84 @@ const quickLabelUseWindow = Duration(days: 30);
 const quickLabelButtons = NudgeAction.maxActions;
 
 final _upiWord = RegExp(r'\bupi\b', caseSensitive: false);
+final _upiRef = RegExp(r'^\d{12}$');
 
-/// [t] was paid by UPI, as far as its counterparty says: a UPI id in it,
-/// the word "UPI" (a bank's narration), or the masked "UPI ••1234" name.
+/// A payment reference that is a UPI one: the 12-digit retrieval reference
+/// number banks print as "Ref 123456789012" (spaces aside).
+bool isUpiReference(String? reference) => _upiRef.hasMatch(reference?.replaceAll(' ', '') ?? '');
+
+/// [t] was paid by UPI, as its reading says: a UPI reference (`Txn.upi`,
+/// from the loader), a UPI id in its counterparty, the word "UPI" (a bank's
+/// narration), or the masked "UPI ••1234" name.
 bool isUpiPayment(Txn t) {
   final raw = t.payee ?? '';
-  return vpasIn(raw).isNotEmpty || _upiWord.hasMatch(raw) || isMaskedPayee(t.title);
+  return t.upi || vpasIn(raw).isNotEmpty || _upiWord.hasMatch(raw) || isMaskedPayee(t.title);
+}
+
+/// The UPI id [t] was paid to (the first its counterparty names), as payee
+/// memory keys "Remember this UPI ID": by the UPI id itself (`upi:<id>`),
+/// never by the name shown (two drivers may share a name, and phone-number
+/// ids mask alike); null when it names none.
+PayeeRef? upiPayeeOf(Txn t) => upiPayeeFor(t.payee, credit: t.credit);
+
+/// [upiPayeeOf] for a [counterparty] as the message wrote it.
+PayeeRef? upiPayeeFor(String? counterparty, {required bool credit}) {
+  final vpa = vpasIn(counterparty ?? '').firstOrNull;
+  return vpa == null ? null : PayeeRef.named('upi:$vpa', credit: credit);
+}
+
+/// Whether a payee named [name] (a message's "To RAMESH K") is someone the
+/// owner knows, by one of their [names]: the same name (case and spaces
+/// aside), or a one-word name that is their first name.
+bool namesKnownPerson(String? name, Iterable<String> names) {
+  String norm(String s) => s.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
+  final n = norm(name ?? '');
+  if (n.isEmpty) return false;
+  for (final p in names) {
+    final k = norm(p);
+    if (k.isEmpty) continue;
+    if (k == n || (!n.contains(' ') && k.split(' ').first == n)) return true;
+  }
+  return false;
 }
 
 /// Whether [t] is a payment a quick label is for: a UPI payment the owner
-/// made (money out, not a transfer such as a card bill, not an investment),
-/// read from a message (never entered by hand: the owner typed its payee),
-/// not labelled yet and with no category chosen for it, to a counterparty
-/// that is **not a business** (`looksLikeBusiness`: the model gave no
-/// merchant name, and its shape says nothing of a shop), whose payee has no
-/// stored name or category in payee memory ([stored]: the derived payee's
-/// choices), and who is not someone the owner knows ([people]: by a UPI id
-/// of theirs, or one named after their phone number, F7). Credits never.
-bool quickLabelable(Txn t, PayeeChoices? stored, Iterable<PersonHandles> people) {
-  if (t.id == null || t.credit || t.transfer || t.entry != null || t.label != null || t.categoryChosen) return false;
-  if (t.category == Category.investments || !isUpiPayment(t)) return false;
+/// made (money out, not a transfer such as a card bill, not an investment,
+/// not a mandate: AutoPay is a business's subscription), read from a
+/// message (never entered by hand: the owner typed its payee), not labelled
+/// yet and with no category chosen for it, to a counterparty that is **not
+/// a business** (`looksLikeBusiness`: the model gave no merchant name, and
+/// its shape says nothing of a shop; a plain person's name counts as
+/// none), whose payee has no stored category in payee memory ([stored]:
+/// the derived payee's choices), who is not the owner ([ownUpiId]) and not
+/// someone the owner knows ([people]: by a UPI id of theirs, or one named
+/// after their phone number, F7; with no UPI id, by name: [names]).
+/// Credits never.
+bool quickLabelable(
+  Txn t,
+  PayeeChoices? stored,
+  Iterable<PersonHandles> people, {
+  Iterable<String> names = const [],
+  String? ownUpiId,
+}) {
+  if (t.id == null || t.credit || t.transfer || t.mandate || t.entry != null || t.label != null) return false;
+  if (t.categoryChosen || t.category == Category.investments || !isUpiPayment(t)) return false;
   if (looksLikeBusiness(t.payee, merchant: t.merchant)) return false;
-  if (stored?.category != null || (stored?.displayName?.trim().isNotEmpty ?? false)) return false;
+  if (stored?.category != null) return false;
+  final vpas = vpasIn(t.payee ?? '');
+  final own = ownUpiId == null ? null : normaliseVpa(ownUpiId);
+  if (own != null && vpas.contains(own)) return false;
   final all = people.toList();
-  return !vpasIn(t.payee ?? '').any((v) => personForVpa(v, all) != null);
+  if (vpas.isEmpty) return !namesKnownPerson(t.title, names) && !namesKnownPerson(t.payee, names);
+  return !vpas.any((v) => personForVpa(v, all) != null);
 }
+
+/// Whether [t]'s reading may still change its payee's name: a model is
+/// installed ([modelInstalled]) and has not read it yet (`Txn.modelRead`;
+/// a confirmed format never gives a merchant name), within
+/// `unusualSettleWait` (T17's hour) of the payment.
+bool quickLabelSettling(Txn t, DateTime now, {required bool modelInstalled}) =>
+    modelInstalled && !t.modelRead && now.difference(t.at) < unusualSettleWait;
 
 /// [labels] most used first: how many listed payments ([txns]) made in the
 /// [quickLabelUseWindow] before [now] carry each (case aside); ties keep
@@ -98,37 +152,43 @@ List<QuickLabel> orderLabels(List<QuickLabel> labels, Iterable<Txn> txns, {requi
 
 /// [txns] with the quick labels each one's sheet offers
 /// (`Txn.labelOptions`, most used first) when [quickLabelable] by
-/// [stored] (payee memory's choices, by each payment's derived payee) and
-/// [people]; the others offer none.
+/// [stored] (payee memory's choices, by each payment's derived payee),
+/// [people] and their [names], and the owner's [ownUpiId]; the others
+/// offer none.
 List<Txn> withLabelOptions(
   List<Txn> txns,
   List<QuickLabel> labels, {
   required Map<PayeeRef, PayeeChoices> stored,
   required Iterable<PersonHandles> people,
+  Iterable<String> names = const [],
+  String? ownUpiId,
   required DateTime now,
 }) {
   if (labels.isEmpty) return txns;
   final ordered = orderLabels(labels, txns, now: now);
   final all = people.toList();
+  final allNames = names.toList();
   return [
     for (final t in txns)
-      quickLabelable(t, t.payeeRef == null ? null : stored[t.payeeRef], all) ? t.copyWith(labelOptions: ordered) : t,
+      quickLabelable(t, t.payeeRef == null ? null : stored[t.payeeRef], all, names: allNames, ownUpiId: ownUpiId)
+          ? t.copyWith(labelOptions: ordered)
+          : t,
   ];
 }
 
 /// The payments to ask about now, newest first: offered labels
 /// (`Txn.labelOptions`), made within [quickLabelWindow] of [now] (a little
-/// ahead is a clock skew), and settled: the model has read it, or no model
-/// is installed, or an hour passed (`unusualSettling`, T17's rule: the
-/// model may still name a business). Whether each was captured live is the
-/// job's check ([QuickLabelAsk]).
+/// ahead is a clock skew), and settled ([quickLabelSettling]): the model
+/// has read it, or no model is installed, or an hour passed (the model may
+/// still name a business). Whether each was captured live is the job's
+/// check ([QuickLabelAsk]).
 List<Txn> quickLabelCandidates(List<Txn> txns, {required DateTime now, required bool modelInstalled}) {
   final out = [
     for (final t in txns)
       if (t.labelOptions.isNotEmpty &&
           now.difference(t.at) < quickLabelWindow &&
           now.difference(t.at) > const Duration(minutes: -10) &&
-          !unusualSettling(t, now, modelInstalled: modelInstalled))
+          !quickLabelSettling(t, now, modelInstalled: modelInstalled))
         t,
   ];
   out.sort((a, b) => a.at != b.at ? b.at.compareTo(a.at) : a.id!.compareTo(b.id!));
@@ -257,9 +317,10 @@ class PaymentLabels {
 
 /// The label a payment shows (the loader's rule, ledger and preview): its
 /// own [record] when it is about this payment ([amountMinor], [paidAt]),
-/// else the name payee memory keeps for its [payee] ([stored], "Remember
-/// this UPI ID"); null for one entered by hand ([byHand]: the owner typed
-/// its payee) or with neither.
+/// else the name payee memory keeps for the UPI id it was paid to ([payee]:
+/// `upiPayeeOf`, its choices [stored]; "Remember this UPI ID"); null for
+/// one entered by hand ([byHand]: the owner typed its payee) or with
+/// neither.
 TxnLabel? labelFor({
   PaymentLabel? record,
   required int amountMinor,
@@ -308,8 +369,8 @@ Future<PaymentLabel> applyLabel(
   required DateTime now,
 }) async {
   final id = txn.id ?? (throw ArgumentError.value(txn, 'txn', 'no id'));
-  // The payee the message names (a labelled payment's own is the label).
-  final payee = txn.label?.payee ?? (txn.label == null ? txn.payeeRef : null);
+  // Remember keys the UPI id paid (none named: this payment only).
+  final payee = upiPayeeOf(txn);
   final had = await log.of(id);
   final mine = had != null && had.matches(amountMinor: txn.amountMinor, paidAt: txn.at) ? had : null;
   final categoryBefore = mine != null ? mine.categoryBefore : await writes.paymentCategory(id);
@@ -347,6 +408,11 @@ Future<PaymentLabel> applyLabel(
 /// puts back the payment's category and, if it was remembered, the payee's
 /// stored name and category, then goes; a label remembered for its UPI id
 /// (no record) is forgotten for that payee. Idempotent.
+///
+/// Known edges, rare and left so: Forget clears the UPI id's category with
+/// its name, even one changed since it was remembered; and Undo of an
+/// older label that remembered puts back the UPI id's name and category
+/// from before *that* label, over a newer label remembered for it since.
 Future<void> removeLabel(LabelWrites writes, PaymentLabels log, Txn txn) async {
   final id = txn.id;
   if (id == null) return;
@@ -412,9 +478,14 @@ String newPaymentTag(int eventId) => 'sms:$eventId';
 /// `unusual` follow-up job's, which runs when a held reading's hour is up).
 /// Each candidate ([quickLabelCandidates]) captured live ([liveEvents]: its
 /// SMS events queued within [quickLabelWindow]; none: not live) gets one
-/// nudge (deduped per payment, so a later run never repeats it); once shown
-/// it replaces that payment's new-payment notification(s), so there is one
-/// per payment. Never throws for one payment's failure (logged by type).
+/// nudge (deduped per payment, so a later run never repeats it), which
+/// replaces that payment's new-payment notification(s): one per payment.
+/// Only while one of them is still on screen (when the platform can tell
+/// and new-payment notifications are on): never for a payment the owner
+/// swiped away, nor one a summary of several announced (no storm of
+/// questions; their sheets still offer labels). A question asked before
+/// that no longer applies (the model named a business, a person was added
+/// with that UPI id) is taken back.
 class QuickLabelAsk {
   QuickLabelAsk({required this.center, required this.liveEvents});
   final NudgeCenter center;
@@ -427,11 +498,19 @@ class QuickLabelAsk {
 
   /// How many were shown.
   Future<int> run(List<Txn> txns, {required DateTime now, required bool modelInstalled}) async {
+    await _takeBack(txns, now);
     if (!await center.prefs.read(Prefs.nudgeOn(kind))) return 0;
+    // Which new-payment notifications are on screen (null: unknown, or the
+    // owner turned them off, so there is none to replace).
+    final onScreen = await center.prefs.read(Prefs.nudgeOn(NudgeKind.newPayment)) ? await center.activeIds() : null;
     var shown = 0;
     for (final t in quickLabelCandidates(txns, now: now, modelInstalled: modelInstalled)) {
       final events = await liveEvents(t.id!);
       if (events.isEmpty) continue;
+      if (onScreen != null &&
+          !events.any((e) => onScreen.contains(NudgeCenter.notificationId(NudgeKind.newPayment, newPaymentTag(e))))) {
+        continue;
+      }
       final outcome = await center.post(quickLabelNudge(t, now: now));
       if (outcome != NudgeOutcome.shown) continue;
       shown++;
@@ -444,6 +523,27 @@ class QuickLabelAsk {
       }
     }
     return shown;
+  }
+
+  /// Cancels the questions asked (by the log's dedupe keys) about payments
+  /// listed in [txns] that are no longer offered labels and not labelled
+  /// (labelling cancels its own). Never throws.
+  Future<void> _takeBack(List<Txn> txns, DateTime now) async {
+    try {
+      final asked = {
+        for (final k in await center.sentKeys(kind))
+          if (txnOfQuickLabelTag(k) case final rest? when rest.contains(':')) rest.substring(0, rest.lastIndexOf(':')),
+      };
+      if (asked.isEmpty) return;
+      for (final t in txns) {
+        final id = t.id;
+        if (id == null || !asked.contains(id) || t.label != null || t.labelOptions.isNotEmpty) continue;
+        if (now.difference(t.at) > quickLabelWindow) continue;
+        await center.cancel(kind, quickLabelTagOf(id));
+      }
+    } on Object {
+      // A stale question stays; its button labels a payment as asked.
+    }
   }
 }
 

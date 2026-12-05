@@ -108,6 +108,11 @@ object Notifier {
         NotificationManagerCompat.from(context).cancel(id)
     }
 
+    /** The ids of the app's notifications on screen now (T20: a quick label replaces only one still shown). */
+    fun active(context: Context): List<Int>? =
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) null
+        else context.getSystemService(NotificationManager::class.java).activeNotifications.map { it.id }
+
     private fun ensureChannel(context: Context, c: NudgeChannel) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val nm = context.getSystemService(NotificationManager::class.java)

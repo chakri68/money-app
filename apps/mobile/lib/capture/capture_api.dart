@@ -50,6 +50,11 @@ class CaptureApi {
   /// Removes a notification (`NudgeCenter.cancel`). Capture flavor only.
   Future<void> nudgeCancel(int id) => _ch.invokeMethod('nudgeCancel', {'id': id});
 
+  /// The ids of the app's notifications on screen now (Kotlin
+  /// `Notifier.active`); null when it cannot tell.
+  Future<Set<int>?> nudgeActive() async =>
+      (await _ch.invokeMethod<List<Object?>>('nudgeActive'))?.whereType<int>().toSet();
+
   /// Redraws the home-screen widget from its saved figure (T5); a no-op
   /// when none is placed. The core build answers UNSUPPORTED.
   Future<void> widgetRefresh() => _ch.invokeMethod('widgetRefresh');

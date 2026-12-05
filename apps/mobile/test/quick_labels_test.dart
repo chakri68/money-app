@@ -27,6 +27,9 @@ Txn pay(
   bool chosen = false,
   TxnEntry? entry,
   String? title,
+  bool? modelRead,
+  bool upi = false,
+  bool mandate = false,
 }) => Txn(
   id: id,
   at: now.subtract(Duration(minutes: minutes)),
@@ -41,6 +44,9 @@ Txn pay(
   verified: verified,
   categoryChosen: chosen,
   entry: entry,
+  modelRead: modelRead,
+  upi: upi,
+  mandate: mandate,
 );
 
 /// Labelling's writes in memory.
@@ -70,12 +76,52 @@ void main() {
   final chai = QuickLabel('Chai stall', Category.food, remember: true);
 
   group('which payments (quickLabelable)', () {
-    bool ok(Txn t, {PayeeChoices? stored, List<PersonHandles> people = const []}) => quickLabelable(t, stored, people);
+    bool ok(
+      Txn t, {
+      PayeeChoices? stored,
+      List<PersonHandles> people = const [],
+      List<String> names = const [],
+      String? own,
+    }) => quickLabelable(t, stored, people, names: names, ownUpiId: own);
 
     test("a UPI payment to a person's id, or a masked one, read from a message", () {
       expect(ok(pay('t1')), isTrue);
       expect(ok(pay('t2', payee: 'UPI/P2A/123456/RAMESH K')), isTrue, reason: 'the word UPI in a narration');
       expect(ok(pay('t3', payee: '9876543210@ybl', title: 'UPI ••3210')), isTrue);
+    });
+
+    test('"Sent Rs… To NAME … Ref <12 digits>": UPI by its reference; a plain name is no business name', () {
+      // The synthetic shape: "Sent Rs.140.00 From Bank A/C *1234 To REKHA On 15/12/26 Ref 512345678901".
+      final rekha = pay('t1', payee: 'REKHA', title: 'Rekha', upi: true);
+      expect(isUpiReference('512345678901'), isTrue);
+      expect(isUpiReference('5123 4567 8901'), isTrue);
+      expect(isUpiReference('12345'), isFalse);
+      expect(isUpiReference(null), isFalse);
+      expect(ok(rekha), isTrue);
+      expect(
+        ok(pay('t2', payee: 'REKHA', title: 'Rekha')),
+        isFalse,
+        reason: 'no UPI reference, id or word',
+      );
+      expect(ok(pay('t3', payee: 'ACME TRADERS PVT LTD', title: 'Acme Traders', upi: true)), isFalse);
+      expect(ok(pay('t4', payee: 'REKHA', title: 'Rekha', upi: true, merchant: 'Rekha Stores')), isFalse);
+      // Someone the owner knows, by name (no UPI id to match): the same name, or their first name.
+      expect(ok(rekha, names: ['Rekha Sharma']), isFalse);
+      expect(ok(rekha, names: ['rekha']), isFalse);
+      expect(ok(rekha, names: ['Asha Rao']), isTrue);
+      expect(
+        ok(
+          pay('t5', payee: 'REKHA S', title: 'Rekha S', upi: true),
+          names: ['Rekha Sharma'],
+        ),
+        isTrue,
+      );
+    });
+
+    test('never a mandate (AutoPay), nor a payment to the owner\'s own UPI id', () {
+      expect(ok(pay('t1', mandate: true)), isFalse);
+      expect(ok(pay('t2'), own: 'Ramesh.Kumar@okexample'), isFalse);
+      expect(ok(pay('t3'), own: 'me@okexample'), isTrue);
     });
 
     test('never a business: the model named it, or its UPI id has a store or gateway part', () {
@@ -94,9 +140,8 @@ void main() {
       expect(ok(pay('t7').labelledAs(const TxnLabel('Rapido'))), isFalse, reason: 'labelled already');
     });
 
-    test('never a payee with a stored name or category (the UPI id remembered)', () {
+    test('never a payee with a stored category (chosen for every payment to them)', () {
       expect(ok(pay('t1'), stored: const PayeeChoices(category: Category.transport)), isFalse);
-      expect(ok(pay('t1'), stored: const PayeeChoices(displayName: 'Rapido')), isFalse);
       // Asked before, nothing chosen: still offered.
       expect(ok(pay('t1'), stored: PayeeChoices(askedCategoryAt: now)), isTrue);
     });
@@ -120,8 +165,8 @@ void main() {
         t.id,
     ];
 
-    test('within 24 hours, newest first; never an older payment', () {
-      expect(ids([pay('old', minutes: 25 * 60), pay('a', minutes: 90), pay('b', minutes: 70)]), ['b', 'a']);
+    test('within 3 hours, newest first; never an older payment', () {
+      expect(ids([pay('old', minutes: 3 * 60 + 1), pay('a', minutes: 90), pay('b', minutes: 70)]), ['b', 'a']);
     });
 
     test('only once its reading settled: the model read it, no model, or an hour passed', () {
@@ -129,6 +174,14 @@ void main() {
       expect(ids([waiting]), isEmpty);
       expect(ids([waiting], model: false), ['w']);
       expect(ids([pay('w', source: TxnSource.parser, verified: false, minutes: 61)]), ['w']);
+    });
+
+    test('a confirmed format\'s reading waits for the model too: only the model names a merchant', () {
+      final byFormat = pay('f', source: TxnSource.rule, minutes: 20, modelRead: false);
+      expect(ids([byFormat]), isEmpty);
+      expect(ids([byFormat], model: false), ['f']);
+      expect(ids([pay('f', source: TxnSource.rule, minutes: 20, modelRead: true)]), ['f']);
+      expect(ids([pay('f', source: TxnSource.rule, minutes: 61, modelRead: false)]), ['f']);
     });
 
     test('nothing without labels', () {
@@ -170,7 +223,8 @@ void main() {
   group('labelling one payment, and Undo', () {
     late _Writes w;
     late PaymentLabels log;
-    final driver = PayeeRef.named('Ramesh Kumar', credit: false, raw: 'ramesh.kumar@okexample')!;
+    // "Remember this UPI ID" keys the UPI id itself, not the name shown.
+    final driver = upiPayeeFor('ramesh.kumar@okexample', credit: false)!;
     setUp(() {
       w = _Writes();
       log = PaymentLabels(MemoryKeyValueStore());
@@ -243,6 +297,8 @@ void main() {
     test('a labelled payment is its label: title and payee for insights and Ask', () {
       final t = pay('t1').labelledAs(TxnLabel('Rapido', payee: driver));
       expect((t.title, t.payeeRef?.key, t.payee), ('Rapido', 'rapido', 'ramesh.kumar@okexample'));
+      expect(driver.key, 'upi:ramesh.kumar@okexample');
+      expect(upiPayeeFor('RAMESH K', credit: false), isNull, reason: 'no UPI id: this payment only');
       // Ask once never asks about a payee the owner labelled.
       expect(askCandidates([t], const {}, now: now), isEmpty);
     });

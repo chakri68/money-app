@@ -74,6 +74,7 @@ Future<MoneySnapshot> snapshotFromLedger(
   Map<String, UnusualRecord> unusual = const {},
   Map<String, PaymentLabel> labels = const {},
   List<QuickLabel> quickLabels = const [],
+  String? ownUpiId,
 }) async {
   final today = DateTime(now.year, now.month, now.day);
   final posted = await ledger.postedBetween(since: trackFrom);
@@ -91,16 +92,21 @@ Future<MoneySnapshot> snapshotFromLedger(
   final choices = await ledger.categoryChoices();
   final payeeChoices = await payeeChoicesOf(ledger, [for (final p in posted) ?payeeRefOf(p)]);
   // Quick labels (T20): a payment's own label, else the name remembered for
-  // its UPI id; a labelled payment's payee is the label, whose stored
-  // choices are read too.
+  // the UPI id it was paid to (payee memory keyed by that id); a labelled
+  // payment's payee is the label, whose stored choices are read too.
+  final upiPayees = {
+    for (final p in posted)
+      if (p.manual == null) p.txn.id: ?_upiPayeeOf(p),
+  };
+  if (upiPayees.isNotEmpty) payeeChoices.addAll(await payeeChoicesOf(ledger, upiPayees.values.toSet()));
   final labelled = <String, TxnLabel>{
     for (final p in posted)
       p.txn.id: ?labelFor(
         record: labels[p.txn.id],
         amountMinor: p.txn.amountMinor,
         paidAt: p.txn.occurredAt.toLocal(),
-        payee: payeeRefOf(p),
-        stored: payeeRefOf(p) == null ? null : payeeChoices[payeeRefOf(p)],
+        payee: upiPayees[p.txn.id],
+        stored: upiPayees[p.txn.id] == null ? null : payeeChoices[upiPayees[p.txn.id]],
         byHand: p.manual != null,
       ),
   };
@@ -129,8 +135,11 @@ Future<MoneySnapshot> snapshotFromLedger(
     final derivedChoices = payee == null ? null : payeeChoices[payee];
     // A labelled payment's payee is the label: its choice first, then the
     // one remembered for the UPI id.
+    final rememberedChoices = label?.payee == null ? null : payeeChoices[label!.payee];
     final payeeChoice = labelRef != null && payeeChoices[labelRef]?.category != null
         ? payeeChoices[labelRef]
+        : rememberedChoices?.category != null
+        ? rememberedChoices
         : derivedChoices;
     // The user's choice (for this payment, else for its payee) wins; then
     // the model's category; the keyword table is the fallback. An entry's
@@ -158,6 +167,8 @@ Future<MoneySnapshot> snapshotFromLedger(
       account: accountLabel(p.account) ?? (entry?.accountId == cashAccountId ? 'Cash' : null),
       source: sourceOf(p.readers),
       verified: t.verified,
+      modelRead: p.readers.any((r) => r.startsWith('ai:')),
+      upi: isUpiReference(t.reference),
       mandate: p.mandate || isMandateCounterparty(t.counterparty),
       paysCard: paysCard,
       transfer: paysCard != null,
@@ -165,7 +176,7 @@ Future<MoneySnapshot> snapshotFromLedger(
       payback: paid.paidBack[t.id],
       unusual: unusualMarkOf(
         unusual[t.id],
-        labelRef == null ? derivedChoices : payeeChoices[labelRef] ?? derivedChoices,
+        labelRef == null ? derivedChoices : payeeChoices[labelRef] ?? rememberedChoices ?? derivedChoices,
         amountMinor: t.amountMinor,
         paidAt: at,
       ),
@@ -181,6 +192,8 @@ Future<MoneySnapshot> snapshotFromLedger(
     quickLabels,
     stored: payeeChoices,
     people: [for (final x in people) PersonHandles(x.id, phone: x.phone, vpas: x.vpas)],
+    names: [for (final x in people) x.name],
+    ownUpiId: ownUpiId,
     now: now,
   );
   // The figures come from insights (ADR-005), over the same transactions
@@ -405,17 +418,22 @@ Future<Map<PayeeRef, PayeeChoices>> payeeChoicesOf(LedgerStore ledger, Iterable<
 }
 
 /// Quick labels' saved state for a snapshot (T20): the labelled payments'
-/// records and the labels (Prefs); none when they cannot be read (payments
-/// then show unlabelled, and no labels are offered).
-Future<({Map<String, PaymentLabel> labels, List<QuickLabel> quickLabels})> quickLabelState(CaptureApi api) async {
+/// records, the labels (Prefs) and the owner's own UPI id (never offered);
+/// none when they cannot be read (payments then show unlabelled, and no
+/// labels are offered).
+Future<({Map<String, PaymentLabel> labels, List<QuickLabel> quickLabels, String? ownUpiId})> quickLabelState(
+  CaptureApi api,
+) async {
   try {
+    final prefs = prefsOf(api);
     return (
       labels: await PaymentLabels(CaptureKeyValueStore(api)).all(),
-      quickLabels: await prefsOf(api).read(Prefs.quickLabels),
+      quickLabels: await prefs.read(Prefs.quickLabels),
+      ownUpiId: await prefs.read(Prefs.ownerUpiId),
     );
   } on Object catch (e) {
     debugPrint('Quick labels not read: ${e.runtimeType}');
-    return (labels: const <String, PaymentLabel>{}, quickLabels: const <QuickLabel>[]);
+    return (labels: const <String, PaymentLabel>{}, quickLabels: const <QuickLabel>[], ownUpiId: null);
   }
 }
 
@@ -452,6 +470,9 @@ String? _nameOf(PostedTxn p) => displayPayee(p.txn.counterparty, merchant: p.mer
 /// payee.
 PayeeRef? payeeRefOf(PostedTxn p) =>
     PayeeRef.named(_nameOf(p), credit: p.txn.direction == Direction.credit, raw: p.txn.counterparty);
+
+/// The UPI id's own payee of a posted payment (`upiPayeeFor`), if it names one.
+PayeeRef? _upiPayeeOf(PostedTxn p) => upiPayeeFor(p.txn.counterparty, credit: p.txn.direction == Direction.credit);
 
 /// Payee memory upkeep: notes the raw counterparty of each posted payment
 /// from [trackFrom] on on the profile stored under its name
@@ -843,7 +864,7 @@ class LedgerMoneySource extends ChangeNotifier
     final reminded = await _remindedAt();
     final paid = await _paybackRecords();
     final unusual = await _unusualRecords();
-    final (:labels, :quickLabels) = await quickLabelState(api);
+    final (:labels, :quickLabels, :ownUpiId) = await quickLabelState(api);
     return _read((store) async {
       final s = await snapshotFromLedger(
         store,
@@ -860,6 +881,7 @@ class LedgerMoneySource extends ChangeNotifier
         unusual: unusual,
         labels: labels,
         quickLabels: quickLabels,
+        ownUpiId: ownUpiId,
       );
       // Upkeep, not long work: notes each listed payee's raw counterparty on
       // its profile, so a later change of display name still finds it

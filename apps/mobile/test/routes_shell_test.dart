@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:money_app/app/insights.dart' show MonthlyBudget;
+import 'package:money_app/app/controls.dart';
 import 'package:money_app/app/kv.dart';
 import 'package:money_app/app/links.dart';
 import 'package:money_app/app/money_source.dart';
@@ -22,7 +23,9 @@ void main() {
     addTearDown(t.view.reset);
   }
 
-  List<Widget> tabs(void Function(int) go) => [for (final n in ['T0', 'T1', 'T2', 'T3']) Center(child: Text(n))];
+  List<Widget> tabs(void Function(int) go) => [
+    for (final n in ['T0', 'T1', 'T2', 'T3']) Center(child: Text(n)),
+  ];
 
   bool showing(String tab) => find.text(tab).hitTestable().evaluate().isNotEmpty;
 
@@ -114,8 +117,8 @@ void main() {
     links.open(const AddRoute(direction: AddDirection.received));
     await t.pumpAndSettle();
     expect(find.byType(EntrySheet), findsOneWidget);
-    final received = t.widget<SegmentedButton<bool>>(find.byType(SegmentedButton<bool>));
-    expect(received.selected, {true});
+    final received = t.widget<SegmentedControl<bool>>(find.byType(SegmentedControl<bool>));
+    expect(received.selected, isTrue);
 
     // A sheet with input stays: the payment opens over it.
     links.open(const TxnRoute('sample-1'));
@@ -148,7 +151,9 @@ void main() {
     expect(find.text('For every payment to Swiggy.'), findsOneWidget);
   });
 
-  testWidgets('money://add?dir=out&cash opens the add sheet spent, on Cash, at the amount with the keypad up', (t) async {
+  testWidgets('money://add?dir=out&cash opens the add sheet spent, on Cash, at the amount with the keypad up', (
+    t,
+  ) async {
     phone(t);
     final source = SampleMoneySource();
     final money = MoneyModel(source);
@@ -178,7 +183,7 @@ void main() {
     await t.pumpAndSettle();
 
     expect(find.byType(EntrySheet), findsOneWidget);
-    expect(t.widget<SegmentedButton<bool>>(find.byType(SegmentedButton<bool>)).selected, {false});
+    expect(t.widget<SegmentedControl<bool>>(find.byType(SegmentedControl<bool>)).selected, isFalse);
     final cash = t.widget<ChoiceChip>(find.byKey(const ValueKey('entry-account-${SampleMoneySource.sampleCash}')));
     expect(cash.selected, isTrue);
     // The amount has focus: the keypad is up and no text field holds focus

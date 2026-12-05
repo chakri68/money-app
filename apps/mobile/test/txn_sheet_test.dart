@@ -163,7 +163,10 @@ void main() {
     expect(accountFromMessages([sms('Rs.20 spent on your Test Bank Credit Card at SHOP')]), 'Test Bank credit card');
     expect(accountFromMessages([sms('Rs.20 debited via Debit Card at SHOP')]), 'Test Bank debit card');
     expect(accountFromMessages([sms('Rs.20 debited from your A/c for SHOP')]), 'Test Bank account');
-    expect(accountFromMessages([sms('Rs.20 debited from A/c for SHOP. Not you? Block your card')]), 'Test Bank account');
+    expect(
+      accountFromMessages([sms('Rs.20 debited from A/c for SHOP. Not you? Block your card')]),
+      'Test Bank account',
+    );
     expect(accountFromMessages([sms('Rs.20 debited from your account', institution: null)]), 'Bank account');
     expect(accountFromMessages([sms('Rs.20 spent on credit card', institution: null)]), 'Credit card');
     // Gone or silent messages: nothing to say.
@@ -259,7 +262,10 @@ void main() {
     await t.tap(find.text('Cash'));
     await t.pumpAndSettle();
     expect(details.asked, isEmpty);
-    expect(inSheet(find.text('No messages linked to this payment.')), findsOneWidget);
+    // Messages sit at the foot of the sheet, under how it was read.
+    final none = inSheet(find.text('No messages linked to this payment.'));
+    await t.scrollUntilVisible(none, 200, scrollable: inSheet(find.byType(Scrollable)).first);
+    expect(none, findsOneWidget);
   });
 
   testWidgets('actions go at the foot of the sheet', (t) async {

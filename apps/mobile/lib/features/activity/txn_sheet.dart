@@ -3,6 +3,7 @@ import 'dart:ui' show ImageFilter;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
+import '../../app/controls.dart';
 import '../../app/entry_actions.dart';
 import '../../app/payee.dart' show displayPayee;
 import '../../app/payee_memory.dart';
@@ -62,31 +63,24 @@ Future<void> showTxnSheet(
   bool openCategory = false,
   List<GroupView> groups = const [],
 }) {
-  // The sheet's route sits above the shell's PrivacyMode: carry it over so
-  // amounts (and message text) stay blurred.
-  final privacy = PrivacyMode.of(context);
-  return showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    elevation: 0,
-    builder: (_) {
-      final sheet = TxnSheet(
-        txn: txn,
-        details: details,
-        actions: actions ?? (decisions == null ? null : undoDecisions(decisions)),
-        splits: splits,
-        knownPeople: knownPeople,
-        entries: entries,
-        payees: payees,
-        payeeMemory: payeeMemory,
-        accounts: accounts,
-        trackedFrom: trackedFrom,
-        openCategory: openCategory,
-        groups: groups,
-      );
-      return privacy == null ? sheet : PrivacyMode(notifier: privacy, child: sheet);
-    },
+  // showAppSheet carries the shell's PrivacyMode over, so amounts (and
+  // message text) stay blurred.
+  return showAppSheet<void>(
+    context,
+    builder: (_) => TxnSheet(
+      txn: txn,
+      details: details,
+      actions: actions ?? (decisions == null ? null : undoDecisions(decisions)),
+      splits: splits,
+      knownPeople: knownPeople,
+      entries: entries,
+      payees: payees,
+      payeeMemory: payeeMemory,
+      accounts: accounts,
+      trackedFrom: trackedFrom,
+      openCategory: openCategory,
+      groups: groups,
+    ),
   );
 }
 
@@ -157,7 +151,8 @@ class _TxnSheetState extends State<TxnSheet> {
   String get _title => switch (_label) {
     final l? => l.name,
     null when widget.txn.label != null =>
-      displayPayee(widget.txn.payee, merchant: widget.txn.merchant) ?? (widget.txn.credit ? 'Money received' : 'Payment'),
+      displayPayee(widget.txn.payee, merchant: widget.txn.merchant) ??
+          (widget.txn.credit ? 'Money received' : 'Payment'),
     null => widget.txn.title,
   };
 
@@ -455,6 +450,40 @@ class _TxnSheetState extends State<TxnSheet> {
     final txn = widget.txn;
     final t = Theme.of(context).textTheme;
     final c = AppColors.of(context);
+    final muted = t.bodyMedium?.copyWith(color: c.muted);
+    // The actions on the payment, as tonal buttons (guide §6).
+    final buttons = <Widget>[
+      if (txn.split == null && widget.splits != null && txn.id != null)
+        TonalButton(
+          key: const ValueKey('txn-split'),
+          onPressed: () => _editSplit(context),
+          icon: Icons.call_split,
+          label: 'Split this payment',
+        ),
+      if (txn.byHand && widget.entries != null) ...[
+        TonalButton(
+          key: const ValueKey('txn-edit'),
+          onPressed: _busy ? null : () => _edit(context),
+          icon: Icons.edit_outlined,
+          label: 'Edit',
+        ),
+        TonalButton(
+          key: const ValueKey('txn-delete'),
+          onPressed: _busy ? null : () => _delete(context),
+          icon: Icons.delete_outline,
+          label: 'Delete',
+        ),
+      ],
+      // A payment entered by hand that the app merged with one read from a
+      // message: the user can say they are two.
+      if (txn.merged && widget.entries != null)
+        TonalButton(
+          key: const ValueKey('txn-not-same'),
+          onPressed: _busy ? null : () => _notSame(context),
+          icon: Icons.call_split,
+          label: 'Not the same payment',
+        ),
+    ];
     return DraggableScrollableSheet(
       expand: false,
       initialChildSize: 0.75,
@@ -465,48 +494,58 @@ class _TxnSheetState extends State<TxnSheet> {
           controller: scroll,
           padding: const EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.xxl),
           children: [
-            const SheetHandle(),
-            Row(
-              children: [
-                CategoryBadge(_category, size: 48),
-                const SizedBox(width: Space.md + 2),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(_title, style: t.titleLarge, maxLines: 2, overflow: TextOverflow.ellipsis),
-                      // As the message wrote it, when the name shown differs.
-                      if (txn.payee case final raw? when raw.trim().isNotEmpty && raw != _title)
-                        Text(
-                          raw,
-                          style: t.bodySmall?.copyWith(color: c.muted),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      const SizedBox(height: 2),
-                      Text(
-                        txn.transfer
-                            ? 'Card bill ••${txn.paysCard ?? ''} · not counted as spend or income'
-                            : txn.credit
-                            ? 'Received'
-                            : 'Paid',
-                        style: t.bodyMedium?.copyWith(color: c.muted),
-                      ),
-                    ],
+            SheetHeader(
+              leading: CategoryBadge(_category, size: Sizes.sheetBadge),
+              title: Text(_title, maxLines: 2, overflow: TextOverflow.ellipsis),
+              subtitle: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // As the message wrote it, when the name shown differs.
+                  if (txn.payee case final raw? when raw.trim().isNotEmpty && raw != _title)
+                    Text(
+                      raw,
+                      style: t.bodySmall?.copyWith(color: c.muted),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  Text(
+                    txn.transfer
+                        ? 'Card bill ••${txn.paysCard ?? ''} · not counted as spend or income'
+                        : txn.credit
+                        ? 'Received'
+                        : 'Paid',
                   ),
+                ],
+              ),
+            ),
+            // Shrinks only when a very long figure would not fit the width.
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Amount(
+                txn.amountMinor,
+                credit: txn.credit,
+                // As in the list: credits get "+", debits no sign.
+                signed: txn.credit,
+                style: heroAmountStyle(context, size: 44),
+              ),
+            ),
+            const SizedBox(height: Space.sm),
+            Text(fullDateTime(txn.at), key: const ValueKey('txn-when'), style: muted),
+            if (txn.account case final account?)
+              Text(account, key: const ValueKey('txn-account'), style: muted)
+            else
+              // No last 4 digits: what the messages call it, once loaded.
+              FutureBuilder<TxnDetail>(
+                future: _detail,
+                builder: (context, snap) => Text(
+                  accountFromMessages(snap.data?.messages ?? const []) ?? (txn.byHand ? 'Not said' : 'Not named'),
+                  key: const ValueKey('txn-account'),
+                  style: muted,
                 ),
-              ],
-            ),
-            const SizedBox(height: Space.xl),
-            Amount(
-              txn.amountMinor,
-              credit: txn.credit,
-              // As in the list: credits get "+", debits no sign.
-              signed: txn.credit,
-              style: heroAmountStyle(context, size: 40),
-            ),
+              ),
             if (txn.unusual case final mark?) ...[
-              const SizedBox(height: Space.lg),
+              const SizedBox(height: Space.xl),
               UnusualCard(
                 mark,
                 payee: txn.title,
@@ -529,115 +568,64 @@ class _TxnSheetState extends State<TxnSheet> {
               ),
             ],
             const SizedBox(height: Space.xl),
-            Surface(
-              level: SurfaceLevel.raised,
-              radius: Radii.tile + 4,
-              padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.xs),
-              child: RowGroup(
-                children: [
-                  _Field(Icons.schedule, 'When', fullDateTime(txn.at)),
-                  // A friend's payment that settled their split (T13).
-                  if (txn.payback case final p?)
-                    _Field(
-                      Icons.handshake_outlined,
-                      'Paid back',
-                      p.about,
-                      detail: [
-                        '${p.person} paid this back. Still counted as money received.',
-                        if (p.leftMinor > 0) '${SplitReminder.rupees(p.leftMinor)} was more than they owed.',
-                      ].join(' '),
-                    ),
-                  if (txn.account case final account?)
-                    _Field(Icons.account_balance_outlined, 'Account', account)
-                  else
-                    // No last 4 digits: what the messages call it, once loaded.
-                    FutureBuilder<TxnDetail>(
-                      future: _detail,
-                      builder: (context, snap) => _Field(
-                        Icons.account_balance_outlined,
-                        'Account',
-                        accountFromMessages(snap.data?.messages ?? const []) ?? (txn.byHand ? 'Not said' : 'Not named'),
-                      ),
-                    ),
-                  _Field(
-                    _category.icon,
-                    'Category',
-                    _category.label,
-                    detail: _chosen ? 'Your choice' : null,
-                    key: const ValueKey('txn-category'),
-                    onTap: _remember == null ? null : () => _changeCategory(context),
+            GroupedRows(
+              children: [
+                DetailRow(
+                  key: const ValueKey('txn-category'),
+                  icon: _category.icon,
+                  iconColor: _category.colorIn(context),
+                  label: 'Category',
+                  value: _category.label,
+                  detail: _chosen ? 'Your choice' : null,
+                  onTap: _remember == null ? null : () => _changeCategory(context),
+                ),
+                if (txn.entry?.note case final note?) DetailRow(icon: Icons.notes, label: 'Note', value: note),
+                // A friend's payment that settled their split (T13).
+                if (txn.payback case final p?)
+                  DetailRow(
+                    icon: Icons.handshake_outlined,
+                    label: 'Paid back',
+                    value: p.about,
+                    detail: [
+                      '${p.person} paid this back. Still counted as money received.',
+                      if (p.leftMinor > 0) '${SplitReminder.rupees(p.leftMinor)} was more than they owed.',
+                    ].join(' '),
                   ),
-                  if (txn.entry?.note case final note?) _Field(Icons.notes, 'Note', note),
-                  _Field(Icons.auto_awesome_outlined, 'Read by', readerLabel(txn.source)),
-                  if (txn.byHand)
-                    const _Field(
-                      Icons.edit_note,
-                      'Verified',
-                      'Not yet',
-                      detail: 'You entered it; no bank message backs it so far.',
-                    )
-                  else
-                    _Field(
-                      txn.verified ? Icons.verified_outlined : Icons.hourglass_empty,
-                      'Verified',
-                      txn.verified ? 'Verified' : 'Not yet',
-                      detail: txn.verified
-                          ? 'A confirmed format or a checked AI reading backs it.'
-                          : 'Only a provisional reading backs it so far.',
-                    ),
-                ],
-              ),
+              ],
             ),
-            if (txn.byHand && widget.entries != null) ...[
-              const SizedBox(height: Space.lg),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      key: const ValueKey('txn-edit'),
-                      onPressed: _busy ? null : () => _edit(context),
-                      icon: const Icon(Icons.edit_outlined),
-                      label: const Text('Edit'),
-                    ),
-                  ),
-                  const SizedBox(width: Space.sm),
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      key: const ValueKey('txn-delete'),
-                      onPressed: _busy ? null : () => _delete(context),
-                      icon: const Icon(Icons.delete_outline),
-                      label: const Text('Delete'),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-            // A payment entered by hand that the app merged with one read
-            // from a message: the user can say they are two.
-            if (txn.merged && widget.entries != null) ...[
-              const SizedBox(height: Space.lg),
-              OutlinedButton.icon(
-                key: const ValueKey('txn-not-same'),
-                onPressed: _busy ? null : () => _notSame(context),
-                icon: const Icon(Icons.call_split),
-                label: const Text('Not the same payment'),
-              ),
-            ],
             if (txn.split case final split?)
               _SplitSection(
                 txn: txn,
                 split: split,
                 groupName: _groupName,
                 onEdit: widget.splits == null || txn.id == null ? null : () => _editSplit(context),
-              )
-            else if (widget.splits != null && txn.id != null) ...[
-              const SizedBox(height: Space.lg),
-              OutlinedButton.icon(
-                onPressed: () => _editSplit(context),
-                icon: const Icon(Icons.call_split),
-                label: const Text('Split this payment'),
               ),
+            if (buttons.isNotEmpty) ...[
+              const SizedBox(height: Space.lg),
+              Wrap(spacing: Space.sm, runSpacing: Space.sm, children: buttons),
             ],
+            const SectionTitle('How it was read'),
+            GroupedRows(
+              children: [
+                DetailRow(icon: Icons.auto_awesome_outlined, label: 'Read by', value: readerLabel(txn.source)),
+                if (txn.byHand)
+                  const DetailRow(
+                    icon: Icons.edit_note,
+                    label: 'Verified',
+                    value: 'Not yet',
+                    detail: 'You entered it; no bank message backs it so far.',
+                  )
+                else
+                  DetailRow(
+                    icon: txn.verified ? Icons.verified_outlined : Icons.hourglass_empty,
+                    label: 'Verified',
+                    value: txn.verified ? 'Verified' : 'Not yet',
+                    detail: txn.verified
+                        ? 'A confirmed format or a checked AI reading backs it.'
+                        : 'Only a provisional reading backs it so far.',
+                  ),
+              ],
+            ),
             const SectionTitle('Messages'),
             FutureBuilder<TxnDetail>(
               future: _detail,
@@ -667,10 +655,13 @@ class _TxnSheetState extends State<TxnSheet> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     if (detail.messages.isEmpty)
-                      Text('No messages linked to this payment.', style: t.bodyMedium?.copyWith(color: c.muted)),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: Space.xs),
+                        child: Text('No messages linked to this payment.', style: muted),
+                      ),
                     for (final m in detail.messages)
                       Padding(
-                        padding: const EdgeInsets.only(bottom: Space.sm + 2),
+                        padding: const EdgeInsets.only(bottom: Space.sm),
                         child: MessageTile(m),
                       ),
                     // Actions on this transaction (e.g. undo a decision).
@@ -692,25 +683,22 @@ class _TxnSheetState extends State<TxnSheet> {
 /// Opens a sheet with one stored message ([message] is its on-demand read,
 /// saved state only). Amounts and text blur in privacy mode, as in the
 /// transaction sheet. Errors are logged by type only.
-Future<void> showMessageSheet(BuildContext context, Future<LinkedMessage?> Function() message) {
-  final privacy = PrivacyMode.of(context);
-  return showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    elevation: 0,
-    builder: (_) {
-      final sheet = _MessageSheet(message);
-      return privacy == null ? sheet : PrivacyMode(notifier: privacy, child: sheet);
-    },
-  );
-}
+Future<void> showMessageSheet(BuildContext context, Future<LinkedMessage?> Function() message) =>
+    showAppSheet<void>(context, builder: (_) => _MessageSheet(message));
 
 /// A payment's unusual mark (T17): "Unusual: new payee", one line per
 /// reason, and "This is fine" ([onFine]; null: not offered). Once [fine],
 /// what that means for [payee] from now on, with Undo ([onUndo]).
 class UnusualCard extends StatelessWidget {
-  const UnusualCard(this.mark, {super.key, this.payee = '', this.fine = false, this.busy = false, this.onFine, this.onUndo});
+  const UnusualCard(
+    this.mark, {
+    super.key,
+    this.payee = '',
+    this.fine = false,
+    this.busy = false,
+    this.onFine,
+    this.onUndo,
+  });
   final UnusualMark mark;
   final String payee;
   final bool fine;
@@ -723,7 +711,11 @@ class UnusualCard extends StatelessWidget {
     final t = Theme.of(context).textTheme;
     final c = AppColors.of(context);
     final action = fine
-        ? TextButton(key: const ValueKey('txn-unusual-undo'), onPressed: busy ? null : onUndo, child: const Text('Undo'))
+        ? TextButton(
+            key: const ValueKey('txn-unusual-undo'),
+            onPressed: busy ? null : onUndo,
+            child: const Text('Undo'),
+          )
         : onFine == null
         ? null
         : TextButton(
@@ -734,7 +726,6 @@ class UnusualCard extends StatelessWidget {
     return Surface(
       key: const ValueKey('txn-unusual'),
       level: SurfaceLevel.raised,
-      radius: Radii.tile + 4,
       padding: const EdgeInsets.fromLTRB(Space.lg, Space.md, Space.sm, Space.md),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -744,7 +735,7 @@ class UnusualCard extends StatelessWidget {
             child: Icon(
               fine ? Icons.check_circle_outline : Icons.gpp_maybe_outlined,
               size: 20,
-              color: fine ? c.accent : c.attention,
+              color: fine ? c.positive : c.attention,
             ),
           ),
           const SizedBox(width: Space.md),
@@ -821,11 +812,7 @@ class _MessageSheetState extends State<_MessageSheet> {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const SheetHandle(),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(Space.xs, 0, Space.xs, Space.md),
-                  child: Text('Message', style: t.titleMedium),
-                ),
+                const SheetHeader(title: 'Message'),
                 body,
               ],
             );
@@ -876,7 +863,6 @@ class _DecisionRowState extends State<_DecisionRow> {
     final t = Theme.of(context).textTheme;
     final c = AppColors.of(context);
     return Surface(
-      level: SurfaceLevel.raised,
       radius: Radii.tile,
       padding: const EdgeInsets.fromLTRB(Space.md, Space.sm, Space.sm, Space.sm),
       child: Row(
@@ -936,26 +922,21 @@ class _SplitSection extends StatelessWidget {
               style: t.bodySmall?.copyWith(color: c.attention),
             ),
           ),
-        Surface(
-          level: SurfaceLevel.raised,
-          radius: Radii.tile + 4,
-          padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.xs),
-          child: RowGroup(
-            children: [
-              _ShareLine(name: 'You', detail: 'Your part', minor: split.yourMinor),
-              for (final x in split.shares)
-                _ShareLine(
-                  name: x.name,
-                  detail: x.settled
-                      ? 'Settled'
-                      : x.paidMinor > 0
-                      ? '${SplitReminder.rupees(x.paidMinor)} of ${SplitReminder.rupees(x.amountMinor)} paid back'
-                      : open,
-                  minor: x.amountMinor,
-                  done: x.settled,
-                ),
-            ],
-          ),
+        GroupedRows(
+          children: [
+            _ShareLine(name: 'You', detail: 'Your part', minor: split.yourMinor),
+            for (final x in split.shares)
+              _ShareLine(
+                name: x.name,
+                detail: x.settled
+                    ? 'Settled'
+                    : x.paidMinor > 0
+                    ? '${SplitReminder.rupees(x.paidMinor)} of ${SplitReminder.rupees(x.amountMinor)} paid back'
+                    : open,
+                minor: x.amountMinor,
+                done: x.settled,
+              ),
+          ],
         ),
       ],
     );
@@ -987,56 +968,6 @@ class _ShareLine extends StatelessWidget {
             ),
           ),
           Amount(minor, style: t.bodyMedium?.copyWith(color: done ? c.muted : null)),
-        ],
-      ),
-    );
-  }
-}
-
-class _Field extends StatelessWidget {
-  const _Field(this.icon, this.label, this.value, {super.key, this.detail, this.onTap});
-  final IconData icon;
-  final String label;
-  final String value;
-  final String? detail;
-
-  /// Makes the row a button (e.g. change the category), with a chevron.
-  final VoidCallback? onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context).textTheme;
-    final muted = AppColors.of(context).muted;
-    final row = _row(t, muted);
-    if (onTap == null) return row;
-    return InkWell(onTap: onTap, borderRadius: BorderRadius.circular(Radii.tile), child: row);
-  }
-
-  Widget _row(TextTheme t, Color muted) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: Space.md),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, size: 18, color: muted),
-          const SizedBox(width: Space.md),
-          SizedBox(
-            width: 84,
-            child: Text(label, style: t.bodyMedium?.copyWith(color: muted)),
-          ),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(value, style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w500)),
-                if (detail != null) ...[
-                  const SizedBox(height: 2),
-                  Text(detail!, style: t.bodySmall?.copyWith(color: muted)),
-                ],
-              ],
-            ),
-          ),
-          if (onTap != null) Icon(Icons.chevron_right, size: 20, color: muted),
         ],
       ),
     );

@@ -2,8 +2,8 @@ import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:material_ui/material_ui.dart';
 
 /// Design tokens (UI-1, 2026-12-05; `docs/design/philosophy.md` §4–5): Warm
-/// Paper (light) and Midnight Forest (dark). Solid surfaces with hairline
-/// borders, one action colour (forest in light, pear in dark), pear as the
+/// Paper (light) and Midnight Forest (dark). Solid surfaces without borders
+/// (UI-3a: a card stands off by its fill), one action colour (forest in light, pear in dark), pear as the
 /// brand surface, lavender for the model's suggestions, semantic positive /
 /// negative / attention, and an organic category set. Type is Manrope
 /// (display, headings, titles) over Geist (body, labels), both bundled
@@ -56,7 +56,7 @@ class AppColors extends ThemeExtension<AppColors> {
   /// A tile inside a card (a message, a candidate) or a sheet's group.
   final Color raised;
 
-  /// The 1 px hairline around cards and between rows.
+  /// The 1 px hairline between rows (cards have no border since UI-3a).
   final Color border;
   final Color text;
 
@@ -319,6 +319,13 @@ abstract final class Sizes {
 
   /// Overview's daily bars.
   static const chart = 96.0;
+
+  /// A sheet's drag handle.
+  static const handleWidth = 36.0;
+  static const handleHeight = 4.0;
+
+  /// The category badge heading a sheet (a payment's).
+  static const sheetBadge = 52.0;
 }
 
 /// Corner radii.
@@ -378,6 +385,10 @@ TextStyle heroAmountStyle(BuildContext context, {double size = 44}) => Theme.of(
 /// A section heading on a page ("Recent", "Upcoming"): Manrope 20/600.
 TextStyle sectionHeadingStyle(BuildContext context) =>
     Theme.of(context).textTheme.titleLarge!.copyWith(fontSize: 20, height: 28 / 20, fontWeight: FontWeight.w600);
+
+/// A sheet's title: Manrope 22/700.
+TextStyle sheetTitleStyle(BuildContext context) =>
+    Theme.of(context).textTheme.titleLarge!.copyWith(fontSize: 22, height: 28 / 22, fontWeight: FontWeight.w700);
 
 /// The `money.` wordmark: Manrope 800, lowercase with its period.
 TextStyle wordmarkStyle(BuildContext context) =>
@@ -465,7 +476,10 @@ ThemeData buildTheme(Brightness brightness) {
   final text = appTextTheme(c);
   const pill = StadiumBorder();
   final hairline = BorderSide(color: c.border);
-  const buttonPadding = EdgeInsets.symmetric(horizontal: 20, vertical: 12);
+  const buttonPadding = EdgeInsets.symmetric(horizontal: Space.xl, vertical: Space.md);
+  // Every button is at least a tap target tall (guide §5).
+  const buttonMinimum = Size(64, Sizes.target);
+  final buttonText = text.labelLarge?.copyWith(fontSize: 15, fontWeight: FontWeight.w600);
   return ThemeData(
     brightness: brightness,
     colorScheme: scheme,
@@ -478,7 +492,8 @@ ThemeData buildTheme(Brightness brightness) {
       elevation: 0,
       margin: EdgeInsets.zero,
       surfaceTintColor: Colors.transparent,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.card), side: hairline),
+      // No border (UI-3a): a card stands off the page by its fill alone.
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.card)),
     ),
     dividerTheme: DividerThemeData(color: c.border, thickness: 1, space: 1),
     appBarTheme: AppBarTheme(
@@ -494,30 +509,40 @@ ThemeData buildTheme(Brightness brightness) {
       style: FilledButton.styleFrom(
         shape: pill,
         padding: buttonPadding,
+        minimumSize: buttonMinimum,
         backgroundColor: c.accent,
         foregroundColor: c.onAccent,
-        textStyle: text.labelLarge,
+        disabledBackgroundColor: c.raised,
+        disabledForegroundColor: c.faint,
+        textStyle: buttonText,
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
         shape: pill,
         padding: buttonPadding,
+        minimumSize: buttonMinimum,
         foregroundColor: c.text,
         side: BorderSide(color: c.faint.withValues(alpha: dark ? 0.9 : 0.8)),
-        textStyle: text.labelLarge,
+        textStyle: buttonText,
       ),
     ),
     textButtonTheme: TextButtonThemeData(
-      style: TextButton.styleFrom(shape: pill, foregroundColor: c.accent, textStyle: text.labelLarge),
+      style: TextButton.styleFrom(
+        shape: pill,
+        foregroundColor: c.accent,
+        textStyle: text.labelLarge?.copyWith(fontWeight: FontWeight.w600),
+      ),
     ),
     iconButtonTheme: IconButtonThemeData(style: IconButton.styleFrom(foregroundColor: c.text)),
     chipTheme: ChipThemeData(
       shape: pill,
       // Selected: the action colour (forest in light, pear in dark), as in
       // the approved mockup's filters.
+      // No outline (UI-3a): a chip stands off by its fill (card on the page,
+      // raised on a sheet: `fillOn` in surfaces.dart).
       side: WidgetStateBorderSide.resolveWith(
-        (s) => s.contains(WidgetState.selected) ? BorderSide(color: c.accent) : hairline,
+        (s) => s.contains(WidgetState.selected) ? BorderSide(color: c.accent) : BorderSide.none,
       ),
       backgroundColor: c.card,
       selectedColor: c.accent,
@@ -546,20 +571,33 @@ ThemeData buildTheme(Brightness brightness) {
         // Selected a step bolder, like the chips (dark text on a light pill
         // reads thinner).
         textStyle: WidgetStateProperty.resolveWith(
-          (s) => text.labelLarge?.copyWith(fontWeight: s.contains(WidgetState.selected) ? FontWeight.w600 : FontWeight.w500),
+          (s) => text.labelLarge?.copyWith(
+            fontWeight: s.contains(WidgetState.selected) ? FontWeight.w600 : FontWeight.w500,
+          ),
         ),
       ),
     ),
+    // Text fields (UI-3a): filled (card on the page, raised on a sheet:
+    // `fillOn` in surfaces.dart), radius 16, no outline; an accent ring on focus.
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: c.card,
       hintStyle: text.bodyLarge?.copyWith(color: c.muted),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      border: OutlineInputBorder(borderRadius: BorderRadius.circular(Radii.pill), borderSide: hairline),
-      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(Radii.pill), borderSide: hairline),
+      contentPadding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: 14),
+      border: OutlineInputBorder(borderRadius: BorderRadius.circular(Radii.tile), borderSide: BorderSide.none),
+      enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(Radii.tile), borderSide: BorderSide.none),
+      disabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(Radii.tile), borderSide: BorderSide.none),
       focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(Radii.pill),
+        borderRadius: BorderRadius.circular(Radii.tile),
         borderSide: BorderSide(color: c.accent, width: 1.5),
+      ),
+      errorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(Radii.tile),
+        borderSide: BorderSide(color: c.negative),
+      ),
+      focusedErrorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(Radii.tile),
+        borderSide: BorderSide(color: c.negative, width: 1.5),
       ),
     ),
     listTileTheme: ListTileThemeData(

@@ -18,7 +18,9 @@ import 'budget_widgets.dart';
 /// Overview's spend card, Settings).
 Future<void> showBudgets(BuildContext context, {required MoneyModel money, required BudgetActions actions}) =>
     Navigator.of(context).push(
-      MaterialPageRoute<void>(builder: (_) => BudgetsPage(money: money, actions: actions)),
+      MaterialPageRoute<void>(
+        builder: (_) => BudgetsPage(money: money, actions: actions),
+      ),
     );
 
 /// The Budgets page (T8): the monthly total and a budget per category, each
@@ -176,7 +178,9 @@ class _UnsetRow extends StatelessWidget {
                     Row(
                       children: [
                         Amount(recentMinor, compact: true, style: muted),
-                        Flexible(child: Text(' in the last 3 months', style: muted, overflow: TextOverflow.ellipsis)),
+                        Flexible(
+                          child: Text(' in the last 3 months', style: muted, overflow: TextOverflow.ellipsis),
+                        ),
                       ],
                     )
                   else
@@ -203,34 +207,20 @@ Future<void> showBudgetSheet(
   int? suggestion,
   DateTime? lastMonth,
 }) {
-  final privacy = PrivacyMode.of(context);
-  return showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    elevation: 0,
-    builder: (_) {
-      final sheet = BudgetSheet(
-        actions: actions,
-        category: category,
-        current: current,
-        suggestion: suggestion,
-        lastMonth: lastMonth,
-      );
-      return privacy == null ? sheet : PrivacyMode(notifier: privacy, child: sheet);
-    },
+  return showAppSheet<void>(
+    context,
+    builder: (_) => BudgetSheet(
+      actions: actions,
+      category: category,
+      current: current,
+      suggestion: suggestion,
+      lastMonth: lastMonth,
+    ),
   );
 }
 
 class BudgetSheet extends StatefulWidget {
-  const BudgetSheet({
-    super.key,
-    required this.actions,
-    this.category,
-    this.current,
-    this.suggestion,
-    this.lastMonth,
-  });
+  const BudgetSheet({super.key, required this.actions, this.category, this.current, this.suggestion, this.lastMonth});
   final BudgetActions actions;
 
   /// Null: the monthly total.
@@ -264,7 +254,6 @@ class _BudgetSheetState extends State<BudgetSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final t = Theme.of(context).textTheme;
     final c = AppColors.of(context);
     final name = widget.category?.label;
     final hint = widget.suggestion;
@@ -274,19 +263,14 @@ class _BudgetSheetState extends State<BudgetSheet> {
         shrinkWrap: true,
         padding: const EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.lg),
         children: [
-          const SheetHandle(),
-          Row(
-            children: [
-              if (widget.category case final cat?) ...[CategoryBadge(cat, size: 32), const SizedBox(width: Space.md)],
-              Expanded(child: Text(name == null ? 'Monthly budget' : '$name budget', style: t.titleLarge)),
-            ],
+          SheetHeader(
+            leading: switch (widget.category) {
+              final cat? => CategoryBadge(cat, size: Sizes.avatar),
+              null => null,
+            },
+            title: name == null ? 'Monthly budget' : '$name budget',
+            subtitle: Text(name == null ? 'For all spending, every month.' : 'For $name, every month.'),
           ),
-          const SizedBox(height: Space.xs),
-          Text(
-            name == null ? 'For all spending, every month.' : 'For $name, every month.',
-            style: t.bodyMedium?.copyWith(color: c.muted),
-          ),
-          const SizedBox(height: Space.lg),
           Center(
             child: FittedBox(
               fit: BoxFit.scaleDown,
@@ -377,10 +361,7 @@ class BudgetsSettingsSection extends StatelessWidget {
                         children: [
                           Text('Monthly budgets', style: t.titleSmall),
                           const SizedBox(height: Space.xxs),
-                          Text(
-                            line.isEmpty ? 'None set' : line,
-                            style: t.bodySmall?.copyWith(color: c.muted),
-                          ),
+                          Text(line.isEmpty ? 'None set' : line, style: t.bodySmall?.copyWith(color: c.muted)),
                         ],
                       ),
                     ),

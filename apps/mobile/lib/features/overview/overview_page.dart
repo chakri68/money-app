@@ -10,6 +10,7 @@ import 'package:money_domain/money_domain.dart' show formatInr;
 import '../../app/amount.dart';
 import '../../app/budgets.dart';
 import '../../app/card_bills.dart';
+import '../../app/controls.dart';
 import '../../app/insights.dart' show daysBetween;
 import '../../app/entry_actions.dart';
 import '../../app/money_view.dart';
@@ -376,12 +377,7 @@ class AskCard extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.md),
           child: Row(
             children: [
-              Container(
-                width: Sizes.mark,
-                height: Sizes.mark,
-                decoration: BoxDecoration(color: c.intelligence, shape: BoxShape.circle),
-                child: Icon(Icons.auto_awesome, size: Sizes.markIcon, color: c.onIntelligence),
-              ),
+              const IntelligenceMark(),
               const SizedBox(width: Space.md),
               Expanded(
                 child: Text(

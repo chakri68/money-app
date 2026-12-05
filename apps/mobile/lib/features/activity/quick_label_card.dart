@@ -26,7 +26,6 @@ class QuickLabelCard extends StatelessWidget {
     return Surface(
       key: const ValueKey('txn-quick-label'),
       level: SurfaceLevel.raised,
-      radius: Radii.tile + 4,
       padding: const EdgeInsets.fromLTRB(Space.lg, Space.md, Space.sm, Space.md),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

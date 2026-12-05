@@ -48,28 +48,25 @@ class _SheetBody extends StatelessWidget {
       minChildSize: 0.5,
       maxChildSize: 0.95,
       builder: (context, scroll) => SheetFrame(
-        child: Padding(
-          padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-          child: Column(
-            children: [
-              Expanded(
-                child: ListView(
-                  controller: scroll,
-                  padding: const EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.lg),
-                  children: [
-                    const SheetHandle(),
-                    Text(title, style: t.titleLarge),
-                    if (subtitle != null) ...[
-                      const SizedBox(height: Space.xs),
-                      Text(subtitle!, style: t.bodyMedium?.copyWith(color: c.muted)),
-                    ],
-                    ...children,
+        child: Column(
+          children: [
+            Expanded(
+              child: ListView(
+                controller: scroll,
+                padding: const EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.lg),
+                children: [
+                  const SheetHandle(),
+                  Text(title, style: t.titleLarge),
+                  if (subtitle != null) ...[
+                    const SizedBox(height: Space.xs),
+                    Text(subtitle!, style: t.bodyMedium?.copyWith(color: c.muted)),
                   ],
-                ),
+                  ...children,
+                ],
               ),
-              Padding(padding: const EdgeInsets.fromLTRB(Space.xl, Space.sm, Space.xl, Space.lg), child: footer),
-            ],
-          ),
+            ),
+            Padding(padding: const EdgeInsets.fromLTRB(Space.xl, Space.sm, Space.xl, Space.lg), child: footer),
+          ],
         ),
       ),
     );

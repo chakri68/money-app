@@ -70,7 +70,7 @@ class _NewPassphraseSheetState extends State<NewPassphraseSheet> {
     final c = AppColors.of(context);
     return SheetFrame(
       child: SingleChildScrollView(
-        padding: EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.xl + MediaQuery.viewInsetsOf(context).bottom),
+        padding: const EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.xl),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [

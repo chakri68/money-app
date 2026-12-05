@@ -78,6 +78,21 @@ class _Api extends CaptureApi {
 }
 
 void main() {
+  test('an answer\'s dates: its period, cut at today', () {
+    final now = DateTime(2026, 11, 24, 21);
+    expect(askRangeLabel(Period.month(DateTime(2026, 11)), asOf: now), '1–24 Nov 2026');
+    expect(askRangeLabel(Period.month(DateTime(2026, 10)), asOf: now), '1–31 Oct 2026');
+    expect(askRangeLabel(Period.day(now), asOf: now), '24 Nov 2026');
+    expect(
+      askRangeLabel(Period.custom(DateTime(2025, 12, 29), DateTime(2026, 1, 5)), asOf: now),
+      '29 Dec 2025 – 4 Jan 2026',
+    );
+    expect(
+      askRangeLabel(Period.custom(DateTime(2026, 9, 25), DateTime(2026, 10, 25)), asOf: now),
+      '25 Sep – 24 Oct 2026',
+    );
+  });
+
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
   final data = sampleSnapshot();
   final vocab = askVocabularyOf(data);
@@ -551,6 +566,15 @@ void main() {
       expect(find.byKey(const ValueKey('ask-answer')), findsOneWidget);
       expect(find.byKey(const ValueKey('ask-read-by')), findsOneWidget);
       expect(model.starts, 0);
+    });
+
+    testWidgets('the answer says the dates and records it covered; the field is the Ask pill', (t) async {
+      await open(t);
+      // "This month" on the sample's 24 November: covered so far.
+      expect(find.byKey(const ValueKey('ask-range')), findsOneWidget);
+      expect(find.text('1–24 Nov 2026'), findsOneWidget);
+      expect(find.byKey(const ValueKey('ask-count-line')), findsOneWidget);
+      expect(find.text('Ask your money…'), findsOneWidget, reason: "the same words as Overview's pill");
     });
 
     testWidgets('the field takes what the model reads: 200 characters', (t) async {

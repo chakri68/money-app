@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
 import '../../app/card_bills.dart';
+import '../../app/controls.dart';
 import '../../app/insights.dart' show BillState, daysBetween;
 import '../../app/subscriptions.dart' show dayMonth, relativeDay;
 import '../../app/surfaces.dart';
@@ -10,22 +11,10 @@ import '../../app/theme.dart';
 /// A card bill's sheet (T11, `money://bill/<card>?due=`): what is due and
 /// by when, what the payments paid, and "Mark as paid" (with Undo) when the
 /// payment is not in the messages.
-Future<void> showBillSheet(
-  BuildContext context,
-  CardBillView bill, {
-  CardBillActions? actions,
-  required DateTime now,
-}) {
-  final privacy = PrivacyMode.of(context);
-  return showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    elevation: 0,
-    builder: (_) {
-      final sheet = BillSheet(bill: bill, actions: actions, now: now);
-      return privacy == null ? sheet : PrivacyMode(notifier: privacy, child: sheet);
-    },
+Future<void> showBillSheet(BuildContext context, CardBillView bill, {CardBillActions? actions, required DateTime now}) {
+  return showAppSheet<void>(
+    context,
+    builder: (_) => BillSheet(bill: bill, actions: actions, now: now),
   );
 }
 
@@ -80,32 +69,16 @@ class _BillSheetState extends State<BillSheet> {
         shrinkWrap: true,
         padding: const EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.lg),
         children: [
-          const SheetHandle(),
-          Row(
-            children: [
-              IconDisc(Icons.credit_card, color: c.accent, size: 48),
-              const SizedBox(width: Space.md + 2),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(b.title, style: t.titleLarge, maxLines: 2, overflow: TextOverflow.ellipsis),
-                    const SizedBox(height: 2),
-                    Text(
-                      b.checked ? 'Card bill' : 'Card bill · not checked by the model yet',
-                      style: t.bodyMedium?.copyWith(color: c.muted),
-                    ),
-                  ],
-                ),
-              ),
-            ],
+          SheetHeader(
+            leading: IconDisc(Icons.credit_card, color: c.accent, size: Sizes.sheetBadge),
+            title: Text(b.title, maxLines: 2, overflow: TextOverflow.ellipsis),
+            subtitle: Text(b.checked ? 'Card bill' : 'Card bill · not checked by the model yet'),
           ),
-          const SizedBox(height: Space.xl),
           Amount(
             key: const ValueKey('bill-amount'),
             settled || b.leftMinor == 0 ? b.totalMinor : b.leftMinor,
             paiseIfAny: true,
-            style: heroAmountStyle(context, size: 40),
+            style: heroAmountStyle(context, size: 44),
           ),
           const SizedBox(height: Space.xs),
           Text(
@@ -114,20 +87,14 @@ class _BillSheetState extends State<BillSheet> {
             style: t.bodyMedium?.copyWith(color: tone, fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: Space.xl),
-          Surface(
-            level: SurfaceLevel.raised,
-            radius: Radii.tile + 4,
-            padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.xs),
-            child: RowGroup(
-              children: [
-                _Line(Icons.receipt_long_outlined, 'Total due', Amount(b.totalMinor, paiseIfAny: true)),
-                if (b.minimumMinor case final min?)
-                  _Line(Icons.low_priority, 'Minimum', Amount(min, paiseIfAny: true)),
-                _Line(Icons.event_outlined, 'Due', Text('${dayMonth(b.dueOn)} ${b.dueOn.year}')),
-                if (b.status.paidMinor > 0)
-                  _Line(Icons.check_circle_outline, 'Paid', Amount(b.status.paidMinor, paiseIfAny: true)),
-              ],
-            ),
+          GroupedRows(
+            children: [
+              _Line(Icons.receipt_long_outlined, 'Total due', Amount(b.totalMinor, paiseIfAny: true)),
+              if (b.minimumMinor case final min?) _Line(Icons.low_priority, 'Minimum', Amount(min, paiseIfAny: true)),
+              _Line(Icons.event_outlined, 'Due', Text('${dayMonth(b.dueOn)} ${b.dueOn.year}')),
+              if (b.status.paidMinor > 0)
+                _Line(Icons.check_circle_outline, 'Paid', Amount(b.status.paidMinor, paiseIfAny: true)),
+            ],
           ),
           const SizedBox(height: Space.md),
           Text(
@@ -138,10 +105,11 @@ class _BillSheetState extends State<BillSheet> {
           if (widget.actions != null && !b.status.settled) ...[
             const SizedBox(height: Space.lg),
             if (_marked)
-              OutlinedButton(
+              TonalButton(
                 key: const ValueKey('bill-unmark'),
+                expand: true,
                 onPressed: _busy ? null : () => _mark(false),
-                child: const Text('Not paid yet'),
+                label: 'Not paid yet',
               )
             else
               FilledButton(
@@ -166,15 +134,23 @@ class _Line extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final muted = AppColors.of(context).muted;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: Space.md),
-      child: Row(
-        children: [
-          Icon(icon, size: 18, color: muted),
-          const SizedBox(width: Space.md),
-          Expanded(child: Text(label, style: t.bodyMedium?.copyWith(color: muted))),
-          DefaultTextStyle.merge(style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w500), child: value),
-        ],
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: Sizes.target),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: Space.md),
+        child: Row(
+          children: [
+            Icon(icon, size: 18, color: muted),
+            const SizedBox(width: Space.md),
+            Expanded(
+              child: Text(label, style: t.bodyMedium?.copyWith(color: muted)),
+            ),
+            DefaultTextStyle.merge(
+              style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w500),
+              child: value,
+            ),
+          ],
+        ),
       ),
     );
   }

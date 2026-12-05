@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
+
 import '../../app/amount.dart';
+import '../../app/controls.dart';
 import '../../app/entry_actions.dart';
 import '../../app/keypad.dart';
 import '../../app/payee_memory.dart';
@@ -50,30 +52,23 @@ Future<EntryEdit?> showEntrySheet(
   String? payee,
   DateTime Function()? now,
 }) async {
-  final privacy = PrivacyMode.of(context);
   final messenger = ScaffoldMessenger.maybeOf(context);
-  final done = await showModalBottomSheet<(EntryEdit, String?)>(
-    context: context,
+  final done = await showAppSheet<(EntryEdit, String?)>(
+    context,
     // A link (notification tap) does not throw away what is typed.
     routeSettings: keepOnLink,
-    isScrollControlled: true,
-    useSafeArea: true,
-    elevation: 0,
-    builder: (_) {
-      final sheet = EntrySheet(
-        actions: actions,
-        accounts: accounts,
-        trackedFrom: trackedFrom,
-        payees: payees,
-        lastAccount: lastAccount,
-        editing: editing,
-        credit: credit,
-        account: account,
-        payee: payee,
-        now: now,
-      );
-      return privacy == null ? sheet : PrivacyMode(notifier: privacy, child: sheet);
-    },
+    builder: (_) => EntrySheet(
+      actions: actions,
+      accounts: accounts,
+      trackedFrom: trackedFrom,
+      payees: payees,
+      lastAccount: lastAccount,
+      editing: editing,
+      credit: credit,
+      account: account,
+      payee: payee,
+      now: now,
+    ),
   );
   if (done == null) return null;
   final (what, entryId) = done;
@@ -338,177 +333,168 @@ class _EntrySheetState extends State<EntrySheet> {
 
     // As tall as its content (the keypad sits right under the fields).
     return SheetFrame(
-      child: Padding(
-        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Flexible(
-              child: ListView(
-                shrinkWrap: true,
-                padding: const EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.sm),
-                children: [
-                  const SheetHandle(),
-                  Row(
-                    children: [
-                      Expanded(child: Text(_old == null ? 'Add payment' : 'Edit payment', style: t.titleLarge)),
-                      SegmentedButton<bool>(
-                        showSelectedIcon: false,
-                        style: const ButtonStyle(visualDensity: VisualDensity.compact),
-                        segments: const [
-                          ButtonSegment(value: false, label: Text('Spent')),
-                          ButtonSegment(value: true, label: Text('Received')),
-                        ],
-                        selected: {_credit},
-                        onSelectionChanged: (s) => setState(() {
-                          _credit = s.single;
-                          // A picked spend category does not carry over to money received.
-                          if (_picked != null && (_picked == Category.income) != _credit) _picked = null;
-                        }),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(
+            child: ListView(
+              shrinkWrap: true,
+              padding: const EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.sm),
+              children: [
+                SheetHeader(title: _old == null ? 'Add payment' : 'Edit payment'),
+                Center(
+                  child: SegmentedControl<bool>(
+                    segments: const [(false, 'Spent'), (true, 'Received')],
+                    selected: _credit,
+                    onChanged: (credit) => setState(() {
+                      _credit = credit;
+                      // A picked spend category does not carry over to money received.
+                      if (_picked != null && (_picked == Category.income) != _credit) _picked = null;
+                    }),
+                  ),
+                ),
+                const SizedBox(height: Space.md),
+                // Large and centred; tabular while typing, so digits do
+                // not shift as they come.
+                Center(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      key: const ValueKey('entry-amount'),
+                      '${_credit ? '+' : ''}${_typed.shown}',
+                      style: heroAmountStyle(context, size: 52).copyWith(
+                        fontFeatures: tabularFigures,
+                        color: _typed.isEmpty ? c.faint : (_credit ? c.positive : null),
                       ),
+                    ),
+                  ),
+                ),
+                if (usual != null && usual != _minor)
+                  Center(
+                    child: ActionChip(
+                      key: const ValueKey('entry-usual'),
+                      tooltip: 'Use the usual amount',
+                      avatar: Icon(Icons.history, size: 16, color: c.muted),
+                      label: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Amount(usual, compact: usual % 100 == 0),
+                          const Text(' usual'),
+                        ],
+                      ),
+                      onPressed: () => setState(() {
+                        _error = null;
+                        _typed = TypedAmount.of(usual);
+                      }),
+                    ),
+                  ),
+                const SizedBox(height: Space.lg),
+                TextField(
+                  key: const ValueKey('entry-payee'),
+                  controller: _payee,
+                  focusNode: _payeeFocus,
+                  textCapitalization: TextCapitalization.words,
+                  textInputAction: TextInputAction.done,
+                  onChanged: (_) => setState(() {}),
+                  onSubmitted: (_) => _payeeFocus.unfocus(),
+                  decoration: InputDecoration(
+                    hintText: _credit ? 'From (optional)' : 'Paid to (optional)',
+                    prefixIcon: Icon(Icons.storefront_outlined, color: c.muted),
+                    isDense: true,
+                  ),
+                ),
+                if (suggestions.isNotEmpty) ...[
+                  const SizedBox(height: Space.sm),
+                  Wrap(
+                    spacing: Space.sm,
+                    runSpacing: Space.sm,
+                    children: [
+                      for (final s in suggestions)
+                        ActionChip(
+                          key: ValueKey('entry-payee-${s.payee.key}'),
+                          label: Text(s.name),
+                          onPressed: () => _pickPayee(s),
+                        ),
                     ],
                   ),
-                  const SizedBox(height: Space.lg),
-                  Center(
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: Text(
-                        key: const ValueKey('entry-amount'),
-                        '${_credit ? '+' : ''}${_typed.shown}',
-                        style: heroAmountStyle(
-                          context,
-                          size: 44,
-                        ).copyWith(color: _typed.isEmpty ? c.faint : (_credit ? c.positive : null)),
-                      ),
-                    ),
-                  ),
-                  if (usual != null && usual != _minor)
-                    Center(
-                      child: ActionChip(
-                        key: const ValueKey('entry-usual'),
-                        tooltip: 'Use the usual amount',
-                        avatar: Icon(Icons.history, size: 16, color: c.muted),
-                        label: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Amount(usual, compact: usual % 100 == 0),
-                            const Text(' usual'),
-                          ],
+                ],
+                const SizedBox(height: Space.md),
+                _ChipRow(
+                  children: [
+                    for (final k in _chipOrder)
+                      if ((k == Category.income) == _credit || k == Category.other || k == Category.transfers)
+                        ChoiceChip(
+                          key: ValueKey('entry-category-${k.name}'),
+                          avatar: Icon(k.icon, size: 16, color: k.colorIn(context)),
+                          label: Text(k.label),
+                          selected: category == k,
+                          onSelected: (_) => setState(() => _picked = k),
                         ),
-                        onPressed: () => setState(() {
-                          _error = null;
-                          _typed = TypedAmount.of(usual);
-                        }),
+                  ],
+                ),
+                const SizedBox(height: Space.sm),
+                _ChipRow(
+                  children: [
+                    ActionChip(
+                      key: const ValueKey('entry-when'),
+                      avatar: Icon(Icons.schedule, size: 16, color: c.muted),
+                      label: Text('$dayLabel, ${hhmm(_at)}'),
+                      onPressed: _pickWhen,
+                    ),
+                    for (final a in accounts)
+                      ChoiceChip(
+                        key: ValueKey('entry-account-${a.id}'),
+                        label: Text(a.label),
+                        selected: account == a.id,
+                        onSelected: (_) => setState(() => _accountChosen = (a.id,)),
                       ),
-                    ),
-                  const SizedBox(height: Space.lg),
-                  TextField(
-                    key: const ValueKey('entry-payee'),
-                    controller: _payee,
-                    focusNode: _payeeFocus,
-                    textCapitalization: TextCapitalization.words,
-                    textInputAction: TextInputAction.done,
-                    onChanged: (_) => setState(() {}),
-                    onSubmitted: (_) => _payeeFocus.unfocus(),
-                    decoration: InputDecoration(
-                      hintText: _credit ? 'From (optional)' : 'Paid to (optional)',
-                      prefixIcon: Icon(Icons.storefront_outlined, color: c.muted),
-                      isDense: true,
-                    ),
-                  ),
-                  if (suggestions.isNotEmpty) ...[
-                    const SizedBox(height: Space.sm),
-                    Wrap(
-                      spacing: Space.sm,
-                      runSpacing: Space.sm,
-                      children: [
-                        for (final s in suggestions)
-                          ActionChip(
-                            key: ValueKey('entry-payee-${s.payee.key}'),
-                            label: Text(s.name),
-                            onPressed: () => _pickPayee(s),
-                          ),
-                      ],
+                    ChoiceChip(
+                      key: const ValueKey('entry-account-none'),
+                      label: const Text('Other account'),
+                      selected: account == null,
+                      onSelected: (_) => setState(() => _accountChosen = (null,)),
                     ),
                   ],
-                  const SizedBox(height: Space.md),
-                  _ChipRow(
-                    children: [
-                      for (final k in _chipOrder)
-                        if ((k == Category.income) == _credit || k == Category.other || k == Category.transfers)
-                          ChoiceChip(
-                            key: ValueKey('entry-category-${k.name}'),
-                            avatar: Icon(k.icon, size: 16, color: k.colorIn(context)),
-                            label: Text(k.label),
-                            selected: category == k,
-                            onSelected: (_) => setState(() => _picked = k),
-                          ),
-                    ],
+                ),
+                const SizedBox(height: Space.sm),
+                TextField(
+                  key: const ValueKey('entry-note'),
+                  controller: _note,
+                  focusNode: _noteFocus,
+                  textCapitalization: TextCapitalization.sentences,
+                  textInputAction: TextInputAction.done,
+                  onSubmitted: (_) => _noteFocus.unfocus(),
+                  decoration: InputDecoration(
+                    hintText: 'Note (optional)',
+                    prefixIcon: Icon(Icons.notes, color: c.muted),
+                    isDense: true,
                   ),
-                  const SizedBox(height: Space.sm),
-                  _ChipRow(
-                    children: [
-                      ActionChip(
-                        key: const ValueKey('entry-when'),
-                        avatar: Icon(Icons.schedule, size: 16, color: c.muted),
-                        label: Text('$dayLabel, ${hhmm(_at)}'),
-                        onPressed: _pickWhen,
-                      ),
-                      for (final a in accounts)
-                        ChoiceChip(
-                          key: ValueKey('entry-account-${a.id}'),
-                          label: Text(a.label),
-                          selected: account == a.id,
-                          onSelected: (_) => setState(() => _accountChosen = (a.id,)),
-                        ),
-                      ChoiceChip(
-                        key: const ValueKey('entry-account-none'),
-                        label: const Text('Other account'),
-                        selected: account == null,
-                        onSelected: (_) => setState(() => _accountChosen = (null,)),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: Space.sm),
-                  TextField(
-                    key: const ValueKey('entry-note'),
-                    controller: _note,
-                    focusNode: _noteFocus,
-                    textCapitalization: TextCapitalization.sentences,
-                    textInputAction: TextInputAction.done,
-                    onSubmitted: (_) => _noteFocus.unfocus(),
-                    decoration: InputDecoration(
-                      hintText: 'Note (optional)',
-                      prefixIcon: Icon(Icons.notes, color: c.muted),
-                      isDense: true,
-                    ),
-                  ),
-                ],
-              ),
+                ),
+              ],
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(Space.xl, Space.xs, Space.xl, Space.lg),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  // The system keyboard is up while a text field has focus.
-                  if (!typing) AmountKeypad(onKey: _key),
-                  if (_error case final message?)
-                    Padding(
-                      padding: const EdgeInsets.only(top: Space.sm),
-                      child: Text(message, style: t.bodySmall?.copyWith(color: c.negative)),
-                    ),
-                  const SizedBox(height: Space.sm),
-                  FilledButton(
-                    key: const ValueKey('entry-save'),
-                    onPressed: _busy || _minor <= 0 ? null : _save,
-                    child: Text(_old == null ? 'Save' : 'Save changes'),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(Space.xl, Space.xs, Space.xl, Space.lg),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // The system keyboard is up while a text field has focus.
+                if (!typing) AmountKeypad(onKey: _key),
+                if (_error case final message?)
+                  Padding(
+                    padding: const EdgeInsets.only(top: Space.sm),
+                    child: Text(message, style: t.bodySmall?.copyWith(color: c.negative)),
                   ),
-                ],
-              ),
+                const SizedBox(height: Space.sm),
+                FilledButton(
+                  key: const ValueKey('entry-save'),
+                  onPressed: _busy || _minor <= 0 ? null : _save,
+                  child: Text(_old == null ? 'Save' : 'Save changes'),
+                ),
+              ],
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
@@ -535,17 +521,12 @@ class _ChipRow extends StatelessWidget {
   );
 }
 
-/// Opens a list of categories to pick one for [txn]. Completes with the
+/// Opens a grid of categories to pick one for [txn]. Completes with the
 /// category picked, `null` inside a record for "the app's pick" (forget the
 /// user's choice), or null when closed.
-Future<(Category?,)?> showCategoryPicker(BuildContext context, Txn txn) => showModalBottomSheet<(Category?,)>(
-  context: context,
-  isScrollControlled: true,
-  useSafeArea: true,
-  elevation: 0,
+Future<(Category?,)?> showCategoryPicker(BuildContext context, Txn txn) => showAppSheet<(Category?,)>(
+  context,
   builder: (context) {
-    final t = Theme.of(context).textTheme;
-    final c = AppColors.of(context);
     // A labelled payment's category is its own (T20).
     final everyPayment = txn.payeeRef != null && txn.label == null;
     return SheetFrame(
@@ -553,32 +534,34 @@ Future<(Category?,)?> showCategoryPicker(BuildContext context, Txn txn) => showM
         shrinkWrap: true,
         padding: const EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.xxl),
         children: [
-          const SheetHandle(),
-          Text('Category', style: t.titleLarge),
-          const SizedBox(height: Space.xs),
-          Text(
-            everyPayment ? 'For every payment ${txn.credit ? 'from' : 'to'} ${txn.title}.' : 'For this payment.',
-            style: t.bodyMedium?.copyWith(color: c.muted),
-          ),
-          const SizedBox(height: Space.md),
-          Surface(
-            level: SurfaceLevel.raised,
-            radius: Radii.tile + 4,
-            padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.xs),
-            child: RowGroup(
-              indent: 56,
-              children: [
-                for (final k in Category.values)
-                  ListTile(
-                    key: ValueKey('pick-${k.name}'),
-                    contentPadding: const EdgeInsets.symmetric(horizontal: Space.sm),
-                    leading: CategoryBadge(k, size: 36),
-                    title: Text(k.label),
-                    trailing: k == txn.category ? Icon(Icons.check, color: c.accent) : null,
-                    onTap: () => Navigator.of(context).pop((k,)),
-                  ),
-              ],
+          SheetHeader(
+            title: 'Category',
+            subtitle: Text(
+              everyPayment ? 'For every payment ${txn.credit ? 'from' : 'to'} ${txn.title}.' : 'For this payment.',
             ),
+          ),
+          LayoutBuilder(
+            builder: (context, box) {
+              // Three across; two at large text, so names never clip.
+              final across = MediaQuery.textScalerOf(context).scale(16) / 16 > 1.5 ? 2 : 3;
+              final width = (box.maxWidth - Space.sm * (across - 1)) / across;
+              return Wrap(
+                spacing: Space.sm,
+                runSpacing: Space.sm,
+                children: [
+                  for (final k in Category.values)
+                    SizedBox(
+                      width: width,
+                      child: _CategoryTile(
+                        k,
+                        key: ValueKey('pick-${k.name}'),
+                        selected: k == txn.category,
+                        onTap: () => Navigator.of(context).pop((k,)),
+                      ),
+                    ),
+                ],
+              );
+            },
           ),
           if (txn.categoryChosen) ...[
             const SizedBox(height: Space.md),
@@ -593,3 +576,64 @@ Future<(Category?,)?> showCategoryPicker(BuildContext context, Txn txn) => showM
     );
   },
 );
+
+/// A category in the picker: its tinted badge over its name, on the sheet's
+/// raised fill; the current one ringed in the accent with a check.
+class _CategoryTile extends StatelessWidget {
+  const _CategoryTile(this.category, {super.key, required this.selected, required this.onTap});
+  final Category category;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = AppColors.of(context);
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: Material(
+        color: fillOn(context),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(Radii.tile),
+          side: selected ? BorderSide(color: c.accent, width: 2) : BorderSide.none,
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.md),
+            child: Column(
+              children: [
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    CategoryBadge(category, size: Sizes.avatar),
+                    if (selected)
+                      Positioned(
+                        right: -Space.xs,
+                        top: -Space.xs,
+                        child: Container(
+                          decoration: BoxDecoration(color: c.accent, shape: BoxShape.circle),
+                          padding: const EdgeInsets.all(Space.xxs),
+                          child: Icon(Icons.check, size: Sizes.markIcon, color: c.onAccent),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: Space.sm),
+                Text(
+                  category.label,
+                  style: t.labelLarge?.copyWith(fontWeight: selected ? FontWeight.w600 : FontWeight.w500),
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

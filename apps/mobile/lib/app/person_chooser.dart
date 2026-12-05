@@ -251,7 +251,7 @@ class _Question extends StatelessWidget {
     final only = pick.candidates.length == 1 ? pick.candidates.single : null;
     return Surface(
       level: SurfaceLevel.raised,
-      radius: Radii.tile + 4,
+      radius: Radii.card,
       padding: const EdgeInsets.fromLTRB(Space.lg, Space.md, Space.lg, Space.sm),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

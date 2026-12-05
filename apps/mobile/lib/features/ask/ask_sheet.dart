@@ -1,9 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
+import '../../app/controls.dart';
 import '../../app/ask.dart';
 import '../../app/insights.dart';
 import '../../app/money_source.dart';
+import '../../app/motion.dart';
 import '../../app/snapshot.dart';
 import '../../app/subscriptions.dart' show dayMonth;
 import '../../app/surfaces.dart';
@@ -31,16 +33,9 @@ Future<void> showAsk(
   required AskService ask,
   required OpenPayment openPayment,
 }) {
-  final privacy = PrivacyMode.of(context);
-  return showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    elevation: 0,
-    builder: (_) {
-      final sheet = AskSheet(money: money, ask: ask, openPayment: openPayment);
-      return privacy == null ? sheet : PrivacyMode(notifier: privacy, child: sheet);
-    },
+  return showAppSheet<void>(
+    context,
+    builder: (_) => AskSheet(money: money, ask: ask, openPayment: openPayment),
   );
 }
 
@@ -210,25 +205,14 @@ class _AskViewState extends State<AskView> {
     return SheetFrame(
       child: ListView(
         shrinkWrap: true,
-        padding: EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.xl + MediaQuery.viewInsetsOf(context).bottom),
+        padding: const EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.xl),
         children: [
-          const SheetHandle(),
-          Row(
-            children: [
-              IconDisc(Icons.manage_search, color: c.accent, size: 44),
-              const SizedBox(width: Space.md),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('Ask', style: t.titleLarge),
-                    Text('Answers come from your payments', style: t.bodyMedium?.copyWith(color: c.muted)),
-                  ],
-                ),
-              ),
-            ],
+          const SheetHeader(
+            leading: IntelligenceMark(size: Sizes.control),
+            title: 'Ask',
+            subtitle: Text('Answers come from your payments'),
           ),
-          const SizedBox(height: Space.lg),
+          // The same pill as Overview's "Ask your money…", with the lavender mark.
           TextField(
             key: const ValueKey('ask-field'),
             controller: _field,
@@ -240,14 +224,46 @@ class _AskViewState extends State<AskView> {
                 currentLength < askFieldMaxChars - 20 ? null : Text('$currentLength/$maxLength'),
             textInputAction: TextInputAction.search,
             onSubmitted: _submit,
+            style: t.bodyLarge,
             decoration: InputDecoration(
-              hintText: 'How much on food last month?',
-              prefixIcon: const Icon(Icons.search),
-              suffixIcon: IconButton(
-                key: const ValueKey('ask-send'),
-                tooltip: 'Ask',
-                icon: const Icon(Icons.arrow_upward),
-                onPressed: waiting ? null : _submit,
+              hintText: 'Ask your money…',
+              prefixIcon: const Padding(
+                padding: EdgeInsets.only(left: Space.md, right: Space.sm),
+                child: IntelligenceMark(),
+              ),
+              prefixIconConstraints: const BoxConstraints(minWidth: Sizes.target, minHeight: Sizes.target),
+              suffixIcon: Padding(
+                padding: const EdgeInsets.only(right: Space.xs),
+                child: IconButton(
+                  key: const ValueKey('ask-send'),
+                  tooltip: 'Ask',
+                  icon: const Icon(Icons.arrow_upward, size: 20),
+                  onPressed: waiting ? null : _submit,
+                  style: IconButton.styleFrom(
+                    backgroundColor: c.accent,
+                    foregroundColor: c.onAccent,
+                    disabledBackgroundColor: c.border,
+                    fixedSize: const Size.square(Sizes.control - Space.sm),
+                    minimumSize: const Size.square(Sizes.control - Space.sm),
+                    shape: const CircleBorder(),
+                  ),
+                ),
+              ),
+              border: const OutlineInputBorder(
+                borderRadius: BorderRadius.all(Radius.circular(Radii.pill)),
+                borderSide: BorderSide.none,
+              ),
+              enabledBorder: const OutlineInputBorder(
+                borderRadius: BorderRadius.all(Radius.circular(Radii.pill)),
+                borderSide: BorderSide.none,
+              ),
+              disabledBorder: const OutlineInputBorder(
+                borderRadius: BorderRadius.all(Radius.circular(Radii.pill)),
+                borderSide: BorderSide.none,
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: const BorderRadius.all(Radius.circular(Radii.pill)),
+                borderSide: BorderSide(color: c.accent, width: 1.5),
               ),
             ),
           ),
@@ -299,7 +315,7 @@ class _Suggestions extends StatelessWidget {
             for (final s in suggestions)
               ActionChip(
                 key: ValueKey('ask-suggestion-${s.question}'),
-                avatar: Icon(Icons.auto_awesome_outlined, size: 16, color: c.accent),
+                avatar: const IntelligenceMark(size: 18),
                 label: Text(s.question),
                 onPressed: () => onSuggest(s),
               ),
@@ -309,16 +325,14 @@ class _Suggestions extends StatelessWidget {
           const SizedBox(height: Space.xl),
           Text('Recent', style: labelStyle(context)),
           const SizedBox(height: Space.sm),
-          Surface(
-            level: SurfaceLevel.raised,
-            radius: Radii.card,
-            padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.xs),
-            child: RowGroup(
-              indent: _recentIndent,
-              children: [
-                for (final q in recent.take(5))
-                  InkWell(
-                    onTap: () => onPick(q),
+          GroupedRows(
+            indent: _recentIndent,
+            children: [
+              for (final q in recent.take(5))
+                InkWell(
+                  onTap: () => onPick(q),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: Sizes.target),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(vertical: Space.md),
                       child: Row(
@@ -332,8 +346,8 @@ class _Suggestions extends StatelessWidget {
                       ),
                     ),
                   ),
-              ],
-            ),
+                ),
+            ],
           ),
         ],
       ],
@@ -371,7 +385,7 @@ class _RunView extends StatelessWidget {
         return _Note(
           key: const ValueKey('ask-waiting'),
           question: run.question,
-          leading: const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+          leading: const _Reading(),
           title: 'Reading your question…',
           detail: 'The local model picks the query; the figures come from your payments.',
           action: useRules,
@@ -461,6 +475,7 @@ class _Note extends StatelessWidget {
     final t = Theme.of(context).textTheme;
     final c = AppColors.of(context);
     return Surface(
+      radius: Radii.card,
       padding: const EdgeInsets.all(Space.xl),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -568,6 +583,7 @@ class _Unknowns extends StatelessWidget {
     final c = AppColors.of(context);
     return Surface(
       key: const ValueKey('ask-unknown'),
+      radius: Radii.card,
       padding: const EdgeInsets.all(Space.xl),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -680,6 +696,14 @@ class _Answer extends StatelessWidget {
     );
   }
 
+  /// The day tracking starts, when the answer's period starts before it
+  /// (nothing before it is read or counted: the answer may be short).
+  DateTime? _untracked(MoneySnapshot data) {
+    final from = data.trackedFrom;
+    if (from == null) return null;
+    return answer.query.period.start.isBefore(DateTime(from.year, from.month, from.day)) ? from : null;
+  }
+
   String? get _readBy => switch ((run.reader, run.note)) {
     (AskReader.rules, AskNote.noModel) => 'Read with simple rules: no local model here.',
     (AskReader.rules, AskNote.modelBusy) => 'Read with simple rules: the model is busy reading messages.',
@@ -706,6 +730,7 @@ class _Answer extends StatelessWidget {
       children: [
         Surface(
           key: const ValueKey('ask-answer'),
+          radius: Radii.card,
           padding: const EdgeInsets.all(Space.xl),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -721,17 +746,40 @@ class _Answer extends StatelessWidget {
                     key: const ValueKey('ask-figure'),
                     paiseIfAny: true,
                     credit: spec.flow == AskDirection.received && v > 0,
-                    style: heroAmountStyle(context, size: 40),
+                    style: heroAmountStyle(context, size: 44),
                   ),
                   (_, final v) => Text(
                     v == null ? '—' : '$v',
                     key: const ValueKey('ask-figure'),
-                    style: heroAmountStyle(context, size: 40),
+                    style: heroAmountStyle(context, size: 44),
                   ),
                 },
               ),
               const SizedBox(height: Space.xs),
+              // What it covered: the dates and the records counted.
+              Text(
+                askRangeLabel(answer.query.period, asOf: data.asOf),
+                key: const ValueKey('ask-range'),
+                style: t.bodyMedium?.copyWith(color: c.text, fontWeight: FontWeight.w500),
+              ),
               _countLine(t.bodyMedium?.copyWith(color: c.muted)),
+              if (_untracked(data) case final from?) ...[
+                const SizedBox(height: Space.sm),
+                Row(
+                  key: const ValueKey('ask-incomplete'),
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(Icons.info_outline, size: 16, color: c.attention),
+                    const SizedBox(width: Space.sm),
+                    Expanded(
+                      child: Text(
+                        'Payments before ${dayMonth(from)} ${from.year} aren\'t tracked, so this may be incomplete.',
+                        style: t.bodySmall?.copyWith(color: c.muted),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
               const SizedBox(height: Space.lg),
               _Chips(spec: spec, query: answer.query, vocab: vocab, now: data.asOf, onEdit: onEdit),
               if (_readBy case final note?) ...[
@@ -761,25 +809,20 @@ class _Answer extends StatelessWidget {
         ),
         if (groups.isNotEmpty) ...[
           SectionTitle(groupByLabel(spec.groupBy, spec.limit)),
-          Surface(
-            padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.xs),
-            child: RowGroup(
-              indent: spec.groupBy == AskGroupBy.category ? _categoryIndent : 0,
-              children: [
-                for (final g in groups)
-                  _GroupRow(group: g, spec: spec, vocab: vocab, measure: answer.query.query.measure),
-              ],
-            ),
+          GroupedRows(
+            indent: spec.groupBy == AskGroupBy.category ? _categoryIndent : 0,
+            children: [
+              for (final g in groups)
+                _GroupRow(group: g, spec: spec, vocab: vocab, measure: answer.query.query.measure),
+            ],
           ),
         ],
         if (shown.isNotEmpty) ...[
           SectionTitle(answer.count == 1 ? '1 payment' : '${answer.count} payments'),
-          Surface(
-            padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.xs),
-            child: RowGroup(
-              indent: _paymentIndent,
-              children: [for (final x in shown) TxnRow(x, onTap: () => onOpen(x))],
-            ),
+          GroupedRows(
+            indent: _paymentIndent,
+            horizontalPadding: Space.md,
+            children: [for (final x in shown) TxnRow(x, onTap: () => onOpen(x))],
           ),
           if (answer.count > shown.length) ...[
             const SizedBox(height: Space.sm),
@@ -857,11 +900,8 @@ class _Chips extends StatelessWidget {
   final ValueChanged<QuerySpec> onEdit;
 
   Future<void> _pick<T>(BuildContext context, String title, List<(String, T)> options, void Function(T) apply) async {
-    final i = await showModalBottomSheet<int>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      elevation: 0,
+    final i = await showAppSheet<int>(
+      context,
       builder: (context) => _Picker(title: title, labels: [for (final (l, _) in options) l]),
     );
     if (i != null) apply(options[i].$2);
@@ -966,30 +1006,63 @@ class _Picker extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final t = Theme.of(context).textTheme;
     return SheetFrame(
       // The rows' ink paints on this, above the frame's fill.
       child: Material(
         type: MaterialType.transparency,
         child: ListView(
           shrinkWrap: true,
-          padding: const EdgeInsets.fromLTRB(Space.lg, Space.md, Space.lg, Space.lg),
+          padding: const EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.lg),
           children: [
-            const SheetHandle(),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(Space.sm, 0, Space.sm, Space.sm),
-              child: Text(title, style: t.titleMedium),
+            SheetHeader(title: title),
+            GroupedRows(
+              children: [
+                for (final (i, l) in labels.indexed)
+                  ListRow(key: ValueKey('ask-pick-$l'), title: l, onTap: () => Navigator.of(context).pop(i)),
+              ],
             ),
-            for (final (i, l) in labels.indexed)
-              ListTile(
-                key: ValueKey('ask-pick-$l'),
-                title: Text(l),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.tile)),
-                onTap: () => Navigator.of(context).pop(i),
-              ),
           ],
         ),
       ),
     );
   }
+}
+
+/// The model at work on a question: a slim lavender ring round the mark;
+/// with reduced motion the mark alone, still.
+class _Reading extends StatelessWidget {
+  const _Reading();
+
+  @override
+  Widget build(BuildContext context) {
+    final still = Motion.of(context, Motion.standard) == Motion.instant;
+    return SizedBox.square(
+      dimension: Sizes.mark + Space.sm,
+      child: Stack(
+        alignment: Alignment.center,
+        children: [
+          if (!still)
+            SizedBox.expand(
+              child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.of(context).intelligence),
+            ),
+          const IntelligenceMark(),
+        ],
+      ),
+    );
+  }
+}
+
+/// The dates an answer covered: its period, cut at [asOf] (nothing later is
+/// recorded yet): "1–24 Nov 2026", "24 Nov 2026", "29 Dec 2025 – 4 Jan 2026".
+String askRangeLabel(Period period, {required DateTime asOf}) {
+  final start = period.start;
+  var last = period.end.subtract(const Duration(days: 1));
+  final today = DateTime(asOf.year, asOf.month, asOf.day);
+  if (last.isAfter(today) && !today.isBefore(start)) last = today;
+  final a = DateTime(start.year, start.month, start.day);
+  final b = DateTime(last.year, last.month, last.day);
+  if (a == b) return '${dayMonth(a)} ${a.year}';
+  if (a.year != b.year) return '${dayMonth(a)} ${a.year} – ${dayMonth(b)} ${b.year}';
+  if (a.month == b.month) return '${a.day}–${dayMonth(b)} ${b.year}';
+  return '${dayMonth(a)} – ${dayMonth(b)} ${b.year}';
 }

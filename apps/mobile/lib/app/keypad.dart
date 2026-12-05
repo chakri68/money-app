@@ -54,7 +54,8 @@ class TypedAmount {
   String get shown {
     final dot = text.indexOf('.');
     final whole = dot < 0 ? text : text.substring(0, dot);
-    final grouped = formatInr((int.tryParse(whole.isEmpty ? '0' : whole) ?? 0) * 100).replaceFirst(RegExp(r'\.00$'), '');
+    final grouped = formatInr((int.tryParse(whole.isEmpty ? '0' : whole) ?? 0) * 100)
+        .replaceFirst(RegExp(r'\.00$'), '');
     return dot < 0 ? grouped : '$grouped${text.substring(dot)}';
   }
 }
@@ -85,8 +86,9 @@ class AmountKeypad extends StatelessWidget {
           if (k == '.' && !decimals)
             const SizedBox.shrink()
           else
+            // No fill (UI-3a): big quiet keys, pressed ink only.
             Material(
-              color: c.raised,
+              type: MaterialType.transparency,
               borderRadius: BorderRadius.circular(Radii.tile),
               child: InkWell(
                 key: ValueKey('key-$k'),
@@ -95,7 +97,10 @@ class AmountKeypad extends StatelessWidget {
                 child: Center(
                   child: k == 'back'
                       ? Icon(Icons.backspace_outlined, color: c.muted, semanticLabel: 'Delete digit')
-                      : Text(k, style: t.headlineSmall?.copyWith(fontFeatures: tabularFigures)),
+                      : Text(
+                          k,
+                          style: t.headlineSmall?.copyWith(fontWeight: FontWeight.w600, fontFeatures: tabularFigures),
+                        ),
                 ),
               ),
             ),

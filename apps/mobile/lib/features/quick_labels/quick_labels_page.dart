@@ -219,84 +219,78 @@ class _QuickLabelSheetState extends State<QuickLabelSheet> {
     final c = AppColors.of(context);
     final editing = widget.label != null;
     return SheetFrame(
-      child: Padding(
-        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-        child: ListView(
-          shrinkWrap: true,
-          padding: const EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.lg),
-          children: [
-            const SheetHandle(),
-            Text(editing ? 'Edit label' : 'New label', style: t.titleLarge),
-            const SizedBox(height: Space.xs),
-            Text(
-              'What a payment to a person was: a ride, a tip, a shop.',
-              style: t.bodyMedium?.copyWith(color: c.muted),
-            ),
-            const SizedBox(height: Space.lg),
-            TextField(
-              key: const ValueKey('quick-label-name'),
-              controller: _name,
-              autofocus: !editing,
-              maxLength: QuickLabel.maxName,
-              textCapitalization: TextCapitalization.words,
-              decoration: InputDecoration(labelText: 'Name', hintText: 'Rapido', errorText: _problem),
-              onChanged: (_) => setState(() {}),
-            ),
-            const SizedBox(height: Space.sm),
-            Text('Category', style: t.titleSmall),
-            const SizedBox(height: Space.sm),
-            Wrap(
-              spacing: Space.sm,
-              runSpacing: Space.sm,
-              children: [
-                for (final k in QuickLabel.offered)
-                  ChoiceChip(
-                    key: ValueKey('quick-label-cat-${k.name}'),
-                    avatar: Icon(k.icon, size: 18, color: k.colorIn(context)),
-                    label: Text(k.label),
-                    selected: _category == k,
-                    onSelected: (_) => setState(() => _category = k),
-                  ),
-              ],
-            ),
-            const SizedBox(height: Space.md),
-            // Its own Material: the sheet's fill would hide the tile's ink.
-            Material(
-              type: MaterialType.transparency,
-              child: SwitchListTile(
-                key: const ValueKey('quick-label-remember'),
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Remember this UPI ID'),
-                subtitle: Text(
-                  'Off: only the payment you label. On: every later payment to the same UPI ID gets this label too, '
-                  'when the bank names the UPI ID (for a shop you pay often, not a ride: each driver is different).',
-                  style: t.bodySmall?.copyWith(color: c.muted),
+      child: ListView(
+        shrinkWrap: true,
+        padding: const EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.lg),
+        children: [
+          const SheetHandle(),
+          Text(editing ? 'Edit label' : 'New label', style: t.titleLarge),
+          const SizedBox(height: Space.xs),
+          Text('What a payment to a person was: a ride, a tip, a shop.', style: t.bodyMedium?.copyWith(color: c.muted)),
+          const SizedBox(height: Space.lg),
+          TextField(
+            key: const ValueKey('quick-label-name'),
+            controller: _name,
+            autofocus: !editing,
+            maxLength: QuickLabel.maxName,
+            textCapitalization: TextCapitalization.words,
+            decoration: InputDecoration(labelText: 'Name', hintText: 'Rapido', errorText: _problem),
+            onChanged: (_) => setState(() {}),
+          ),
+          const SizedBox(height: Space.sm),
+          Text('Category', style: t.titleSmall),
+          const SizedBox(height: Space.sm),
+          Wrap(
+            spacing: Space.sm,
+            runSpacing: Space.sm,
+            children: [
+              for (final k in QuickLabel.offered)
+                ChoiceChip(
+                  key: ValueKey('quick-label-cat-${k.name}'),
+                  avatar: Icon(k.icon, size: 18, color: k.colorIn(context)),
+                  label: Text(k.label),
+                  selected: _category == k,
+                  onSelected: (_) => setState(() => _category = k),
                 ),
-                value: _remember,
-                onChanged: (v) => setState(() => _remember = v),
+            ],
+          ),
+          const SizedBox(height: Space.md),
+          // Its own Material: the sheet's fill would hide the tile's ink.
+          Material(
+            type: MaterialType.transparency,
+            child: SwitchListTile(
+              key: const ValueKey('quick-label-remember'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Remember this UPI ID'),
+              subtitle: Text(
+                'Off: only the payment you label. On: every later payment to the same UPI ID gets this label too, '
+                'when the bank names the UPI ID (for a shop you pay often, not a ride: each driver is different).',
+                style: t.bodySmall?.copyWith(color: c.muted),
               ),
+              value: _remember,
+              onChanged: (v) => setState(() => _remember = v),
             ),
-            const SizedBox(height: Space.lg),
-            Row(
-              children: [
-                if (editing)
-                  TextButton(
-                    key: const ValueKey('quick-label-delete'),
-                    onPressed: () => Navigator.of(context).pop((null,)),
-                    child: const Text('Delete'),
-                  ),
-                const Spacer(),
-                FilledButton(
-                  key: const ValueKey('quick-label-save'),
-                  onPressed: _ready
-                      ? () => Navigator.of(context).pop((QuickLabel(_clean, _category!, remember: _remember),))
-                      : null,
-                  child: const Text('Save'),
+          ),
+          const SizedBox(height: Space.lg),
+          Row(
+            children: [
+              if (editing)
+                TextButton(
+                  key: const ValueKey('quick-label-delete'),
+                  onPressed: () => Navigator.of(context).pop((null,)),
+                  child: const Text('Delete'),
                 ),
-              ],
-            ),
-          ],
-        ),
+              const Spacer(),
+              FilledButton(
+                key: const ValueKey('quick-label-save'),
+                onPressed: _ready
+                    ? () => Navigator.of(context).pop((QuickLabel(_clean, _category!, remember: _remember),))
+                    : null,
+                child: const Text('Save'),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }

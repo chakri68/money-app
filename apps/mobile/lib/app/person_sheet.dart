@@ -214,130 +214,127 @@ class _PersonSheetState extends State<PersonSheet> {
       minChildSize: 0.4,
       maxChildSize: 0.95,
       builder: (context, scroll) => SheetFrame(
-        child: Padding(
-          padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
-          child: ListView(
-            controller: scroll,
-            padding: const EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.xl),
-            children: [
-              const SheetHandle(),
-              Text(p?.name ?? widget.name, style: t.titleLarge),
-              if (!_loaded)
-                const Padding(
-                  padding: EdgeInsets.all(Space.xl),
-                  child: Center(child: CircularProgressIndicator()),
-                )
-              else if (p == null)
-                Padding(
-                  padding: const EdgeInsets.only(top: Space.sm),
-                  child: Text('Not remembered yet.', style: t.bodyMedium?.copyWith(color: c.muted)),
-                )
-              else ...[
-                if (_error case final e?) ...[
-                  const SizedBox(height: Space.sm),
-                  Text(e, style: t.bodySmall?.copyWith(color: c.negative)),
-                ],
-                if (widget.lead case final lead?) ...[const SizedBox(height: Space.lg), lead(context, p)],
-                const SectionTitle('Name'),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        key: const ValueKey('person-name'),
-                        controller: _name,
-                        textCapitalization: TextCapitalization.words,
-                        onChanged: (_) => setState(() {}),
-                        decoration: const InputDecoration(hintText: 'Name', isDense: true),
-                      ),
-                    ),
-                    const SizedBox(width: Space.sm),
-                    TextButton(
-                      onPressed: _busy || _name.text.trim().isEmpty || _name.text.trim() == p.name
-                          ? null
-                          : () => _write((p) => _actions.renamePerson(p.id, _name.text), done: 'Renamed.'),
-                      child: const Text('Rename'),
-                    ),
-                  ],
-                ),
-                const SectionTitle('Phone'),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        key: const ValueKey('person-phone'),
-                        controller: _phone,
-                        keyboardType: TextInputType.phone,
-                        onChanged: (_) => setState(() {}),
-                        decoration: InputDecoration(
-                          hintText: 'No number',
-                          isDense: true,
-                          suffixIcon: _phone.text.isEmpty
-                              ? null
-                              : IconButton(
-                                  tooltip: 'Clear',
-                                  icon: const Icon(Icons.close, size: 18),
-                                  onPressed: () => setState(_phone.clear),
-                                ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: Space.sm),
-                    TextButton(
-                      onPressed: _busy || _phone.text.trim() == (p.phone ?? '')
-                          ? null
-                          : () => _write(
-                              (p) => _actions.setPersonPhone(p.id, _phone.text),
-                              done: _phone.text.trim().isEmpty ? 'Number cleared.' : 'Number saved.',
-                            ),
-                      child: const Text('Save'),
-                    ),
-                  ],
-                ),
-                const SectionTitle('UPI ids'),
-                if (p.vpas.isEmpty)
-                  Text('None yet. Payments from their number teach them.', style: t.bodySmall?.copyWith(color: c.muted))
-                else
-                  Surface(
-                    level: SurfaceLevel.raised,
-                    radius: Radii.tile + 4,
-                    padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.xs),
-                    child: RowGroup(
-                      children: [
-                        for (final v in p.vpas.toList()..sort())
-                          Row(
-                            children: [
-                              Expanded(child: Text(v, style: t.bodyMedium)),
-                              TextButton(
-                                onPressed: _busy
-                                    ? null
-                                    : () => _write((p) => _actions.removeVpa(p.id, v), done: 'Removed $v.'),
-                                child: const Text('Not theirs'),
-                              ),
-                            ],
-                          ),
-                      ],
+        child: ListView(
+          controller: scroll,
+          padding: const EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.xl),
+          children: [
+            const SheetHandle(),
+            Text(p?.name ?? widget.name, style: t.titleLarge),
+            if (!_loaded)
+              const Padding(
+                padding: EdgeInsets.all(Space.xl),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else if (p == null)
+              Padding(
+                padding: const EdgeInsets.only(top: Space.sm),
+                child: Text('Not remembered yet.', style: t.bodyMedium?.copyWith(color: c.muted)),
+              )
+            else ...[
+              if (_error case final e?) ...[
+                const SizedBox(height: Space.sm),
+                Text(e, style: t.bodySmall?.copyWith(color: c.negative)),
+              ],
+              if (widget.lead case final lead?) ...[const SizedBox(height: Space.lg), lead(context, p)],
+              const SectionTitle('Name'),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      key: const ValueKey('person-name'),
+                      controller: _name,
+                      textCapitalization: TextCapitalization.words,
+                      onChanged: (_) => setState(() {}),
+                      decoration: const InputDecoration(hintText: 'Name', isDense: true),
                     ),
                   ),
-                if (_others.isNotEmpty) ...[
-                  const SectionTitle('Same person as'),
-                  Text('Entered twice? Merge ${p.name} into them.', style: t.bodySmall?.copyWith(color: c.muted)),
-                  const SizedBox(height: Space.sm),
-                  Wrap(
-                    spacing: Space.sm,
-                    runSpacing: Space.sm,
+                  const SizedBox(width: Space.sm),
+                  TextButton(
+                    onPressed: _busy || _name.text.trim().isEmpty || _name.text.trim() == p.name
+                        ? null
+                        : () => _write((p) => _actions.renamePerson(p.id, _name.text), done: 'Renamed.'),
+                    child: const Text('Rename'),
+                  ),
+                ],
+              ),
+              const SectionTitle('Phone'),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      key: const ValueKey('person-phone'),
+                      controller: _phone,
+                      keyboardType: TextInputType.phone,
+                      onChanged: (_) => setState(() {}),
+                      decoration: InputDecoration(
+                        hintText: 'No number',
+                        isDense: true,
+                        suffixIcon: _phone.text.isEmpty
+                            ? null
+                            : IconButton(
+                                tooltip: 'Clear',
+                                icon: const Icon(Icons.close, size: 18),
+                                onPressed: () => setState(_phone.clear),
+                              ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: Space.sm),
+                  TextButton(
+                    onPressed: _busy || _phone.text.trim() == (p.phone ?? '')
+                        ? null
+                        : () => _write(
+                            (p) => _actions.setPersonPhone(p.id, _phone.text),
+                            done: _phone.text.trim().isEmpty ? 'Number cleared.' : 'Number saved.',
+                          ),
+                    child: const Text('Save'),
+                  ),
+                ],
+              ),
+              const SectionTitle('UPI ids'),
+              if (p.vpas.isEmpty)
+                Text('None yet. Payments from their number teach them.', style: t.bodySmall?.copyWith(color: c.muted))
+              else
+                Surface(
+                  level: SurfaceLevel.raised,
+                  radius: Radii.card,
+                  padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.xs),
+                  child: RowGroup(
                     children: [
-                      for (final o in _others)
-                        ActionChip(
-                          avatar: const Icon(Icons.merge, size: 16),
-                          label: Text(o.name),
-                          onPressed: _busy ? null : () => _merge(o),
+                      for (final v in p.vpas.toList()..sort())
+                        Row(
+                          children: [
+                            Expanded(child: Text(v, style: t.bodyMedium)),
+                            TextButton(
+                              onPressed: _busy
+                                  ? null
+                                  : () => _write((p) => _actions.removeVpa(p.id, v), done: 'Removed $v.'),
+                              child: const Text('Not theirs'),
+                            ),
+                          ],
                         ),
                     ],
                   ),
-                ],
+                ),
+              if (_others.isNotEmpty) ...[
+                const SectionTitle('Same person as'),
+                Text('Entered twice? Merge ${p.name} into them.', style: t.bodySmall?.copyWith(color: c.muted)),
+                const SizedBox(height: Space.sm),
+                Wrap(
+                  spacing: Space.sm,
+                  runSpacing: Space.sm,
+                  children: [
+                    for (final o in _others)
+                      ActionChip(
+                        avatar: const Icon(Icons.merge, size: 16),
+                        label: Text(o.name),
+                        onPressed: _busy ? null : () => _merge(o),
+                      ),
+                  ],
+                ),
               ],
             ],
-          ),
+          ],
         ),
       ),
     );

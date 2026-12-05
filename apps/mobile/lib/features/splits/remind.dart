@@ -217,7 +217,7 @@ class _RemindSheetState extends State<RemindSheet> {
     final first = widget.person.name.trim().split(RegExp(r'\s+')).first;
     return SheetFrame(
       child: SingleChildScrollView(
-        padding: EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.xl + MediaQuery.viewInsetsOf(context).bottom),
+        padding: const EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.xl),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -626,7 +626,7 @@ class PayToSettingsSection extends StatelessWidget {
     elevation: 0,
     builder: (context) => SheetFrame(
       child: SingleChildScrollView(
-        padding: EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.xl + MediaQuery.viewInsetsOf(context).bottom),
+        padding: const EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.xl),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [

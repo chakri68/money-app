@@ -11,6 +11,13 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   `git stash` as "T19 receipts WIP (stopped 2026-12-04, unreviewed)" on
   branch `everyday`. Resume with `git stash pop`, finish, then review. The UI
   exploration with the owner comes after.
+- **UI exploration: start from `docs/design/philosophy.md`** (owner, 2026-12-05):
+  its palette (pear/forest/paper/charcoal), Manrope + Geist and the `m`
+  monogram icon are the agreed starting point. First settle the open
+  decisions with the owner (four vs five tabs, Spaces vs Splits, palette and
+  fonts after preview screenshots in both themes), then restyle screen by
+  screen through shared tokens and motion tokens. The guide's status note
+  lists where it differs from the app.
 - **App icon redesign, with the UI exploration** (owner, 2026-12-05): the
   current emerald ₹ mark is a placeholder. Ideas shown to the owner (sketches in `docs/design/icon-*.html`, open in a browser): a serif
   ₹ (Gelasio) in emerald or gold, a chat bubble with a ₹ (SMS → money), a

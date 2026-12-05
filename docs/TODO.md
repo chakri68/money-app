@@ -11,6 +11,11 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   `git stash` as "T19 receipts WIP (stopped 2026-12-04, unreviewed)" on
   branch `everyday`. Resume with `git stash pop`, finish, then review. The UI
   exploration with the owner comes after.
+- **UI redesign in progress** (from `docs/design/philosophy.md`; tabs Overview · Activity ·
+  Spaces · Review). Done: UI-1 foundations (`94728e5`, `bad8929`), UI-2 Overview and Activity
+  (`da8e9da`, `914f622`, `92fb0fd`). Next: UI-3 sheets (payment, add, Ask), Spaces, Review,
+  Settings, shared `Surface` borders; then phone check with real data (shortcut icons at night,
+  themed icon weight).
 - **UI exploration: start from `docs/design/philosophy.md`** (owner, 2026-12-05):
   its palette (pear/forest/paper/charcoal), Manrope + Geist and the `m`
   monogram icon are the agreed starting point. First settle the open

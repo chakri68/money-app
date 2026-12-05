@@ -34,6 +34,19 @@ void main() {
     });
   }
 
+  test('launcher icon and splash colours equal AppColors', () {
+    final text = File('android/app/src/main/res/values/colors.xml').readAsStringSync();
+    final main = {
+      for (final m in RegExp('<color name="([a-z_]+)">([^<]+)</color>').allMatches(text)) m[1]!: m[2]!.trim(),
+    };
+    expect(main, {
+      'ic_launcher_background': hex(AppColors.dark.background),
+      'ic_launcher_mark': hex(AppColors.dark.accent),
+      'splash_background_light': hex(AppColors.light.background),
+      'splash_background_dark': hex(AppColors.dark.background),
+    });
+  });
+
   test('dimens equal Space and Radii', () {
     final dimens = values('values/dimens.xml', 'dimen');
     expect({for (final e in dimens.entries) if (!e.key.startsWith('money_widget_')) e.key: e.value}, {

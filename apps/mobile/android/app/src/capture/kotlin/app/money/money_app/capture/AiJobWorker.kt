@@ -1,5 +1,6 @@
 package app.money.money_app.capture
 
+import app.money.money_app.R
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -456,7 +457,7 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
             .getLaunchIntentForPackage(applicationContext.packageName)
             ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val n = NotificationCompat.Builder(applicationContext, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_popup_sync)
+            .setSmallIcon(R.drawable.ic_stat_money)
             .setContentTitle(title)
             .setContentText(if (total > 0) "$done of $total" else "Starting…")
             .setProgress(total, done, total == 0)

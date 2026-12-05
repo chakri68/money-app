@@ -1,5 +1,6 @@
 package app.money.money_app.capture
 
+import app.money.money_app.R
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -139,11 +140,11 @@ object Notifier {
         }
         // The lock screen shows only this, unless the user chose details.
         val public = NotificationCompat.Builder(context, r.channel.id)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(R.drawable.ic_stat_money)
             .setContentTitle(r.lockScreen)
             .build()
         val b = NotificationCompat.Builder(context, r.channel.id)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(R.drawable.ic_stat_money)
             .setContentTitle(r.title)
             .setContentText(r.body)
             // Expanded: every line of the body (a digest's lines); collapsed:

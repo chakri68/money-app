@@ -590,11 +590,13 @@ class _DailyChartState extends State<DailyChart> with SingleTickerProviderStateM
     final n = widget.values.length;
     final label = t.labelSmall!.copyWith(color: c.muted, fontWeight: FontWeight.w400);
     final scaler = MediaQuery.textScalerOf(context);
-    final labelHeight = (TextPainter(
+    final measure = TextPainter(
       text: TextSpan(text: '1', style: label),
       textDirection: TextDirection.ltr,
       textScaler: scaler,
-    )..layout()).height;
+    )..layout();
+    final labelHeight = measure.height;
+    measure.dispose();
     final short = monthName(widget.month).substring(0, 3);
     return Semantics(
       label: _semantics(context),

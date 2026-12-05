@@ -71,13 +71,16 @@ class TxnRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final c = AppColors.of(context);
-    final meta = [
-      if (txn.transfer) 'Card bill' else txn.category.label,
-      hhmm(txn.at),
+    // What it is and when first, then the markers (split, how it was read),
+    // then the details a long line may cut: a payback's note, the account.
+    final lead = '${txn.transfer ? 'Card bill' : txn.category.label} · ${hhmm(txn.at)}';
+    final tail = [
       // A friend's payment that settled their split (T13): still income.
       if (txn.payback case final p?) 'Paid back · ${p.about}',
       ?txn.account,
     ].join(' · ');
+    // At large text the line may wrap so the markers are never cut.
+    final lines = MediaQuery.textScalerOf(context).scale(1) >= 1.3 ? 3 : 1;
     final secondary = t.bodySmall?.copyWith(color: c.muted);
     return InkWell(
       onTap: onTap,
@@ -100,13 +103,13 @@ class TxnRow extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                   ),
                   const SizedBox(height: Space.xxs),
-                  // One line that ellipsizes at any text size: the meta, the
-                  // split count and how it was read, inline.
+                  // The lead and markers first, so an ellipsis cuts the
+                  // account, never the split count or "AI".
                   Text.rich(
                     TextSpan(
                       style: secondary,
                       children: [
-                        TextSpan(text: meta),
+                        TextSpan(text: lead),
                         if (txn.splitWith.isNotEmpty) ...[
                           const TextSpan(text: '  '),
                           _icon(Icons.call_split, c.muted),
@@ -120,9 +123,10 @@ class TxnRow extends StatelessWidget {
                           _icon(_sourceOf(txn.source).$1, c.muted),
                           TextSpan(text: ' ${_sourceOf(txn.source).$2}'),
                         ],
+                        if (tail.isNotEmpty) TextSpan(text: ' · $tail'),
                       ],
                     ),
-                    maxLines: 1,
+                    maxLines: lines,
                     overflow: TextOverflow.ellipsis,
                   ),
                 ],

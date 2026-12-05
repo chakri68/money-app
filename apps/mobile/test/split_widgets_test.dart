@@ -238,11 +238,20 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
-    // The split chip: 3 people, you included.
     // The split icon and "3" (you and two others), inline in the second line.
     final dinnerRow = find.widgetWithText(TxnRow, 'Dinner Place');
     expect(find.descendant(of: dinnerRow, matching: find.byIcon(Icons.call_split)), findsOneWidget);
-    // " 3" on screen; read as "split with 2 people" (the finder reads the label).
+    // " 3" on screen (the text itself, semantics labels left out) …
+    expect(
+      find.descendant(
+        of: dinnerRow,
+        matching: find.byWidgetPredicate(
+          (w) => w is RichText && RegExp(r'\uFFFC 3\b').hasMatch(w.text.toPlainText(includeSemanticsLabels: false)),
+        ),
+      ),
+      findsOneWidget,
+    );
+    // … and read as "split with 2 people".
     expect(
       find.descendant(of: dinnerRow, matching: find.textContaining('split with 2 people', findRichText: true)),
       findsOneWidget,

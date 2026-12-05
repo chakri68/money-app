@@ -11,6 +11,7 @@ import 'package:money_app/main_preview.dart';
 import 'package:money_app/preview/sample_snapshot.dart' show samplePersonLike, sampleLabelled;
 import 'package:money_app/preview/sample_source.dart';
 
+import 'ask_once_test.dart' show FakePayees;
 import 'entry_widgets_test.dart' show FakeEntries;
 
 void main() {
@@ -32,7 +33,7 @@ void main() {
     labelOptions: [uber, rapido],
   );
 
-  Future<void> sheet(WidgetTester t, Txn txn, FakeEntries entries) async {
+  Future<void> sheet(WidgetTester t, Txn txn, FakeEntries entries, {FakePayees? payees}) async {
     phone(t);
     await t.pumpWidget(
       MaterialApp(
@@ -40,7 +41,7 @@ void main() {
         home: Builder(
           builder: (context) => Scaffold(
             body: TextButton(
-              onPressed: () => showTxnSheet(context, txn, entries: entries),
+              onPressed: () => showTxnSheet(context, txn, entries: entries, payees: payees),
               child: const Text('open'),
             ),
           ),
@@ -85,6 +86,30 @@ void main() {
     expect(entries.unlabelled, ['txn-ride']);
     expect(find.text('Ramesh Kumar'), findsOneWidget, reason: "the payee's own name again");
   });
+
+  for (final labelHere in [false, true]) {
+    testWidgets(
+      'a category picked on a labelled payment is for it alone, not every Rapido ride (labelled here: $labelHere)',
+      (t) async {
+        final entries = FakeEntries();
+        final payees = FakePayees();
+        final txn = labelHere ? ride : ride.copyWith(labelOptions: const []).labelledAs(const TxnLabel('Rapido'));
+        await sheet(t, txn, entries, payees: payees);
+        if (labelHere) {
+          await t.tap(find.byKey(const ValueKey('txn-label-rapido')));
+          await t.pumpAndSettle();
+        }
+        await t.tap(find.byKey(const ValueKey('txn-category')));
+        await t.pumpAndSettle();
+        expect(find.text('For this payment.'), findsOneWidget);
+        await t.tap(find.byKey(const ValueKey('pick-food')));
+        await t.pumpAndSettle();
+        expect(entries.paymentCategories, [('txn-ride', Category.food)]);
+        expect(payees.chosen, isEmpty);
+        expect(find.text('Food.'), findsOneWidget, reason: 'no "for every payment to Rapido"');
+      },
+    );
+  }
 
   testWidgets('no card without labels offered or without a source', (t) async {
     await sheet(t, ride.copyWith(labelOptions: const []), FakeEntries());

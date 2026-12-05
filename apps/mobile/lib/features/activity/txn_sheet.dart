@@ -202,7 +202,8 @@ class _TxnSheetState extends State<TxnSheet> {
     final remember = _remember;
     if (remember == null) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
-    final picked = await showCategoryPicker(context, widget.txn.copyWith(category: _category, categoryChosen: _chosen));
+    final shown = _label != null && widget.txn.label == null ? widget.txn.labelledAs(_label!) : widget.txn;
+    final picked = await showCategoryPicker(context, shown.copyWith(category: _category, categoryChosen: _chosen));
     if (picked == null || !mounted) return;
     final (category,) = picked;
     final Undo undo;

@@ -263,11 +263,47 @@ void main() {
   });
 
   test('"Sent Rs… To NAME … Ref <12 digits>": a UPI payment by its reference, offered by the name', () async {
-    await rec('sms:1', byFormat(14000, DateTime(2026, 12, 15, 11, 30), 'REKHA', reference: '512345678901'));
+    // The rail as `withMessage` reads it from each (synthetic) message's text.
+    Observation said(Observation o, String body) =>
+        o.withContext(occurredAt: o.occurredAt, institutionId: o.institutionId, source: o.source, rail: railIn(body));
+    // Each its own reference: messages sharing one are joined as one payment.
+    const ref = '512345678901';
+    await rec(
+      'sms:1',
+      said(
+        byFormat(14000, DateTime(2026, 12, 15, 11, 30), 'REKHA', reference: ref),
+        'Sent Rs.140.00 From Bank A/C *1234 To REKHA On 15/12/26 Ref $ref',
+      ),
+    );
     await rec('sms:2', byFormat(9000, DateTime(2026, 12, 15, 11, 35), 'SURESH', reference: 'AB1234'));
+    await rec(
+      'sms:3',
+      said(
+        byFormat(200000, DateTime(2026, 12, 15, 11, 36), 'ATM 0042', reference: '512345678903'),
+        'Rs.2000 withdrawn at ATM 0042 from A/c *1234 Ref 512345678903',
+      ),
+    );
+    await rec(
+      'sms:4',
+      said(
+        byFormat(64800, DateTime(2026, 12, 15, 11, 37), 'TESTSHOP', reference: '512345678904'),
+        'Rs.648 spent on Card x2391 at TESTSHOP Ref 512345678904',
+      ),
+    );
+    await rec(
+      'sms:5',
+      said(
+        byFormat(90000, DateTime(2026, 12, 15, 11, 38), 'ASHA', reference: '512345678905'),
+        'Rs.900 sent via IMPS from A/c *1234 to ASHA Ref 512345678905',
+      ),
+    );
     final s = await snapshot();
-    expect(s.txns.firstWhere((t) => t.amountMinor == 14000).labelOptions, isNotEmpty);
-    expect(s.txns.firstWhere((t) => t.amountMinor == 9000).labelOptions, isEmpty, reason: 'not a UPI reference');
+    List<QuickLabel> offered(int amount) => s.txns.firstWhere((t) => t.amountMinor == amount).labelOptions;
+    expect(offered(14000), isNotEmpty);
+    expect(offered(9000), isEmpty, reason: 'not a UPI reference');
+    expect(offered(200000), isEmpty, reason: 'an ATM');
+    expect(offered(64800), isEmpty, reason: 'a card');
+    expect(offered(90000), isEmpty, reason: 'IMPS');
     // Someone the owner knows by that name: not offered.
     await store.personNamed('Rekha Sharma');
     expect((await snapshot()).txns.firstWhere((t) => t.amountMinor == 14000).labelOptions, isEmpty);

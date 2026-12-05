@@ -27,6 +27,7 @@ library;
 import 'dart:convert';
 
 import 'package:money_domain/money_domain.dart' show PersonHandles, normaliseVpa, personForVpa, vpasIn;
+import 'package:money_ingestion/money_ingestion.dart' show PayRail;
 
 import 'kv.dart';
 import 'nudges/nudge.dart';
@@ -58,8 +59,18 @@ final _upiRef = RegExp(r'^\d{12}$');
 /// number banks print as "Ref 123456789012" (spaces aside).
 bool isUpiReference(String? reference) => _upiRef.hasMatch(reference?.replaceAll(' ', '') ?? '');
 
-/// [t] was paid by UPI, as its reading says: a UPI reference (`Txn.upi`,
-/// from the loader), a UPI id in its counterparty, the word "UPI" (a bank's
+/// Whether a payment was paid by UPI, as its message's wording ([rail],
+/// `railIn`) and reading say: the message says UPI or names a UPI id; or it
+/// names a bank account and no other rail (no ATM, card, POS, IMPS, NEFT or
+/// RTGS), has a payee's name ([counterparty]) and a 12-digit [reference]
+/// ("Sent Rs… From … A/C … To NAME … Ref <12 digits>"). A 12-digit
+/// reference alone is not enough: ATMs, cards and IMPS print them too.
+bool upiByReading({PayRail? rail, String? reference, String? counterparty}) =>
+    rail == PayRail.upi ||
+    (rail == PayRail.account && isUpiReference(reference) && (counterparty?.trim().isNotEmpty ?? false));
+
+/// [t] was paid by UPI, as its reading says: its message (`Txn.upi`, from
+/// the loader: [upiByReading]), a UPI id in its counterparty, the word "UPI" (a bank's
 /// narration), or the masked "UPI ••1234" name.
 bool isUpiPayment(Txn t) {
   final raw = t.payee ?? '';

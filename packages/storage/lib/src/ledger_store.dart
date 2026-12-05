@@ -119,6 +119,11 @@ final class PostedTxn {
   /// when the text does.
   final CardPayment? cardPayment;
 
+  /// The rail its live readings' messages name (`Observation.rail`, in the
+  /// stored JSON; T20): UPI when any says so, else another rail when any
+  /// does, else a bank account when any does; null when none names one.
+  final PayRail? rail;
+
   const PostedTxn({
     required this.txn,
     this.account,
@@ -128,6 +133,7 @@ final class PostedTxn {
     this.manual,
     this.mandate = false,
     this.cardPayment,
+    this.rail,
   });
 
   /// Only an entry by hand backs it (it can be edited and deleted).
@@ -572,6 +578,7 @@ final class LedgerStore {
     final entryOf = <int, String>{};
     final mandates = <String>{};
     final cardPayments = <String, CardPayment>{};
+    final rails = <String, PayRail>{};
     for (final e in await (_db.select(
       _db.evidenceRows,
     )..where((e) => e.txnId.isIn(ids) & e.removedAt.isNull())).get()) {
@@ -582,6 +589,10 @@ final class LedgerStore {
       if (m != null && (merchants[e.txnId]?.$1 ?? -1) < rank) merchants[e.txnId] = (rank, m);
       if (c != null && (categories[e.txnId]?.$1 ?? -1) < rank) categories[e.txnId] = (rank, c);
       if (_viaMandate(e.observation)) mandates.add(e.txnId);
+      if (_railOf(e.observation) case final r?) {
+        // UPI over another rail over a bank account (the enum's order).
+        if (rails[e.txnId] == null || r.index < rails[e.txnId]!.index) rails[e.txnId] = r;
+      }
       if (_cardPaymentOf(e.observation) case final c?) {
         // A reading that names the card wins over one that does not.
         if (cardPayments[e.txnId]?.card == null) cardPayments[e.txnId] = c;
@@ -608,6 +619,7 @@ final class LedgerStore {
           manual: manual[r.id],
           mandate: mandates.contains(r.id),
           cardPayment: cardPayments[r.id],
+          rail: rails[r.id],
         ),
     ];
   }
@@ -2524,6 +2536,18 @@ bool _viaMandate(String json) {
     return (jsonDecode(json) as Map<String, Object?>)['mandate'] == true;
   } on FormatException {
     return false;
+  }
+}
+
+/// A stored reading's `rail` (`Observation.rail`); a cheap look before
+/// decoding: only readings marked carry the key.
+PayRail? _railOf(String json) {
+  if (!json.contains('"rail"')) return null;
+  try {
+    final v = (jsonDecode(json) as Map<String, Object?>)['rail'];
+    return PayRail.values.where((r) => r.name == v).firstOrNull;
+  } on FormatException {
+    return null;
   }
 }
 

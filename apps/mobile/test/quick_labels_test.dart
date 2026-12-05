@@ -9,6 +9,7 @@ import 'package:money_app/app/prefs.dart';
 import 'package:money_app/app/quick_labels.dart';
 import 'package:money_app/app/snapshot.dart';
 import 'package:money_domain/money_domain.dart' show PersonHandles;
+import 'package:money_ingestion/money_ingestion.dart' show PayRail, railIn;
 
 final now = DateTime(2026, 12, 15, 12);
 
@@ -116,6 +117,32 @@ void main() {
         ),
         isTrue,
       );
+    });
+
+    test('UPI by the message: its wording, or an account with a name and a 12-digit reference', () {
+      // Synthetic message shapes.
+      PayRail? rail(String body) => railIn(body);
+      const sent = 'Sent Rs.140.00 From Bank A/C *1234 To REKHA On 15/12/26 Ref 512345678901 Not You? Call 1800';
+      expect(rail(sent), PayRail.account);
+      expect(upiByReading(rail: rail(sent), reference: '512345678901', counterparty: 'REKHA'), isTrue);
+      expect(upiByReading(rail: rail(sent), reference: '512345678901', counterparty: null), isFalse);
+      expect(upiByReading(rail: rail(sent), reference: 'AB12', counterparty: 'REKHA'), isFalse);
+      expect(rail('Rs.140 debited from A/c *1234 to VPA rekha@okexample'), PayRail.upi);
+      expect(rail('Rs.140 debited from a/c *1234 UPI Ref 512345678901'), PayRail.upi);
+      expect(upiByReading(rail: PayRail.upi), isTrue, reason: 'UPI wording counts on its own');
+      for (final other in [
+        'Rs.2000 withdrawn at ATM from A/c *1234 Ref 512345678901',
+        'Rs.648 spent on Card x2391 at TESTSHOP Ref 512345678901',
+        'Rs.648 debited from A/c *1234 POS TESTSHOP Ref 512345678901',
+        'Rs.900 sent via IMPS from A/c *1234 to REKHA Ref 512345678901',
+        'Rs.900 NEFT from A/c *1234 to REKHA Ref 512345678901',
+        'Rs.900000 RTGS from A/c *1234 to ACME Ref 512345678901',
+      ]) {
+        expect(rail(other), PayRail.other, reason: other);
+        expect(upiByReading(rail: rail(other), reference: '512345678901', counterparty: 'REKHA'), isFalse);
+      }
+      expect(rail('Write to support@bank.com about your A/c'), PayRail.account, reason: 'an email is no UPI id');
+      expect(rail('Your OTP is 1234'), isNull);
     });
 
     test('never a mandate (AutoPay), nor a payment to the owner\'s own UPI id', () {

@@ -3,6 +3,7 @@
 library;
 
 import 'card_bill.dart';
+import 'pay_rail.dart';
 import 'region.dart';
 import 'source_message.dart';
 
@@ -73,6 +74,10 @@ final class Observation {
   /// Stored only when true.
   final bool viaMandate;
 
+  /// The rail the message's wording names (`railIn`, read by code from the
+  /// text in [withMessage], never by the model; T20). Stored only when set.
+  final PayRail? rail;
+
   /// A card bill this message gives (T11): read by code and agreed by the
   /// model (`cardBillReading`); only on an upcoming reading. Stored only
   /// when set.
@@ -110,6 +115,7 @@ final class Observation {
     this.institutionId,
     this.source,
     this.viaMandate = false,
+    this.rail,
     this.bill,
     this.cardPayment,
     bool? amountChecked,
@@ -127,16 +133,18 @@ final class Observation {
         institutionId: m.institutionId,
         source: m.source,
         viaMandate: viaMandate || mandateIn(m.body),
+        rail: rail ?? railIn(m.body),
         cardPayment: cardPayment ?? (kind == ObservationKind.transaction ? cardPaymentIn(m.body) : null),
       );
 
   /// This reading with the given message context (replaces all three; keeps
-  /// [viaMandate] and [cardPayment] unless given).
+  /// [viaMandate], [rail] and [cardPayment] unless given).
   Observation withContext({
     DateTime? occurredAt,
     String? institutionId,
     MessageSource? source,
     bool? viaMandate,
+    PayRail? rail,
     CardPayment? cardPayment,
   }) =>
       Observation(
@@ -156,13 +164,14 @@ final class Observation {
         institutionId: institutionId,
         source: source,
         viaMandate: viaMandate ?? this.viaMandate,
+        rail: rail ?? this.rail,
         bill: bill,
         cardPayment: cardPayment ?? this.cardPayment,
         amountChecked: _amountChecked,
       );
 
   /// `amountChecked` is written only when it differs from its default, and
-  /// `categorySuggestion`, `mandate`, `bill` and `cardPayment` only when set, so readings stored
+  /// `categorySuggestion`, `mandate`, `rail`, `bill` and `cardPayment` only when set, so readings stored
   /// before they existed encode the same as before.
   Map<String, Object?> toJson() => {
         'status': status.name,
@@ -182,6 +191,7 @@ final class Observation {
         'source': source?.name,
         if (amountChecked != (status == ObservationStatus.parsed)) 'amountChecked': amountChecked,
         if (viaMandate) 'mandate': true,
+        'rail': ?rail?.name,
         'bill': ?bill?.toJson(),
         'cardPayment': ?cardPayment?.toJson(),
       };
@@ -211,6 +221,7 @@ final class Observation {
       institutionId: j['institutionId'] as String?,
       source: j['source'] is String ? _byNameOr(MessageSource.values, j['source']! as String, null) : null,
       viaMandate: j['mandate'] == true,
+      rail: j['rail'] is String ? _byNameOr(PayRail.values, j['rail']! as String, null) : null,
       bill: CardBill.fromJson(j['bill']),
       cardPayment: CardPayment.fromJson(j['cardPayment']),
       amountChecked: j['amountChecked'] as bool?,

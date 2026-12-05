@@ -156,9 +156,9 @@ class Txn {
   /// name (T20's settle rule). Sample data: read by the model.
   final bool modelRead;
 
-  /// Its reading says it was paid by UPI beyond its counterparty (a 12-digit
-  /// UPI reference; T20): "Sent Rs… To NAME Ref 123456789012" names no UPI
-  /// id. See `isUpiPayment`.
+  /// Its message says it was paid by UPI beyond its counterparty (T20,
+  /// `upiByReading`): "Sent Rs… From … A/C … To NAME … Ref 123456789012"
+  /// names no UPI id. See `isUpiPayment`.
   final bool upi;
 
   /// The quick labels its sheet offers, most used first (T20): a person-like

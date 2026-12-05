@@ -94,7 +94,7 @@ String? ruleIdOf(Observation o) => o.parser.startsWith('rule:') ? o.parser.subst
 ///
 /// The message context of [current] (time, institution, source) is kept, and
 /// the mandate and card-payment marks read from [body] as
-/// `Observation.withMessage` does.
+/// `Observation.withMessage` does; its rail mark is kept as stored.
 Observation? reparseIfStale(String body, Observation current, RuleBook book) {
   final id = ruleIdOf(current);
   if (id != null && book.hasRule(id)) return null;
@@ -104,6 +104,8 @@ Observation? reparseIfStale(String body, Observation current, RuleBook book) {
       institutionId: current.institutionId,
       source: current.source,
       viaMandate: mandateIn(body),
+      // As stored (a reading from before T20 has none): never a reason to re-parse.
+      rail: current.rail,
       cardPayment: parsed.kind == ObservationKind.transaction ? cardPaymentIn(body) : null);
   if (id == null && jsonEncode(next.toJson()) == jsonEncode(current.toJson())) return null;
   return next;

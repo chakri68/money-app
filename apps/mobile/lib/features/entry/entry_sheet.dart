@@ -546,7 +546,8 @@ Future<(Category?,)?> showCategoryPicker(BuildContext context, Txn txn) => showM
   builder: (context) {
     final t = Theme.of(context).textTheme;
     final c = AppColors.of(context);
-    final everyPayment = txn.payeeRef != null;
+    // A labelled payment's category is its own (T20).
+    final everyPayment = txn.payeeRef != null && txn.label == null;
     return SheetFrame(
       child: ListView(
         shrinkWrap: true,

@@ -168,7 +168,7 @@ Future<MoneySnapshot> snapshotFromLedger(
       source: sourceOf(p.readers),
       verified: t.verified,
       modelRead: p.readers.any((r) => r.startsWith('ai:')),
-      upi: isUpiReference(t.reference),
+      upi: upiByReading(rail: p.rail, reference: t.reference, counterparty: t.counterparty),
       mandate: p.mandate || isMandateCounterparty(t.counterparty),
       paysCard: paysCard,
       transfer: paysCard != null,

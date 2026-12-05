@@ -53,7 +53,9 @@ class FakeEntries implements EntryActions {
   Future<void> restoreEntry(String entryId) async {}
 
   @override
-  Future<void> choosePaymentCategory(String txnId, Category? category) async {}
+  Future<void> choosePaymentCategory(String txnId, Category? category) async =>
+      paymentCategories.add((txnId, category));
+  final paymentCategories = <(String, Category?)>[];
 
   final labelled = <(String?, String)>[];
   final unlabelled = <String?>[];

@@ -2,8 +2,7 @@
 import 'package:money_ingestion/money_ingestion.dart';
 import 'package:test/test.dart';
 
-Observation validate(String body, FieldProposal p) =>
-    validateProposal(body, p, parserId: 'llm:test').observation;
+Observation validate(String body, FieldProposal p) => validateProposal(body, p, parserId: 'llm:test').observation;
 
 void main() {
   group('via a mandate (read by code from the text)', () {
@@ -44,6 +43,22 @@ void main() {
       expect(Observation.fromJson(marked.toJson()).viaMandate, isTrue);
       expect(Observation.fromJson(reading.toJson()).toJson(), reading.toJson());
       expect(marked.withContext(occurredAt: DateTime(2026)).viaMandate, isTrue);
+    });
+
+    test('the rail the text names (T20): read by code, stored only when set, kept by withContext', () {
+      expect(
+        reading.withMessage(msg('Sent Rs.140.00 From Bank A/C *1234 To REKHA Ref 512345678901 (sample)')).rail,
+        PayRail.account,
+      );
+      expect(reading.withMessage(msg('Rs.140 paid to VPA rekha@okexample (sample)')).rail, PayRail.upi);
+      expect(reading.withMessage(msg('Rs.2000 withdrawn at ATM from A/c *1234 (sample)')).rail, PayRail.other);
+      expect(reading.withMessage(msg('Hello (sample)')).rail, isNull);
+      expect(reading.toJson().containsKey('rail'), isFalse);
+      final marked = reading.withMessage(msg('Rs.140 sent by UPI (sample)'));
+      expect(marked.toJson()['rail'], 'upi');
+      expect(Observation.fromJson(marked.toJson()).rail, PayRail.upi);
+      expect(Observation.fromJson({...marked.toJson(), 'rail': 'newer'}).rail, isNull);
+      expect(marked.withContext(occurredAt: DateTime(2026)).rail, PayRail.upi);
     });
   });
 

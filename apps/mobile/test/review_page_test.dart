@@ -247,7 +247,14 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.text('DMart'));
     await t.pumpAndSettle();
-    await t.ensureVisible(find.text('Decided by you'));
+    // The sheet's list is lazy: scroll down to the decision.
+    await t.scrollUntilVisible(
+      find.text('Decided by you'),
+      200,
+      scrollable: find.descendant(of: find.byType(TxnSheet), matching: find.byType(Scrollable)).first,
+    );
+    await t.pumpAndSettle();
+    await t.ensureVisible(find.descendant(of: find.byType(TxnSheet), matching: find.text('Undo')));
     await t.pumpAndSettle();
     await t.tap(find.descendant(of: find.byType(TxnSheet), matching: find.text('Undo')));
     await t.pumpAndSettle();

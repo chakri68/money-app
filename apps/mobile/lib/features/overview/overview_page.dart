@@ -378,7 +378,7 @@ class _SpendCard extends StatelessWidget {
             const SizedBox(height: Space.xs),
             Row(
               children: [
-                Icon(Icons.call_split, size: 14, color: c.accent),
+                Icon(Icons.call_split, size: 14, color: c.positive),
                 const SizedBox(width: Space.xs),
                 Amount(owed, compact: true, credit: true, style: t.bodySmall?.copyWith(fontWeight: FontWeight.w600)),
                 Flexible(

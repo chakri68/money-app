@@ -176,8 +176,9 @@ class AppColors extends ThemeExtension<AppColors> {
   Color tint(Color color) => color.withValues(alpha: brightness == Brightness.dark ? 0.18 : 0.14);
 
   /// [color] as a text highlight: stronger than [tint], so the span stands
-  /// out on a card.
-  Color highlight(Color color) => color.withValues(alpha: brightness == Brightness.dark ? 0.34 : 0.26);
+  /// out on a card. 30% in dark, so light text on a pear highlight stays
+  /// 4.5:1 (`test/contrast_test.dart`).
+  Color highlight(Color color) => color.withValues(alpha: brightness == Brightness.dark ? 0.3 : 0.26);
 
   /// Status and navigation bar icons readable on [background].
   SystemUiOverlayStyle get systemBars => brightness == Brightness.dark
@@ -227,35 +228,39 @@ class AppColors extends ThemeExtension<AppColors> {
   }
 }
 
-/// Category colours: an organic set (terracotta, pear, dusty blue, rose,
-/// teal, lavender, periwinkle, sage, grey-green), one hue per category and
+/// Category colours: an organic set (terracotta, khaki-pear, dusty blue,
+/// rose, teal, violet, periwinkle, sage, grey-green), one hue per category and
 /// stable across screens. Each has a deeper light-mode tone and a softer
-/// dark-mode one (the guide's pastels), so its icon reaches 3:1 on its own
-/// tint in both themes (`test/category_colors_test.dart`). Used for category
-/// dots, bar segments and icon tints only.
+/// dark-mode one (muted where a pastel would read as the brand pear or the
+/// model's lavender), so its icon reaches 3:1 on its own tint in both themes
+/// and categories stay apart (`test/category_colors_test.dart`). Used for
+/// category dots, bar segments, icon tints and field highlights only.
 abstract final class CategoryColors {
   static const food = Color(0xFFB5602F);
   static const foodDark = Color(0xFFE9AE85);
   static const groceries = Color(0xFF6B7A1E);
-  static const groceriesDark = Color(0xFFDDF58A);
+  // Groceries and subscriptions in dark: a muted khaki-pear and a dusty
+  // violet, so neither reads as the brand/action pear or the model's
+  // lavender (AppColors.brand, AppColors.intelligence).
+  static const groceriesDark = Color(0xFFCFCB80);
   static const transport = Color(0xFF3F6E94);
-  static const transportDark = Color(0xFFA9C3D9);
+  static const transportDark = Color(0xFF84BCDC);
   static const shopping = Color(0xFFA8506A);
   static const shoppingDark = Color(0xFFE3A9B8);
   static const bills = Color(0xFF2F7A6E);
   static const billsDark = Color(0xFF9FCFC4);
   static const subscriptions = Color(0xFF6E5BA8);
-  static const subscriptionsDark = Color(0xFFBDB1E1);
+  static const subscriptionsDark = Color(0xFFA58FD0);
   static const investments = Color(0xFF4A5BB0);
-  static const investmentsDark = Color(0xFFA7B4F0);
+  static const investmentsDark = Color(0xFF9C9FF0);
   static const transfers = Color(0xFF6B7468);
-  static const transfersDark = Color(0xFFAAB5A9);
+  static const transfersDark = Color(0xFFA3ABA6);
 
   /// Income: the [AppColors.positive] hues (forest-sage).
   static const income = Color(0xFF366640);
   static const incomeDark = Color(0xFFB9D4AD);
   static const other = Color(0xFF6B7468);
-  static const otherDark = Color(0xFFAAB5A9);
+  static const otherDark = Color(0xFFA3ABA6);
 }
 
 /// Spacing steps (logical px).
@@ -301,14 +306,22 @@ TextStyle rowAmountStyle(BuildContext context) => Theme.of(context).textTheme.ti
 /// Tabular figures so amounts line up (both bundled fonts have `tnum`).
 const tabularFigures = [FontFeature.tabularFigures()];
 
-/// The big number on Overview and in a transaction's sheet.
+/// Proportional figures for a lone big figure (the hero): at display size a
+/// tabular "1" leaves a visible hole ("₹23, 104"). Tabular figures are for
+/// amounts that align in a column or tick while animating.
+const proportionalFigures = [FontFeature.proportionalFigures()];
+
+/// The big number on Overview and in a transaction's sheet: one figure on
+/// its own, never in a column, so [proportionalFigures] (decisions.md, UI-1
+/// fix wave). A count-up animation, if one comes, would use tabular figures
+/// while it runs.
 TextStyle heroAmountStyle(BuildContext context, {double size = 44}) => Theme.of(context).textTheme.displaySmall!
     .copyWith(
       fontSize: size,
       fontWeight: FontWeight.w700,
       letterSpacing: -1.2,
       height: 1.05,
-      fontFeatures: tabularFigures,
+      fontFeatures: proportionalFigures,
     );
 
 /// A small muted label over a figure ("Spent this month").
@@ -326,8 +339,11 @@ abstract final class AppFonts {
 }
 
 /// The type scale (guide §5): Manrope for display / headline / title, Geist
-/// for body and labels; sizes stay on the Material 3 scale, weights from the
-/// guide. Both fonts are variable: the engine sets their `wght` axis from
+/// for body and labels. Sizes / line heights from the guide where it names a
+/// role: body 16/24 (bodyLarge, bodyMedium: the default text), list primary
+/// 15/22 (titleSmall), secondary labels 13/18 (bodySmall, labelMedium),
+/// caption 12/16 (labelSmall); headings stay on the Material 3 scale, which
+/// already matches it. Both fonts are variable: the engine sets their `wght` axis from
 /// [FontWeight], so a `copyWith(fontWeight: …)` renders that weight
 /// (`test/fonts_test.dart`).
 TextTheme appTextTheme(AppColors c) {
@@ -336,6 +352,8 @@ TextTheme appTextTheme(AppColors c) {
       s?.copyWith(fontFamily: AppFonts.display, fontWeight: w, letterSpacing: spacing ?? s.letterSpacing);
   TextStyle? b(TextStyle? s, FontWeight w, [double? spacing]) =>
       s?.copyWith(fontFamily: AppFonts.body, fontWeight: w, letterSpacing: spacing ?? s.letterSpacing);
+  // A size and line height (logical px), as the guide's table gives them.
+  TextStyle? sized(TextStyle? s, double size, double line) => s?.copyWith(fontSize: size, height: line / size);
   return base
       .copyWith(
         displayLarge: d(base.displayLarge, FontWeight.w700, -1.2),
@@ -346,13 +364,13 @@ TextTheme appTextTheme(AppColors c) {
         headlineSmall: d(base.headlineSmall, FontWeight.w700, -0.4),
         titleLarge: d(base.titleLarge, FontWeight.w700, -0.2),
         titleMedium: d(base.titleMedium, FontWeight.w600, 0),
-        titleSmall: d(base.titleSmall, FontWeight.w600, 0),
-        bodyLarge: b(base.bodyLarge, FontWeight.w400, 0),
-        bodyMedium: b(base.bodyMedium, FontWeight.w400, 0),
-        bodySmall: b(base.bodySmall, FontWeight.w400, 0),
-        labelLarge: b(base.labelLarge, FontWeight.w600, 0),
-        labelMedium: b(base.labelMedium, FontWeight.w500, 0),
-        labelSmall: b(base.labelSmall, FontWeight.w500, 0.1),
+        titleSmall: sized(d(base.titleSmall, FontWeight.w600, 0), 15, 22),
+        bodyLarge: sized(b(base.bodyLarge, FontWeight.w400, 0), 16, 24),
+        bodyMedium: sized(b(base.bodyMedium, FontWeight.w400, 0), 16, 24),
+        bodySmall: sized(b(base.bodySmall, FontWeight.w400, 0), 13, 18),
+        labelLarge: sized(b(base.labelLarge, FontWeight.w600, 0), 14, 20),
+        labelMedium: sized(b(base.labelMedium, FontWeight.w500, 0), 13, 18),
+        labelSmall: sized(b(base.labelSmall, FontWeight.w500, 0.1), 12, 16),
       )
       .apply(bodyColor: c.text, displayColor: c.text);
 }

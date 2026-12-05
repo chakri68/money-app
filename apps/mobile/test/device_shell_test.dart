@@ -57,6 +57,9 @@ class _Api extends CaptureApi {
 /// time in short windows, a frame after each, until no progress indicator is
 /// left and [until] (if given) is shown, capped. Never `pumpAndSettle` while
 /// a load's spinner animates: it would never settle.
+/// The transaction sheet's scrolling list.
+Finder _sheetList() => find.descendant(of: find.byType(TxnSheet), matching: find.byType(Scrollable)).first;
+
 Future<void> settleLoads(WidgetTester t, {Finder? until, int max = 250}) async {
   for (var i = 0; i < max; i++) {
     await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
@@ -156,7 +159,9 @@ void main() {
 
     // Tapping it opens its detail sheet, with the linked message's text.
     await t.tap(find.text('Uber'));
-    await settleLoads(t, until: find.text('Synthetic text 2'));
+    await settleLoads(t, until: find.byType(TxnSheet));
+    // The sheet's list is lazy: scroll to the message (guide-sized body text).
+    await t.scrollUntilVisible(find.text('Synthetic text 2'), 200, scrollable: _sheetList());
     expect(find.descendant(of: find.byType(TxnSheet), matching: find.text('Synthetic text 2')), findsOneWidget);
     await t.tapAt(const Offset(200, 40));
     await t.pumpAndSettle();
@@ -244,7 +249,8 @@ void main() {
     // Undo from Uber's sheet on Activity: the sheet closes, the item is back.
     await tab('Activity');
     await t.tap(find.text('Uber'));
-    await settle(find.text('Decided by you'));
+    await settle(find.byType(TxnSheet));
+    await t.scrollUntilVisible(find.text('Decided by you'), 200, scrollable: _sheetList());
     final undo = find.descendant(of: find.byType(TxnSheet), matching: find.text('Undo'));
     expect(find.text('Decided by you'), findsOneWidget);
     await t.ensureVisible(undo);

@@ -71,6 +71,25 @@ void main() {
     });
   }
 
+  for (final b in Brightness.values) {
+    final c = b == Brightness.dark ? AppColors.dark : AppColors.light;
+    final scheme = buildTheme(b).colorScheme;
+
+    test('${b.name}: the colour scheme\'s on-colours (error, secondary)', () {
+      expect(contrast(scheme.onError, scheme.error), greaterThanOrEqualTo(4.5));
+      expect(contrast(scheme.onSecondary, scheme.secondary), greaterThanOrEqualTo(4.5));
+    });
+
+    test('${b.name}: text on the field highlights (Fix reading), over a card and a raised tile', () {
+      for (final colour in [c.accent, CategoryColors.food, CategoryColors.transport, CategoryColors.subscriptions]) {
+        for (final under in [c.card, c.raised]) {
+          final bg = Color.alphaBlend(c.highlight(colour), under);
+          expect(contrast(c.text, bg), greaterThanOrEqualTo(4.5), reason: '$colour');
+        }
+      }
+    });
+  }
+
   test('pear is never text on paper: the light accent is forest, not the brand', () {
     expect(AppColors.light.accent, isNot(AppColors.light.brand));
     expect(contrast(AppColors.light.brand, AppColors.light.background), lessThan(3));

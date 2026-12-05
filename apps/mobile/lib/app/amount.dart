@@ -16,7 +16,8 @@ class PrivacyMode extends InheritedNotifier<ValueNotifier<bool>> {
 /// Incoming money: [AppColors.positive], never the accent.
 Color creditColor(BuildContext context) => AppColors.of(context).positive;
 
-/// An amount in paise, with tabular figures. Credits get "+" and
+/// An amount in paise, with tabular figures unless [style] sets its own
+/// `fontFeatures` ([heroAmountStyle]). Credits get "+" and
 /// [creditColor].
 class Amount extends StatelessWidget {
   const Amount(
@@ -50,7 +51,12 @@ class Amount extends StatelessWidget {
     final base = style ?? DefaultTextStyle.of(context).style;
     final w = Text(
       text,
-      style: base.copyWith(fontFeatures: tabularFigures, color: credit ? creditColor(context) : null),
+      // Tabular figures unless the style chose its own (the hero's
+      // proportional figures).
+      style: base.copyWith(
+        fontFeatures: (base.fontFeatures?.isNotEmpty ?? false) ? base.fontFeatures : tabularFigures,
+        color: credit ? creditColor(context) : null,
+      ),
     );
     if (!hidden) return w;
     return Semantics(

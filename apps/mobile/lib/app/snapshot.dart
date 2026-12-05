@@ -32,16 +32,17 @@ enum Category {
   income('Income', Icons.south_west, CategoryColors.income, CategoryColors.incomeDark),
   other('Other', Icons.more_horiz, CategoryColors.other, CategoryColors.otherDark);
 
-  const Category(this.label, this.icon, this.color, [this.darkColor]);
+  const Category(this.label, this.icon, this.color, this.darkColor);
   final String label;
   final IconData icon;
   final Color color;
 
-  /// [color] in dark mode, when it differs (contrast on its tint).
-  final Color? darkColor;
+  /// [color] in dark mode (a softer tone: contrast on its tint). Required,
+  /// so a new category cannot skip its dark tone.
+  final Color darkColor;
 
   /// The colour for the current theme.
-  Color colorIn(BuildContext context) => Theme.of(context).brightness == Brightness.dark ? darkColor ?? color : color;
+  Color colorIn(BuildContext context) => Theme.of(context).brightness == Brightness.dark ? darkColor : color;
 }
 
 /// Where a transaction was read from. [parser]: only the basic parser read

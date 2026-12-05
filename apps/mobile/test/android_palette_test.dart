@@ -30,9 +30,20 @@ void main() {
 
   for (final (file, colors) in [('values/colors.xml', AppColors.light), ('values-night/colors.xml', AppColors.dark)]) {
     test('$file equals AppColors.${colors.brightness.name}', () {
-      expect(values(file, 'color'), {for (final e in tokens(colors).entries) e.key: hex(e.value)});
+      expect(values(file, 'color')..remove('shortcut_glyph'), {
+        for (final e in tokens(colors).entries) e.key: hex(e.value),
+      });
     });
   }
+
+  test('launcher shortcut glyphs are forest in both themes (a white disc at night too)', () {
+    expect(values('values/colors.xml', 'color')['shortcut_glyph'], hex(AppColors.light.accent));
+    expect(values('values-night/colors.xml', 'color'), isNot(contains('shortcut_glyph')));
+    for (final name in ['ic_quick_add', 'ic_quick_cash', 'ic_quick_review']) {
+      final xml = File('$res/drawable/$name.xml').readAsStringSync();
+      expect(xml, contains('@color/shortcut_glyph'), reason: name);
+    }
+  });
 
   test('launcher icon and splash colours equal AppColors', () {
     final text = File('android/app/src/main/res/values/colors.xml').readAsStringSync();

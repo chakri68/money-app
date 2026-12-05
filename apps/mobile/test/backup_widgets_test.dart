@@ -206,11 +206,13 @@ void main() {
     expect(service.calls, isEmpty, reason: 'nothing changes before the confirm');
 
     await t.ensureVisible(find.byKey(const ValueKey('restore-confirm')));
+    await t.pumpAndSettle();
     await t.tap(find.byKey(const ValueKey('restore-confirm')));
     await t.pumpAndSettle();
     expect(service.calls, ['restore']);
     expect(find.text('Restored'), findsOneWidget);
     await t.ensureVisible(find.byKey(const ValueKey('restore-done')));
+    await t.pumpAndSettle();
     await t.tap(find.byKey(const ValueKey('restore-done')));
     await t.pumpAndSettle();
     expect(done, isTrue);
@@ -297,9 +299,11 @@ void main() {
     await t.tap(find.byKey(const ValueKey('restore-open')));
     await t.pumpAndSettle();
     await t.ensureVisible(find.byKey(const ValueKey('restore-confirm')));
+    await t.pumpAndSettle();
     await t.tap(find.byKey(const ValueKey('restore-confirm')));
     await t.pumpAndSettle();
     await t.ensureVisible(find.byKey(const ValueKey('restore-done')));
+    await t.pumpAndSettle();
     await t.tap(find.byKey(const ValueKey('restore-done')));
     await t.pumpAndSettle();
 

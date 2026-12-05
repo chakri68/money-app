@@ -41,5 +41,5 @@ abstract final class Motion {
   /// [d], or [instant] when the system asks for less motion
   /// (`MediaQuery.disableAnimations`, e.g. "Remove animations" on Android).
   static Duration of(BuildContext context, Duration d) =>
-      MediaQuery.maybeDisableAnimationsOf(context) ?? false ? instant : d;
+      (MediaQuery.maybeDisableAnimationsOf(context) ?? false) ? instant : d;
 }

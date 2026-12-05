@@ -10,4 +10,8 @@
     <color name="money_muted">#FF586254</color>
     <color name="money_accent">#FF193C32</color>
     <color name="money_on_accent">#FFFFFFFF</color>
+    <!-- Launcher shortcut glyphs (ic_quick_add/cash/review): forest in both
+         themes, never in values-night. Launchers draw these on a white disc
+         even at night, where the night accent (pear) would vanish. -->
+    <color name="shortcut_glyph">#FF193C32</color>
 </resources>

@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart' show FontLoader, rootBundle;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:money_app/app/amount.dart';
 import 'package:money_app/app/fonts.dart';
 import 'package:money_app/app/theme.dart';
 
@@ -53,5 +54,44 @@ void main() {
     for (final (_, path) in fontLicenceAssets) {
       expect(await rootBundle.loadString(path), contains('SIL Open Font License'));
     }
+  });
+
+  testWidgets('the hero figure is proportional; every other amount stays tabular', (t) async {
+    late BuildContext ctx;
+    await t.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: Builder(
+          builder: (context) {
+            ctx = context;
+            return Column(
+              children: [
+                Amount(2310400, key: const ValueKey('hero'), style: heroAmountStyle(context)),
+                Amount(2310400, key: const ValueKey('row'), style: rowAmountStyle(context)),
+                const Amount(2310400, key: ValueKey('plain')),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+    List<FontFeature>? features(String key) => t
+        .widget<RichText>(find.descendant(of: find.byKey(ValueKey(key)), matching: find.byType(RichText)))
+        .text
+        .style
+        ?.fontFeatures;
+    expect(heroAmountStyle(ctx).fontFeatures, proportionalFigures);
+    expect(features('hero'), proportionalFigures);
+    expect(features('row'), tabularFigures);
+    expect(features('plain'), tabularFigures);
+  });
+
+  test('the type sizes follow the guide (body 16/24, list primary 15, secondary 13, caption 12)', () {
+    final t = buildTheme(Brightness.light).textTheme;
+    expect((t.bodyMedium!.fontSize, t.bodyMedium!.fontSize! * t.bodyMedium!.height!), (16, 24));
+    expect(t.bodyLarge!.fontSize, 16);
+    expect(t.titleSmall!.fontSize, 15);
+    expect(t.bodySmall!.fontSize, 13);
+    expect(t.labelSmall!.fontSize, 12);
   });
 }

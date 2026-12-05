@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:money_app/app/snapshot.dart';
@@ -9,28 +11,47 @@ double _contrast(Color a, Color b) {
   return (la > lb ? la + 0.05 : lb + 0.05) / (la > lb ? lb + 0.05 : la + 0.05);
 }
 
+/// Distance in 8-bit RGB: a coarse "can these be told apart" check.
+double _distance(Color a, Color b) {
+  double ch(double x) => x * 255;
+  return math.sqrt(
+    math.pow(ch(a.r) - ch(b.r), 2) + math.pow(ch(a.g) - ch(b.g), 2) + math.pow(ch(a.b) - ch(b.b), 2),
+  );
+}
+
+/// Closer than this reads as the same colour in a dot or a bar segment.
+const _apart = 35.0;
+
 void main() {
   for (final (c, dark) in [(AppColors.light, false), (AppColors.dark, true)]) {
-    test('${c.brightness.name}: every category icon reaches 3:1 on its tint, on cards and raised tiles', () {
+    final name = c.brightness.name;
+    Color colourOf(Category cat) => dark ? cat.darkColor : cat.color;
+
+    test('$name: every category icon reaches 3:1 on its tint, on cards and raised tiles', () {
       for (final cat in Category.values) {
-        final colour = dark ? cat.darkColor ?? cat.color : cat.color;
+        final colour = colourOf(cat);
         for (final under in [c.card, c.raised]) {
           final tint = Color.alphaBlend(c.tint(colour), under);
           expect(_contrast(colour, tint), greaterThanOrEqualTo(3), reason: cat.name);
         }
       }
     });
-  }
 
-  test('categories stay distinct: no two (but transfers and other) share a colour', () {
-    for (final dark in [false, true]) {
-      final seen = <Color, Category>{};
-      for (final cat in Category.values) {
-        if (cat == Category.other) continue;
-        final colour = dark ? cat.darkColor ?? cat.color : cat.color;
-        expect(seen.containsKey(colour), isFalse, reason: '${cat.name} = ${seen[colour]?.name}');
-        seen[colour] = cat;
+    test('$name: categories stay distinct from each other (but transfers and other)', () {
+      final cats = Category.values.where((x) => x != Category.other).toList();
+      for (final (i, a) in cats.indexed) {
+        for (final b in cats.skip(i + 1)) {
+          expect(_distance(colourOf(a), colourOf(b)), greaterThanOrEqualTo(_apart), reason: '${a.name} / ${b.name}');
+        }
       }
-    }
-  });
+    });
+
+    test('$name: no category reads as the action, the brand or the model (lavender)', () {
+      for (final cat in Category.values) {
+        for (final (what, token) in [('accent', c.accent), ('brand', c.brand), ('intelligence', c.intelligence)]) {
+          expect(_distance(colourOf(cat), token), greaterThanOrEqualTo(_apart), reason: '${cat.name} ≈ $what');
+        }
+      }
+    });
+  }
 }

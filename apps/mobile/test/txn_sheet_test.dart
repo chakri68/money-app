@@ -219,6 +219,8 @@ void main() {
     await t.pumpAndSettle();
     expect(inSheet(find.text("Couldn't load the messages.")), findsOneWidget);
     expect(inSheet(find.text(body)), findsNothing);
+    await t.ensureVisible(inSheet(find.text('Retry')));
+    await t.pumpAndSettle();
     await t.tap(inSheet(find.text('Retry')));
     await t.pumpAndSettle();
     expect(details.asked, ['txn-1', 'txn-1']);
@@ -303,6 +305,9 @@ void main() {
     await t.tap(find.text('Rapido'));
     await t.pumpAndSettle();
     expect(inSheet(find.text('Rapido')), findsOneWidget);
+    // The sheet's list is lazy: scroll down to the messages.
+    final list = find.descendant(of: find.byType(TxnSheet), matching: find.byType(Scrollable)).first;
+    await t.scrollUntilVisible(inSheet(find.textContaining('RAPIDO')), 200, scrollable: list);
     expect(inSheet(find.text('Messages')), findsOneWidget);
     expect(inSheet(find.textContaining('RAPIDO')), findsOneWidget);
   });

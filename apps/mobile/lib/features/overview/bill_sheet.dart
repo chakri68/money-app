@@ -69,9 +69,9 @@ class _BillSheetState extends State<BillSheet> {
     final paidInFull = byPayments == BillState.paid;
     final settled = _marked || b.status.settled;
     final (status, tone) = switch ((paidInFull, byPayments, _marked)) {
-      (true, _, _) => ('Paid', c.accent),
-      (_, BillState.partlyPaid, _) => ('Minimum paid', c.accent),
-      (_, _, true) => ('You marked it paid', c.accent),
+      (true, _, _) => ('Paid', c.positive),
+      (_, BillState.partlyPaid, _) => ('Minimum paid', c.positive),
+      (_, _, true) => ('You marked it paid', c.positive),
       _ when days < 0 => ('Was due ${dayMonth(b.dueOn)} · ${relativeDay(b.dueOn, widget.now)}', c.negative),
       _ => ('Due ${dayMonth(b.dueOn)} · ${relativeDay(b.dueOn, widget.now)}', c.muted),
     };

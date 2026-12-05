@@ -57,12 +57,12 @@ class _SettingsFrameState extends State<SettingsFrame> {
     for (var step = 0; step < 40 && mounted && _scroll.hasClients; step++) {
       final c = widget.focus?.currentContext;
       if (c != null && c.mounted) {
-        await Scrollable.ensureVisible(c, duration: scroll, alignment: 0.02);
+        await Scrollable.ensureVisible(c, duration: scroll, curve: Motion.move, alignment: 0.02);
         // Once more, in case a section above it grew meanwhile (a late read).
         await Future<void>.delayed(const Duration(milliseconds: 300));
         final again = widget.focus?.currentContext;
         if (again != null && again.mounted) {
-          await Scrollable.ensureVisible(again, duration: settle, alignment: 0.02);
+          await Scrollable.ensureVisible(again, duration: settle, curve: Motion.move, alignment: 0.02);
         }
         return;
       }

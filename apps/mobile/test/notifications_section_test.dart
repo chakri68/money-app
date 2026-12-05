@@ -51,6 +51,8 @@ void main() {
     await t.pumpAndSettle();
     expect(await prefs.read(Prefs.nudgeOn(NudgeKind.newPayment)), isFalse);
 
+    await t.ensureVisible(find.text('Quiet hours'));
+    await t.pumpAndSettle();
     await t.tap(find.text('Quiet hours'));
     await t.pumpAndSettle();
     expect((await prefs.read(Prefs.quietHours)).on, isFalse);

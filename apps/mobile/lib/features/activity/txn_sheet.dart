@@ -982,7 +982,7 @@ class _ShareLine extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(name, style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w500)),
-                Text(detail, style: t.bodySmall?.copyWith(color: done ? c.accent : c.muted)),
+                Text(detail, style: t.bodySmall?.copyWith(color: done ? c.positive : c.muted)),
               ],
             ),
           ),

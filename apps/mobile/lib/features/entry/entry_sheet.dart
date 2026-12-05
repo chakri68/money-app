@@ -11,10 +11,10 @@ import '../activity/txn_row.dart' show CategoryBadge, hhmm;
 import '../overview/overview_page.dart' show shortDate;
 
 /// The "+" that opens [showEntrySheet] (Activity and Overview headers).
-Widget addPaymentButton(VoidCallback onPressed) => IconButton.filledTonal(
+Widget addPaymentButton(VoidCallback onPressed) => RoundIconButton(
   key: const ValueKey('add-payment'),
   tooltip: 'Add a payment',
-  icon: const Icon(Icons.add),
+  icon: Icons.add,
   onPressed: onPressed,
 );
 

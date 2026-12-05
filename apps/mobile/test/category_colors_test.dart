@@ -46,9 +46,19 @@ void main() {
       }
     });
 
-    test('$name: no category reads as the action, the brand or the model (lavender)', () {
+    test('$name: no category reads as the action, the brand, the model (lavender) or a status', () {
       for (final cat in Category.values) {
-        for (final (what, token) in [('accent', c.accent), ('brand', c.brand), ('intelligence', c.intelligence)]) {
+        for (final (what, token) in [
+          ('accent', c.accent),
+          ('brand', c.brand),
+          ('intelligence', c.intelligence),
+          // Statuses: a category must not read as a warning or a result.
+          ('attention', c.attention),
+          ('negative', c.negative),
+          ('positive', c.positive),
+        ]) {
+          // Income is money coming in: it shares positive's hue on purpose.
+          if (cat == Category.income && what == 'positive') continue;
           expect(_distance(colourOf(cat), token), greaterThanOrEqualTo(_apart), reason: '${cat.name} ≈ $what');
         }
       }

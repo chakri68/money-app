@@ -1,13 +1,17 @@
 import 'dart:math' as math;
+import 'dart:ui' show lerpDouble;
+
+import 'package:flutter/foundation.dart' show listEquals;
 
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
 import '../../app/budgets.dart';
 import '../../app/card_bills.dart';
-import '../../app/insights.dart' show BudgetLine, daysBetween;
+import '../../app/insights.dart' show daysBetween;
 import '../../app/entry_actions.dart';
 import '../../app/money_view.dart';
+import '../../app/motion.dart';
 import '../../app/payee_memory.dart';
 import '../../app/review_actions.dart';
 import '../../app/snapshot.dart';
@@ -34,7 +38,7 @@ const splitsEmptyText = 'Split a payment from Activity: open it, or press and ho
 
 /// The Settings gear; disabled without [onSettings].
 Widget settingsButton(VoidCallback? onSettings) =>
-    IconButton(tooltip: 'Settings', icon: const Icon(Icons.settings_outlined), onPressed: onSettings);
+    RoundIconButton(tooltip: 'Settings', icon: Icons.settings_outlined, onPressed: onSettings);
 
 /// Overview (spec §7): this month's spend vs last, upcoming charges,
 /// coverage, people balances, recent activity.
@@ -111,19 +115,36 @@ class OverviewPage extends StatelessWidget {
     now: now == null ? null : () => now!,
   );
 
+  Widget _txnRow(BuildContext context, Txn tx) => TxnRow(
+    tx,
+    onTap: () => showTxnSheet(
+      context,
+      tx,
+      details: details,
+      decisions: decisions,
+      splits: splits,
+      knownPeople: data.knownPeople,
+      entries: entries,
+      payees: payees,
+      payeeMemory: data.payees,
+      accounts: data.accounts,
+      trackedFrom: data.trackedFrom,
+      groups: data.groups,
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final privacy = PrivacyMode.of(context);
-    final header = PageHeader(
-      monthName(data.month),
-      overline: 'Overview',
+    // The wordmark and round actions; the month is the period pill below.
+    final header = _Header(
       actions: [
         if (entries != null) addPaymentButton(() => _add(context)),
         if (privacy != null)
-          IconButton(
+          RoundIconButton(
             tooltip: privacy.value ? 'Show amounts' : 'Hide amounts',
-            icon: Icon(privacy.value ? Icons.visibility_off_outlined : Icons.visibility_outlined),
+            icon: privacy.value ? Icons.visibility_off_outlined : Icons.visibility_outlined,
             onPressed: () => privacy.value = !privacy.value,
           ),
         settingsButton(onSettings),
@@ -135,7 +156,7 @@ class OverviewPage extends StatelessWidget {
         padding: pagePadding(context),
         children: [
           header,
-          const SizedBox(height: Space.lg),
+          const SizedBox(height: Space.xxl),
           StateCard(
             icon: Icons.receipt_long_outlined,
             tone: StateTone.muted,
@@ -160,7 +181,9 @@ class OverviewPage extends StatelessWidget {
     final coverage = data.coverage;
     final c = AppColors.of(context);
     final budgets = budgetLinesOf(data);
+    final total = totalBudgetOf(budgets);
     final categoryBudgets = categoryBudgetsOf(budgets);
+    final toLookAt = data.review.where(toCheck).length;
     // Renewals by their expected date (insights' recurrences, as saved),
     // then the reminders the ledger noticed.
     final upcoming = upcomingOf(data);
@@ -168,10 +191,49 @@ class OverviewPage extends StatelessWidget {
       padding: pagePadding(context),
       children: [
         header,
-        const SizedBox(height: Space.md),
-        _SpendCard(data: data, budget: totalBudgetOf(budgets), onBudget: onBudget),
+        const SizedBox(height: Space.xxl),
+        _SpendSummary(data: data),
+        // The overall budget as the pear card; none set: no card (never a
+        // fake one), only the way to set one.
+        if (total case final b?) ...[
+          const SizedBox(height: Space.xxl),
+          BudgetHeroCard(b, onTap: onBudget),
+        ] else if (onBudget != null)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              key: const ValueKey('overview-set-budget'),
+              style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+              onPressed: onBudget,
+              icon: const Icon(Icons.flag_outlined, size: 18),
+              label: const Text('Set a budget'),
+            ),
+          ),
+        if (onAsk != null) ...[
+          const SizedBox(height: Space.xxl),
+          AskCard(onTap: onAsk!),
+        ],
+        // Nothing to look at: no card ("all caught up" is not news here).
+        if (toLookAt > 0) ...[
+          SizedBox(height: onAsk != null ? Space.md : Space.xxl),
+          _ReviewNudge(count: toLookAt, onTap: onReview),
+        ],
+        SectionHeading(
+          'Recent',
+          action: TextButton(key: const ValueKey('overview-see-all'), onPressed: onSeeAll, child: const Text('See all')),
+        ),
+        if (data.txns.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: Space.md),
+            child: Text('No payments yet.', style: t.bodyMedium?.copyWith(color: c.muted)),
+          )
+        else
+          for (final tx in data.txns.take(5)) _txnRow(context, tx),
         if (categoryBudgets.isNotEmpty) ...[
-          const SizedBox(height: Space.md),
+          SectionHeading(
+            'Budgets',
+            action: onBudget == null ? null : TextButton(onPressed: onBudget, child: const Text('Edit')),
+          ),
           Surface(
             padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.xs),
             child: RowGroup(
@@ -188,7 +250,11 @@ class OverviewPage extends StatelessWidget {
             ),
           ),
         ],
-        const SizedBox(height: Space.md),
+        if (data.monthByCategory.all.totalMinor > 0) ...[
+          const SectionHeading('By category'),
+          _CategoryBreakdown(data: data),
+        ],
+        const SectionHeading('This month'),
         Row(children: [
           Expanded(
             child: _StatTile(
@@ -202,15 +268,7 @@ class OverviewPage extends StatelessWidget {
           const SizedBox(width: Space.md),
           Expanded(child: _NetTile(netMinor: data.figures.leftShownMinor)),
         ]),
-        if (data.review.where(toCheck).isNotEmpty) ...[
-          const SizedBox(height: Space.md),
-          _ReviewNudge(count: data.review.where(toCheck).length, onTap: onReview),
-        ],
-        if (onAsk != null) ...[
-          const SizedBox(height: Space.md),
-          AskCard(onTap: onAsk!),
-        ],
-        SectionTitle(
+        SectionHeading(
           'Upcoming',
           action: onSubscriptions == null
               ? null
@@ -221,7 +279,10 @@ class OverviewPage extends StatelessWidget {
                 ),
         ),
         if (upcoming.isEmpty)
-          Surface(child: Text('Nothing coming up that we know of.', style: t.bodyMedium?.copyWith(color: c.muted)))
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: Space.xs),
+            child: Text('Nothing coming up that we know of.', style: t.bodyMedium?.copyWith(color: c.muted)),
+          )
         else
           // Sized from the tiles' content (any font scale); tiles in a row
           // share the tallest one's height.
@@ -247,7 +308,7 @@ class OverviewPage extends StatelessWidget {
               ),
             ),
           ),
-        const SizedBox(height: Space.md),
+        const SectionHeading('People and coverage'),
         // Coverage needs a statement: no card until there is one.
         if (coverage == null)
           _PeopleCard(people: data.people, onTap: onSplits)
@@ -262,47 +323,36 @@ class OverviewPage extends StatelessWidget {
               ],
             ),
           ),
-        SectionTitle(
-          'Recent',
-          action: TextButton(onPressed: onSeeAll, child: const Text('See all')),
-        ),
-        Surface(
-          padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.xs),
-          child: data.txns.isEmpty
-              ? Padding(
-                  padding: const EdgeInsets.symmetric(vertical: Space.md),
-                  child: Text('No payments yet.', style: t.bodyMedium?.copyWith(color: c.muted)),
-                )
-              : RowGroup(
-                  indent: 52,
-                  children: [
-                    for (final tx in data.txns.take(5))
-                      TxnRow(
-                        tx,
-                        onTap: () => showTxnSheet(
-                          context,
-                          tx,
-                          details: details,
-                          decisions: decisions,
-                          splits: splits,
-                          knownPeople: data.knownPeople,
-                          entries: entries,
-                          payees: payees,
-                          payeeMemory: data.payees,
-                          accounts: data.accounts,
-                          trackedFrom: data.trackedFrom,
-                          groups: data.groups,
-                        ),
-                      ),
-                  ],
-                ),
-        ),
       ],
     );
   }
 }
 
-/// Overview's way into Ask (T18): a question about the owner's payments.
+/// Overview's top row: the `money.` wordmark and round actions.
+class _Header extends StatelessWidget {
+  const _Header({required this.actions});
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(left: Space.xs),
+    child: Row(
+      children: [
+        Expanded(
+          child: Semantics(
+            header: true,
+            label: 'money, Overview',
+            child: ExcludeSemantics(child: Text('money.', style: wordmarkStyle(context))),
+          ),
+        ),
+        ...actions,
+      ],
+    ),
+  );
+}
+
+/// Overview's way into Ask (T18): a pill "Ask your money…" with the
+/// model's lavender mark.
 class AskCard extends StatelessWidget {
   const AskCard({super.key, required this.onTap});
   final VoidCallback onTap;
@@ -311,66 +361,76 @@ class AskCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final c = AppColors.of(context);
-    return Surface(
+    return Material(
       key: const ValueKey('overview-ask'),
-      onTap: onTap,
-      padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.md),
-      child: Row(
-        children: [
-          IconDisc(Icons.manage_search, color: c.accent),
-          const SizedBox(width: Space.md),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Ask about your money', style: t.titleSmall),
-                const SizedBox(height: Space.xxs),
-                Text(
-                  '“Food last month”, “Top payees this year”',
-                  style: t.bodySmall?.copyWith(color: c.muted),
+      color: c.card,
+      shape: const StadiumBorder(),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.md),
+          child: Row(
+            children: [
+              Container(
+                width: 26,
+                height: 26,
+                decoration: BoxDecoration(color: c.intelligence, shape: BoxShape.circle),
+                child: Icon(Icons.auto_awesome, size: 14, color: c.onIntelligence),
+              ),
+              const SizedBox(width: Space.md),
+              Expanded(
+                child: Text(
+                  'Ask your money…',
+                  style: t.bodyLarge?.copyWith(color: c.muted),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
-          Icon(Icons.chevron_right, color: c.muted),
-        ],
+        ),
       ),
     );
   }
 }
 
-class _SpendCard extends StatelessWidget {
-  const _SpendCard({required this.data, this.budget, this.onBudget});
+/// "Spent this month" with the period pill, the hero figure, the like-for-
+/// like comparison in words, what people owe you, and the daily bars.
+class _SpendSummary extends StatelessWidget {
+  const _SpendSummary({required this.data});
   final MoneySnapshot data;
-
-  /// The monthly total budget, if set.
-  final BudgetLine? budget;
-  final VoidCallback? onBudget;
 
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final c = AppColors.of(context);
     final pct = data.figures.changePercent;
-    final byCat = data.spendByCategory;
-    final catTotal = data.monthByCategory.all.totalMinor;
-    return Surface(
-      padding: const EdgeInsets.fromLTRB(Space.xl, Space.xl, Space.xl, Space.xl),
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: Space.xs),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(children: [
-            Expanded(child: Text('Spent this month', style: labelStyle(context))),
-            if (pct != null) _DeltaChip(pct: pct, against: monthName(DateTime(data.month.year, data.month.month - 1))),
+            Expanded(child: Text('Spent this month', style: t.bodyMedium?.copyWith(color: c.muted))),
+            // The period as a label: there is no period picker (yet).
+            Container(
+              key: const ValueKey('overview-period'),
+              padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: 6),
+              decoration: ShapeDecoration(color: c.card, shape: const StadiumBorder()),
+              child: Text(monthName(data.month), style: t.bodySmall),
+            ),
           ]),
-          const SizedBox(height: Space.sm),
+          const SizedBox(height: Space.xs),
           FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
-            child: Amount(data.spentMinor, compact: true, style: heroAmountStyle(context)),
+            child: Amount(data.spentMinor, compact: true, style: heroAmountStyle(context, size: 46)),
           ),
+          if (pct != null) ...[
+            const SizedBox(height: Space.xxs),
+            ComparisonLine(pct: pct, against: monthName(DateTime(data.month.year, data.month.month - 1))),
+          ],
           // Spend counts the full payments; what people owe you back (all
           // open shares, not this month's) is a receivable, shown beside it
           // (decisions.md).
@@ -392,92 +452,200 @@ class _SpendCard extends StatelessWidget {
               ],
             ),
           ],
-          if (budget case final b?) ...[
-            const SizedBox(height: Space.lg),
-            InkWell(
-              key: const ValueKey('overview-budget'),
-              onTap: onBudget,
-              borderRadius: BorderRadius.circular(Radii.tile),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  BudgetBar(b.state),
-                  const SizedBox(height: Space.xs),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.baseline,
-                    textBaseline: TextBaseline.alphabetic,
-                    children: [
-                      Expanded(child: BudgetSummary(b.state, style: t.bodyMedium)),
-                      const SizedBox(width: Space.sm),
-                      Text('of ', style: t.bodySmall?.copyWith(color: c.muted)),
-                      Amount(b.budget.limitMinor, compact: true, style: t.bodySmall?.copyWith(color: c.muted)),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ] else if (onBudget != null) ...[
-            const SizedBox(height: Space.sm),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                key: const ValueKey('overview-set-budget'),
-                style: TextButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  padding: const EdgeInsets.only(right: Space.sm),
-                ),
-                onPressed: onBudget,
-                icon: const Icon(Icons.flag_outlined, size: 18),
-                label: const Text('Set a budget'),
-              ),
-            ),
-          ],
           const SizedBox(height: Space.xl),
-          SizedBox(
-            height: 56,
-            child: CustomPaint(
-              size: Size.infinite,
-              painter: _DailyBars(
-                data.dailySpendMinor,
-                days: DateUtils.getDaysInMonth(data.month.year, data.month.month),
-                color: c.accent,
-                muted: c.chart,
-                future: c.faint,
+          DailyChart(values: data.dailySpendMinor, month: data.month),
+        ],
+      ),
+    );
+  }
+}
+
+/// Spend against last month to the same day, in words: "↘ 26% less than
+/// this time in October" in `positive`; spending more is not an error, so
+/// "↗ 8% more …" stays muted (guide §4).
+class ComparisonLine extends StatelessWidget {
+  const ComparisonLine({super.key, required this.pct, required this.against});
+  final int pct;
+
+  /// Last month's name.
+  final String against;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = AppColors.of(context);
+    final (text, color) = switch (pct) {
+      < 0 => ('↘ ${-pct}% less than this time in $against', c.positive),
+      > 0 => ('↗ $pct% more than this time in $against', c.muted),
+      _ => ('The same as this time in $against', c.muted),
+    };
+    return Text(
+      text,
+      key: const ValueKey('overview-compare'),
+      style: t.bodyMedium?.copyWith(color: color, fontFeatures: tabularFigures),
+    );
+  }
+}
+
+/// One rounded bar per day so far this month (today's in the accent, the
+/// rest quiet), with the first day, the middle and today under it. Bar
+/// heights move to new data over [Motion.data].
+class DailyChart extends StatefulWidget {
+  const DailyChart({super.key, required this.values, required this.month, this.height = 96});
+  final List<int> values;
+  final DateTime month;
+  final double height;
+
+  @override
+  State<DailyChart> createState() => _DailyChartState();
+}
+
+class _DailyChartState extends State<DailyChart> with SingleTickerProviderStateMixin {
+  late final _move = AnimationController(vsync: this, value: 1);
+  List<int> _from = const [];
+
+  @override
+  void didUpdateWidget(DailyChart old) {
+    super.didUpdateWidget(old);
+    if (!listEquals(old.values, widget.values)) {
+      _from = old.values;
+      _move
+        ..duration = Motion.of(context, Motion.data)
+        ..forward(from: 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _move.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = AppColors.of(context);
+    final n = widget.values.length;
+    final label = t.labelSmall?.copyWith(color: c.muted, fontWeight: FontWeight.w400);
+    final month = monthName(widget.month).substring(0, 3);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          label: 'Spend per day this month',
+          child: SizedBox(
+            height: widget.height,
+            child: AnimatedBuilder(
+              animation: _move,
+              builder: (context, _) => CustomPaint(
+                size: Size.infinite,
+                painter: _DailyBars(
+                  widget.values,
+                  from: _from,
+                  t: Motion.move.transform(_move.value),
+                  color: c.accent,
+                  muted: c.chart,
+                ),
               ),
             ),
           ),
-          if (catTotal > 0) ...[
-            const SizedBox(height: Space.xl),
-            Text('By category', style: labelStyle(context)),
-            const SizedBox(height: Space.sm + 2),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(Radii.pill),
-              child: SizedBox(
-                height: 8,
-                child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  for (final (i, e) in byCat.entries.indexed) ...[
-                    if (i > 0) const SizedBox(width: 2),
-                    Expanded(flex: math.max(1, e.value * 1000 ~/ catTotal), child: ColoredBox(color: e.key.colorIn(context))),
-                  ],
+        ),
+        const SizedBox(height: Space.sm),
+        if (n > 0)
+          Row(
+            mainAxisAlignment: n == 1 ? MainAxisAlignment.start : MainAxisAlignment.spaceBetween,
+            children: [
+              Text('1 $month', style: label),
+              if (n >= 3) Text('${(n + 1) ~/ 2}', style: label),
+              if (n >= 2) Text('$n', style: label),
+            ],
+          ),
+      ],
+    );
+  }
+}
+
+/// The bars: rounded tops ([Radii.bar]), today's in [color]; heights
+/// between [from] and [values] at [t] (0..1).
+class _DailyBars extends CustomPainter {
+  _DailyBars(this.values, {required this.from, required this.t, required this.color, required this.muted});
+  final List<int> values;
+  final List<int> from;
+  final double t;
+  final Color color;
+  final Color muted;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final n = values.length;
+    if (n == 0) return;
+    double heightOf(List<int> vs, int d) {
+      final maxV = vs.fold<int>(1, math.max);
+      return d < vs.length ? math.max(4.0, vs[d] / maxV * size.height) : 4.0;
+    }
+
+    // Bars and gaps share the width; a gap is a third of a bar, at most 7.
+    final gap = math.min(7.0, size.width / n / 4);
+    final w = (size.width - gap * (n - 1)) / n;
+    final r = Radius.circular(math.min(Radii.bar, w / 2));
+    for (var d = 0; d < n; d++) {
+      final h = from.isEmpty || t >= 1 ? heightOf(values, d) : lerpDouble(heightOf(from, d), heightOf(values, d), t)!;
+      final x = d * (w + gap);
+      canvas.drawRRect(
+        RRect.fromRectAndCorners(Rect.fromLTWH(x, size.height - h, w, h), topLeft: r, topRight: r, bottomLeft: r, bottomRight: r),
+        Paint()..color = d == n - 1 ? color : muted,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DailyBars old) =>
+      old.values != values || old.t != t || old.color != color || old.muted != muted;
+}
+
+/// Where this month's spend went: a stacked bar and the top categories.
+class _CategoryBreakdown extends StatelessWidget {
+  const _CategoryBreakdown({required this.data});
+  final MoneySnapshot data;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = AppColors.of(context);
+    final byCat = data.spendByCategory;
+    final catTotal = data.monthByCategory.all.totalMinor;
+    return Surface(
+      padding: const EdgeInsets.all(Space.xl),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(Radii.pill),
+            child: SizedBox(
+              height: 8,
+              child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                for (final (i, e) in byCat.entries.indexed) ...[
+                  if (i > 0) const SizedBox(width: 2),
+                  Expanded(flex: math.max(1, e.value * 1000 ~/ catTotal), child: ColoredBox(color: e.key.colorIn(context))),
+                ],
+              ]),
+            ),
+          ),
+          const SizedBox(height: Space.md),
+          Wrap(
+            spacing: Space.lg,
+            runSpacing: Space.sm,
+            children: [
+              for (final e in byCat.entries.take(4))
+                Row(mainAxisSize: MainAxisSize.min, children: [
+                  Container(width: 8, height: 8, decoration: BoxDecoration(color: e.key.colorIn(context), shape: BoxShape.circle)),
+                  const SizedBox(width: 6),
+                  Text(e.key.label, style: t.bodySmall?.copyWith(color: c.muted)),
+                  const SizedBox(width: 4),
+                  Amount(e.value, compact: true, style: t.bodySmall?.copyWith(fontWeight: FontWeight.w600)),
                 ]),
-              ),
-            ),
-            const SizedBox(height: Space.md),
-            Wrap(
-              spacing: Space.lg,
-              runSpacing: Space.sm,
-              children: [
-                for (final e in byCat.entries.take(4))
-                  Row(mainAxisSize: MainAxisSize.min, children: [
-                    Container(width: 8, height: 8, decoration: BoxDecoration(color: e.key.colorIn(context), shape: BoxShape.circle)),
-                    const SizedBox(width: 6),
-                    Text(e.key.label, style: t.bodySmall?.copyWith(color: c.muted)),
-                    const SizedBox(width: 4),
-                    Amount(e.value, compact: true, style: t.bodySmall?.copyWith(fontWeight: FontWeight.w600)),
-                  ]),
-              ],
-            ),
-          ],
+            ],
+          ),
         ],
       ),
     );
@@ -563,63 +731,8 @@ class _NetTile extends StatelessWidget {
   }
 }
 
-class _DeltaChip extends StatelessWidget {
-  const _DeltaChip({required this.pct, required this.against});
-  final int pct;
-  final String against;
-
-  @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context).textTheme;
-    final c = AppColors.of(context);
-    final up = pct > 0;
-    final (color, fill) = up ? (c.onNegativeSoft, c.negativeSoft) : (c.onAccentSoft, c.accentSoft);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: ShapeDecoration(color: fill, shape: const StadiumBorder()),
-      child: Text(
-        '${up ? '↑' : '↓'} ${pct.abs()}% vs ${against.substring(0, 3)}',
-        style: t.labelMedium?.copyWith(color: color, fontWeight: FontWeight.w600, fontFeatures: tabularFigures),
-      ),
-    );
-  }
-}
-
-/// One rounded bar per day of the month: today in the accent, past days
-/// grey; days not yet reached are dots.
-class _DailyBars extends CustomPainter {
-  _DailyBars(this.values, {required this.days, required this.color, required this.muted, required this.future});
-  final List<int> values;
-  final int days;
-  final Color color;
-  final Color muted;
-  final Color future;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final maxV = values.fold<int>(1, math.max);
-    final slot = size.width / days;
-    final w = math.max(2.0, slot * 0.56);
-    for (var d = 0; d < days; d++) {
-      final x = d * slot + (slot - w) / 2;
-      if (d >= values.length) {
-        canvas.drawCircle(Offset(x + w / 2, size.height - 2), 1.5, Paint()..color = future);
-        continue;
-      }
-      final h = math.max(4.0, values[d] / maxV * size.height);
-      final today = d == values.length - 1;
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(Rect.fromLTWH(x, size.height - h, w, h), Radius.circular(w / 2)),
-        Paint()..color = today ? color : muted,
-      );
-    }
-  }
-
-  @override
-  bool shouldRepaint(_DailyBars old) =>
-      old.values != values || old.color != color || old.muted != muted || old.future != future;
-}
-
+/// "N things to look at" with the lavender Review chip; Overview shows it
+/// only when there is something.
 class _ReviewNudge extends StatelessWidget {
   const _ReviewNudge({required this.count, this.onTap});
   final int count;
@@ -629,16 +742,25 @@ class _ReviewNudge extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final c = AppColors.of(context);
-    return Surface(
-      onTap: onTap,
-      padding: const EdgeInsets.fromLTRB(Space.lg, Space.md, Space.md, Space.md),
-      child: Row(children: [
-        IconDisc(Icons.inbox_outlined, color: c.attention, size: 36),
-        const SizedBox(width: Space.md),
-        Expanded(child: Text('$count things to check', style: t.titleSmall)),
-        Text('Review', style: t.labelLarge?.copyWith(color: c.accent)),
-        Icon(Icons.chevron_right, color: c.accent),
-      ]),
+    return Material(
+      key: const ValueKey('overview-review'),
+      color: c.card,
+      borderRadius: BorderRadius.circular(Radii.row),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: Space.lg + 2, vertical: Space.lg),
+          child: Row(children: [
+            Expanded(child: Text('$count ${count == 1 ? 'thing' : 'things'} to look at', style: t.bodyLarge)),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+              decoration: ShapeDecoration(color: c.intelligence, shape: const StadiumBorder()),
+              child: Text('Review', style: t.labelMedium?.copyWith(color: c.onIntelligence, fontWeight: FontWeight.w600)),
+            ),
+          ]),
+        ),
+      ),
     );
   }
 }

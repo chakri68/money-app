@@ -5,12 +5,12 @@ import '../../app/entry_actions.dart';
 import '../../app/payee_memory.dart';
 import '../../app/insights.dart' show Period, SpendQuery, evaluate, paymentsOf;
 import '../../app/money_view.dart' show PageHeader, StateCard, StateTone;
+import '../../app/motion.dart';
 import '../../app/review_actions.dart';
 import '../../app/route_focus.dart';
 import '../../app/routes.dart';
 import '../../app/snapshot.dart';
 import '../../app/split_actions.dart';
-import '../../app/surfaces.dart';
 import '../../app/theme.dart';
 import '../../app/txn_detail.dart';
 import '../entry/entry_sheet.dart';
@@ -96,9 +96,14 @@ class _TransactionsPageState extends State<TransactionsPage> {
   /// The days shown (both included), from a link; null: all.
   (DateTime, DateTime)? _days;
 
+  /// Payment ids on screen at the first build: a payment that arrives later
+  /// fades in (keyed rows), the first screenful does not.
+  late final Set<String> _seen;
+
   @override
   void initState() {
     super.initState();
+    _seen = {for (final t in widget.txns) ?t.id};
     widget.focus?.addListener(_linked);
     _apply(widget.focus?.take());
   }
@@ -211,6 +216,12 @@ class _TransactionsPageState extends State<TransactionsPage> {
       byDay.putIfAbsent(DateTime(tx.at.year, tx.at.month, tx.at.day), () => []).add(tx);
     }
     final pad = pagePadding(context);
+    // Payments new since the last build fade in once.
+    final arrived = {
+      for (final tx in widget.txns)
+        if (tx.id case final id? when !_seen.contains(id)) id,
+    };
+    _seen.addAll(arrived);
 
     final days = _days;
     return CustomScrollView(
@@ -228,6 +239,19 @@ class _TransactionsPageState extends State<TransactionsPage> {
                 decoration: InputDecoration(
                   prefixIcon: Icon(Icons.search, color: c.muted),
                   hintText: 'Search payees, categories',
+                  // A rounded field on card, no outline (the mockup).
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(Radii.tile),
+                    borderSide: BorderSide.none,
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(Radii.tile),
+                    borderSide: BorderSide.none,
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(Radii.tile),
+                    borderSide: BorderSide(color: c.accent, width: 1.5),
+                  ),
                   suffixIcon: _query.isEmpty
                       ? null
                       : IconButton(
@@ -313,59 +337,79 @@ class _TransactionsPageState extends State<TransactionsPage> {
           ),
         for (final MapEntry(key: day, value: txns) in byDay.entries)
           SliverPadding(
-            padding: EdgeInsets.fromLTRB(pad.left, Space.xxl, pad.right, 0),
+            padding: EdgeInsets.fromLTRB(pad.left, Space.lg, pad.right, 0),
             sliver: SliverToBoxAdapter(
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  // The day, and what it spent (insights), muted 13 px.
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(Space.xs, 0, Space.xs, Space.sm),
+                    padding: const EdgeInsets.only(bottom: Space.xxs),
                     child: Row(
                       children: [
-                        Expanded(
-                          child: Text(_dayLabel(day), style: t.titleSmall?.copyWith(color: c.muted)),
-                        ),
+                        Expanded(child: Text(_dayLabel(day), style: t.bodySmall?.copyWith(color: c.muted))),
                         Amount(
                           evaluate(SpendQuery(period: Period.day(day)), paymentsOf(txns)).all.totalMinor,
                           compact: true,
-                          style: t.labelMedium?.copyWith(color: c.muted),
+                          style: t.bodySmall?.copyWith(color: c.muted),
                         ),
                       ],
                     ),
                   ),
-                  Surface(
-                    padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.xs),
-                    child: RowGroup(
-                      indent: 52,
-                      children: [
-                        for (final tx in txns)
-                          TxnRow(
-                            tx,
-                            onTap: () => showTxnSheet(
-                              context,
-                              tx,
-                              details: widget.details,
-                              decisions: widget.decisions,
-                              splits: widget.splits,
-                              knownPeople: widget.knownPeople,
-                              entries: widget.entries,
-                              payees: widget.payees,
-                              payeeMemory: widget.payeeMemory,
-                              accounts: widget.accounts,
-                              trackedFrom: widget.trackedFrom,
-                              groups: widget.groups,
-                            ),
-                            onLongPress: widget.splits == null || tx.id == null ? null : () => _split(context, tx),
-                          ),
-                      ],
+                  // Rows straight on the page (the mockup): no card per day.
+                  for (final tx in txns)
+                    _Arriving(
+                      key: tx.id == null ? null : ValueKey('txn-${tx.id}'),
+                      animate: arrived.contains(tx.id),
+                      child: TxnRow(
+                        tx,
+                        onTap: () => showTxnSheet(
+                          context,
+                          tx,
+                          details: widget.details,
+                          decisions: widget.decisions,
+                          splits: widget.splits,
+                          knownPeople: widget.knownPeople,
+                          entries: widget.entries,
+                          payees: widget.payees,
+                          payeeMemory: widget.payeeMemory,
+                          accounts: widget.accounts,
+                          trackedFrom: widget.trackedFrom,
+                          groups: widget.groups,
+                        ),
+                        onLongPress: widget.splits == null || tx.id == null ? null : () => _split(context, tx),
+                      ),
                     ),
-                  ),
                 ],
               ),
             ),
           ),
         SliverToBoxAdapter(child: SizedBox(height: pad.bottom)),
       ],
+    );
+  }
+}
+
+/// A row that fades and slides in once when it [animate]s (a payment that
+/// arrived while the list was showing); otherwise it is just [child].
+class _Arriving extends StatelessWidget {
+  const _Arriving({super.key, required this.animate, required this.child});
+  final bool animate;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    // Always the same widget, so a row's state survives; only an arriving
+    // row starts at 0.
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: animate ? 0 : 1, end: 1),
+      duration: Motion.of(context, Motion.fast),
+      curve: Motion.enter,
+      builder: (context, v, child) => Opacity(
+        opacity: v,
+        child: Transform.translate(offset: Offset(0, (1 - v) * Space.sm), child: child),
+      ),
+      child: child,
     );
   }
 }

@@ -42,6 +42,7 @@ void main() {
     test('$name: text on the filled surfaces', () {
       atLeast(4.5, 'onAccent', c.onAccent, 'accent', c.accent);
       atLeast(4.5, 'onBrand', c.onBrand, 'brand', c.brand);
+      atLeast(4.5, 'onBrandMuted', c.onBrandMuted, 'brand', c.brand);
       atLeast(4.5, 'onIntelligence', c.onIntelligence, 'intelligence', c.intelligence);
     });
 

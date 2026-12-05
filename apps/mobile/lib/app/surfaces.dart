@@ -356,3 +356,55 @@ class SheetHandle extends StatelessWidget {
     ),
   );
 }
+
+/// A round 44 px icon action on [AppColors.card] (a page header's add,
+/// privacy and settings buttons): 48 px tap target.
+class RoundIconButton extends StatelessWidget {
+  const RoundIconButton({super.key, required this.icon, required this.tooltip, this.onPressed});
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AppColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(left: Space.sm),
+      child: IconButton(
+        tooltip: tooltip,
+        onPressed: onPressed,
+        icon: Icon(icon, size: 22),
+        style: IconButton.styleFrom(
+          backgroundColor: c.card,
+          foregroundColor: c.text,
+          disabledBackgroundColor: c.card,
+          fixedSize: const Size.square(44),
+          minimumSize: const Size.square(44),
+          shape: const CircleBorder(),
+        ),
+      ),
+    );
+  }
+}
+
+/// A section heading on a page (guide §5: Manrope 20/600) with an optional
+/// action at the end ("See all").
+class SectionHeading extends StatelessWidget {
+  const SectionHeading(this.text, {super.key, this.action});
+  final String text;
+  final Widget? action;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(Space.xs, Space.section, 0, Space.xs),
+    child: SizedBox(
+      height: 40,
+      child: Row(
+        children: [
+          Expanded(child: Text(text, style: sectionHeadingStyle(context))),
+          ?action,
+        ],
+      ),
+    ),
+  );
+}

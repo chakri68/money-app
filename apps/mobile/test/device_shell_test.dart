@@ -57,9 +57,6 @@ class _Api extends CaptureApi {
 /// time in short windows, a frame after each, until no progress indicator is
 /// left and [until] (if given) is shown, capped. Never `pumpAndSettle` while
 /// a load's spinner animates: it would never settle.
-/// The transaction sheet's scrolling list.
-Finder _sheetList() => find.descendant(of: find.byType(TxnSheet), matching: find.byType(Scrollable)).first;
-
 Future<void> settleLoads(WidgetTester t, {Finder? until, int max = 250}) async {
   for (var i = 0; i < max; i++) {
     await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
@@ -69,6 +66,9 @@ Future<void> settleLoads(WidgetTester t, {Finder? until, int max = 250}) async {
   }
   await t.pumpAndSettle();
 }
+
+/// The transaction sheet's scrolling list.
+Finder _sheetList() => find.descendant(of: find.byType(TxnSheet), matching: find.byType(Scrollable)).first;
 
 /// Job status as the Kotlin side lists it: [listed] while a chained run
 /// waits or runs.

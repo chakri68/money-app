@@ -5,12 +5,12 @@ import '../../app/budgets.dart';
 import '../../app/insights.dart';
 import '../../app/theme.dart';
 
-/// A budget's colour: the accent on track, amber when near, the muted red
-/// when over.
+/// A budget's colour, a status (guide §4): `positive` on track, amber when
+/// near, the muted red when over (UI-2: on track was the accent).
 Color budgetColor(BuildContext context, BudgetState s) {
   final c = AppColors.of(context);
   return switch (toneOf(s)) {
-    BudgetTone.onTrack => c.accent,
+    BudgetTone.onTrack => c.positive,
     BudgetTone.near => c.attention,
     BudgetTone.over => c.negative,
   };
@@ -19,9 +19,23 @@ Color budgetColor(BuildContext context, BudgetState s) {
 /// A thin progress bar of spend against the limit, with a tick where an
 /// even pace would be by the end of today.
 class BudgetBar extends StatelessWidget {
-  const BudgetBar(this.state, {super.key, this.height = 6, this.marker = true});
+  const BudgetBar(
+    this.state, {
+    super.key,
+    this.height = 6,
+    this.marker = true,
+    this.fill,
+    this.track,
+    this.markerColor,
+  });
   final BudgetState state;
   final double height;
+
+  /// Colours on a coloured card (the pear budget card); default: the
+  /// budget's status colour on [AppColors.chart], a text-colour tick.
+  final Color? fill;
+  final Color? track;
+  final Color? markerColor;
 
   /// Show the "where today should be" tick.
   final bool marker;
@@ -30,7 +44,7 @@ class BudgetBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = AppColors.of(context);
     final s = state;
-    final fill = (s.spentMinor / s.limitMinor).clamp(0.0, 1.0);
+    final used = (s.spentMinor / s.limitMinor).clamp(0.0, 1.0);
     final pace = (s.onPaceMinor / s.limitMinor).clamp(0.0, 1.0);
     return Semantics(
       label: '${(s.spentMinor * 100 ~/ s.limitMinor)}% of the budget used',
@@ -44,13 +58,13 @@ class BudgetBar extends StatelessWidget {
               children: [
                 Container(
                   height: height,
-                  decoration: BoxDecoration(color: c.chart, borderRadius: BorderRadius.circular(Radii.pill)),
+                  decoration: BoxDecoration(color: track ?? c.chart, borderRadius: BorderRadius.circular(Radii.pill)),
                 ),
                 Container(
-                  width: w * fill,
+                  width: w * used,
                   height: height,
                   decoration: BoxDecoration(
-                    color: budgetColor(context, s),
+                    color: fill ?? budgetColor(context, s),
                     borderRadius: BorderRadius.circular(Radii.pill),
                   ),
                 ),
@@ -61,7 +75,7 @@ class BudgetBar extends StatelessWidget {
                     bottom: 0,
                     child: Container(
                       width: 2,
-                      decoration: BoxDecoration(color: c.text, borderRadius: BorderRadius.circular(Radii.pill)),
+                      decoration: BoxDecoration(color: markerColor ?? c.text, borderRadius: BorderRadius.circular(Radii.pill)),
                     ),
                   ),
               ],
@@ -168,6 +182,97 @@ class CategoryBudgetRow extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The overall monthly budget on Overview: a pear card ([AppColors.brand])
+/// with "Left to spend" and the limit, what is left large, an ink bar and
+/// one line "₹A spent · N% used · ₹P/day for D days". Over the limit it
+/// says so: "Over budget", "₹Z over", the bar full (insights' whole-rupee
+/// figures, [BudgetState.shown]).
+class BudgetHeroCard extends StatelessWidget {
+  const BudgetHeroCard(this.line, {super.key, this.onTap});
+  final BudgetLine line;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = AppColors.of(context);
+    final exact = line.state;
+    final s = exact.shown;
+    final ink = c.onBrand;
+    final soft = t.bodyMedium?.copyWith(color: c.onBrandMuted);
+    final small = t.bodySmall?.copyWith(color: ink);
+    final big = t.headlineMedium?.copyWith(fontSize: 30, color: ink, letterSpacing: -0.8, fontFeatures: tabularFigures);
+    final used = s.limitMinor <= 0 ? 0 : s.spentMinor * 100 ~/ s.limitMinor;
+    InlineSpan amount(int minor) => WidgetSpan(
+      alignment: PlaceholderAlignment.baseline,
+      baseline: TextBaseline.alphabetic,
+      child: Amount(minor, compact: true, style: small?.copyWith(fontWeight: FontWeight.w600)),
+    );
+    return Material(
+      key: const ValueKey('overview-budget'),
+      color: c.brand,
+      borderRadius: BorderRadius.circular(Radii.card),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(Space.xl),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(children: [
+                Expanded(child: Text(s.over ? 'Over budget' : 'Left to spend', style: soft)),
+                Text('of ', style: soft),
+                Amount(s.limitMinor, compact: true, style: soft),
+              ]),
+              const SizedBox(height: Space.xs),
+              if (s.over)
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.baseline,
+                  textBaseline: TextBaseline.alphabetic,
+                  children: [
+                    Amount(-s.leftMinor, compact: true, style: big),
+                    Text(' over', style: big?.copyWith(fontSize: 20, letterSpacing: 0)),
+                  ],
+                )
+              else
+                Amount(s.leftMinor, compact: true, style: big),
+              const SizedBox(height: Space.md),
+              BudgetBar(
+                exact,
+                height: 8,
+                fill: ink,
+                track: ink.withValues(alpha: 0.15),
+                // The tick shows on the ink fill (ahead of pace) or the track.
+                markerColor: exact.aheadOfPace ? c.brand : ink,
+              ),
+              const SizedBox(height: Space.xs),
+              Text.rich(
+                TextSpan(
+                  style: small,
+                  children: [
+                    amount(s.spentMinor),
+                    TextSpan(text: ' spent · $used% used'),
+                    if (!s.over && s.daysLeft > 1) ...[
+                      const TextSpan(text: ' · '),
+                      amount(s.perDayMinor),
+                      TextSpan(text: '/day for ${s.daysLeft} days'),
+                    ] else if (!s.over && s.daysLeft == 1)
+                      const TextSpan(text: ' · last day')
+                    else if (s.daysLeft > 0)
+                      TextSpan(text: ' · ${s.daysLeft} ${s.daysLeft == 1 ? 'day' : 'days'} left'),
+                  ],
+                ),
+                maxLines: 2,
+              ),
+            ],
+          ),
         ),
       ),
     );

@@ -79,11 +79,13 @@ void main() {
         review: s.review,
       );
       await show(t, OverviewPage(data: noCoverage));
+      expect(find.byKey(const ValueKey('overview-compare')), findsNothing, reason: 'no last month to compare with');
+      expect(find.text('Spent this month'), findsOneWidget);
+      // The list builds lazily: scroll down to the last section.
+      await t.scrollUntilVisible(find.text(splitsEmptyText), 200, scrollable: find.byType(Scrollable).first);
       expect(find.text('Coverage'), findsNothing);
       expect(find.text(splitsEmptyText), findsOneWidget);
-      expect(find.textContaining('% vs'), findsNothing, reason: 'no last month to compare with');
       expect(find.text('Nothing coming up that we know of.'), findsOneWidget);
-      expect(find.text('Spent this month'), findsOneWidget);
     });
 
     testWidgets('Overview: income minus spend is "Net this month", signed; never a budget\'s words', (t) async {
@@ -109,6 +111,7 @@ void main() {
 
       // Income above spend: a positive net.
       await show(t, OverviewPage(data: sampleSnapshot()));
+      await t.scrollUntilVisible(find.text('Net this month'), 200, scrollable: find.byType(Scrollable).first);
       expect(find.text('Net this month'), findsOneWidget);
       expect(find.textContaining('+₹'), findsWidgets);
     });
@@ -167,6 +170,43 @@ void main() {
         expect(toneOf(t.widget<BudgetBar>(find.byType(BudgetBar)).state), BudgetTone.over);
       });
 
+      testWidgets('no overall budget: no pear card, nothing says "Left to spend"', (t) async {
+        await show(
+          t,
+          OverviewPage(data: withBudgets(const [MonthlyBudget(category: 'food', limitMinor: 200000)]), onBudget: () {}),
+        );
+        expect(find.byType(BudgetHeroCard), findsNothing);
+        expect(find.text('Left to spend'), findsNothing);
+        expect(find.text('Over budget'), findsNothing);
+        final c = AppColors.of(t.element(find.text('Spent this month')));
+        final pear = find.byWidgetPredicate((w) => w is Material && w.color == c.brand);
+        expect(pear, findsNothing, reason: 'never a fake budget card');
+      });
+
+      testWidgets('the pear card: left to spend of the limit, spent, % used, per day for the days left', (t) async {
+        await show(t, OverviewPage(data: withBudgets(const [MonthlyBudget(limitMinor: 3200000)])));
+        final card = find.byType(BudgetHeroCard);
+        expect(find.descendant(of: card, matching: find.text('Left to spend')), findsOneWidget);
+        // ₹23,064 of ₹32,000 as shown: 72% used.
+        expect(find.descendant(of: card, matching: find.textContaining('spent · 72% used', findRichText: true)), findsOneWidget);
+        final m = t.widget<Material>(find.byKey(const ValueKey('overview-budget')));
+        expect(m.color, AppColors.of(t.element(card)).brand);
+      });
+
+      testWidgets('over budget says so: "Over budget", "₹Z over", more than 100% used, no per-day allowance', (t) async {
+        await show(t, OverviewPage(data: withBudgets(const [MonthlyBudget(limitMinor: 2200000)])));
+        final card = find.byType(BudgetHeroCard);
+        expect(find.descendant(of: card, matching: find.text('Over budget')), findsOneWidget);
+        expect(find.descendant(of: card, matching: find.text('Left to spend')), findsNothing);
+        expect(find.descendant(of: card, matching: find.text('₹1,064')), findsOneWidget);
+        expect(find.descendant(of: card, matching: find.text(' over')), findsOneWidget);
+        // ₹23,064 of ₹22,000: 104%, said rather than clipped at 100.
+        expect(find.descendant(of: card, matching: find.textContaining('104% used', findRichText: true)), findsOneWidget);
+        // No per-day allowance once over; the days still left are said.
+        expect(find.descendant(of: card, matching: find.textContaining('/day', findRichText: true)), findsNothing);
+        expect(find.descendant(of: card, matching: find.textContaining('7 days left', findRichText: true)), findsOneWidget);
+      });
+
       testWidgets('category budgets show as rows: "₹A of ₹B"', (t) async {
         await show(
           t,
@@ -190,6 +230,29 @@ void main() {
         final bar = t.widget<BudgetBar>(find.descendant(of: groceries, matching: find.byType(BudgetBar)));
         expect(toneOf(bar.state), BudgetTone.near, reason: '83%: past the 80% threshold');
       });
+    });
+
+    testWidgets('rows: a credit is positive with "+"; a card bill payment is muted with "⇄", never spend', (t) async {
+      final credit = Txn(at: DateTime(2026, 11, 24, 9), title: 'Refund', amountMinor: 120000, category: Category.income, credit: true);
+      final bill = Txn(
+        at: DateTime(2026, 11, 24, 8),
+        title: 'HDFC Credit Card',
+        amountMinor: 1234000,
+        category: Category.transfers,
+        transfer: true,
+      );
+      final spend = Txn(at: DateTime(2026, 11, 24, 7), title: 'Shop', amountMinor: 46000, category: Category.food);
+      await show(t, TransactionsPage(txns: [credit, bill, spend], now: DateTime(2026, 11, 24, 21)));
+      final c = AppColors.of(t.element(find.text('Refund')));
+      Color? colourOf(String text) => t.widget<Text>(find.text(text)).style?.color;
+      expect(colourOf('+₹1,200.00'), c.positive);
+      expect(colourOf('₹12,340.00'), c.muted);
+      expect(colourOf('⇄ '), c.muted);
+      expect(find.textContaining('Card bill'), findsOneWidget, reason: 'its second line says what it is');
+      expect(colourOf('₹460.00'), isNot(c.positive));
+      expect(colourOf('₹460.00'), isNot(c.muted));
+      // Rows sit on the page: no card per day.
+      expect(find.ancestor(of: find.text('Refund'), matching: find.byType(Surface)), findsNothing);
     });
 
     testWidgets('Activity hides the Split chip when nothing is split', (t) async {

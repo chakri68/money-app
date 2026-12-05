@@ -18,8 +18,21 @@ void main() {
     await open(t);
     expect(find.text('November'), findsOneWidget);
     expect(find.text('Spent this month'), findsOneWidget);
-    expect(find.text('Upcoming', skipOffstage: false), findsOneWidget);
-    expect(find.text('3 things to check', skipOffstage: false), findsOneWidget);
+    expect(find.text('3 things to look at', skipOffstage: false), findsOneWidget);
+    await t.scrollUntilVisible(find.text('Upcoming'), 300, scrollable: find.byType(Scrollable).first);
+    expect(find.text('Upcoming'), findsOneWidget);
+  });
+
+  testWidgets('Recent: "See all" switches to the Activity tab', (t) async {
+    await open(t);
+    expect(t.widget<FrostedNavBar>(find.byType(FrostedNavBar)).index, 0);
+    expect(find.text('Recent'), findsOneWidget);
+    await t.ensureVisible(find.byKey(const ValueKey('overview-see-all')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('overview-see-all')));
+    await t.pumpAndSettle();
+    expect(t.widget<FrostedNavBar>(find.byType(FrostedNavBar)).index, 1);
+    expect(find.widgetWithText(ChoiceChip, 'Spent'), findsOneWidget);
   });
 
   testWidgets('"See all" opens Activity; filters narrow the list', (t) async {
@@ -28,7 +41,9 @@ void main() {
     await t.drag(find.byType(Scrollable).first, const Offset(0, -800));
     await t.pumpAndSettle();
     // Recent's (Upcoming's opens Subscriptions).
-    await t.tap(find.text('See all').last);
+    await t.ensureVisible(find.byKey(const ValueKey('overview-see-all')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('overview-see-all')));
     await t.pumpAndSettle();
     expect(find.text('Today'), findsOneWidget);
 

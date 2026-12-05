@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'amount.dart';
 import 'links.dart';
+import 'motion.dart';
 import 'prefs.dart';
 import 'routes.dart';
 import 'security/privacy.dart';
@@ -71,13 +72,26 @@ class AppShell extends StatefulWidget {
   State<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends State<AppShell> {
+class _AppShellState extends State<AppShell> with SingleTickerProviderStateMixin {
   late int _index = widget.initialTab;
   late final ValueNotifier<bool> _privacy = switch (widget.prefs) {
     final prefs? => PrivacySwitch(prefs),
     null => ValueNotifier(false),
   };
-  late final List<Widget> _pages = widget.pages((i) => setState(() => _index = i));
+  late final List<Widget> _pages = widget.pages(_select);
+
+  /// The tab content fades in on a switch ([Motion.standard]; none with
+  /// reduced motion). Each tab keeps its state (IndexedStack).
+  late final _fade = AnimationController(vsync: this, value: 1);
+  late final _fadeIn = CurvedAnimation(parent: _fade, curve: Motion.enter);
+
+  void _select(int i) {
+    if (i == _index) return;
+    setState(() => _index = i);
+    _fade
+      ..duration = Motion.of(context, Motion.standard)
+      ..forward(from: 0);
+  }
 
   /// How far each tab's list is scrolled (the top bar frosts past its top).
   final _offset = <int, double>{};
@@ -104,6 +118,8 @@ class _AppShellState extends State<AppShell> {
   void dispose() {
     _links?.cancel();
     _privacy.dispose();
+    _fadeIn.dispose();
+    _fade.dispose();
     super.dispose();
   }
 
@@ -117,7 +133,7 @@ class _AppShellState extends State<AppShell> {
     if (!mounted || context == null || !context.mounted) return;
     Navigator.of(context).popUntil((r) => r.isFirst || r.settings.name == keepOnLink.name);
     final tab = tabOf(route);
-    if (tab != null && tab != _index) setState(() => _index = tab);
+    if (tab != null) _select(tab);
     await widget.onRoute?.call(context, route);
   }
 
@@ -147,7 +163,10 @@ class _AppShellState extends State<AppShell> {
             NotificationListener<ScrollNotification>(
               onNotification: _onScroll,
               // IndexedStack keeps each tab's state and scroll position.
-              child: IndexedStack(index: _index, children: _pages),
+              child: FadeTransition(
+                opacity: _fadeIn,
+                child: IndexedStack(index: _index, children: _pages),
+              ),
             ),
             Positioned(
               top: 0,
@@ -160,7 +179,7 @@ class _AppShellState extends State<AppShell> {
             ),
           ],
         ),
-        bottomNavigationBar: FrostedNavBar(index: _index, onSelect: (i) => setState(() => _index = i), items: _tabs),
+        bottomNavigationBar: FrostedNavBar(index: _index, onSelect: _select, items: _tabs),
       ),
     );
   }

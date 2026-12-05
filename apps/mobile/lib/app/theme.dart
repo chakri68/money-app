@@ -34,6 +34,7 @@ class AppColors extends ThemeExtension<AppColors> {
     required this.positive,
     required this.brand,
     required this.onBrand,
+    required this.onBrandMuted,
     required this.intelligence,
     required this.onIntelligence,
     required this.chart,
@@ -94,6 +95,9 @@ class AppColors extends ThemeExtension<AppColors> {
   final Color brand;
   final Color onBrand;
 
+  /// Secondary text on [brand] ("Left to spend", "of ₹X").
+  final Color onBrandMuted;
+
   /// Lavender: the model's suggestions, Ask. A surface; text on it is
   /// [onIntelligence].
   final Color intelligence;
@@ -131,6 +135,7 @@ class AppColors extends ThemeExtension<AppColors> {
     positive: Color(0xFFB9D4AD),
     brand: Color(0xFFDDF58A),
     onBrand: Color(0xFF202A20),
+    onBrandMuted: Color(0xFF3D4A3B),
     intelligence: Color(0xFFBDB1E1),
     onIntelligence: Color(0xFF202A20),
     chart: Color(0xFF364238),
@@ -159,6 +164,7 @@ class AppColors extends ThemeExtension<AppColors> {
     positive: Color(0xFF366640),
     brand: Color(0xFFDDF58A),
     onBrand: Color(0xFF202A20),
+    onBrandMuted: Color(0xFF3D4A3B),
     intelligence: Color(0xFFBDB1E1),
     onIntelligence: Color(0xFF202A20),
     chart: Color(0xFFDDE1D0),
@@ -218,6 +224,7 @@ class AppColors extends ThemeExtension<AppColors> {
       positive: l(positive, other.positive),
       brand: l(brand, other.brand),
       onBrand: l(onBrand, other.onBrand),
+      onBrandMuted: l(onBrandMuted, other.onBrandMuted),
       intelligence: l(intelligence, other.intelligence),
       onIntelligence: l(onIntelligence, other.onIntelligence),
       chart: l(chart, other.chart),
@@ -237,7 +244,7 @@ class AppColors extends ThemeExtension<AppColors> {
 /// category dots, bar segments, icon tints and field highlights only.
 abstract final class CategoryColors {
   static const food = Color(0xFFB5602F);
-  static const foodDark = Color(0xFFE9AE85);
+  static const foodDark = Color(0xFFE8A47C);
   static const groceries = Color(0xFF6B7A1E);
   // Groceries and subscriptions in dark: a muted khaki-pear and a dusty
   // violet, so neither reads as the brand/action pear or the model's
@@ -282,7 +289,16 @@ abstract final class Space {
 /// Corner radii.
 abstract final class Radii {
   static const card = 24.0;
+
+  /// The Overview hero cards' sibling rows (the review nudge).
+  static const row = 20.0;
   static const tile = 16.0;
+
+  /// A 44 px row avatar (rounded square); scale with its size.
+  static const avatar = 14.0;
+
+  /// A daily spend bar's top corners.
+  static const bar = 6.0;
   static const sheet = 28.0;
   static const pill = 999.0;
 }
@@ -301,7 +317,7 @@ EdgeInsets pagePadding(BuildContext context, {double top = Space.sm}) {
 }
 
 /// A list row's amount (Activity, Review): one size everywhere.
-TextStyle rowAmountStyle(BuildContext context) => Theme.of(context).textTheme.titleSmall!.copyWith(fontSize: 15);
+TextStyle rowAmountStyle(BuildContext context) => Theme.of(context).textTheme.titleSmall!.copyWith(fontSize: 16);
 
 /// Tabular figures so amounts line up (both bundled fonts have `tnum`).
 const tabularFigures = [FontFeature.tabularFigures()];
@@ -323,6 +339,14 @@ TextStyle heroAmountStyle(BuildContext context, {double size = 44}) => Theme.of(
       height: 1.05,
       fontFeatures: proportionalFigures,
     );
+
+/// A section heading on a page ("Recent", "Upcoming"): Manrope 20/600.
+TextStyle sectionHeadingStyle(BuildContext context) =>
+    Theme.of(context).textTheme.titleLarge!.copyWith(fontSize: 20, height: 28 / 20, fontWeight: FontWeight.w600);
+
+/// The `money.` wordmark: Manrope 800, lowercase with its period.
+TextStyle wordmarkStyle(BuildContext context) =>
+    Theme.of(context).textTheme.titleLarge!.copyWith(fontSize: 24, fontWeight: FontWeight.w800, letterSpacing: -0.5);
 
 /// A small muted label over a figure ("Spent this month").
 TextStyle labelStyle(BuildContext context) =>

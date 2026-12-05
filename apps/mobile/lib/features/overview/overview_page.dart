@@ -5,6 +5,8 @@ import 'package:flutter/foundation.dart' show listEquals;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'package:money_domain/money_domain.dart' show formatInr;
+
 import '../../app/amount.dart';
 import '../../app/budgets.dart';
 import '../../app/card_bills.dart';
@@ -198,7 +200,8 @@ class OverviewPage extends StatelessWidget {
         if (total case final b?) ...[
           const SizedBox(height: Space.xxl),
           BudgetHeroCard(b, onTap: onBudget),
-        ] else if (onBudget != null)
+        ] else if (onBudget != null) ...[
+          const SizedBox(height: Space.md),
           Align(
             alignment: Alignment.centerLeft,
             child: TextButton.icon(
@@ -209,6 +212,7 @@ class OverviewPage extends StatelessWidget {
               label: const Text('Set a budget'),
             ),
           ),
+        ],
         if (onAsk != null) ...[
           const SizedBox(height: Space.xxl),
           AskCard(onTap: onAsk!),
@@ -373,10 +377,10 @@ class AskCard extends StatelessWidget {
           child: Row(
             children: [
               Container(
-                width: 26,
-                height: 26,
+                width: Sizes.mark,
+                height: Sizes.mark,
                 decoration: BoxDecoration(color: c.intelligence, shape: BoxShape.circle),
-                child: Icon(Icons.auto_awesome, size: 14, color: c.onIntelligence),
+                child: Icon(Icons.auto_awesome, size: Sizes.markIcon, color: c.onIntelligence),
               ),
               const SizedBox(width: Space.md),
               Expanded(
@@ -416,7 +420,7 @@ class _SpendSummary extends StatelessWidget {
             // The period as a label: there is no period picker (yet).
             Container(
               key: const ValueKey('overview-period'),
-              padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: 6),
+              padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.tight),
               decoration: ShapeDecoration(color: c.card, shape: const StadiumBorder()),
               child: Text(monthName(data.month), style: t.bodySmall),
             ),
@@ -474,24 +478,53 @@ class ComparisonLine extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final c = AppColors.of(context);
-    final (text, color) = switch (pct) {
-      < 0 => ('↘ ${-pct}% less than this time in $against', c.positive),
-      > 0 => ('↗ $pct% more than this time in $against', c.muted),
-      _ => ('The same as this time in $against', c.muted),
+    // Rounded to a whole percent: 0 is "about" the same, not equal.
+    final (said, color) = switch (pct) {
+      < 0 => ('${-pct}% less than this time in $against', c.positive),
+      > 0 => ('$pct% more than this time in $against', c.muted),
+      _ => ('About the same as this time in $against', c.muted),
     };
-    return Text(
-      text,
-      key: const ValueKey('overview-compare'),
-      style: t.bodyMedium?.copyWith(color: color, fontFeatures: tabularFigures),
+    final arrow = switch (pct) {
+      < 0 => '↘ ',
+      > 0 => '↗ ',
+      _ => '',
+    };
+    // Read without the arrow ("south east arrow …").
+    return Semantics(
+      label: said,
+      child: ExcludeSemantics(
+        child: Text(
+          '$arrow$said',
+          key: const ValueKey('overview-compare'),
+          style: t.bodyMedium?.copyWith(color: color, fontFeatures: tabularFigures),
+        ),
+      ),
     );
   }
 }
 
+/// Where Overview's daily bars sit: [days] slots (the month's days, at least
+/// 14) across [width], so bars keep their width and place all month and
+/// day 1 is one narrow bar at the left. Slot `d` starts at `d * (bar + gap)`.
+({double bar, double gap}) dailyBarLayout(int days, double width) {
+  final slots = math.max(days, 14);
+  final gap = math.min(Space.tight, width / slots / 4);
+  return (bar: (width - gap * (slots - 1)) / slots, gap: gap);
+}
+
+/// Each value as a share of the highest (0..1); all zero: zeros.
+List<double> _shares(List<int> values) {
+  final top = values.fold<int>(0, math.max);
+  return [for (final v in values) top <= 0 ? 0.0 : v / top];
+}
+
 /// One rounded bar per day so far this month (today's in the accent, the
-/// rest quiet), with the first day, the middle and today under it. Bar
-/// heights move to new data over [Motion.data].
+/// rest quiet) in the month's day slots, with the first day, the middle and
+/// today under their bars. Bar heights move to new data over [Motion.data],
+/// from wherever they are drawn. Screen readers get the range, the highest
+/// day and today (amounts only when privacy mode is off).
 class DailyChart extends StatefulWidget {
-  const DailyChart({super.key, required this.values, required this.month, this.height = 96});
+  const DailyChart({super.key, required this.values, required this.month, this.height = Sizes.chart});
   final List<int> values;
   final DateTime month;
   final double height;
@@ -502,13 +535,24 @@ class DailyChart extends StatefulWidget {
 
 class _DailyChartState extends State<DailyChart> with SingleTickerProviderStateMixin {
   late final _move = AnimationController(vsync: this, value: 1);
-  List<int> _from = const [];
+  List<double> _from = const [];
+  late List<double> _to = _shares(widget.values);
+
+  /// The heights drawn now (shares of the chart's height).
+  List<double> _current() {
+    final t = Motion.move.transform(_move.value);
+    return [
+      for (var d = 0; d < _to.length; d++) lerpDouble(d < _from.length ? _from[d] : 0, _to[d], t)!,
+    ];
+  }
 
   @override
   void didUpdateWidget(DailyChart old) {
     super.didUpdateWidget(old);
     if (!listEquals(old.values, widget.values)) {
-      _from = old.values;
+      // From what is on screen, also mid-animation.
+      _from = _current();
+      _to = _shares(widget.values);
       _move
         ..duration = Motion.of(context, Motion.data)
         ..forward(from: 0);
@@ -521,86 +565,135 @@ class _DailyChartState extends State<DailyChart> with SingleTickerProviderStateM
     super.dispose();
   }
 
+  String _semantics(BuildContext context) {
+    final v = widget.values;
+    final name = monthName(widget.month);
+    final n = v.length;
+    if (n == 0) return 'Spend per day: no days yet this month';
+    final hidden = PrivacyMode.of(context)?.value ?? false;
+    String money(int minor) => formatInr(minor).replaceFirst(RegExp(r'\.\d\d$'), '');
+    final range = n == 1 ? '1 $name' : '1 to $n $name';
+    final top = v.fold<int>(0, math.max);
+    if (top <= 0) return 'Spend per day, $range: nothing spent yet';
+    final topDay = v.indexOf(top) + 1;
+    return [
+      'Spend per day, $range',
+      hidden ? 'Highest on $topDay $name' : 'Highest on $topDay $name, ${money(top)}',
+      if (!hidden) 'Today ${money(v.last)}',
+    ].join('. ');
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final c = AppColors.of(context);
     final n = widget.values.length;
-    final label = t.labelSmall?.copyWith(color: c.muted, fontWeight: FontWeight.w400);
-    final month = monthName(widget.month).substring(0, 3);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Semantics(
-          label: 'Spend per day this month',
-          child: SizedBox(
-            height: widget.height,
-            child: AnimatedBuilder(
-              animation: _move,
-              builder: (context, _) => CustomPaint(
-                size: Size.infinite,
-                painter: _DailyBars(
-                  widget.values,
-                  from: _from,
-                  t: Motion.move.transform(_move.value),
-                  color: c.accent,
-                  muted: c.chart,
-                ),
+    final label = t.labelSmall!.copyWith(color: c.muted, fontWeight: FontWeight.w400);
+    final scaler = MediaQuery.textScalerOf(context);
+    final labelHeight = (TextPainter(
+      text: TextSpan(text: '1', style: label),
+      textDirection: TextDirection.ltr,
+      textScaler: scaler,
+    )..layout()).height;
+    final short = monthName(widget.month).substring(0, 3);
+    return Semantics(
+      label: _semantics(context),
+      child: ExcludeSemantics(
+        child: SizedBox(
+          height: widget.height + Space.sm + labelHeight,
+          child: AnimatedBuilder(
+            animation: _move,
+            builder: (context, _) => CustomPaint(
+              size: Size.infinite,
+              painter: DailyBarsPainter(
+                _current(),
+                days: DateUtils.getDaysInMonth(widget.month.year, widget.month.month),
+                chartHeight: widget.height,
+                color: c.accent,
+                muted: c.chart,
+                labels: [
+                  if (n >= 1) (0, '1 $short'),
+                  if (n >= 3) ((n - 1) ~/ 2, '${(n + 1) ~/ 2}'),
+                  if (n >= 2) (n - 1, '$n'),
+                ],
+                labelStyle: label,
+                scaler: scaler,
               ),
             ),
           ),
         ),
-        const SizedBox(height: Space.sm),
-        if (n > 0)
-          Row(
-            mainAxisAlignment: n == 1 ? MainAxisAlignment.start : MainAxisAlignment.spaceBetween,
-            children: [
-              Text('1 $month', style: label),
-              if (n >= 3) Text('${(n + 1) ~/ 2}', style: label),
-              if (n >= 2) Text('$n', style: label),
-            ],
-          ),
-      ],
+      ),
     );
   }
 }
 
-/// The bars: rounded tops ([Radii.bar]), today's in [color]; heights
-/// between [from] and [values] at [t] (0..1).
-class _DailyBars extends CustomPainter {
-  _DailyBars(this.values, {required this.from, required this.t, required this.color, required this.muted});
-  final List<int> values;
-  final List<int> from;
-  final double t;
+/// The bars ([dailyBarLayout]; rounded, [Radii.bar]), today's (the last) in
+/// [color], and each label centred under its bar, kept inside the chart; a
+/// label that would touch the one before it is left out.
+class DailyBarsPainter extends CustomPainter {
+  @visibleForTesting
+  DailyBarsPainter(
+    this.heights, {
+    required this.days,
+    required this.chartHeight,
+    required this.color,
+    required this.muted,
+    required this.labels,
+    required this.labelStyle,
+    required this.scaler,
+  });
+
+  /// Shares of [chartHeight], one per day so far.
+  final List<double> heights;
+  final int days;
+  final double chartHeight;
   final Color color;
   final Color muted;
+  final List<(int, String)> labels;
+  final TextStyle labelStyle;
+  final TextScaler scaler;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final n = values.length;
+    final n = heights.length;
     if (n == 0) return;
-    double heightOf(List<int> vs, int d) {
-      final maxV = vs.fold<int>(1, math.max);
-      return d < vs.length ? math.max(4.0, vs[d] / maxV * size.height) : 4.0;
-    }
-
-    // Bars and gaps share the width; a gap is a third of a bar, at most 7.
-    final gap = math.min(7.0, size.width / n / 4);
-    final w = (size.width - gap * (n - 1)) / n;
-    final r = Radius.circular(math.min(Radii.bar, w / 2));
+    final (:bar, :gap) = dailyBarLayout(days, size.width);
+    final r = Radius.circular(math.min(Radii.bar, bar / 2));
+    double centre(int d) => d * (bar + gap) + bar / 2;
     for (var d = 0; d < n; d++) {
-      final h = from.isEmpty || t >= 1 ? heightOf(values, d) : lerpDouble(heightOf(from, d), heightOf(values, d), t)!;
-      final x = d * (w + gap);
+      final h = math.max(Space.xs, heights[d] * chartHeight);
       canvas.drawRRect(
-        RRect.fromRectAndCorners(Rect.fromLTWH(x, size.height - h, w, h), topLeft: r, topRight: r, bottomLeft: r, bottomRight: r),
+        RRect.fromRectAndRadius(Rect.fromLTWH(d * (bar + gap), chartHeight - h, bar, h), r),
         Paint()..color = d == n - 1 ? color : muted,
       );
+    }
+    var right = double.negativeInfinity;
+    for (final (d, text) in labels) {
+      final p = TextPainter(
+        text: TextSpan(text: text, style: labelStyle),
+        textDirection: TextDirection.ltr,
+        textScaler: scaler,
+      )..layout();
+      // The first label starts at the left edge, the others centre on their bar.
+      final x = (d == 0 ? 0.0 : centre(d) - p.width / 2).clamp(0.0, math.max(0.0, size.width - p.width)).toDouble();
+      if (x < right + Space.sm) {
+        p.dispose();
+        continue;
+      }
+      p.paint(canvas, Offset(x, chartHeight + Space.sm));
+      right = x + p.width;
+      p.dispose();
     }
   }
 
   @override
-  bool shouldRepaint(_DailyBars old) =>
-      old.values != values || old.t != t || old.color != color || old.muted != muted;
+  bool shouldRepaint(DailyBarsPainter old) =>
+      !listEquals(old.heights, heights) ||
+      old.days != days ||
+      old.color != color ||
+      old.muted != muted ||
+      old.labelStyle != labelStyle ||
+      old.scaler != scaler;
 }
 
 /// Where this month's spend went: a stacked bar and the top categories.
@@ -750,11 +843,11 @@ class _ReviewNudge extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: Space.lg + 2, vertical: Space.lg),
+          padding: const EdgeInsets.all(Space.lg),
           child: Row(children: [
             Expanded(child: Text('$count ${count == 1 ? 'thing' : 'things'} to look at', style: t.bodyLarge)),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+              padding: const EdgeInsets.symmetric(horizontal: Space.md, vertical: Space.xs),
               decoration: ShapeDecoration(color: c.intelligence, shape: const StadiumBorder()),
               child: Text('Review', style: t.labelMedium?.copyWith(color: c.onIntelligence, fontWeight: FontWeight.w600)),
             ),

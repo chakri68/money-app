@@ -449,7 +449,16 @@ class _PreviewAppState extends State<PreviewApp> {
             Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: _phoneWidth),
-                child: LockGate(lock: _lock, child: child!),
+                // ?text=2: a larger text size, as a phone's font setting would.
+                child: MediaQuery(
+                  data: MediaQuery.of(context).copyWith(
+                    textScaler: switch (double.tryParse(Uri.base.queryParameters['text'] ?? '')) {
+                      final f? when f > 0 => TextScaler.linear(f),
+                      _ => MediaQuery.textScalerOf(context),
+                    },
+                  ),
+                  child: LockGate(lock: _lock, child: child!),
+                ),
               ),
             ),
             if (MediaQuery.sizeOf(context).width > _phoneWidth + 64)

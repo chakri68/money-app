@@ -7,26 +7,51 @@ import '../../app/theme.dart';
 String hhmm(DateTime t) => '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 
 /// Category badge: the category icon on a rounded square tinted with its
-/// colour (radius [Radii.avatar] at 44 px, scaled with [size]).
+/// colour (radius [Radii.avatar] at [Sizes.avatar], scaled with [size]).
+/// "Other" has no telling icon: with [initial] (a payee's first letter) it
+/// shows that instead.
 class CategoryBadge extends StatelessWidget {
-  const CategoryBadge(this.category, {super.key, this.size = 44});
+  const CategoryBadge(this.category, {super.key, this.size = Sizes.avatar, this.initial});
   final Category category;
   final double size;
+
+  /// Shown for [Category.other] instead of its "…" icon.
+  final String? initial;
 
   @override
   Widget build(BuildContext context) {
     final c = AppColors.of(context);
     final color = category.colorIn(context);
+    final letter = category == Category.other ? initial : null;
     return Container(
       width: size,
       height: size,
+      alignment: Alignment.center,
       decoration: BoxDecoration(
         color: c.tint(color),
-        borderRadius: BorderRadius.circular(Radii.avatar * size / 44),
+        borderRadius: BorderRadius.circular(Radii.avatar * size / Sizes.avatar),
       ),
-      child: Icon(category.icon, size: size * 0.48, color: color),
+      child: letter == null
+          ? Icon(category.icon, size: size * 0.48, color: color)
+          : ExcludeSemantics(
+              child: Text(
+                letter,
+                style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                  fontSize: size * 0.4,
+                  height: 1,
+                  fontWeight: FontWeight.w800,
+                  color: color,
+                ),
+              ),
+            ),
     );
   }
+}
+
+/// The first letter of [name], upper case, for a badge (empty: null).
+String? initialOf(String name) {
+  final t = name.trim();
+  return t.isEmpty ? null : t.characters.first.toUpperCase();
 }
 
 /// One transaction in a list (Activity, Overview's Recent, Ask), straight on
@@ -62,8 +87,8 @@ class TxnRow extends StatelessWidget {
         padding: const EdgeInsets.symmetric(vertical: Space.md),
         child: Row(
           children: [
-            CategoryBadge(txn.category),
-            const SizedBox(width: Space.md + 2),
+            CategoryBadge(txn.category, initial: initialOf(txn.title)),
+            const SizedBox(width: Space.md),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -75,28 +100,31 @@ class TxnRow extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                   ),
                   const SizedBox(height: Space.xxs),
-                  Row(children: [
-                    Flexible(child: Text(meta, style: secondary, maxLines: 1, overflow: TextOverflow.ellipsis)),
-                    if (txn.splitWith.isNotEmpty) ...[
-                      const SizedBox(width: 6),
-                      Semantics(
-                        label: 'Split with ${txn.splitWith.length} people',
-                        child: ExcludeSemantics(
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.call_split, size: 14, color: c.muted),
-                              Text(' ${txn.splitWith.length + 1}', style: t.labelSmall?.copyWith(color: c.muted)),
-                            ],
+                  // One line that ellipsizes at any text size: the meta, the
+                  // split count and how it was read, inline.
+                  Text.rich(
+                    TextSpan(
+                      style: secondary,
+                      children: [
+                        TextSpan(text: meta),
+                        if (txn.splitWith.isNotEmpty) ...[
+                          const TextSpan(text: '  '),
+                          _icon(Icons.call_split, c.muted),
+                          TextSpan(
+                            text: ' ${txn.splitWith.length + 1}',
+                            semanticsLabel: ', split with ${txn.splitWith.length} people',
                           ),
-                        ),
-                      ),
-                    ],
-                    if (txn.source != TxnSource.rule) ...[
-                      const SizedBox(width: 6),
-                      _SourceTag(txn.source),
-                    ],
-                  ]),
+                        ],
+                        if (txn.source != TxnSource.rule) ...[
+                          const TextSpan(text: '  '),
+                          _icon(_sourceOf(txn.source).$1, c.muted),
+                          TextSpan(text: ' ${_sourceOf(txn.source).$2}'),
+                        ],
+                      ],
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ],
               ),
             ),
@@ -122,26 +150,17 @@ class TxnRow extends StatelessWidget {
   }
 }
 
-/// How a payment was read, quietly at the end of its row's second line.
-class _SourceTag extends StatelessWidget {
-  const _SourceTag(this.source);
-  final TxnSource source;
+/// A small icon inline in a row's second line.
+InlineSpan _icon(IconData icon, Color color) => WidgetSpan(
+  alignment: PlaceholderAlignment.middle,
+  child: ExcludeSemantics(child: Icon(icon, size: Sizes.markIcon - 2, color: color)),
+);
 
-  @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context).textTheme;
-    final muted = AppColors.of(context).muted;
-    final (icon, label) = switch (source) {
-      TxnSource.ai => (Icons.auto_awesome, 'AI'),
-      TxnSource.manual => (Icons.edit, 'Manual'),
-      TxnSource.statement => (Icons.description_outlined, 'Statement'),
-      TxnSource.rule => (Icons.check, 'Format'),
-      TxnSource.parser => (Icons.text_snippet_outlined, 'Parser'),
-    };
-    return Row(mainAxisSize: MainAxisSize.min, children: [
-      Icon(icon, size: 11, color: muted),
-      const SizedBox(width: 2),
-      Text(label, style: t.labelSmall?.copyWith(color: muted)),
-    ]);
-  }
-}
+/// How a payment was read, quietly at the end of its row's second line.
+(IconData, String) _sourceOf(TxnSource source) => switch (source) {
+  TxnSource.ai => (Icons.auto_awesome, 'AI'),
+  TxnSource.manual => (Icons.edit, 'Manual'),
+  TxnSource.statement => (Icons.description_outlined, 'Statement'),
+  TxnSource.rule => (Icons.check, 'Format'),
+  TxnSource.parser => (Icons.text_snippet_outlined, 'Parser'),
+};

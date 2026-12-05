@@ -139,8 +139,10 @@ class TopBar extends StatelessWidget {
                 ),
               ),
             ),
-            if (actions.isNotEmpty) ...[...actions, const SizedBox(width: Space.xs)]
-            else
+            if (actions.isNotEmpty) ...[
+              ...actions,
+              const SizedBox(width: Space.xs),
+            ] else
               SizedBox(width: leading == null ? Space.page : 56),
           ],
         ),
@@ -232,11 +234,15 @@ class FrostedNavBar extends StatelessWidget {
                                     color: i == index ? c.onAccentSoft : c.muted,
                                   ),
                                   const SizedBox(height: 2),
-                                  Text(
-                                    label,
-                                    style: t.labelSmall?.copyWith(
-                                      color: i == index ? c.onAccentSoft : c.muted,
-                                      fontWeight: i == index ? FontWeight.w700 : FontWeight.w500,
+                                  // One line at any text size: shrinks rather than wraps.
+                                  FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: Text(
+                                      label,
+                                      style: t.labelSmall?.copyWith(
+                                        color: i == index ? c.onAccentSoft : c.muted,
+                                        fontWeight: i == index ? FontWeight.w700 : FontWeight.w500,
+                                      ),
                                     ),
                                   ),
                                 ],
@@ -378,8 +384,8 @@ class RoundIconButton extends StatelessWidget {
           backgroundColor: c.card,
           foregroundColor: c.text,
           disabledBackgroundColor: c.card,
-          fixedSize: const Size.square(44),
-          minimumSize: const Size.square(44),
+          fixedSize: const Size.square(Sizes.control),
+          minimumSize: const Size.square(Sizes.control),
           shape: const CircleBorder(),
         ),
       ),
@@ -397,8 +403,9 @@ class SectionHeading extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.fromLTRB(Space.xs, Space.section, 0, Space.xs),
-    child: SizedBox(
-      height: 40,
+    // At least a tap target tall; grows with large text, never clips.
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: Sizes.target),
       child: Row(
         children: [
           Expanded(child: Text(text, style: sectionHeadingStyle(context))),

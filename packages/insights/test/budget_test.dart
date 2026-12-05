@@ -25,6 +25,16 @@ void main() {
     expect(b.crossed, [80, 100]);
   });
 
+  test('usedPercent: floored, above 100 when over, and of the shown figures on shown', () {
+    expect(budgetState(period: dec, limitMinor: 1000000, spentMinor: 850000, now: DateTime(2026, 12, 22)).usedPercent, 85);
+    expect(budgetState(period: dec, limitMinor: 1000000, spentMinor: 719999, now: DateTime(2026, 12, 22)).usedPercent, 71);
+    expect(budgetState(period: dec, limitMinor: 2200000, spentMinor: 2306450, now: DateTime(2026, 12, 22)).usedPercent, 104);
+    // A limit with paise: the exact and the shown percent can differ; screens use shown.
+    final b = budgetState(period: dec, limitMinor: 10099, spentMinor: 7250, now: DateTime(2026, 12, 22));
+    expect(b.usedPercent, 71, reason: '7250 / 10099 = 71.79%');
+    expect(b.shown.usedPercent, 72, reason: '₹72 of ₹100 as shown');
+  });
+
   test('exactly at a threshold crosses it (exact paise, no floats)', () {
     expect(budgetState(period: dec, limitMinor: 1001, spentMinor: 800, now: DateTime(2026, 12)).crossed, isEmpty);
     expect(budgetState(period: dec, limitMinor: 1000, spentMinor: 800, now: DateTime(2026, 12)).crossed, [80]);

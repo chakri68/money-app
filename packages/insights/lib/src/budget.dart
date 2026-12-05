@@ -39,6 +39,11 @@ final class BudgetState {
 
   bool get over => spentMinor > limitMinor;
 
+  /// Spend as a whole percent of the limit, floored; above 100 when over
+  /// (never clipped). On [shown] it is the percent of the figures on
+  /// screen. 0 for a limit of 0 or less.
+  int get usedPercent => limitMinor <= 0 ? 0 : spentMinor * 100 ~/ limitMinor;
+
   /// Spent more than [onPaceMinor]: at this rate the limit runs out early.
   bool get aheadOfPace => spentMinor > onPaceMinor;
 

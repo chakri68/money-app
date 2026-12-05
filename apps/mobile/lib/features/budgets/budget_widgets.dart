@@ -47,7 +47,8 @@ class BudgetBar extends StatelessWidget {
     final used = (s.spentMinor / s.limitMinor).clamp(0.0, 1.0);
     final pace = (s.onPaceMinor / s.limitMinor).clamp(0.0, 1.0);
     return Semantics(
-      label: '${(s.spentMinor * 100 ~/ s.limitMinor)}% of the budget used',
+      // The percent of the figures on screen (insights, as the cards say it).
+      label: '${s.shown.usedPercent}% of the budget used',
       child: SizedBox(
         height: height + (marker ? Space.xs * 2 : 0),
         child: LayoutBuilder(
@@ -75,7 +76,10 @@ class BudgetBar extends StatelessWidget {
                     bottom: 0,
                     child: Container(
                       width: 2,
-                      decoration: BoxDecoration(color: markerColor ?? c.text, borderRadius: BorderRadius.circular(Radii.pill)),
+                      decoration: BoxDecoration(
+                        color: markerColor ?? c.text,
+                        borderRadius: BorderRadius.circular(Radii.pill),
+                      ),
                     ),
                   ),
               ],
@@ -100,15 +104,29 @@ class BudgetSummary extends StatelessWidget {
     final base = style ?? Theme.of(context).textTheme.bodyMedium!;
     // Whole-rupee figures that add up with the spend shown above (insights).
     final s = state.shown;
+    // The paragraph scales a WidgetSpan with the text size, so the amount
+    // inside is not scaled again (it would be twice the size at large text).
     InlineSpan amount(int minor, {Color? color}) => WidgetSpan(
       alignment: PlaceholderAlignment.baseline,
       baseline: TextBaseline.alphabetic,
-      child: Amount(minor, compact: true, style: base.copyWith(fontWeight: FontWeight.w600, color: color)),
+      child: MediaQuery.withNoTextScaling(
+        child: Amount(
+          minor,
+          compact: true,
+          style: base.copyWith(fontWeight: FontWeight.w600, color: color),
+        ),
+      ),
     );
     final muted = base.copyWith(color: c.muted);
     final List<InlineSpan> spans;
     if (s.over) {
-      spans = [amount(-s.leftMinor, color: c.negative), TextSpan(text: ' over', style: base.copyWith(color: c.negative))];
+      spans = [
+        amount(-s.leftMinor, color: c.negative),
+        TextSpan(
+          text: ' over',
+          style: base.copyWith(color: c.negative),
+        ),
+      ];
     } else if (s.daysLeft <= 0) {
       spans = [amount(s.leftMinor), TextSpan(text: ' left', style: muted)];
     } else {
@@ -208,11 +226,13 @@ class BudgetHeroCard extends StatelessWidget {
     final soft = t.bodyMedium?.copyWith(color: c.onBrandMuted);
     final small = t.bodySmall?.copyWith(color: ink);
     final big = t.headlineMedium?.copyWith(fontSize: 30, color: ink, letterSpacing: -0.8, fontFeatures: tabularFigures);
-    final used = s.limitMinor <= 0 ? 0 : s.spentMinor * 100 ~/ s.limitMinor;
+    final used = s.usedPercent;
     InlineSpan amount(int minor) => WidgetSpan(
       alignment: PlaceholderAlignment.baseline,
       baseline: TextBaseline.alphabetic,
-      child: Amount(minor, compact: true, style: small?.copyWith(fontWeight: FontWeight.w600)),
+      child: MediaQuery.withNoTextScaling(
+        child: Amount(minor, compact: true, style: small?.copyWith(fontWeight: FontWeight.w600)),
+      ),
     );
     return Material(
       key: const ValueKey('overview-budget'),
@@ -226,16 +246,54 @@ class BudgetHeroCard extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(children: [
-                Expanded(child: Text(s.over ? 'Over budget' : 'Left to spend', style: soft)),
-                Text('of ', style: soft),
-                Amount(s.limitMinor, compact: true, style: soft),
-              ]),
+              // Wraps at large text rather than clipping.
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                runSpacing: Space.xs,
+                children: [
+                  if (s.over)
+                    // A status in colour as well as words (guide §4): a solid
+                    // alert chip on the pear.
+                    Container(
+                      key: const ValueKey('overview-budget-over'),
+                      padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.xxs),
+                      decoration: ShapeDecoration(color: c.brandAlert, shape: const StadiumBorder()),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.warning_amber_rounded, size: Sizes.markIcon, color: c.onBrandAlert),
+                          const SizedBox(width: Space.xs),
+                          Flexible(
+                            child: Text(
+                              'Over budget',
+                              style: soft?.copyWith(color: c.onBrandAlert, fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  else
+                    Text('Left to spend', style: soft),
+                  Text.rich(
+                    TextSpan(
+                      style: soft,
+                      children: [
+                        const TextSpan(text: 'of '),
+                        WidgetSpan(
+                          alignment: PlaceholderAlignment.baseline,
+                          baseline: TextBaseline.alphabetic,
+                          child: MediaQuery.withNoTextScaling(child: Amount(s.limitMinor, compact: true, style: soft)),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
               const SizedBox(height: Space.xs),
               if (s.over)
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                  textBaseline: TextBaseline.alphabetic,
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.end,
                   children: [
                     Amount(-s.leftMinor, compact: true, style: big),
                     Text(' over', style: big?.copyWith(fontSize: 20, letterSpacing: 0)),
@@ -269,7 +327,7 @@ class BudgetHeroCard extends StatelessWidget {
                       TextSpan(text: ' · ${s.daysLeft} ${s.daysLeft == 1 ? 'day' : 'days'} left'),
                   ],
                 ),
-                maxLines: 2,
+                // Wraps at any text size: the per-day figure is never cut.
               ),
             ],
           ),

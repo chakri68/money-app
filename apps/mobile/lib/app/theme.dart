@@ -35,6 +35,8 @@ class AppColors extends ThemeExtension<AppColors> {
     required this.brand,
     required this.onBrand,
     required this.onBrandMuted,
+    required this.brandAlert,
+    required this.onBrandAlert,
     required this.intelligence,
     required this.onIntelligence,
     required this.chart,
@@ -98,6 +100,11 @@ class AppColors extends ThemeExtension<AppColors> {
   /// Secondary text on [brand] ("Left to spend", "of ₹X").
   final Color onBrandMuted;
 
+  /// A warning chip on [brand] ("Over budget"): solid, the same in both
+  /// themes (the pear is), with [onBrandAlert] text.
+  final Color brandAlert;
+  final Color onBrandAlert;
+
   /// Lavender: the model's suggestions, Ask. A surface; text on it is
   /// [onIntelligence].
   final Color intelligence;
@@ -136,6 +143,8 @@ class AppColors extends ThemeExtension<AppColors> {
     brand: Color(0xFFDDF58A),
     onBrand: Color(0xFF202A20),
     onBrandMuted: Color(0xFF3D4A3B),
+    brandAlert: Color(0xFFA23B31),
+    onBrandAlert: Color(0xFFFFFFFF),
     intelligence: Color(0xFFBDB1E1),
     onIntelligence: Color(0xFF202A20),
     chart: Color(0xFF364238),
@@ -165,6 +174,8 @@ class AppColors extends ThemeExtension<AppColors> {
     brand: Color(0xFFDDF58A),
     onBrand: Color(0xFF202A20),
     onBrandMuted: Color(0xFF3D4A3B),
+    brandAlert: Color(0xFFA23B31),
+    onBrandAlert: Color(0xFFFFFFFF),
     intelligence: Color(0xFFBDB1E1),
     onIntelligence: Color(0xFF202A20),
     chart: Color(0xFFDDE1D0),
@@ -225,6 +236,8 @@ class AppColors extends ThemeExtension<AppColors> {
       brand: l(brand, other.brand),
       onBrand: l(onBrand, other.onBrand),
       onBrandMuted: l(onBrandMuted, other.onBrandMuted),
+      brandAlert: l(brandAlert, other.brandAlert),
+      onBrandAlert: l(onBrandAlert, other.onBrandAlert),
       intelligence: l(intelligence, other.intelligence),
       onIntelligence: l(onIntelligence, other.onIntelligence),
       chart: l(chart, other.chart),
@@ -275,6 +288,9 @@ abstract final class Space {
   /// A hairline step: a label tight over its figure.
   static const xxs = 2.0;
   static const xs = 4.0;
+
+  /// Between a small icon and its text, or a chip's vertical padding.
+  static const tight = 6.0;
   static const sm = 8.0;
   static const md = 12.0;
   static const lg = 16.0;
@@ -284,6 +300,25 @@ abstract final class Space {
 
   /// Side margin of every page.
   static const page = 16.0;
+}
+
+/// Fixed sizes of controls and marks (logical px).
+abstract final class Sizes {
+  /// A round icon action, drawn (its tap target is [target]).
+  static const control = 44.0;
+
+  /// The least tap target (guide §5).
+  static const target = 48.0;
+
+  /// A list row's avatar / category badge.
+  static const avatar = 44.0;
+
+  /// A small mark beside text (Ask's lavender disc) and the icon in it.
+  static const mark = 26.0;
+  static const markIcon = 14.0;
+
+  /// Overview's daily bars.
+  static const chart = 96.0;
 }
 
 /// Corner radii.

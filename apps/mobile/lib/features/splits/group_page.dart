@@ -741,20 +741,24 @@ class _Balances extends StatelessWidget {
                               WidgetSpan(
                                 alignment: PlaceholderAlignment.baseline,
                                 baseline: TextBaseline.alphabetic,
-                                child: Amount(
-                                  p.paidMinor,
-                                  paiseIfAny: true,
-                                  style: t.bodySmall?.copyWith(color: c.muted),
+                                child: MediaQuery.withNoTextScaling(
+                                  child: Amount(
+                                    p.paidMinor,
+                                    paiseIfAny: true,
+                                    style: t.bodySmall?.copyWith(color: c.muted),
+                                  ),
                                 ),
                               ),
                               const TextSpan(text: ' · share '),
                               WidgetSpan(
                                 alignment: PlaceholderAlignment.baseline,
                                 baseline: TextBaseline.alphabetic,
-                                child: Amount(
-                                  p.shareMinor,
-                                  paiseIfAny: true,
-                                  style: t.bodySmall?.copyWith(color: c.muted),
+                                child: MediaQuery.withNoTextScaling(
+                                  child: Amount(
+                                    p.shareMinor,
+                                    paiseIfAny: true,
+                                    style: t.bodySmall?.copyWith(color: c.muted),
+                                  ),
                                 ),
                               ),
                             ],

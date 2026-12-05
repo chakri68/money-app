@@ -239,7 +239,14 @@ void main() {
     );
     await t.pumpAndSettle();
     // The split chip: 3 people, you included.
-    expect(find.descendant(of: find.widgetWithText(TxnRow, 'Dinner Place'), matching: find.text(' 3')), findsOneWidget);
+    // The split icon and "3" (you and two others), inline in the second line.
+    final dinnerRow = find.widgetWithText(TxnRow, 'Dinner Place');
+    expect(find.descendant(of: dinnerRow, matching: find.byIcon(Icons.call_split)), findsOneWidget);
+    // " 3" on screen; read as "split with 2 people" (the finder reads the label).
+    expect(
+      find.descendant(of: dinnerRow, matching: find.textContaining('split with 2 people', findRichText: true)),
+      findsOneWidget,
+    );
     expect(
       find.descendant(of: find.widgetWithText(TxnRow, 'Cab Co'), matching: find.byIcon(Icons.call_split)),
       findsNothing,

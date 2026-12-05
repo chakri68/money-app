@@ -78,6 +78,70 @@ class _Api extends CaptureApi {
 }
 
 void main() {
+  group('Track-from on an answer', () {
+    final nov = Period.month(DateTime(2026, 11));
+    test('tracking from the start or before: nothing to say', () {
+      expect(askTrackingNote(nov, null), isNull);
+      expect(askTrackingNote(nov, DateTime(2026, 11, 1, 9)), isNull);
+      expect(askTrackingNote(nov, DateTime(2026, 10, 3)), isNull);
+    });
+    test('tracking from mid-period: it may be incomplete', () {
+      expect(
+        askTrackingNote(nov, DateTime(2026, 11, 15)),
+        "Payments before 15 Nov 2026 aren't tracked, so this may be incomplete.",
+      );
+    });
+    test('the whole period before Track-from: nothing in it is counted', () {
+      const nothing = "Payments before 1 Dec 2026 aren't tracked, so nothing in this period is counted.";
+      expect(askTrackingNote(nov, DateTime(2026, 12, 1)), nothing);
+      expect(askTrackingNote(nov, DateTime(2026, 12, 1, 18)), nothing);
+    });
+
+    Future<void> answer(WidgetTester t, {required DateTime? trackedFrom, required PeriodSpec period}) async {
+      t.view.physicalSize = const Size(412 * 2, 1200 * 2);
+      t.view.devicePixelRatio = 2;
+      addTearDown(t.view.reset);
+      final data = MoneySnapshot.empty(month: DateTime(2026, 11), trackedFrom: trackedFrom);
+      await t.pumpWidget(
+        MaterialApp(
+          theme: buildTheme(Brightness.light),
+          home: Scaffold(
+            body: AskView(
+              data: data,
+              run: AskRun(
+                id: 1,
+                question: 'How much did I spend?',
+                askedAt: DateTime(2026, 11, 1, 21),
+                status: AskStatus.answered,
+                spec: QuerySpec(period: period),
+                reader: AskReader.rules,
+              ),
+              onAsk: (_) {},
+              onEdit: (_) {},
+              onOpen: (_) {},
+              onSuggest: (_) {},
+              onUseRules: () {},
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+    }
+
+    testWidgets('the answer says when Track-from cuts its period, and how', (t) async {
+      await answer(t, trackedFrom: DateTime(2026, 11, 15), period: const NamedSpec(NamedPeriod.thisMonth));
+      expect(find.byKey(const ValueKey('ask-incomplete')), findsOneWidget);
+      expect(find.textContaining('before 15 Nov 2026'), findsOneWidget);
+      expect(find.textContaining('may be incomplete'), findsOneWidget);
+
+      await answer(t, trackedFrom: DateTime(2026, 11, 1), period: const NamedSpec(NamedPeriod.thisMonth));
+      expect(find.byKey(const ValueKey('ask-incomplete')), findsNothing);
+
+      await answer(t, trackedFrom: DateTime(2026, 11, 1), period: const NamedSpec(NamedPeriod.lastMonth));
+      expect(find.textContaining('nothing in this period is counted'), findsOneWidget);
+    });
+  });
+
   test('an answer\'s dates: its period, cut at today', () {
     final now = DateTime(2026, 11, 24, 21);
     expect(askRangeLabel(Period.month(DateTime(2026, 11)), asOf: now), '1–24 Nov 2026');

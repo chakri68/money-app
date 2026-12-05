@@ -17,15 +17,11 @@ import '../overview/overview_page.dart' show shortDate;
 /// through [Groups] (one small write) and closes.
 
 Future<T?> _sheet<T>(BuildContext context, Widget child) {
-  final privacy = PrivacyMode.of(context);
-  return showModalBottomSheet<T>(
-    context: context,
+  return showAppSheet<T>(
+    context,
     // A link (notification tap) does not throw away what is typed.
     routeSettings: keepOnLink,
-    isScrollControlled: true,
-    useSafeArea: true,
-    elevation: 0,
-    builder: (_) => privacy == null ? child : PrivacyMode(notifier: privacy, child: child),
+    builder: (_) => child,
   );
 }
 

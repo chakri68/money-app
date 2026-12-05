@@ -696,14 +696,6 @@ class _Answer extends StatelessWidget {
     );
   }
 
-  /// The day tracking starts, when the answer's period starts before it
-  /// (nothing before it is read or counted: the answer may be short).
-  DateTime? _untracked(MoneySnapshot data) {
-    final from = data.trackedFrom;
-    if (from == null) return null;
-    return answer.query.period.start.isBefore(DateTime(from.year, from.month, from.day)) ? from : null;
-  }
-
   String? get _readBy => switch ((run.reader, run.note)) {
     (AskReader.rules, AskNote.noModel) => 'Read with simple rules: no local model here.',
     (AskReader.rules, AskNote.modelBusy) => 'Read with simple rules: the model is busy reading messages.',
@@ -763,7 +755,7 @@ class _Answer extends StatelessWidget {
                 style: t.bodyMedium?.copyWith(color: c.text, fontWeight: FontWeight.w500),
               ),
               _countLine(t.bodyMedium?.copyWith(color: c.muted)),
-              if (_untracked(data) case final from?) ...[
+              if (askTrackingNote(answer.query.period, data.trackedFrom) case final note?) ...[
                 const SizedBox(height: Space.sm),
                 Row(
                   key: const ValueKey('ask-incomplete'),
@@ -772,10 +764,7 @@ class _Answer extends StatelessWidget {
                     Icon(Icons.info_outline, size: 16, color: c.attention),
                     const SizedBox(width: Space.sm),
                     Expanded(
-                      child: Text(
-                        'Payments before ${dayMonth(from)} ${from.year} aren\'t tracked, so this may be incomplete.',
-                        style: t.bodySmall?.copyWith(color: c.muted),
-                      ),
+                      child: Text(note, style: t.bodySmall?.copyWith(color: c.muted)),
                     ),
                   ],
                 ),
@@ -1043,7 +1032,15 @@ class _Reading extends StatelessWidget {
         children: [
           if (!still)
             SizedBox.expand(
-              child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.of(context).intelligence),
+              // Lavender in dark; in light the accent (lavender on raised
+              // would be under 3:1).
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: switch (AppColors.of(context)) {
+                  final c when c.brightness == Brightness.dark => c.intelligence,
+                  final c => c.accent,
+                },
+              ),
             ),
           const IntelligenceMark(),
         ],
@@ -1056,7 +1053,8 @@ class _Reading extends StatelessWidget {
 /// recorded yet): "1–24 Nov 2026", "24 Nov 2026", "29 Dec 2025 – 4 Jan 2026".
 String askRangeLabel(Period period, {required DateTime asOf}) {
   final start = period.start;
-  var last = period.end.subtract(const Duration(days: 1));
+  // The day before the end, by calendar date (not 24 hours: clock changes).
+  var last = DateTime(period.end.year, period.end.month, period.end.day - 1);
   final today = DateTime(asOf.year, asOf.month, asOf.day);
   if (last.isAfter(today) && !today.isBefore(start)) last = today;
   final a = DateTime(start.year, start.month, start.day);
@@ -1065,4 +1063,18 @@ String askRangeLabel(Period period, {required DateTime asOf}) {
   if (a.year != b.year) return '${dayMonth(a)} ${a.year} – ${dayMonth(b)} ${b.year}';
   if (a.month == b.month) return '${a.day}–${dayMonth(b)} ${b.year}';
   return '${dayMonth(a)} – ${dayMonth(b)} ${b.year}';
+}
+
+/// What an answer over [period] misses when tracking starts at
+/// [trackedFrom] (nothing before it is read or counted): null when the
+/// period starts on or after it; "nothing in this period is counted" when
+/// the whole period is before it; else "may be incomplete".
+String? askTrackingNote(Period period, DateTime? trackedFrom) {
+  if (trackedFrom == null) return null;
+  final from = DateTime(trackedFrom.year, trackedFrom.month, trackedFrom.day);
+  if (!period.start.isBefore(from)) return null;
+  final day = '${dayMonth(from)} ${from.year}';
+  return period.end.isAfter(from)
+      ? "Payments before $day aren't tracked, so this may be incomplete."
+      : "Payments before $day aren't tracked, so nothing in this period is counted.";
 }

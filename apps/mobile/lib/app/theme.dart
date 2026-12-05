@@ -540,7 +540,7 @@ ThemeData buildTheme(Brightness brightness) {
       // Selected: the action colour (forest in light, pear in dark), as in
       // the approved mockup's filters.
       // No outline (UI-3a): a chip stands off by its fill (card on the page,
-      // raised on a sheet: `fillOn` in surfaces.dart).
+      // raised in a card or on a sheet: `fillOn` in surfaces.dart).
       side: WidgetStateBorderSide.resolveWith(
         (s) => s.contains(WidgetState.selected) ? BorderSide(color: c.accent) : BorderSide.none,
       ),
@@ -571,14 +571,12 @@ ThemeData buildTheme(Brightness brightness) {
         // Selected a step bolder, like the chips (dark text on a light pill
         // reads thinner).
         textStyle: WidgetStateProperty.resolveWith(
-          (s) => text.labelLarge?.copyWith(
-            fontWeight: s.contains(WidgetState.selected) ? FontWeight.w600 : FontWeight.w500,
-          ),
+          (s) => text.labelLarge?.copyWith(fontWeight: s.contains(WidgetState.selected) ? FontWeight.w600 : FontWeight.w500),
         ),
       ),
     ),
-    // Text fields (UI-3a): filled (card on the page, raised on a sheet:
-    // `fillOn` in surfaces.dart), radius 16, no outline; an accent ring on focus.
+    // Text fields (UI-3a): filled (card on the page, raised in a card or on
+    // a sheet: `fillOn` in surfaces.dart), radius 16, no outline; an accent ring on focus.
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: c.card,

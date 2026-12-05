@@ -11,9 +11,11 @@ import 'theme.dart';
 /// paper in light, `card` on charcoal in dark); frosted glass ([Frosted]) is
 /// only for chrome that floats over content: the tab bar, the top bar once
 /// content scrolls under it, and bottom sheets. On a sheet ([SheetFrame],
-/// whose fill is the card colour) a card becomes a `raised` group, and
-/// fields and chips fill with `raised`; on a raised group, with `card`
-/// ([fillOn]): never the same fill on the same fill.
+/// whose fill is the card colour) a card becomes a `raised` group. Controls
+/// (fields, chips, segmented tracks, tonal and disabled buttons) fill one
+/// step off what they sit on ([fillOn]): `raised` in a card or on a sheet,
+/// `card` on the page or in a raised group: never the same fill on the
+/// same fill.
 
 /// How far a [Surface] sits off the page.
 enum SurfaceLevel {
@@ -28,8 +30,8 @@ enum SurfaceLevel {
 bool onSheet(BuildContext context) => context.dependOnInheritedWidgetOfExactType<_OnSheet>() != null;
 
 /// The fill that stands off what [context] sits on (a field, a chip, a
-/// segmented track): [AppColors.card] on a page or on a raised group,
-/// [AppColors.raised] on a sheet.
+/// segmented track, a tonal or disabled button): [AppColors.card] on the
+/// page or in a raised group, [AppColors.raised] in a card or on a sheet.
 Color fillOn(BuildContext context) =>
     context.dependOnInheritedWidgetOfExactType<_ControlFill>()?.color ?? AppColors.of(context).card;
 
@@ -43,13 +45,21 @@ class _ControlFill extends InheritedWidget {
   bool updateShouldNotify(_ControlFill oldWidget) => color != oldWidget.color;
 }
 
-/// [child] with its controls filled with [color] (see [fillOn]).
+/// [child] with its controls filled with [color] (see [fillOn]): the
+/// theme's fields, chips and disabled primary buttons too.
 Widget _withControlFill(BuildContext context, Color color, Widget child) {
   final theme = Theme.of(context);
+  final c = AppColors.of(context);
   return Theme(
     data: theme.copyWith(
       inputDecorationTheme: theme.inputDecorationTheme.copyWith(fillColor: color),
       chipTheme: theme.chipTheme.copyWith(backgroundColor: color),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          backgroundColor: c.accent,
+          disabledBackgroundColor: color,
+        ).merge(theme.filledButtonTheme.style),
+      ),
     ),
     child: _ControlFill(color: color, child: child),
   );
@@ -64,6 +74,7 @@ class _OnSheet extends InheritedWidget {
 
 /// A solid card with no border: [AppColors.card] on a page; on a sheet, and
 /// for a tile inside a card ([SurfaceLevel.raised]), [AppColors.raised].
+/// Controls inside take the other fill ([fillOn]).
 /// Sections use [Radii.card], inner tiles [Radii.tile].
 class Surface extends StatelessWidget {
   const Surface({
@@ -92,8 +103,8 @@ class Surface extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
-        // On a raised group, chips and fields fill with the card colour.
-        child: raised ? _withControlFill(context, c.card, content) : content,
+        // Controls fill one step off it: raised in a card, card in a raised group.
+        child: _withControlFill(context, raised ? c.card : c.raised, content),
       ),
     );
   }

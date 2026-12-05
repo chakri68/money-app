@@ -15,12 +15,9 @@ Future<String?> showNewPassphraseSheet(
   String title = 'Choose a passphrase',
   String action = 'Back up',
   String? note,
-}) => showModalBottomSheet<String>(
-  context: context,
+}) => showAppSheet<String>(
+    context,
   routeSettings: keepOnLink,
-  isScrollControlled: true,
-  useSafeArea: true,
-  elevation: 0,
   builder: (_) => NewPassphraseSheet(title: title, action: action, note: note),
 );
 

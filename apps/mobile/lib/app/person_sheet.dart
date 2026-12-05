@@ -23,12 +23,9 @@ Future<PersonChange?> showPersonSheet(
   PersonLead? lead,
 }) async {
   final change = _Change();
-  await showModalBottomSheet<void>(
-    context: context,
+  await showAppSheet<void>(
+    context,
     routeSettings: keepOnLink,
-    isScrollControlled: true,
-    useSafeArea: true,
-    elevation: 0,
     builder: (_) => PersonSheet(people: people, name: name, onChanged: change.set, lead: lead),
   );
   return change.value;

@@ -136,6 +136,27 @@ void main() {
     expect(inSheet(find.text('Not named')), findsNothing);
   });
 
+  testWidgets('the date and the account sit under the amount; an unnamed account says so', (t) async {
+    // No id: no messages to name the account from.
+    final noAccount = Txn(
+      at: DateTime(2026, 12, 2, 14, 5),
+      title: 'Kiosk',
+      amountMinor: 5000,
+      category: Category.other,
+    );
+    await show(t, TransactionsPage(txns: [swiggy, noAccount], details: FakeDetails(), now: DateTime(2026, 12, 3, 22)));
+    await t.tap(find.text('Swiggy'));
+    await t.pumpAndSettle();
+    expect(t.widget<Text>(inSheet(find.byKey(const ValueKey('txn-when')))).data, 'Thu, 3 Dec 2026 · 19:42');
+    expect(t.widget<Text>(inSheet(find.byKey(const ValueKey('txn-account')))).data, 'Test Bank ••2391');
+    Navigator.of(t.element(find.byType(TxnSheet))).pop();
+    await t.pumpAndSettle();
+    await t.tap(find.text('Kiosk'));
+    await t.pumpAndSettle();
+    // No last 4 digits and no message naming one: labelled, not a bare "Not named".
+    expect(t.widget<Text>(inSheet(find.byKey(const ValueKey('txn-account')))).data, 'Account not named');
+  });
+
   testWidgets('the sheet stops above the system navigation bar', (t) async {
     t.view.padding = const FakeViewPadding(bottom: 96);
     t.view.viewPadding = const FakeViewPadding(bottom: 96);
@@ -163,10 +184,7 @@ void main() {
     expect(accountFromMessages([sms('Rs.20 spent on your Test Bank Credit Card at SHOP')]), 'Test Bank credit card');
     expect(accountFromMessages([sms('Rs.20 debited via Debit Card at SHOP')]), 'Test Bank debit card');
     expect(accountFromMessages([sms('Rs.20 debited from your A/c for SHOP')]), 'Test Bank account');
-    expect(
-      accountFromMessages([sms('Rs.20 debited from A/c for SHOP. Not you? Block your card')]),
-      'Test Bank account',
-    );
+    expect(accountFromMessages([sms('Rs.20 debited from A/c for SHOP. Not you? Block your card')]), 'Test Bank account');
     expect(accountFromMessages([sms('Rs.20 debited from your account', institution: null)]), 'Bank account');
     expect(accountFromMessages([sms('Rs.20 spent on credit card', institution: null)]), 'Credit card');
     // Gone or silent messages: nothing to say.

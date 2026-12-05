@@ -20,7 +20,10 @@ void main() {
     addTearDown(t.view.reset);
     Widget body = Padding(padding: const EdgeInsets.all(Space.lg), child: child);
     if (sheet) {
-      body = Align(alignment: Alignment.bottomCenter, child: SheetFrame(child: body));
+      body = Align(
+        alignment: Alignment.bottomCenter,
+        child: SheetFrame(child: body),
+      );
     }
     await t.pumpWidget(
       MaterialApp(
@@ -137,10 +140,10 @@ void main() {
         expect(fill('Received'), Colors.transparent);
         expect(ink('Received'), c.text);
         // The track takes the sheet's raised fill.
-        final track = t.widget<DecoratedBox>(
-          find.descendant(of: find.byType(SegmentedControl<String>), matching: find.byType(DecoratedBox)).first,
+        final track = t.widget<Material>(
+          find.descendant(of: find.byType(SegmentedControl<String>), matching: find.byType(Material)).first,
         );
-        expect((track.decoration as ShapeDecoration).color, c.raised);
+        expect(track.color, c.raised);
         expect(t.getSize(find.byType(SegmentedControl<String>)).height, greaterThanOrEqualTo(Sizes.target));
         expect(
           t.getSemantics(find.text('Spent')),
@@ -238,14 +241,19 @@ void main() {
     expect(find.text('Category'), findsNothing);
   });
 
-  testWidgets('a sheet opens instantly with reduced motion and carries privacy mode over', (t) async {
+  /// Opens a sheet (with [reduced] motion or not) and pumps one 16 ms
+  /// frame; returns how far its route's slide got, and what privacy mode
+  /// its content saw.
+  Future<(double, String)> openSheet(WidgetTester t, {required bool reduced}) async {
     final privacy = ValueNotifier(true);
     addTearDown(privacy.dispose);
     await t.pumpWidget(
       MaterialApp(
         theme: buildTheme(Brightness.dark),
-        builder: (context, child) =>
-            MediaQuery(data: MediaQuery.of(context).copyWith(disableAnimations: true), child: child!),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(disableAnimations: reduced),
+          child: child!,
+        ),
         home: Builder(
           builder: (context) => PrivacyMode(
             notifier: privacy,
@@ -254,7 +262,9 @@ void main() {
                 builder: (context) => TextButton(
                   onPressed: () => showAppSheet<void>(
                     context,
-                    builder: (context) => SheetFrame(child: Text('hidden: ${PrivacyMode.of(context)?.value}')),
+                    builder: (context) => SheetFrame(
+                      child: Text(key: const ValueKey('inside'), 'hidden: ${PrivacyMode.of(context)?.value}'),
+                    ),
                   ),
                   child: const Text('open'),
                 ),
@@ -266,8 +276,52 @@ void main() {
     );
     await t.tap(find.text('open'));
     await t.pump();
-    await t.pump();
-    expect(find.text('hidden: true'), findsOneWidget, reason: 'open at once: no slide with reduced motion');
+    await t.pump(const Duration(milliseconds: 16));
+    final route = ModalRoute.of(t.element(find.byKey(const ValueKey('inside'))))!;
+    final shown = t.widget<Text>(find.byKey(const ValueKey('inside'))).data!;
+    final progress = route.animation!.value;
+    await t.pumpAndSettle();
+    return (progress, shown);
+  }
+
+  testWidgets('a sheet opens at once with reduced motion, slides otherwise; privacy mode is carried over', (t) async {
+    final (still, hidden) = await openSheet(t, reduced: true);
+    expect(still, 1.0, reason: 'fully open after one frame: no slide with reduced motion');
+    expect(hidden, 'hidden: true');
+  });
+
+  testWidgets('without reduced motion the sheet is still sliding after one frame', (t) async {
+    final (moving, _) = await openSheet(t, reduced: false);
+    expect(moving, lessThan(1.0), reason: 'mid-slide (Motion.emphasis)');
+  });
+
+  testWidgets('controls inside a card on the page fill raised; inside a raised group, card', (t) async {
+    await pump(
+      t,
+      Surface(
+        child: Column(
+          children: [
+            ChoiceChip(key: const ValueKey('chip'), label: const Text('3 months'), selected: false, onSelected: (_) {}),
+            const TextField(key: ValueKey('field')),
+            const TonalButton(key: ValueKey('tonal'), label: 'Retry'),
+            const FilledButton(key: ValueKey('off'), onPressed: null, child: Text('Save')),
+            const Surface(
+              level: SurfaceLevel.raised,
+              child: TonalButton(key: ValueKey('inner'), label: 'Undo'),
+            ),
+          ],
+        ),
+      ),
+    );
+    const c = AppColors.light;
+    final inCard = Theme.of(t.element(find.byKey(const ValueKey('chip'))));
+    expect(inCard.chipTheme.backgroundColor, c.raised);
+    expect(Theme.of(t.element(find.byKey(const ValueKey('field')))).inputDecorationTheme.fillColor, c.raised);
+    Color? fill(String key) =>
+        t.widget<Material>(find.descendant(of: find.byKey(ValueKey(key)), matching: find.byType(Material))).color;
+    expect(fill('tonal'), c.raised);
+    expect(fill('off'), c.raised, reason: 'a disabled primary keeps its pill');
+    expect(fill('inner'), c.card, reason: 'in a raised group the tonal pill is the card colour');
   });
 
   testWidgets('the sheet stays clear of the keyboard, and its content sees no inset of its own', (t) async {
@@ -337,5 +391,44 @@ void main() {
         hasFocusAction: true,
       ),
     );
+  });
+
+  testWidgets('segmented: a tap at the very top edge of a segment selects it (a 48 px target)', (t) async {
+    var chosen = 'Spent';
+    await pump(
+      t,
+      StatefulBuilder(
+        builder: (context, set) => SegmentedControl<String>(
+          segments: const [('Spent', 'Spent'), ('Received', 'Received')],
+          selected: chosen,
+          onChanged: (v) => set(() => chosen = v),
+        ),
+      ),
+      sheet: true,
+    );
+    final control = t.getRect(find.byType(SegmentedControl<String>));
+    final received = t.getRect(find.text('Received'));
+    await t.tapAt(Offset(received.center.dx, control.top + 1));
+    await t.pumpAndSettle();
+    expect(chosen, 'Received');
+  });
+
+  testWidgets('segmented: in a bounded parent it keeps its own height', (t) async {
+    await pump(
+      t,
+      SizedBox(
+        height: 600,
+        child: Center(
+          child: SegmentedControl<int>(
+            segments: const [(0, 'Equally'), (1, 'Amounts')],
+            selected: 0,
+            onChanged: (_) {},
+          ),
+        ),
+      ),
+    );
+    final h = t.getSize(find.byType(SegmentedControl<int>)).height;
+    expect(h, greaterThanOrEqualTo(Sizes.target));
+    expect(h, lessThan(Sizes.target + Space.lg));
   });
 }

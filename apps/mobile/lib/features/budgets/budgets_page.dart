@@ -18,9 +18,7 @@ import 'budget_widgets.dart';
 /// Overview's spend card, Settings).
 Future<void> showBudgets(BuildContext context, {required MoneyModel money, required BudgetActions actions}) =>
     Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => BudgetsPage(money: money, actions: actions),
-      ),
+      MaterialPageRoute<void>(builder: (_) => BudgetsPage(money: money, actions: actions)),
     );
 
 /// The Budgets page (T8): the monthly total and a budget per category, each
@@ -178,9 +176,7 @@ class _UnsetRow extends StatelessWidget {
                     Row(
                       children: [
                         Amount(recentMinor, compact: true, style: muted),
-                        Flexible(
-                          child: Text(' in the last 3 months', style: muted, overflow: TextOverflow.ellipsis),
-                        ),
+                        Flexible(child: Text(' in the last 3 months', style: muted, overflow: TextOverflow.ellipsis)),
                       ],
                     )
                   else
@@ -220,7 +216,14 @@ Future<void> showBudgetSheet(
 }
 
 class BudgetSheet extends StatefulWidget {
-  const BudgetSheet({super.key, required this.actions, this.category, this.current, this.suggestion, this.lastMonth});
+  const BudgetSheet({
+    super.key,
+    required this.actions,
+    this.category,
+    this.current,
+    this.suggestion,
+    this.lastMonth,
+  });
   final BudgetActions actions;
 
   /// Null: the monthly total.
@@ -361,7 +364,10 @@ class BudgetsSettingsSection extends StatelessWidget {
                         children: [
                           Text('Monthly budgets', style: t.titleSmall),
                           const SizedBox(height: Space.xxs),
-                          Text(line.isEmpty ? 'None set' : line, style: t.bodySmall?.copyWith(color: c.muted)),
+                          Text(
+                            line.isEmpty ? 'None set' : line,
+                            style: t.bodySmall?.copyWith(color: c.muted),
+                          ),
                         ],
                       ),
                     ),

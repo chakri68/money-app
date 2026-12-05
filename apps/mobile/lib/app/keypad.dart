@@ -54,8 +54,7 @@ class TypedAmount {
   String get shown {
     final dot = text.indexOf('.');
     final whole = dot < 0 ? text : text.substring(0, dot);
-    final grouped = formatInr((int.tryParse(whole.isEmpty ? '0' : whole) ?? 0) * 100)
-        .replaceFirst(RegExp(r'\.00$'), '');
+    final grouped = formatInr((int.tryParse(whole.isEmpty ? '0' : whole) ?? 0) * 100).replaceFirst(RegExp(r'\.00$'), '');
     return dot < 0 ? grouped : '$grouped${text.substring(dot)}';
   }
 }

@@ -15,8 +15,9 @@ import 'theme.dart';
 /// ring on focus); switches are the theme's. On a sheet all of them take
 /// the fills of what they sit on by themselves (`fillOn`).
 
-/// A secondary action: a tonal pill on [AppColors.raised] (on a page or a
-/// sheet) with text-coloured label and icon. [expand] fills the width.
+/// A secondary action: a tonal pill one step off what it sits on ([fillOn]:
+/// raised on a sheet or in a card, card on the page or in a raised group)
+/// with text-coloured label and icon. [expand] fills the width.
 class TonalButton extends StatelessWidget {
   const TonalButton({super.key, required this.label, this.onPressed, this.icon, this.expand = false});
   final String label;
@@ -28,9 +29,9 @@ class TonalButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = AppColors.of(context);
     final style = FilledButton.styleFrom(
-      backgroundColor: c.raised,
+      backgroundColor: fillOn(context),
       foregroundColor: c.text,
-      disabledBackgroundColor: c.raised.withValues(alpha: 0.5),
+      disabledBackgroundColor: fillOn(context),
       disabledForegroundColor: c.faint,
       minimumSize: Size(expand ? double.infinity : 64, Sizes.target),
     );
@@ -53,8 +54,7 @@ class TonalButton extends StatelessWidget {
   }
 }
 
-/// A segmented control (UI-3a): a pill track ([fillOn]: card on a page,
-/// raised on a sheet) with the selected segment an accent pill (onAccent
+/// A segmented control (UI-3a): a pill track ([fillOn]) with the selected segment an accent pill (onAccent
 /// text, a step bolder), [Sizes.target] tall. [expand] spreads the segments
 /// over the width; else it is as wide as its labels. Each segment is a
 /// button in a mutually exclusive group for screen readers.
@@ -77,32 +77,44 @@ class SegmentedControl<T> extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = AppColors.of(context);
     final t = Theme.of(context).textTheme;
-    Widget segment(T value, String label) {
+    final last = segments.length - 1;
+    // Each segment's hit area is the full track height (a 48 px target):
+    // the pill is drawn inset inside it.
+    Widget segment(int i, T value, String label) {
       final on = value == selected;
       return Semantics(
         button: true,
         selected: on,
         inMutuallyExclusiveGroup: true,
-        child: Material(
-          key: ValueKey('segment-$value'),
-          color: on ? c.accent : Colors.transparent,
-          shape: const StadiumBorder(),
-          animationDuration: Motion.of(context, Motion.fast),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: onChanged == null || on ? null : () => onChanged!(value),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: Sizes.target - 2 * Space.xs),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.tight),
-                child: Center(
-                  widthFactor: 1,
-                  child: Text(
-                    label,
-                    textAlign: TextAlign.center,
-                    style: t.labelLarge?.copyWith(
-                      color: on ? c.onAccent : c.text,
-                      fontWeight: on ? FontWeight.w600 : FontWeight.w500,
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: onChanged == null || on ? null : () => onChanged!(value),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: Sizes.target),
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                i == 0 ? Space.xs : Space.xxs,
+                Space.xs,
+                i == last ? Space.xs : Space.xxs,
+                Space.xs,
+              ),
+              child: Material(
+                key: ValueKey('segment-$value'),
+                color: on ? c.accent : Colors.transparent,
+                shape: const StadiumBorder(),
+                animationDuration: Motion.of(context, Motion.fast),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.tight),
+                  child: Center(
+                    widthFactor: 1,
+                    heightFactor: 1,
+                    child: Text(
+                      label,
+                      textAlign: TextAlign.center,
+                      style: t.labelLarge?.copyWith(
+                        color: on ? c.onAccent : c.text,
+                        fontWeight: on ? FontWeight.w600 : FontWeight.w500,
+                      ),
                     ),
                   ),
                 ),
@@ -113,17 +125,16 @@ class SegmentedControl<T> extends StatelessWidget {
       );
     }
 
-    return DecoratedBox(
-      decoration: ShapeDecoration(color: fillOn(context), shape: const StadiumBorder()),
-      child: Padding(
-        padding: const EdgeInsets.all(Space.xs),
-        child: Row(
-          mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
-          children: [
-            for (final (value, label) in segments)
-              if (expand) Expanded(child: segment(value, label)) else segment(value, label),
-          ],
-        ),
+    return Material(
+      color: fillOn(context),
+      shape: const StadiumBorder(),
+      clipBehavior: Clip.antiAlias,
+      child: Row(
+        mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
+        children: [
+          for (final (i, (value, label)) in segments.indexed)
+            if (expand) Expanded(child: segment(i, value, label)) else segment(i, value, label),
+        ],
       ),
     );
   }
@@ -282,7 +293,7 @@ class ListRow extends StatelessWidget {
 }
 
 /// Rows grouped on one surface with inset hairlines: a [Surface] (raised on
-/// a sheet, card on a page) at [Radii.tile] holding a [RowGroup].
+/// a sheet, card on a page) at [Radii.card] (a section) holding a [RowGroup].
 class GroupedRows extends StatelessWidget {
   const GroupedRows({super.key, required this.children, this.indent = 0, this.horizontalPadding = Space.lg});
   final List<Widget> children;

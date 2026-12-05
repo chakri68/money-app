@@ -542,8 +542,9 @@ Future<(Category?,)?> showCategoryPicker(BuildContext context, Txn txn) => showA
           ),
           LayoutBuilder(
             builder: (context, box) {
-              // Three across; two at large text, so names never clip.
-              final across = MediaQuery.textScalerOf(context).scale(16) / 16 > 1.5 ? 2 : 3;
+              // Three across; two from slightly larger text. A name that is
+              // still too wide scales down on one line: never a mid-word break.
+              final across = MediaQuery.textScalerOf(context).scale(16) / 16 > 1.15 ? 2 : 3;
               final width = (box.maxWidth - Space.sm * (across - 1)) / across;
               return Wrap(
                 spacing: Space.sm,
@@ -622,12 +623,14 @@ class _CategoryTile extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: Space.sm),
-                Text(
-                  category.label,
-                  style: t.labelLarge?.copyWith(fontWeight: selected ? FontWeight.w600 : FontWeight.w500),
-                  textAlign: TextAlign.center,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    category.label,
+                    style: t.labelLarge?.copyWith(fontWeight: selected ? FontWeight.w600 : FontWeight.w500),
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                  ),
                 ),
               ],
             ),

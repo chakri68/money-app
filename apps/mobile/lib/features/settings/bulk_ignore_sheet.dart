@@ -12,10 +12,8 @@ Future<void> showBulkIgnoreSheet(
   required CaptureApi api,
   required AiJobs jobs,
   required List<FormatCluster> formats,
-}) => showModalBottomSheet<void>(
-  context: context,
-  isScrollControlled: true,
-  useSafeArea: true,
+}) => showAppSheet<void>(
+  context,
   builder: (_) => _BulkIgnoreSheet(api: api, jobs: jobs, formats: formats),
 );
 

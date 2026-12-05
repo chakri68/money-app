@@ -126,12 +126,9 @@ Future<DateTime?> showRemindSheet(
   required PersonBalance balance,
   required KnownPerson person,
   List<ReminderFor>? choices,
-}) => showModalBottomSheet<DateTime>(
-  context: context,
+}) => showAppSheet<DateTime>(
+  context,
   routeSettings: keepOnLink,
-  isScrollControlled: true,
-  useSafeArea: true,
-  elevation: 0,
   builder: (_) => RemindSheet(reminders: reminders, balance: balance, person: person, choices: choices),
 );
 
@@ -619,11 +616,8 @@ class PayToSettingsSection extends StatelessWidget {
     );
   }
 
-  Future<void> _edit(BuildContext context, PayTo? current) => showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    useSafeArea: true,
-    elevation: 0,
+  Future<void> _edit(BuildContext context, PayTo? current) => showAppSheet<void>(
+    context,
     builder: (context) => SheetFrame(
       child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.xl),

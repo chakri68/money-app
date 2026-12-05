@@ -11,7 +11,12 @@ import '../../app/theme.dart';
 /// A card bill's sheet (T11, `money://bill/<card>?due=`): what is due and
 /// by when, what the payments paid, and "Mark as paid" (with Undo) when the
 /// payment is not in the messages.
-Future<void> showBillSheet(BuildContext context, CardBillView bill, {CardBillActions? actions, required DateTime now}) {
+Future<void> showBillSheet(
+  BuildContext context,
+  CardBillView bill, {
+  CardBillActions? actions,
+  required DateTime now,
+}) {
   return showAppSheet<void>(
     context,
     builder: (_) => BillSheet(bill: bill, actions: actions, now: now),
@@ -142,13 +147,8 @@ class _Line extends StatelessWidget {
           children: [
             Icon(icon, size: 18, color: muted),
             const SizedBox(width: Space.md),
-            Expanded(
-              child: Text(label, style: t.bodyMedium?.copyWith(color: muted)),
-            ),
-            DefaultTextStyle.merge(
-              style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w500),
-              child: value,
-            ),
+            Expanded(child: Text(label, style: t.bodyMedium?.copyWith(color: muted))),
+            DefaultTextStyle.merge(style: t.bodyMedium?.copyWith(fontWeight: FontWeight.w500), child: value),
           ],
         ),
       ),

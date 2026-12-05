@@ -151,8 +151,7 @@ class _TxnSheetState extends State<TxnSheet> {
   String get _title => switch (_label) {
     final l? => l.name,
     null when widget.txn.label != null =>
-      displayPayee(widget.txn.payee, merchant: widget.txn.merchant) ??
-          (widget.txn.credit ? 'Money received' : 'Payment'),
+      displayPayee(widget.txn.payee, merchant: widget.txn.merchant) ?? (widget.txn.credit ? 'Money received' : 'Payment'),
     null => widget.txn.title,
   };
 
@@ -539,7 +538,8 @@ class _TxnSheetState extends State<TxnSheet> {
               FutureBuilder<TxnDetail>(
                 future: _detail,
                 builder: (context, snap) => Text(
-                  accountFromMessages(snap.data?.messages ?? const []) ?? (txn.byHand ? 'Not said' : 'Not named'),
+                  accountFromMessages(snap.data?.messages ?? const []) ??
+                      (txn.byHand ? 'Account not said' : 'Account not named'),
                   key: const ValueKey('txn-account'),
                   style: muted,
                 ),
@@ -690,15 +690,7 @@ Future<void> showMessageSheet(BuildContext context, Future<LinkedMessage?> Funct
 /// reason, and "This is fine" ([onFine]; null: not offered). Once [fine],
 /// what that means for [payee] from now on, with Undo ([onUndo]).
 class UnusualCard extends StatelessWidget {
-  const UnusualCard(
-    this.mark, {
-    super.key,
-    this.payee = '',
-    this.fine = false,
-    this.busy = false,
-    this.onFine,
-    this.onUndo,
-  });
+  const UnusualCard(this.mark, {super.key, this.payee = '', this.fine = false, this.busy = false, this.onFine, this.onUndo});
   final UnusualMark mark;
   final String payee;
   final bool fine;
@@ -711,11 +703,7 @@ class UnusualCard extends StatelessWidget {
     final t = Theme.of(context).textTheme;
     final c = AppColors.of(context);
     final action = fine
-        ? TextButton(
-            key: const ValueKey('txn-unusual-undo'),
-            onPressed: busy ? null : onUndo,
-            child: const Text('Undo'),
-          )
+        ? TextButton(key: const ValueKey('txn-unusual-undo'), onPressed: busy ? null : onUndo, child: const Text('Undo'))
         : onFine == null
         ? null
         : TextButton(

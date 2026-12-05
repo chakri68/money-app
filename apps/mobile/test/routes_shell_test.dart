@@ -23,9 +23,7 @@ void main() {
     addTearDown(t.view.reset);
   }
 
-  List<Widget> tabs(void Function(int) go) => [
-    for (final n in ['T0', 'T1', 'T2', 'T3']) Center(child: Text(n)),
-  ];
+  List<Widget> tabs(void Function(int) go) => [for (final n in ['T0', 'T1', 'T2', 'T3']) Center(child: Text(n))];
 
   bool showing(String tab) => find.text(tab).hitTestable().evaluate().isNotEmpty;
 
@@ -151,9 +149,7 @@ void main() {
     expect(find.text('For every payment to Swiggy.'), findsOneWidget);
   });
 
-  testWidgets('money://add?dir=out&cash opens the add sheet spent, on Cash, at the amount with the keypad up', (
-    t,
-  ) async {
+  testWidgets('money://add?dir=out&cash opens the add sheet spent, on Cash, at the amount with the keypad up', (t) async {
     phone(t);
     final source = SampleMoneySource();
     final money = MoneyModel(source);

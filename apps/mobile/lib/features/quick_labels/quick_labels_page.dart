@@ -174,11 +174,8 @@ class _QuickLabelsPageState extends State<QuickLabelsPage> {
 /// category, and "Remember this UPI ID". Completes with the label, `null`
 /// in a record for "Delete", or null when closed.
 Future<(QuickLabel?,)?> showQuickLabelSheet(BuildContext context, {QuickLabel? label, Set<String> taken = const {}}) =>
-    showModalBottomSheet<(QuickLabel?,)>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      elevation: 0,
+    showAppSheet<(QuickLabel?,)>(
+      context,
       builder: (_) => QuickLabelSheet(label: label, taken: taken),
     );
 

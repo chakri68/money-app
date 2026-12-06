@@ -31,6 +31,7 @@ import 'capture_api.dart';
 import 'capture_kv.dart';
 import 'ledger.dart';
 import 'ledger_snapshot.dart';
+import 'receipt_jobs.dart';
 import 'track_from.dart';
 
 /// How long taps on notification buttons wait when they could not be
@@ -169,6 +170,12 @@ Future<void> runAppJob(
       await _saveRun(log, kind, clock());
     case JobKind.restore:
       await runRestoreJob(api, clock: clock, scheduler: jobs);
+      await _saveRun(log, kind, clock());
+    case JobKind.receipts:
+      await runReceiptsJob(api, ledger: ledger, clock: clock, scheduler: jobs);
+      await _saveRun(log, kind, clock());
+    case JobKind.receiptsCleanup:
+      await runReceiptsCleanupJob(api, ledger: ledger, clock: clock, scheduler: jobs);
       await _saveRun(log, kind, clock());
     case JobKind.digest || JobKind.reminders:
       try {

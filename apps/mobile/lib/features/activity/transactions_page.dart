@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
 import '../../app/entry_actions.dart';
+import '../../app/receipts.dart';
 import '../../app/payee_memory.dart';
 import '../../app/insights.dart' show Period, SpendQuery, evaluate, paymentsOf;
 import '../../app/money_view.dart' show PageHeader, StateCard, StateTone;
@@ -33,6 +34,7 @@ class TransactionsPage extends StatefulWidget {
     this.splits,
     this.knownPeople = const [],
     this.entries,
+    this.receipts,
     this.payees,
     this.payeeMemory,
     this.accounts = const [],
@@ -62,6 +64,9 @@ class TransactionsPage extends StatefulWidget {
   /// Adding payments by hand ("+"), editing or deleting them, and changing
   /// a category from a payment's sheet. Without it there is no "+".
   final EntryActions? entries;
+
+  /// Receipts on a payment's sheet (T19).
+  final ReceiptActions? receipts;
 
   /// Changing a payee's category from a payment's sheet, and what the user
   /// chose per payee (the add sheet's category).
@@ -441,6 +446,7 @@ class _TransactionsPageState extends State<TransactionsPage> {
                             splits: widget.splits,
                             knownPeople: widget.knownPeople,
                             entries: widget.entries,
+                            receipts: widget.receipts,
                             payees: widget.payees,
                             payeeMemory: widget.payeeMemory,
                             accounts: widget.accounts,

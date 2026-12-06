@@ -9,6 +9,7 @@ import '../../app/payee.dart' show displayPayee;
 import '../../app/payee_memory.dart';
 import '../../app/prefs.dart' show QuickLabel;
 import '../../app/quick_labels.dart' show upiPayeeOf;
+import '../../app/receipts.dart';
 import '../../app/reminders.dart' show SplitReminder;
 import '../../app/review_actions.dart';
 import '../../app/snapshot.dart';
@@ -20,6 +21,7 @@ import '../../app/unusual_charges.dart';
 import '../entry/entry_sheet.dart';
 import '../splits/split_editor.dart';
 import 'quick_label_card.dart';
+import 'receipts_section.dart';
 import 'txn_row.dart';
 
 const _days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -56,6 +58,7 @@ Future<void> showTxnSheet(
   SplitActions? splits,
   List<String> knownPeople = const [],
   EntryActions? entries,
+  ReceiptActions? receipts,
   PayeeActions? payees,
   PayeeMemory? payeeMemory,
   List<AccountChoice> accounts = const [],
@@ -74,6 +77,7 @@ Future<void> showTxnSheet(
       splits: splits,
       knownPeople: knownPeople,
       entries: entries,
+      receipts: receipts,
       payees: payees,
       payeeMemory: payeeMemory,
       accounts: accounts,
@@ -95,6 +99,7 @@ class TxnSheet extends StatefulWidget {
     this.splits,
     this.knownPeople = const [],
     this.entries,
+    this.receipts,
     this.payees,
     this.payeeMemory,
     this.accounts = const [],
@@ -112,6 +117,9 @@ class TxnSheet extends StatefulWidget {
 
   /// Change the category; edit or delete a payment entered by hand.
   final EntryActions? entries;
+
+  /// Receipt photos and PDFs on it (T19).
+  final ReceiptActions? receipts;
 
   /// Change the category of its payee (payee memory).
   final PayeeActions? payees;
@@ -490,6 +498,7 @@ class _TxnSheetState extends State<TxnSheet> {
       maxChildSize: 0.95,
       builder: (context, scroll) => SheetFrame(
         child: ListView(
+          key: const ValueKey('txn-sheet-list'),
           controller: scroll,
           padding: const EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.xxl),
           children: [
@@ -604,6 +613,10 @@ class _TxnSheetState extends State<TxnSheet> {
               const SizedBox(height: Space.lg),
               Wrap(spacing: Space.sm, runSpacing: Space.sm, children: buttons),
             ],
+            // Photos and PDFs of the bill (T19): the owner's own, so above how
+            // it was read.
+            if ((widget.receipts, txn.id) case (final receipts?, final id?))
+              ReceiptsSection(key: ValueKey('receipts-$id'), txnId: id, actions: receipts),
             const SectionTitle('How it was read'),
             GroupedRows(
               children: [

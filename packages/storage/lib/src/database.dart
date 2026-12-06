@@ -367,9 +367,55 @@ class GroupMembers extends Table {
   Set<Column> get primaryKey => {groupId, personId};
 }
 
+/// Encrypted files (foundation F8, schema 10): one row per distinct content
+/// (receipt photos and PDFs today). The file is `<hash>-<tag>.blob` in the
+/// blob directory (`blobFileName`), encrypted with [key], its own random
+/// 32-byte key: the key lives only here, in the encrypted ledger, so the
+/// ledger's key wraps it. A row no live [Attachments] row names is garbage,
+/// deleted with its file by the clean-up job after a grace period.
+@DataClassName('BlobFileRow')
+class BlobFiles extends Table {
+  @override
+  String get tableName => 'blob_files';
+
+  /// SHA-256 (hex) of the plaintext: the same content is stored once.
+  TextColumn get hash => text()();
+
+  /// The file's key, 64 lowercase hex characters.
+  TextColumn get key => text()();
+
+  /// Plaintext bytes.
+  IntColumn get size => integer()();
+  TextColumn get mime => text()();
+  IntColumn get createdAt => integer()();
+
+  @override
+  Set<Column> get primaryKey => {hash};
+}
+
+/// What is attached to a payment (receipt photos, PDFs): a blob by its
+/// hash, hanging off the transaction id like a split, so no re-read or
+/// reconcile pass touches it. [removedAt] set: taken off (Undo puts it
+/// back; the blob is garbage once no live row names it, after a grace
+/// period). Since schema 10.
+@DataClassName('AttachmentRow')
+@TableIndex(name: 'attachments_blob', columns: {#blobHash})
+class Attachments extends Table {
+  TextColumn get txnId => text()();
+  TextColumn get blobHash => text()();
+
+  /// Order on the payment, from 0.
+  IntColumn get position => integer()();
+  IntColumn get addedAt => integer()();
+  IntColumn get removedAt => integer().nullable()();
+
+  @override
+  Set<Column> get primaryKey => {txnId, blobHash};
+}
+
 /// The ledger's schema version ([LedgerDatabase.schemaVersion]); a backup of
 /// a later one is refused (T16).
-const ledgerSchemaVersion = 9;
+const ledgerSchemaVersion = 10;
 
 @DriftDatabase(
   tables: [
@@ -390,6 +436,8 @@ const ledgerSchemaVersion = 9;
     PersonVpaRefusals,
     SplitGroups,
     GroupMembers,
+    BlobFiles,
+    Attachments,
   ],
 )
 class LedgerDatabase extends _$LedgerDatabase {
@@ -403,7 +451,8 @@ class LedgerDatabase extends _$LedgerDatabase {
   /// (part payments; a settled share counts as paid in full). 9:
   /// `split_groups`, `group_members`, and `splits.group_id`, `paid_by`,
   /// `kind`, `title`, `occurred_at` (index `splits_group`): groups and
-  /// trips.
+  /// trips. 10: `blob_files` and `attachments` (index `attachments_blob`):
+  /// encrypted files (F8) and receipts on payments.
   @override
   int get schemaVersion => ledgerSchemaVersion;
 
@@ -468,6 +517,11 @@ class LedgerDatabase extends _$LedgerDatabase {
           await addColumnOnce(m, schema.splits, c);
         }
         await m.createIndex(_ifNotExists(schema.splitsGroup));
+      },
+      from9To10: (m, schema) async {
+        await m.create(schema.blobFiles);
+        await m.create(schema.attachments);
+        await m.createIndex(_ifNotExists(schema.attachmentsBlob));
       },
     ),
   );

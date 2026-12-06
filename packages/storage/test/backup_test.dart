@@ -121,11 +121,11 @@ void main() {
         await _randomLedger(at('ledger.db'), key, Random(seed));
         final kv = {'settings:budgets': '{"v":[]}', 'payback:txn:2': '{"s":"settled"}', 'reminded:1': '{"at":$seed}'};
         final meta = _write(at('ledger.db'), key, at('out.moneybackup'), kv: kv);
-        expect(meta.schemaVersion, 9);
+        expect(meta.schemaVersion, ledgerSchemaVersion);
         expect(meta.includesMessages, isFalse);
         expect(meta.count('kv'), 3);
 
-        final reader = BackupReader.open(at('out.moneybackup'), _pass, currentSchema: 9);
+        final reader = BackupReader.open(at('out.moneybackup'), _pass, currentSchema: ledgerSchemaVersion);
         addTearDown(reader.close);
         reader.verify();
         expect(reader.meta.createdAt, _now.toLocal());
@@ -168,7 +168,7 @@ void main() {
       await _randomLedger(at('ledger.db'), key, Random(9));
       final plain = _write(at('ledger.db'), key, at('a.moneybackup'));
       expect(plain.includesMessages, isFalse);
-      final r1 = BackupReader.open(at('a.moneybackup'), _pass, currentSchema: 9);
+      final r1 = BackupReader.open(at('a.moneybackup'), _pass, currentSchema: ledgerSchemaVersion);
       expect(r1.messages(), isNull);
       expect(r1.ledgerTables, isNot(contains('messages')));
       r1.close();
@@ -196,7 +196,7 @@ void main() {
       ];
       final withMessages = _write(at('ledger.db'), key, at('b.moneybackup'), messages: messages);
       expect(withMessages.includesMessages, isTrue);
-      final r2 = BackupReader.open(at('b.moneybackup'), _pass, currentSchema: 9);
+      final r2 = BackupReader.open(at('b.moneybackup'), _pass, currentSchema: ledgerSchemaVersion);
       r2.verify();
       expect(r2.messages(), messages);
       expect(r2.maxSmsEventId(), 40, reason: 'the highest of the ledger (sms:*) and the messages');
@@ -210,7 +210,7 @@ void main() {
       await post(store, 'sms:12', reading(reference: 'R2', at: t0.add(const Duration(days: 1))));
       await store.close();
       _write(at('ledger.db'), key, at('out.moneybackup'));
-      final r = BackupReader.open(at('out.moneybackup'), _pass, currentSchema: 9);
+      final r = BackupReader.open(at('out.moneybackup'), _pass, currentSchema: ledgerSchemaVersion);
       expect(r.maxSmsEventId(), 12);
       r.close();
     });
@@ -226,7 +226,7 @@ void main() {
     });
 
     test('a wrong passphrase is WrongPassphrase', () {
-      expect(() => BackupReader.open(file, 'wrong horse battery', currentSchema: 9), throwsA(isA<WrongPassphrase>()));
+      expect(() => BackupReader.open(file, 'wrong horse battery', currentSchema: ledgerSchemaVersion), throwsA(isA<WrongPassphrase>()));
     });
 
     test('a short passphrase is refused when writing; nothing is left behind', () {
@@ -249,7 +249,7 @@ void main() {
       final bytes = File(file).readAsBytesSync();
       File(at('cut.moneybackup')).writeAsBytesSync(bytes.sublist(0, bytes.length ~/ 2));
       expect(() {
-        final r = BackupReader.open(at('cut.moneybackup'), _pass, currentSchema: 9);
+        final r = BackupReader.open(at('cut.moneybackup'), _pass, currentSchema: ledgerSchemaVersion);
         try {
           r.verify();
         } finally {
@@ -257,7 +257,7 @@ void main() {
         }
       }, throwsA(isA<BackupDamaged>()));
       File(at('tiny.moneybackup')).writeAsBytesSync(bytes.sublist(0, 100));
-      expect(() => BackupReader.open(at('tiny.moneybackup'), _pass, currentSchema: 9), throwsA(isA<BackupDamaged>()));
+      expect(() => BackupReader.open(at('tiny.moneybackup'), _pass, currentSchema: ledgerSchemaVersion), throwsA(isA<BackupDamaged>()));
     });
 
     test('a damaged page is BackupDamaged', () {
@@ -266,7 +266,7 @@ void main() {
       bytes[bytes.length - 600] ^= 0xff;
       File(at('bad.moneybackup')).writeAsBytesSync(bytes);
       expect(() {
-        final r = BackupReader.open(at('bad.moneybackup'), _pass, currentSchema: 9);
+        final r = BackupReader.open(at('bad.moneybackup'), _pass, currentSchema: ledgerSchemaVersion);
         try {
           r.verify();
         } finally {
@@ -282,7 +282,7 @@ void main() {
       db.execute("PRAGMA key = '$_pass'");
       db.execute('UPDATE txns SET amount_minor = amount_minor + 1');
       db.close();
-      final r = BackupReader.open(file, _pass, currentSchema: 9);
+      final r = BackupReader.open(file, _pass, currentSchema: ledgerSchemaVersion);
       expect(r.verify, throwsA(isA<BackupDamaged>().having((e) => e.reason, 'reason', 'hash txns')));
       r.close();
     });
@@ -295,7 +295,7 @@ void main() {
       db.execute("UPDATE meta SET value = '2' WHERE key = 'format'");
       db.close();
       expect(
-        () => BackupReader.open(file, _pass, currentSchema: 9),
+        () => BackupReader.open(file, _pass, currentSchema: ledgerSchemaVersion),
         throwsA(isA<BackupTooNew>().having((e) => e.format, 'format', 2)),
       );
       expect(() => BackupReader.open(file, _pass, currentSchema: 8), throwsA(isA<BackupTooNew>()));
@@ -309,7 +309,7 @@ void main() {
       db.execute('CREATE TABLE t (a)');
       db.execute("INSERT INTO t VALUES (zeroblob(5000))");
       db.close();
-      expect(() => BackupReader.open(at('other.db'), _pass, currentSchema: 9), throwsA(isA<BackupDamaged>()));
+      expect(() => BackupReader.open(at('other.db'), _pass, currentSchema: ledgerSchemaVersion), throwsA(isA<BackupDamaged>()));
     });
   });
 
@@ -327,7 +327,7 @@ void main() {
 
     final meta = _write(at('ledger.db'), key, at('old.moneybackup'));
     expect(meta.schemaVersion, 8);
-    final reader = BackupReader.open(at('old.moneybackup'), _pass, currentSchema: 9);
+    final reader = BackupReader.open(at('old.moneybackup'), _pass, currentSchema: ledgerSchemaVersion);
     reader.verify();
     final newKey = 'f6' * 32;
     reader.restoreLedger(at('restored.db'), hexKey: newKey);
@@ -339,7 +339,7 @@ void main() {
     expect((await restored.split(txn))!.shares.single.amountMinor, 2000);
     expect(await restored.groups(), isEmpty, reason: 'schema 9 tables were created by the migration');
     await restored.close();
-    expect(_hashes(at('restored.db'), newKey)['user_version'], '9');
+    expect(_hashes(at('restored.db'), newKey)['user_version'], '$ledgerSchemaVersion');
   });
 
   test('restoring never overwrites a file: a path already there is refused and kept', () async {
@@ -347,7 +347,7 @@ void main() {
     await _randomLedger(at('ledger.db'), key, Random(4));
     _write(at('ledger.db'), key, at('out.moneybackup'));
     File(at('restored.db')).writeAsStringSync('someone else\'s file');
-    final reader = BackupReader.open(at('out.moneybackup'), _pass, currentSchema: 9);
+    final reader = BackupReader.open(at('out.moneybackup'), _pass, currentSchema: ledgerSchemaVersion);
     expect(() => reader.restoreLedger(at('restored.db'), hexKey: 'b8' * 32), throwsStateError);
     expect(File(at('restored.db')).readAsStringSync(), "someone else's file");
     reader.restoreLedger(at('fresh.db'), hexKey: 'b8' * 32);
@@ -366,7 +366,7 @@ void main() {
     );
     await store.close();
     _write(at('ledger.db'), key, at('out.moneybackup'));
-    final reader = BackupReader.open(at('out.moneybackup'), _pass, currentSchema: 9);
+    final reader = BackupReader.open(at('out.moneybackup'), _pass, currentSchema: ledgerSchemaVersion);
     reader.restoreLedger(at('moved.db'), hexKey: 'b8' * 32, smsOffset: 2);
     reader.close();
     final db = sqlite3.open(at('moved.db'));
@@ -397,7 +397,7 @@ void main() {
     raw.execute('CREATE TRIGGER txn_audit AFTER INSERT ON txns BEGIN INSERT INTO audit VALUES (new.n); END');
     raw.close();
     _write(at('ledger.db'), key, at('out.moneybackup'));
-    final reader = BackupReader.open(at('out.moneybackup'), _pass, currentSchema: 9);
+    final reader = BackupReader.open(at('out.moneybackup'), _pass, currentSchema: ledgerSchemaVersion);
     reader.restoreLedger(at('restored.db'), hexKey: 'b8' * 32);
     reader.close();
     final db = sqlite3.open(at('restored.db'));
@@ -426,7 +426,7 @@ void main() {
       hints: const {'lock'},
       sequence: 7,
     );
-    final r = BackupReader.open(at('out.moneybackup'), _pass, currentSchema: 9, currentSettingsVersion: 2);
+    final r = BackupReader.open(at('out.moneybackup'), _pass, currentSchema: ledgerSchemaVersion, currentSettingsVersion: 2);
     expect((r.meta.installId, r.meta.settingsVersion), ('install-a', 2));
     expect(r.meta.hints, {'lock'}, reason: 'what the phone said about itself');
     expect(r.meta.sequence, 7, reason: 'the backup counter, for which of two is newer');
@@ -445,7 +445,7 @@ void main() {
       throwsArgumentError,
     );
     expect(
-      () => BackupReader.open(at('out.moneybackup'), _pass, currentSchema: 9, currentSettingsVersion: 1),
+      () => BackupReader.open(at('out.moneybackup'), _pass, currentSchema: ledgerSchemaVersion, currentSettingsVersion: 1),
       throwsA(isA<BackupTooNew>()),
     );
   });
@@ -470,7 +470,7 @@ void main() {
       throwsArgumentError,
     );
     _write(at('ledger.db'), key, at('out.moneybackup'));
-    expect(() => BackupReader.open(at('out.moneybackup'), rawKey, currentSchema: 9), throwsA(isA<WrongPassphrase>()));
+    expect(() => BackupReader.open(at('out.moneybackup'), rawKey, currentSchema: ledgerSchemaVersion), throwsA(isA<WrongPassphrase>()));
   });
 
   test('fileSha256 is the SHA-256 of the bytes', () {

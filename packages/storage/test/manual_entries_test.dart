@@ -381,7 +381,7 @@ void main() {
       await s.chooseCategory('txn:txn:1', 'food');
       await s.close();
       final after = sqlite3.open(path);
-      expect(after.select('PRAGMA user_version').single.values.single, 9);
+      expect(after.select('PRAGMA user_version').single.values.single, ledgerSchemaVersion);
       for (final t in tables) {
         expect(
           after.select(_rows(t)).map((r) => r.values.toString()).toList(),

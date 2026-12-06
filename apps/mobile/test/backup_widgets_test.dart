@@ -50,6 +50,8 @@ class _Service implements BackupService {
   @override
   Future<void> setIncludeMessages(bool on) async => calls.add('messages:$on');
   @override
+  Future<void> setIncludeReceipts(bool on) async => calls.add('receipts:$on');
+  @override
   Future<List<PickedBackup>> pickBackups() async => const [
     PickedBackup(path: '/a', name: 'Money backup A.moneybackup', bytes: 2048),
     PickedBackup(path: '/b', name: 'Money backup B.moneybackup', bytes: 2000),
@@ -106,6 +108,29 @@ void main() {
     );
     await t.pumpAndSettle();
   }
+
+  testWidgets('Include receipts: on by default with their size; turned off', (t) async {
+    service.state = BackupStatus(place: service.picked, receipts: (count: 3, bytes: 1394000));
+    await pumpSection(t);
+    final tile = find.byKey(const ValueKey('backup-receipts'));
+    await t.scrollUntilVisible(tile, 200);
+    expect(t.widget<SwitchListTile>(tile).value, isTrue);
+    expect(find.textContaining('3 receipts, 1.3 MB.'), findsOneWidget);
+    await t.tap(tile);
+    await t.pumpAndSettle();
+    expect(service.calls, ['receipts:false']);
+
+    service.state = const BackupStatus(includeReceipts: false, receipts: (count: 0, bytes: 0));
+    await t.pumpWidget(const SizedBox());
+    await pumpSection(t);
+    expect(find.textContaining('No receipts yet. Off: backups are smaller'), findsOneWidget);
+  });
+
+  testWidgets('a backup summary counts its receipts', (t) async {
+    expect(BackupSummary(createdAt: DateTime(2026, 12, 1), payments: 12, receipts: 3).line, contains('3 receipts'));
+    final back = BackupSummary.fromJson(BackupSummary(createdAt: DateTime(2026, 12, 1), receipts: 2).toJson());
+    expect(back?.receipts, 2);
+  });
 
   testWidgets('never backed up: Back up now picks a place, then asks a passphrase twice', (t) async {
     await pumpSection(t);

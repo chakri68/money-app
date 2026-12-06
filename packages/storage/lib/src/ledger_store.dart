@@ -10,6 +10,7 @@ import 'package:money_domain/money_domain.dart';
 import 'package:money_ingestion/money_ingestion.dart';
 import 'package:money_reconciliation/money_reconciliation.dart';
 
+import 'attachment_records.dart';
 import 'database.dart';
 import 'group_records.dart';
 import 'manual_records.dart';
@@ -873,6 +874,11 @@ final class LedgerStore {
         ),
       );
     }
+    // Undo of a delete puts back the attachments the delete took off (they
+    // then follow the entry to its new transaction, [_carryOver]).
+    if (deleted == false && before.deletedAt != null && before.txnId != null) {
+      await _reviveAttachments(before.txnId!, before.deletedAt!);
+    }
     final entryId = before.id;
     var entry = _manual(await (_db.select(_db.manualEntries)..where((m) => m.id.equals(entryId))).getSingle());
     final messageId = entry.messageId;
@@ -880,6 +886,12 @@ final class LedgerStore {
     await _db.into(_db.observations).insertOnConflictUpdate(_observationRow(messageId, o, now, decision: 'pending'));
     final d = await _decideAndApply(messageId, o, now, (mem) => mem.record(messageId, o, reader: manualReader));
     final txnId = await _followEntry(entryId);
+    // A payment deleted takes its attachments off with it (kept for the
+    // grace period, so Undo brings them back); one a message still backs
+    // keeps them.
+    if (deleted == true && before.deletedAt == null && before.txnId != null) {
+      if ((await txn(before.txnId!))?.state == TxnState.void_) await _releaseAttachments(before.txnId!, ms);
+    }
     entry = _manual(await (_db.select(_db.manualEntries)..where((m) => m.id.equals(entryId))).getSingle());
     if (input?.category case final category?) {
       if (input!.categoryPayee case final payee?) {
@@ -957,8 +969,17 @@ final class LedgerStore {
   }
 
   /// Moves the split and the category chosen for transaction [from] to [to],
-  /// unless [to] has its own.
+  /// unless [to] has its own, and its attachments.
   Future<void> _carryOver(String from, String to) async {
+    // Attachments (receipts) follow, after the new one's own, taken-off
+    // ones too (their grace runs on); one already on [to] stays as it is.
+    await _db.customStatement(
+      'INSERT OR IGNORE INTO attachments (txn_id, blob_hash, position, added_at, removed_at) '
+      'SELECT ?, blob_hash, position + (SELECT coalesce(max(position) + 1, 0) FROM attachments WHERE txn_id = ?), '
+      'added_at, removed_at FROM attachments WHERE txn_id = ?',
+      [to, to, from],
+    );
+    await (_db.delete(_db.attachments)..where((a) => a.txnId.equals(from))).go();
     final theirs = await (_db.select(_db.splits)..where((r) => r.txnId.equals(to))).getSingleOrNull();
     if (theirs == null) {
       await (_db.update(_db.splits)..where((r) => r.txnId.equals(from))).write(SplitsCompanion(txnId: Value(to)));
@@ -2283,6 +2304,210 @@ final class LedgerStore {
     }
     return day.millisecondsSinceEpoch;
   }
+
+  // --- Blobs and attachments (F8, T19) -------------------------------------
+
+  /// Blob [hash]'s row, or null.
+  Future<BlobRecord?> blob(String hash) async {
+    final r = await (_db.select(_db.blobFiles)..where((b) => b.hash.equals(hash))).getSingleOrNull();
+    return r == null ? null : _blob(r);
+  }
+
+  /// Every blob row (the clean-up's file sweep, the backup).
+  Future<List<BlobRecord>> blobs() async => [
+    for (final r in await (_db.select(_db.blobFiles)..orderBy([(b) => OrderingTerm(expression: b.hash)])).get())
+      _blob(r),
+  ];
+
+  /// Stores [b]'s row unless one for its hash is there (another engine
+  /// stored the same content first: its row, with its key, wins). The row
+  /// stored now.
+  Future<BlobRecord> addBlob(BlobRecord b) => _db.transaction(() async {
+    await _db
+        .into(_db.blobFiles)
+        .insert(
+          BlobFilesCompanion.insert(
+            hash: b.hash,
+            key: b.key,
+            size: b.size,
+            mime: b.mime,
+            createdAt: b.createdAt.millisecondsSinceEpoch,
+          ),
+          mode: InsertMode.insertOrIgnore,
+        );
+    return (await blob(b.hash))!;
+  });
+
+  /// Attaches blob [hash] to transaction [txnId] (last in its order), or
+  /// puts it back when it was taken off; attached already: nothing changes.
+  /// False when there is no such blob (the clean-up dropped it: store it
+  /// again). One database transaction.
+  Future<bool> attach(String txnId, String hash) => _db.transaction(() async {
+    await _writeLock();
+    if (await blob(hash) == null) return false;
+    final now = _clock().millisecondsSinceEpoch;
+    final found = await _attachment(txnId, hash);
+    if (found != null) {
+      if (found.removedAt != null) {
+        await (_db.update(_db.attachments)..where((a) => a.txnId.equals(txnId) & a.blobHash.equals(hash))).write(
+          AttachmentsCompanion(removedAt: const Value(null), position: Value(await _nextPosition(txnId))),
+        );
+      }
+      return true;
+    }
+    await _db
+        .into(_db.attachments)
+        .insert(
+          AttachmentsCompanion.insert(
+            txnId: txnId,
+            blobHash: hash,
+            position: await _nextPosition(txnId),
+            addedAt: now,
+          ),
+        );
+    return true;
+  });
+
+  /// Takes blob [hash] off transaction [txnId] (kept for [blobGrace], so
+  /// [undoDetach] puts it back). Null when it was not attached.
+  Future<RemovedAttachment?> detach(String txnId, String hash) => _db.transaction(() async {
+    await _writeLock();
+    final found = await _attachment(txnId, hash);
+    if (found == null || found.removedAt != null) return null;
+    final now = _clock();
+    await (_db.update(_db.attachments)..where((a) => a.txnId.equals(txnId) & a.blobHash.equals(hash))).write(
+      AttachmentsCompanion(removedAt: Value(now.millisecondsSinceEpoch)),
+    );
+    return RemovedAttachment(txnId: txnId, hash: hash, removedAt: now);
+  });
+
+  /// Undoes [detach]: puts it back where it was, while it is still taken
+  /// off by that removal and its blob is kept. False when that changed.
+  Future<bool> undoDetach(RemovedAttachment removed) => _db.transaction(() async {
+    await _writeLock();
+    final found = await _attachment(removed.txnId, removed.hash);
+    if (found?.removedAt != removed.removedAt.millisecondsSinceEpoch) return false;
+    if (await blob(removed.hash) == null) return false;
+    await (_db.update(
+      _db.attachments,
+    )..where((a) => a.txnId.equals(removed.txnId) & a.blobHash.equals(removed.hash))).write(
+      const AttachmentsCompanion(removedAt: Value(null)),
+    );
+    return true;
+  });
+
+  /// What is attached to transaction [txnId], in order.
+  Future<List<StoredAttachment>> attachmentsOf(String txnId) async => [
+    for (final r in await _db.customSelect(
+      'SELECT a.txn_id, a.blob_hash, a.position, a.added_at, b.mime, b.size FROM attachments a '
+      'JOIN blob_files b ON b.hash = a.blob_hash WHERE a.txn_id = ? AND a.removed_at IS NULL '
+      'ORDER BY a.position, a.added_at, a.blob_hash',
+      variables: [Variable.withString(txnId)],
+      readsFrom: {_db.attachments, _db.blobFiles},
+    ).get())
+      _attached(r),
+  ];
+
+  /// How many attachments each transaction has (only those with any).
+  Future<Map<String, int>> attachmentCounts() async => {
+    for (final r in await _db.customSelect(
+      'SELECT txn_id, count(*) AS n FROM attachments WHERE removed_at IS NULL GROUP BY txn_id',
+      readsFrom: {_db.attachments},
+    ).get())
+      r.read<String>('txn_id'): r.read<int>('n'),
+  };
+
+  /// The blobs payments use (a live attachment names them): how many and
+  /// their bytes (a backup with receipts carries them).
+  Future<({int count, int bytes})> usedBlobs() async {
+    final r = await _db.customSelect(
+      'SELECT count(*) AS n, coalesce(sum(size), 0) AS bytes FROM blob_files b WHERE EXISTS '
+      '(SELECT 1 FROM attachments a WHERE a.blob_hash = b.hash AND a.removed_at IS NULL)',
+      readsFrom: {_db.attachments, _db.blobFiles},
+    ).getSingle();
+    return (count: r.read<int>('n'), bytes: r.read<int>('bytes'));
+  }
+
+  /// Blobs no live attachment names, each with since when (its last
+  /// removal, else when it was stored).
+  Future<List<UnusedBlob>> unusedBlobs() async => [
+    for (final r in await _db.customSelect(
+      '$_unusedSql ORDER BY b.hash',
+      readsFrom: {_db.attachments, _db.blobFiles},
+    ).get())
+      UnusedBlob(hash: r.read<String>('hash'), since: DateTime.fromMillisecondsSinceEpoch(r.read<int>('since'))),
+  ];
+
+  /// Drops the rows of blobs unused since before [before] (with the
+  /// attachments taken off that name them), checking again in one
+  /// database transaction; the caller then deletes their files. The rows
+  /// dropped.
+  Future<List<BlobRecord>> dropUnusedBlobs({required DateTime before}) => _db.transaction(() async {
+    await _writeLock();
+    final rows = await _db.customSelect(
+      '$_unusedSql AND since < ? ORDER BY b.hash',
+      variables: [Variable.withInt(before.millisecondsSinceEpoch)],
+      readsFrom: {_db.attachments, _db.blobFiles},
+    ).get();
+    final dropped = <BlobRecord>[];
+    for (final r in rows) {
+      final hash = r.read<String>('hash');
+      final b = await blob(hash);
+      if (b == null) continue;
+      await (_db.delete(_db.attachments)..where((a) => a.blobHash.equals(hash))).go();
+      await (_db.delete(_db.blobFiles)..where((x) => x.hash.equals(hash))).go();
+      dropped.add(b);
+    }
+    return dropped;
+  });
+
+  static const _unusedSql =
+      'SELECT b.hash AS hash, max(b.created_at, coalesce((SELECT max(a.removed_at) FROM attachments a '
+      'WHERE a.blob_hash = b.hash), 0)) AS since FROM blob_files b WHERE NOT EXISTS '
+      '(SELECT 1 FROM attachments a WHERE a.blob_hash = b.hash AND a.removed_at IS NULL)';
+
+  Future<AttachmentRow?> _attachment(String txnId, String hash) => (_db.select(
+    _db.attachments,
+  )..where((a) => a.txnId.equals(txnId) & a.blobHash.equals(hash))).getSingleOrNull();
+
+  Future<int> _nextPosition(String txnId) async {
+    final r = await _db.customSelect(
+      'SELECT coalesce(max(position) + 1, 0) AS p FROM attachments WHERE txn_id = ? AND removed_at IS NULL',
+      variables: [Variable.withString(txnId)],
+      readsFrom: {_db.attachments},
+    ).getSingle();
+    return r.read<int>('p');
+  }
+
+  /// Takes every attachment off [txnId] at [ms] (its payment was deleted:
+  /// [restoreManual] puts them back while the blobs are kept).
+  Future<void> _releaseAttachments(String txnId, int ms) =>
+      (_db.update(_db.attachments)..where((a) => a.txnId.equals(txnId) & a.removedAt.isNull())).write(
+        AttachmentsCompanion(removedAt: Value(ms)),
+      );
+
+  /// Puts back the attachments [_releaseAttachments] took off [txnId] at [ms].
+  Future<void> _reviveAttachments(String txnId, int ms) =>
+      (_db.update(_db.attachments)..where((a) => a.txnId.equals(txnId) & a.removedAt.equals(ms))).write(
+        const AttachmentsCompanion(removedAt: Value(null)),
+      );
+
+  static BlobRecord _blob(BlobFileRow r) => BlobRecord(
+    hash: r.hash,
+    key: r.key,
+    size: r.size,
+    mime: r.mime,
+    createdAt: DateTime.fromMillisecondsSinceEpoch(r.createdAt),
+  );
+
+  static StoredAttachment _attached(QueryRow r) => StoredAttachment(
+    txnId: r.read<String>('txn_id'),
+    hash: r.read<String>('blob_hash'),
+    mime: r.read<String>('mime'),
+    size: r.read<int>('size'),
+    position: r.read<int>('position'),
+    addedAt: DateTime.fromMillisecondsSinceEpoch(r.read<int>('added_at')),
+  );
 
   /// Takes the write lock before anything is read in this transaction (as
   /// [record] does with its first write): another engine's write is waited

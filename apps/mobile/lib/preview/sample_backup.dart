@@ -48,6 +48,7 @@ class SampleBackup implements BackupService {
   RestoreRun? _restore;
   var _auto = false;
   var _messages = false;
+  var _receipts = true;
 
   BackupRecord _record(BackupSlot slot, DateTime at) =>
       BackupRecord(at: at, bytes: 1288490, summary: sampleSummary(at), place: _drive.of(slot).name, slot: slot);
@@ -60,6 +61,8 @@ class SampleBackup implements BackupService {
     run: _run,
     auto: _auto,
     includeMessages: _messages,
+    includeReceipts: _receipts,
+    receipts: (count: 3, bytes: 1394000),
     restoring: _restore?.phase.running ?? false,
     now: now,
   );
@@ -89,6 +92,9 @@ class SampleBackup implements BackupService {
 
   @override
   Future<void> setIncludeMessages(bool on) async => _messages = on;
+
+  @override
+  Future<void> setIncludeReceipts(bool on) async => _receipts = on;
 
   @override
   Future<List<PickedBackup>> pickBackups() async => const [samplePicked, sampleOlder];

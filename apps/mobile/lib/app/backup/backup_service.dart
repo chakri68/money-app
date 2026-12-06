@@ -27,6 +27,9 @@ abstract interface class BackupService {
 
   Future<void> setIncludeMessages(bool on);
 
+  /// Whether backups carry the payments' receipts (T19).
+  Future<void> setIncludeReceipts(bool on);
+
   /// The picker to open backup files (one, or both of a pair); empty when
   /// cancelled. Throws [BackupProblem] for more than two.
   Future<List<PickedBackup>> pickBackups();
@@ -62,6 +65,8 @@ class BackupStatus {
     this.run,
     this.auto = false,
     this.includeMessages = false,
+    this.includeReceipts = true,
+    this.receipts,
     this.restoring = false,
     this.now,
   });
@@ -88,6 +93,11 @@ class BackupStatus {
   final BackupRun? run;
   final bool auto;
   final bool includeMessages;
+  final bool includeReceipts;
+
+  /// The receipts payments use now (how many, their bytes): what a backup
+  /// with receipts carries; null when unknown.
+  final ({int count, int bytes})? receipts;
 
   /// A restore is under way (backups wait; Restore shows its progress).
   final bool restoring;

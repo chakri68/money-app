@@ -19,6 +19,7 @@ import 'capture_kv.dart';
 import 'ledger_snapshot.dart';
 import 'off_ui.dart';
 import 'process_queue.dart';
+import 'receipt_jobs.dart';
 
 /// The device app's link to capture and the jobs, for as long as the app is
 /// open (device only). It owns the screens' [source] and the [jobs] watcher,
@@ -52,6 +53,10 @@ class DeviceSession {
 
   /// Backup and restore (T16) for Settings and first-run setup.
   late final DeviceBackup backup = DeviceBackup(api, prefs: prefs);
+
+  /// Receipts on payments (T19): the sheets add, view and remove them; the
+  /// `receipts` job adds what was picked (the job watcher sees it end).
+  late final DeviceReceipts receipts = DeviceReceipts(api, source: source, onScheduled: () => unawaited(jobs.reload()));
 
   /// A restore finished: every screen and setting reads again.
   void restored() {
@@ -93,6 +98,9 @@ class DeviceSession {
           // A backup or restore whose job was lost runs again; weekly
           // backups are scheduled (T16).
           await resumeBackups(api, prefs: prefs);
+          // Receipts picked and not yet added are added; cached copies no
+          // import needs go; the blob clean-up runs (T19).
+          await resumeReceipts(api);
           await ledgerChanged(api);
           // The chained run is listed while it waits: the poll sees it end.
           await jobs.reload();

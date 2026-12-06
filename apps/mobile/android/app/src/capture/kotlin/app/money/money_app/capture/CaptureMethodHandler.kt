@@ -41,6 +41,10 @@ class CaptureMethodHandler(
          * One thread, so a post and its cancel keep their order.
          */
         private val quick = Executors.newSingleThreadExecutor()
+
+        /** Receipts (T19): preparing photos and drawing PDF pages, one at a time. */
+        private val receiptIo = Executors.newSingleThreadExecutor()
+        private const val MAX_RECEIPT_KEEP = 100
         const val PICK_MODEL_REQUEST = 4202
         const val NOTIFY_REQUEST = 4203
         private const val MAX_LIMIT = 5000
@@ -456,6 +460,65 @@ class CaptureMethodHandler(
             // Unicode NFC of a passphrase (java.text.Normalizer; Dart has none).
             "textNfc" -> background(result) {
                 SecretSlots.normalise(call.argument<String>("text") ?: throw IllegalArgumentException("text"))
+            }
+
+            // --- Receipts (T19) ---------------------------------------------
+
+            // UI only: the camera, the photo picker or the document picker.
+            "receiptPick" -> {
+                val act = activity
+                if (act == null) {
+                    result.error("NO_ACTIVITY", "UI only", null)
+                    return
+                }
+                Receipts.pick(act, call.argument<String>("source") ?: "", result)
+            }
+            // Jobs: the bytes to store (a photo prepared, a PDF as it is).
+            "receiptPrepare" -> background(result, receiptIo) {
+                Receipts.prepare(
+                    context,
+                    call.argument<String>("uri") ?: throw IllegalArgumentException("uri"),
+                    call.argument<String>("mime"),
+                )
+            }
+            "receiptRelease" -> background(result) {
+                Receipts.release(context, call.argument<String>("uri") ?: throw IllegalArgumentException("uri"))
+                null
+            }
+            "receiptSweep" -> background(result) {
+                val keep = call.argument<List<String>>("keep") ?: emptyList()
+                require(keep.size <= MAX_RECEIPT_KEEP) { "too many" }
+                Receipts.sweep(context, keep)
+                null
+            }
+            // The in-app PDF viewer: decrypted bytes in, pages out as PNG.
+            "receiptPdfOpen" -> background(result, receiptIo) {
+                Receipts.viewerOpen(context, call.argument<ByteArray>("bytes") ?: throw IllegalArgumentException("bytes"))
+            }
+            "receiptPdfPage" -> background(result, receiptIo) {
+                Receipts.viewerPage(
+                    call.argument<Int>("page") ?: throw IllegalArgumentException("page"),
+                    call.argument<Int>("width") ?: throw IllegalArgumentException("width"),
+                )
+            }
+            "receiptPdfClose" -> background(result, receiptIo) {
+                Receipts.viewerClose()
+                null
+            }
+            // UI only, on the owner's tap: share one receipt.
+            "receiptShare" -> {
+                val act = activity
+                if (act == null) {
+                    result.error("NO_ACTIVITY", "UI only", null)
+                    return
+                }
+                val bytes = call.argument<ByteArray>("bytes")
+                val mime = call.argument<String>("mime")
+                if (bytes == null || mime == null || bytes.size > ReceiptImage.MAX_PDF_BYTES) {
+                    result.error("BAD_ARGS", "bytes", null)
+                    return
+                }
+                Receipts.share(act, bytes, mime, result)
             }
 
             "appVersion" -> background(result) {

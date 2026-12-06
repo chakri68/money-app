@@ -11,7 +11,7 @@ import org.junit.Test
 /** Light jobs (F6): their unique work names and how they are enqueued. */
 class LightJobTest {
 
-    private val light = listOf("insights", "digest", "reminders", "nudgeFlush", "ask", "nudgeAction", "unusual", "widget", "backup", "restore")
+    private val light = listOf("insights", "digest", "reminders", "nudgeFlush", "ask", "nudgeAction", "unusual", "widget", "backup", "restore", "receipts", "receiptsCleanup")
 
     @Test
     fun eachLightJobHasItsOwnUniqueWork() {

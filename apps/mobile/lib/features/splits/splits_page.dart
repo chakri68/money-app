@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/amount.dart';
 import '../../app/controls.dart';
 import '../../app/entry_actions.dart';
+import '../../app/receipts.dart';
 import '../../app/groups.dart';
 import '../../app/payee_memory.dart';
 import '../../app/paybacks.dart' show paybackUndone;
@@ -33,6 +34,7 @@ class SplitsPage extends StatelessWidget {
     this.decisions,
     this.knownPeople = const [],
     this.entries,
+    this.receipts,
     this.payees,
     this.payeeMemory,
     this.accounts = const [],
@@ -63,6 +65,9 @@ class SplitsPage extends StatelessWidget {
 
   /// Change a category, edit or delete a payment entered by hand (its sheet).
   final EntryActions? entries;
+
+  /// Receipts on a payment's sheet (T19).
+  final ReceiptActions? receipts;
 
   /// Change a payee's category (payee memory), from a payment's sheet.
   final PayeeActions? payees;
@@ -178,6 +183,7 @@ class SplitsPage extends StatelessWidget {
         splits: actions,
         knownPeople: knownPeople,
         entries: entries,
+        receipts: receipts,
         payees: payees,
         payeeMemory: payeeMemory,
         accounts: accounts,

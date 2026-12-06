@@ -26,6 +26,8 @@ import 'app/snapshot.dart' show Category;
 import 'app/shell.dart';
 import 'app/surfaces.dart';
 import 'app/theme.dart';
+import 'features/activity/receipt_viewer.dart';
+import 'features/activity/receipts_section.dart' show showAddReceiptSheet;
 import 'features/activity/transactions_page.dart';
 import 'features/activity/txn_sheet.dart';
 import 'features/budgets/budgets_page.dart';
@@ -41,6 +43,7 @@ import 'features/splits/splits_page.dart';
 import 'preview/sample_ask.dart';
 import 'preview/sample_backup.dart';
 import 'preview/sample_nudge.dart';
+import 'preview/sample_receipts.dart';
 import 'preview/sample_security.dart';
 import 'preview/sample_settings.dart';
 import 'preview/sample_setup.dart';
@@ -122,6 +125,7 @@ class _PreviewAppState extends State<PreviewApp> {
   // ?backup=never|running|restoring|restored: no backup yet, one being written, a restore part way, or
   // one done (else backups three and ten days ago in files A and B, weekly on).
   late final _backup = SampleBackup(Uri.base.queryParameters['backup'], now: _sampleNow);
+  final _receipts = SampleReceipts();
 
   // ?link=money://… opens as if the app were started by that link.
   final _links = StaticLinks.parse(Uri.base.queryParameters['link']);
@@ -148,6 +152,7 @@ class _PreviewAppState extends State<PreviewApp> {
     decisions: _source,
     splits: _source,
     entries: _source,
+    receipts: _receipts,
     payees: _source,
     budgets: _source,
     bills: _source,
@@ -164,9 +169,11 @@ class _PreviewAppState extends State<PreviewApp> {
   void initState() {
     super.initState();
     // ?open=settings|security|notifications|backup|restore|restoreconfirm|passphrase|txn|unusual|message|split|splitask|person|payback|nudge|remind|add|entry|category|budget|budgetsheet|subscriptions|bill|billpaid
-    // |group|groupsettle|groupadd|groupexpense|newgroup|ask|askunknown|askfresh|label|labelled|quicklabels
+    // |group|groupsettle|groupadd|groupexpense|newgroup|ask|askunknown|askfresh|label|labelled|quicklabels|receipt|receiptadd
+    // (&scroll=receipts on txn; &receipt=<n> on receipt)
     // opens that page or sheet (screenshots).
     final open = Uri.base.queryParameters['open'];
+    if (open == 'txn' || open == 'receipt') _receipts.warm();
     if (open != null) WidgetsBinding.instance.addPostFrameCallback((_) => _open(open));
   }
 
@@ -220,8 +227,48 @@ class _PreviewAppState extends State<PreviewApp> {
           decisions: _source,
           splits: _source,
           knownPeople: data.knownPeople,
+          receipts: _receipts,
           groups: data.groups,
         );
+        if (Uri.base.queryParameters['scroll'] == 'receipts') {
+          // Screenshots: the sheet scrolled to its receipts (built: they
+          // sit within the sheet's first screens).
+          await Future<void>.delayed(const Duration(milliseconds: 800));
+          final top = _nav.currentContext;
+          if (top == null || !top.mounted) return;
+          // The list builds lazily (large text pushes them further down):
+          // step down until they are built, then bring them up.
+          for (var step = 0; step < 12; step++) {
+            if (!top.mounted) return;
+            if (_find(top, const ValueKey('receipts-sample-1')) case final at? when at.mounted) {
+              await Scrollable.ensureVisible(at, alignment: 0.1);
+              return;
+            }
+            ScrollableState? list;
+            void visit(Element e) {
+              if (list != null) return;
+              if (e is StatefulElement && e.state is ScrollableState) {
+                list = e.state as ScrollableState;
+                return;
+              }
+              e.visitChildren(visit);
+            }
+
+            _find(top, const ValueKey('txn-sheet-list'))?.visitChildElements(visit);
+            final p = list?.position;
+            if (p == null) return;
+            p.jumpTo((p.pixels + p.viewportDimension * 0.7).clamp(0, p.maxScrollExtent));
+            await Future<void>.delayed(const Duration(milliseconds: 150));
+          }
+        }
+      case 'receipt' when data.txns.isNotEmpty:
+        // The receipt viewer over a payment's first receipt (T19).
+        final r = await _receipts.receipts(data.txns.first.id!);
+        if (!context.mounted || r.attached.isEmpty) return;
+        final index = int.tryParse(Uri.base.queryParameters['receipt'] ?? '') ?? 0;
+        unawaited(showReceiptViewer(context, receipts: r.attached, initial: index.clamp(0, r.attached.length - 1), actions: _receipts));
+      case 'receiptadd':
+        unawaited(showAddReceiptSheet(context));
       case 'unusual' when data.txns.any((t) => t.unusual != null):
         // A payment the sample marks unusual (T17), with "This is fine".
         showTxnSheet(
@@ -334,6 +381,7 @@ class _PreviewAppState extends State<PreviewApp> {
           splits: _source,
           knownPeople: data.knownPeople,
           entries: _source,
+          receipts: _receipts,
           payees: _source,
           payeeMemory: data.payees,
           accounts: data.accounts,
@@ -498,6 +546,7 @@ class _PreviewAppState extends State<PreviewApp> {
                       splits: _source,
                       onSplits: () => go(2),
                       entries: _source,
+                      receipts: _receipts,
                       payees: _source,
                       now: _sampleNow,
                       onBudget: () => _opener(context, const BudgetRoute()),
@@ -518,6 +567,7 @@ class _PreviewAppState extends State<PreviewApp> {
                     splits: _source,
                     knownPeople: data.knownPeople,
                     entries: _source,
+                    receipts: _receipts,
                     payees: _source,
                     payeeMemory: data.payees,
                     accounts: data.accounts,
@@ -538,6 +588,7 @@ class _PreviewAppState extends State<PreviewApp> {
                     decisions: _source,
                     knownPeople: data.knownPeople,
                     entries: _source,
+                    receipts: _receipts,
                     payees: _source,
                     payeeMemory: data.payees,
                     accounts: data.accounts,

@@ -253,7 +253,7 @@ void main() {
       final s = LedgerStore.open(NativeDatabase(File(path)), clock: () => fixedClock);
       await expectPaid(s, txn);
       await s.close();
-      expect(version(), 9);
+      expect(version(), ledgerSchemaVersion);
       expect(rows(), before, reason: 'no other column of a share changed');
       final fresh = '${dir.path}/fresh.db';
       final f = LedgerStore.open(NativeDatabase(File(fresh)), clock: () => fixedClock);
@@ -273,7 +273,7 @@ void main() {
       final s = LedgerStore.open(NativeDatabase(File(path), setup: setup), clock: () => fixedClock);
       await expectPaid(s, txn);
       await s.close();
-      expect(version(key: key), 9);
+      expect(version(key: key), ledgerSchemaVersion);
       expect(rows(key: key, sql: 'PRAGMA integrity_check').single, '[ok]');
       final plain = sqlite3.open(path);
       expect(() => plain.select('SELECT count(*) FROM split_shares'), throwsA(anything), reason: 'still encrypted');
@@ -294,7 +294,7 @@ void main() {
       expect((await s.split(txn))!.shares.last.paidMinor, 100);
       await s.close();
       expect(rows(sql: all), before);
-      expect(version(), 9);
+      expect(version(), ledgerSchemaVersion);
     });
 
     for (final encrypted in [false, true]) {
@@ -323,7 +323,7 @@ void main() {
           for (final x in stores) {
             await x.close();
           }
-          expect(version(key: encrypted ? key : null), 9);
+          expect(version(key: encrypted ? key : null), ledgerSchemaVersion);
           for (final f in dir.listSync()) {
             f.deleteSync();
           }

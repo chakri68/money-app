@@ -107,6 +107,8 @@ Future<void> runBackupJob(CaptureApi api, {DateTime Function() clock = DateTime.
       settingsVersion: Prefs.version,
       hints: {if ((await prefs.read(Prefs.lock)).on) 'lock'},
       sequence: await log.nextSequence(),
+      // Receipts (T19): the encrypted files payments use, unless left out.
+      blobDirectory: await prefs.read(Prefs.backupReceipts) ? blobDirectory(dir) : null,
     );
     if (!requested && _farFewer(meta.count('txns'), last)) throw const _Stop(BackupError.fewerPayments);
     // What was written opens with the passphrase and is whole.
@@ -175,6 +177,7 @@ BackupSummary backupSummaryOf(BackupMeta meta) => BackupSummary(
   entries: meta.count('manual_entries'),
   settings: meta.count('kv'),
   messages: meta.includesMessages ? meta.count('messages') : null,
+  receipts: meta.count('blobs'),
   appVersion: meta.appVersion,
   sequence: meta.sequence,
 );
@@ -340,6 +343,11 @@ Future<void> runRestoreJob(
         // opens the switched-in ledger as it is.
         final restored = await LedgerStore.openReady(() => ledgerConnection(path, key));
         await restored.close();
+        // Its receipts (T19) before the switch: written beside this phone's
+        // (a file name stands for one content and key, so none is
+        // replaced); what the switched-in ledger does not name is swept by
+        // the clean-up later.
+        reader.restoreBlobs(blobDirectory(dir), now: clock());
         await lease.save(RestorePhase.switching);
         // Writers that looked before the gate closed have looked again.
         if (gateWait > Duration.zero) await Future<void>.delayed(gateWait);
@@ -419,6 +427,8 @@ Future<void> runRestoreJob(
 Future<void> _finishRestore(CaptureApi api, JobScheduler jobs, RestoreRun run) async {
   await _cleanUpRestore(api, run.file);
   await _quietly(() => jobs.chain(JobKind.insights));
+  // The receipts the replaced ledger used and the restored one does not.
+  await _quietly(() => jobs.schedule(JobKind.receiptsCleanup, DateTime.now().add(blobOrphanGrace)));
   await _quietly(() async {
     await api.aiJobStart('apply');
   });

@@ -276,6 +276,11 @@ class Prefs extends ChangeNotifier {
     },
   );
 
+  /// Put the payments' receipts (photos, PDFs; T19) in backups. On by
+  /// default; off makes backups smaller (a restore elsewhere then lists
+  /// the receipts as not on that phone).
+  static final backupReceipts = Pref.flag('backup.receipts', true);
+
   static final _version = Pref<int>('version', 0, (v) => {'v': v}, (j) => switch (j) {
     {'v': final int v} => v,
     _ => 0,

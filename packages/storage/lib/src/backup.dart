@@ -4,7 +4,10 @@
 /// holding the ledger's tables as they are plus the backup's own tables:
 /// `meta` (format, versions, counts, a SHA-256 of each table), `kv` (the
 /// app's settings and feature records), `rules` (confirmed formats), `blobs`
-/// (empty until receipt photos, T19) and, only when the owner asks for it,
+/// (the encrypted files payments use, receipts: each file's bytes as they
+/// are on the phone, still encrypted with its own key, which the ledger's
+/// `blob_files` copy carries; empty when made without receipts, T19) and,
+/// only when the owner asks for it,
 /// `messages` (the captured SMS texts). No home-made crypto: sqlite3mc
 /// encrypts the whole file, pages and header.
 ///
@@ -18,6 +21,8 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' show Digest, sha256;
 import 'package:sqlite3/sqlite3.dart';
+
+import 'blob_store.dart';
 
 /// The backup file's format. A reader refuses a later one ([BackupTooNew]).
 const backupFormat = 1;
@@ -183,7 +188,9 @@ final class BackupMeta {
 /// Writes a backup of the ledger at [ledgerPath] (opened with its raw
 /// [ledgerHexKey]; other engines may be using it: one read transaction
 /// gives a consistent copy) and [kv], [rules] and [messages] to [outPath],
-/// keyed by [passphrase]. Replaces a file at [outPath]. Checks the result
+/// keyed by [passphrase]. With [blobDirectory], the files of the blobs a
+/// payment uses go in too (`blobs`: the encrypted bytes as stored; a file
+/// missing on the phone is left out). Replaces a file at [outPath]. Checks the result
 /// (`integrity_check`) before returning its meta. Throws [ArgumentError] on a
 /// passphrase shorter than [minPassphraseLength], [StateError] without
 /// cipher support (never writes a plaintext backup).
@@ -201,6 +208,7 @@ BackupMeta writeBackup({
   int settingsVersion = 0,
   Set<String> hints = const {},
   int sequence = 0,
+  String? blobDirectory,
 }) {
   if (sequence < 0) throw ArgumentError('bad sequence');
   if (hints.any((h) => !_hint.hasMatch(h))) throw ArgumentError('bad hint');
@@ -237,8 +245,21 @@ BackupMeta writeBackup({
     db.execute('CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
     db.execute('CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
     db.execute('CREATE TABLE rules (id TEXT PRIMARY KEY, json TEXT NOT NULL)');
-    // Receipt photos (T19) fill it: content hash, encrypted bytes.
+    // Receipts (T19): content hash, the file's encrypted bytes.
     db.execute('CREATE TABLE blobs (hash TEXT PRIMARY KEY, size INTEGER NOT NULL, bytes BLOB NOT NULL)');
+    if (blobDirectory != null && tables.any((t) => t.$1 == 'blob_files') && tables.any((t) => t.$1 == 'attachments')) {
+      final insert = db.prepare('INSERT INTO blobs (hash, size, bytes) VALUES (?, ?, ?)');
+      for (final r in db.select(
+        'SELECT hash, key FROM src.blob_files b WHERE EXISTS (SELECT 1 FROM src.attachments a '
+        'WHERE a.blob_hash = b.hash AND a.removed_at IS NULL) ORDER BY hash',
+      )) {
+        final file = File('$blobDirectory/${blobFileName(r['hash'] as String, r['key'] as String)}');
+        if (!file.existsSync()) continue;
+        final bytes = file.readAsBytesSync();
+        insert.execute([r['hash'], bytes.length, bytes]);
+      }
+      insert.close();
+    }
     final kvInsert = db.prepare('INSERT INTO kv (key, value) VALUES (?, ?)');
     for (final e in kv.entries) {
       kvInsert.execute([e.key, e.value]);
@@ -480,6 +501,63 @@ final class BackupReader {
       out.close();
       if (!ok) _deleteDb(path);
     }
+  }
+
+  /// Writes the backup's blob files (receipts) into [directory] (the
+  /// phone's blob directory), before its ledger is switched in. A file of
+  /// the same name already there is the same content under the same key
+  /// ([blobFileName]): kept, its time renewed so the clean-up's orphan
+  /// sweep leaves it until the restored ledger names it. Each file is
+  /// written beside its place, checked (it decrypts with its row's key to
+  /// its hash) and renamed in, so a run cut off is run again. A blob that
+  /// does not check out is left out. Idempotent.
+  ({int written, int kept, int damaged}) restoreBlobs(String directory, {DateTime? now}) {
+    var written = 0;
+    var kept = 0;
+    var damaged = 0;
+    if (!ledgerTables.contains('blob_files') || meta.count('blobs') == 0) {
+      return (written: 0, kept: 0, damaged: 0);
+    }
+    Directory(directory).createSync(recursive: true);
+    final statement = _db.prepare(
+      'SELECT b.hash AS hash, f.key AS key, b.bytes AS bytes FROM blobs b JOIN blob_files f ON f.hash = b.hash '
+      'ORDER BY b.hash',
+    );
+    try {
+      final cursor = statement.selectCursor();
+      while (cursor.moveNext()) {
+        final row = cursor.current;
+        final hash = row['hash'] as String;
+        final key = row['key'] as String;
+        final bytes = row['bytes'] as Uint8List;
+        final String path;
+        try {
+          path = '$directory/${blobFileName(hash, key)}';
+        } on ArgumentError {
+          damaged++;
+          continue;
+        }
+        final file = File(path);
+        if (file.existsSync()) {
+          file.setLastModifiedSync(now ?? DateTime.now());
+          kept++;
+          continue;
+        }
+        final part = File('$path.part');
+        try {
+          part.writeAsBytesSync(bytes, flush: true);
+          readBlobFile(part.path, key, hash: hash);
+          part.renameSync(path);
+          written++;
+        } on BlobUnreadable {
+          if (part.existsSync()) part.deleteSync();
+          damaged++;
+        }
+      }
+    } finally {
+      statement.close();
+    }
+    return (written: written, kept: kept, damaged: damaged);
   }
 
   void close() => _db.close();

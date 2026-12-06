@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Receipts (T19): the only files the FileProvider serves. -->
+<paths>
+    <!-- A photo the camera app writes, until it is imported. -->
+    <cache-path name="camera" path="receipts/in/" />
+    <!-- A receipt the owner shares, until the share sheet returns. -->
+    <cache-path name="share" path="receipts/share/" />
+</paths>

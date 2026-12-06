@@ -515,7 +515,7 @@ void main() {
       final s = LedgerStore.open(NativeDatabase(File(path)), clock: () => fixedClock);
       expect([for (final p in await s.people()) p.phone], [null, null]);
       await s.close();
-      expect(version(), 9);
+      expect(version(), ledgerSchemaVersion);
       expect(dump(path, withoutPhone: true), before, reason: 'no row of the v5 tables changed');
       final again = LedgerStore.open(NativeDatabase(File(path)), clock: () => fixedClock);
       await expectUpgraded(again, txn);
@@ -530,7 +530,7 @@ void main() {
       final s = LedgerStore.open(NativeDatabase(File(path)), clock: () => fixedClock);
       await expectUpgraded(s, txn);
       await s.close();
-      expect(version(), 9);
+      expect(version(), ledgerSchemaVersion);
       final reference = '${dir.path}/fresh.db';
       final fresh = LedgerStore.open(NativeDatabase(File(reference)), clock: () => fixedClock);
       await fresh.people();
@@ -551,7 +551,7 @@ void main() {
       expect((await s.people()).first.vpas, {'asha@okaxis'});
       await s.close();
       expect(dump(path), before);
-      expect(version(), 9);
+      expect(version(), ledgerSchemaVersion);
     });
 
     test('two engines opening an encrypted v5 ledger at once both upgrade it, rows kept', () async {
@@ -573,7 +573,7 @@ void main() {
         }
         final raw = sqlite3.open(path);
         setup(raw);
-        expect(raw.select('PRAGMA user_version').single.values.single, 9);
+        expect(raw.select('PRAGMA user_version').single.values.single, ledgerSchemaVersion);
         expect(raw.select('PRAGMA integrity_check').single.values.single, 'ok');
         raw.close();
         final plain = sqlite3.open(path);
@@ -635,7 +635,7 @@ void main() {
       await s.close();
       raw = sqlite3.open(path);
       setup(raw);
-      expect(raw.select('PRAGMA user_version').single.values.single, 9);
+      expect(raw.select('PRAGMA user_version').single.values.single, ledgerSchemaVersion);
       expect(raw.select('PRAGMA integrity_check').single.values.single, 'ok');
       raw.close();
     });
@@ -653,7 +653,7 @@ void main() {
         for (final x in stores) {
           await x.close();
         }
-        expect(version(), 9);
+        expect(version(), ledgerSchemaVersion);
         final after = dump(path);
         for (final t in tables) {
           if (t != 'people') expect(after[t], before[t], reason: '$t, round $round');
@@ -684,7 +684,7 @@ void main() {
       expect((await s.split(txn))!.shares, hasLength(2));
       await s.close();
       expect(dump(path), before);
-      expect(version(), 9);
+      expect(version(), ledgerSchemaVersion);
     });
 
     test('two engines opening a v5 ledger at once both upgrade it', () async {

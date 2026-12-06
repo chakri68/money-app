@@ -44,7 +44,16 @@ enum JobKind {
 
   /// Restores a backup the owner confirmed (T16): a new ledger, switched in
   /// only once whole.
-  restore(label: 'Restore', listed: false);
+  restore(label: 'Restore', listed: false),
+
+  /// Adds the receipts the owner picked (T19, `receipt_jobs.dart`): each
+  /// photo prepared (downscaled, no location), encrypted into the blob
+  /// store (F8) and attached to its payment; resumable.
+  receipts(label: 'Adding receipts', listed: false),
+
+  /// Deletes receipts no payment has used for a week (the blob store's
+  /// clean-up, F8): after a removal, and at each app start.
+  receiptsCleanup(label: 'Receipt clean-up', listed: false);
 
   // Never rename a value: the name is the Kotlin job kind and a store key
   // (`job:<name>`).

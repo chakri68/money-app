@@ -12,6 +12,7 @@ import '../app/prefs.dart';
 import 'backup_jobs.dart';
 import 'capture_api.dart';
 import 'capture_kv.dart';
+import 'receipt_jobs.dart' show receiptsInUse;
 
 /// The phone's backup screens (T16) over the capture channel: pickers,
 /// small saved writes, Keystore-wrapped passphrases, and starting the
@@ -44,6 +45,8 @@ class DeviceBackup implements BackupService {
       run: await _log.run(),
       auto: values.get(Prefs.backupAuto),
       includeMessages: values.get(Prefs.backupMessages),
+      includeReceipts: values.get(Prefs.backupReceipts),
+      receipts: await receiptsInUse(api),
       restoring: (await _log.restore())?.phase.running ?? false,
       now: _now(),
     );
@@ -110,6 +113,9 @@ class DeviceBackup implements BackupService {
 
   @override
   Future<void> setIncludeMessages(bool on) => prefs.write(Prefs.backupMessages, on);
+
+  @override
+  Future<void> setIncludeReceipts(bool on) => prefs.write(Prefs.backupReceipts, on);
 
   @override
   Future<List<PickedBackup>> pickBackups() async {

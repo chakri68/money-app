@@ -353,7 +353,7 @@ void main() {
       await expectMoved(s);
       await s.close();
       final raw = sqlite3.open(path);
-      expect(raw.select('PRAGMA user_version').single.values.single, 9);
+      expect(raw.select('PRAGMA user_version').single.values.single, ledgerSchemaVersion);
       raw.close();
       expect(dump(path), before, reason: 'no row of the v4 tables changed, category_choices included');
       s = LedgerStore.open(NativeDatabase(File(path)), clock: () => fixedClock);

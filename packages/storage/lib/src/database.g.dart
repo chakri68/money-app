@@ -7827,6 +7827,733 @@ class GroupMembersCompanion extends UpdateCompanion<GroupMemberRow> {
   }
 }
 
+class $BlobFilesTable extends BlobFiles
+    with TableInfo<$BlobFilesTable, BlobFileRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $BlobFilesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _hashMeta = const VerificationMeta('hash');
+  @override
+  late final GeneratedColumn<String> hash = GeneratedColumn<String>(
+    'hash',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _keyMeta = const VerificationMeta('key');
+  @override
+  late final GeneratedColumn<String> key = GeneratedColumn<String>(
+    'key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _sizeMeta = const VerificationMeta('size');
+  @override
+  late final GeneratedColumn<int> size = GeneratedColumn<int>(
+    'size',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _mimeMeta = const VerificationMeta('mime');
+  @override
+  late final GeneratedColumn<String> mime = GeneratedColumn<String>(
+    'mime',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _createdAtMeta = const VerificationMeta(
+    'createdAt',
+  );
+  @override
+  late final GeneratedColumn<int> createdAt = GeneratedColumn<int>(
+    'created_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [hash, key, size, mime, createdAt];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'blob_files';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<BlobFileRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('hash')) {
+      context.handle(
+        _hashMeta,
+        hash.isAcceptableOrUnknown(data['hash']!, _hashMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_hashMeta);
+    }
+    if (data.containsKey('key')) {
+      context.handle(
+        _keyMeta,
+        key.isAcceptableOrUnknown(data['key']!, _keyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_keyMeta);
+    }
+    if (data.containsKey('size')) {
+      context.handle(
+        _sizeMeta,
+        size.isAcceptableOrUnknown(data['size']!, _sizeMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_sizeMeta);
+    }
+    if (data.containsKey('mime')) {
+      context.handle(
+        _mimeMeta,
+        mime.isAcceptableOrUnknown(data['mime']!, _mimeMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_mimeMeta);
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(
+        _createdAtMeta,
+        createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {hash};
+  @override
+  BlobFileRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return BlobFileRow(
+      hash: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}hash'],
+      )!,
+      key: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}key'],
+      )!,
+      size: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}size'],
+      )!,
+      mime: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}mime'],
+      )!,
+      createdAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}created_at'],
+      )!,
+    );
+  }
+
+  @override
+  $BlobFilesTable createAlias(String alias) {
+    return $BlobFilesTable(attachedDatabase, alias);
+  }
+}
+
+class BlobFileRow extends DataClass implements Insertable<BlobFileRow> {
+  /// SHA-256 (hex) of the plaintext: the same content is stored once.
+  final String hash;
+
+  /// The file's key, 64 lowercase hex characters.
+  final String key;
+
+  /// Plaintext bytes.
+  final int size;
+  final String mime;
+  final int createdAt;
+  const BlobFileRow({
+    required this.hash,
+    required this.key,
+    required this.size,
+    required this.mime,
+    required this.createdAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['hash'] = Variable<String>(hash);
+    map['key'] = Variable<String>(key);
+    map['size'] = Variable<int>(size);
+    map['mime'] = Variable<String>(mime);
+    map['created_at'] = Variable<int>(createdAt);
+    return map;
+  }
+
+  BlobFilesCompanion toCompanion(bool nullToAbsent) {
+    return BlobFilesCompanion(
+      hash: Value(hash),
+      key: Value(key),
+      size: Value(size),
+      mime: Value(mime),
+      createdAt: Value(createdAt),
+    );
+  }
+
+  factory BlobFileRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return BlobFileRow(
+      hash: serializer.fromJson<String>(json['hash']),
+      key: serializer.fromJson<String>(json['key']),
+      size: serializer.fromJson<int>(json['size']),
+      mime: serializer.fromJson<String>(json['mime']),
+      createdAt: serializer.fromJson<int>(json['createdAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'hash': serializer.toJson<String>(hash),
+      'key': serializer.toJson<String>(key),
+      'size': serializer.toJson<int>(size),
+      'mime': serializer.toJson<String>(mime),
+      'createdAt': serializer.toJson<int>(createdAt),
+    };
+  }
+
+  BlobFileRow copyWith({
+    String? hash,
+    String? key,
+    int? size,
+    String? mime,
+    int? createdAt,
+  }) => BlobFileRow(
+    hash: hash ?? this.hash,
+    key: key ?? this.key,
+    size: size ?? this.size,
+    mime: mime ?? this.mime,
+    createdAt: createdAt ?? this.createdAt,
+  );
+  BlobFileRow copyWithCompanion(BlobFilesCompanion data) {
+    return BlobFileRow(
+      hash: data.hash.present ? data.hash.value : this.hash,
+      key: data.key.present ? data.key.value : this.key,
+      size: data.size.present ? data.size.value : this.size,
+      mime: data.mime.present ? data.mime.value : this.mime,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('BlobFileRow(')
+          ..write('hash: $hash, ')
+          ..write('key: $key, ')
+          ..write('size: $size, ')
+          ..write('mime: $mime, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(hash, key, size, mime, createdAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is BlobFileRow &&
+          other.hash == this.hash &&
+          other.key == this.key &&
+          other.size == this.size &&
+          other.mime == this.mime &&
+          other.createdAt == this.createdAt);
+}
+
+class BlobFilesCompanion extends UpdateCompanion<BlobFileRow> {
+  final Value<String> hash;
+  final Value<String> key;
+  final Value<int> size;
+  final Value<String> mime;
+  final Value<int> createdAt;
+  final Value<int> rowid;
+  const BlobFilesCompanion({
+    this.hash = const Value.absent(),
+    this.key = const Value.absent(),
+    this.size = const Value.absent(),
+    this.mime = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  BlobFilesCompanion.insert({
+    required String hash,
+    required String key,
+    required int size,
+    required String mime,
+    required int createdAt,
+    this.rowid = const Value.absent(),
+  }) : hash = Value(hash),
+       key = Value(key),
+       size = Value(size),
+       mime = Value(mime),
+       createdAt = Value(createdAt);
+  static Insertable<BlobFileRow> custom({
+    Expression<String>? hash,
+    Expression<String>? key,
+    Expression<int>? size,
+    Expression<String>? mime,
+    Expression<int>? createdAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (hash != null) 'hash': hash,
+      if (key != null) 'key': key,
+      if (size != null) 'size': size,
+      if (mime != null) 'mime': mime,
+      if (createdAt != null) 'created_at': createdAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  BlobFilesCompanion copyWith({
+    Value<String>? hash,
+    Value<String>? key,
+    Value<int>? size,
+    Value<String>? mime,
+    Value<int>? createdAt,
+    Value<int>? rowid,
+  }) {
+    return BlobFilesCompanion(
+      hash: hash ?? this.hash,
+      key: key ?? this.key,
+      size: size ?? this.size,
+      mime: mime ?? this.mime,
+      createdAt: createdAt ?? this.createdAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (hash.present) {
+      map['hash'] = Variable<String>(hash.value);
+    }
+    if (key.present) {
+      map['key'] = Variable<String>(key.value);
+    }
+    if (size.present) {
+      map['size'] = Variable<int>(size.value);
+    }
+    if (mime.present) {
+      map['mime'] = Variable<String>(mime.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<int>(createdAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('BlobFilesCompanion(')
+          ..write('hash: $hash, ')
+          ..write('key: $key, ')
+          ..write('size: $size, ')
+          ..write('mime: $mime, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $AttachmentsTable extends Attachments
+    with TableInfo<$AttachmentsTable, AttachmentRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $AttachmentsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _txnIdMeta = const VerificationMeta('txnId');
+  @override
+  late final GeneratedColumn<String> txnId = GeneratedColumn<String>(
+    'txn_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _blobHashMeta = const VerificationMeta(
+    'blobHash',
+  );
+  @override
+  late final GeneratedColumn<String> blobHash = GeneratedColumn<String>(
+    'blob_hash',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _positionMeta = const VerificationMeta(
+    'position',
+  );
+  @override
+  late final GeneratedColumn<int> position = GeneratedColumn<int>(
+    'position',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _addedAtMeta = const VerificationMeta(
+    'addedAt',
+  );
+  @override
+  late final GeneratedColumn<int> addedAt = GeneratedColumn<int>(
+    'added_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _removedAtMeta = const VerificationMeta(
+    'removedAt',
+  );
+  @override
+  late final GeneratedColumn<int> removedAt = GeneratedColumn<int>(
+    'removed_at',
+    aliasedName,
+    true,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    txnId,
+    blobHash,
+    position,
+    addedAt,
+    removedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'attachments';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<AttachmentRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('txn_id')) {
+      context.handle(
+        _txnIdMeta,
+        txnId.isAcceptableOrUnknown(data['txn_id']!, _txnIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_txnIdMeta);
+    }
+    if (data.containsKey('blob_hash')) {
+      context.handle(
+        _blobHashMeta,
+        blobHash.isAcceptableOrUnknown(data['blob_hash']!, _blobHashMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_blobHashMeta);
+    }
+    if (data.containsKey('position')) {
+      context.handle(
+        _positionMeta,
+        position.isAcceptableOrUnknown(data['position']!, _positionMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_positionMeta);
+    }
+    if (data.containsKey('added_at')) {
+      context.handle(
+        _addedAtMeta,
+        addedAt.isAcceptableOrUnknown(data['added_at']!, _addedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_addedAtMeta);
+    }
+    if (data.containsKey('removed_at')) {
+      context.handle(
+        _removedAtMeta,
+        removedAt.isAcceptableOrUnknown(data['removed_at']!, _removedAtMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {txnId, blobHash};
+  @override
+  AttachmentRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return AttachmentRow(
+      txnId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}txn_id'],
+      )!,
+      blobHash: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}blob_hash'],
+      )!,
+      position: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}position'],
+      )!,
+      addedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}added_at'],
+      )!,
+      removedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}removed_at'],
+      ),
+    );
+  }
+
+  @override
+  $AttachmentsTable createAlias(String alias) {
+    return $AttachmentsTable(attachedDatabase, alias);
+  }
+}
+
+class AttachmentRow extends DataClass implements Insertable<AttachmentRow> {
+  final String txnId;
+  final String blobHash;
+
+  /// Order on the payment, from 0.
+  final int position;
+  final int addedAt;
+  final int? removedAt;
+  const AttachmentRow({
+    required this.txnId,
+    required this.blobHash,
+    required this.position,
+    required this.addedAt,
+    this.removedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['txn_id'] = Variable<String>(txnId);
+    map['blob_hash'] = Variable<String>(blobHash);
+    map['position'] = Variable<int>(position);
+    map['added_at'] = Variable<int>(addedAt);
+    if (!nullToAbsent || removedAt != null) {
+      map['removed_at'] = Variable<int>(removedAt);
+    }
+    return map;
+  }
+
+  AttachmentsCompanion toCompanion(bool nullToAbsent) {
+    return AttachmentsCompanion(
+      txnId: Value(txnId),
+      blobHash: Value(blobHash),
+      position: Value(position),
+      addedAt: Value(addedAt),
+      removedAt: removedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(removedAt),
+    );
+  }
+
+  factory AttachmentRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return AttachmentRow(
+      txnId: serializer.fromJson<String>(json['txnId']),
+      blobHash: serializer.fromJson<String>(json['blobHash']),
+      position: serializer.fromJson<int>(json['position']),
+      addedAt: serializer.fromJson<int>(json['addedAt']),
+      removedAt: serializer.fromJson<int?>(json['removedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'txnId': serializer.toJson<String>(txnId),
+      'blobHash': serializer.toJson<String>(blobHash),
+      'position': serializer.toJson<int>(position),
+      'addedAt': serializer.toJson<int>(addedAt),
+      'removedAt': serializer.toJson<int?>(removedAt),
+    };
+  }
+
+  AttachmentRow copyWith({
+    String? txnId,
+    String? blobHash,
+    int? position,
+    int? addedAt,
+    Value<int?> removedAt = const Value.absent(),
+  }) => AttachmentRow(
+    txnId: txnId ?? this.txnId,
+    blobHash: blobHash ?? this.blobHash,
+    position: position ?? this.position,
+    addedAt: addedAt ?? this.addedAt,
+    removedAt: removedAt.present ? removedAt.value : this.removedAt,
+  );
+  AttachmentRow copyWithCompanion(AttachmentsCompanion data) {
+    return AttachmentRow(
+      txnId: data.txnId.present ? data.txnId.value : this.txnId,
+      blobHash: data.blobHash.present ? data.blobHash.value : this.blobHash,
+      position: data.position.present ? data.position.value : this.position,
+      addedAt: data.addedAt.present ? data.addedAt.value : this.addedAt,
+      removedAt: data.removedAt.present ? data.removedAt.value : this.removedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AttachmentRow(')
+          ..write('txnId: $txnId, ')
+          ..write('blobHash: $blobHash, ')
+          ..write('position: $position, ')
+          ..write('addedAt: $addedAt, ')
+          ..write('removedAt: $removedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(txnId, blobHash, position, addedAt, removedAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is AttachmentRow &&
+          other.txnId == this.txnId &&
+          other.blobHash == this.blobHash &&
+          other.position == this.position &&
+          other.addedAt == this.addedAt &&
+          other.removedAt == this.removedAt);
+}
+
+class AttachmentsCompanion extends UpdateCompanion<AttachmentRow> {
+  final Value<String> txnId;
+  final Value<String> blobHash;
+  final Value<int> position;
+  final Value<int> addedAt;
+  final Value<int?> removedAt;
+  final Value<int> rowid;
+  const AttachmentsCompanion({
+    this.txnId = const Value.absent(),
+    this.blobHash = const Value.absent(),
+    this.position = const Value.absent(),
+    this.addedAt = const Value.absent(),
+    this.removedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  AttachmentsCompanion.insert({
+    required String txnId,
+    required String blobHash,
+    required int position,
+    required int addedAt,
+    this.removedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : txnId = Value(txnId),
+       blobHash = Value(blobHash),
+       position = Value(position),
+       addedAt = Value(addedAt);
+  static Insertable<AttachmentRow> custom({
+    Expression<String>? txnId,
+    Expression<String>? blobHash,
+    Expression<int>? position,
+    Expression<int>? addedAt,
+    Expression<int>? removedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (txnId != null) 'txn_id': txnId,
+      if (blobHash != null) 'blob_hash': blobHash,
+      if (position != null) 'position': position,
+      if (addedAt != null) 'added_at': addedAt,
+      if (removedAt != null) 'removed_at': removedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  AttachmentsCompanion copyWith({
+    Value<String>? txnId,
+    Value<String>? blobHash,
+    Value<int>? position,
+    Value<int>? addedAt,
+    Value<int?>? removedAt,
+    Value<int>? rowid,
+  }) {
+    return AttachmentsCompanion(
+      txnId: txnId ?? this.txnId,
+      blobHash: blobHash ?? this.blobHash,
+      position: position ?? this.position,
+      addedAt: addedAt ?? this.addedAt,
+      removedAt: removedAt ?? this.removedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (txnId.present) {
+      map['txn_id'] = Variable<String>(txnId.value);
+    }
+    if (blobHash.present) {
+      map['blob_hash'] = Variable<String>(blobHash.value);
+    }
+    if (position.present) {
+      map['position'] = Variable<int>(position.value);
+    }
+    if (addedAt.present) {
+      map['added_at'] = Variable<int>(addedAt.value);
+    }
+    if (removedAt.present) {
+      map['removed_at'] = Variable<int>(removedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AttachmentsCompanion(')
+          ..write('txnId: $txnId, ')
+          ..write('blobHash: $blobHash, ')
+          ..write('position: $position, ')
+          ..write('addedAt: $addedAt, ')
+          ..write('removedAt: $removedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$LedgerDatabase extends GeneratedDatabase {
   _$LedgerDatabase(QueryExecutor e) : super(e);
   $LedgerDatabaseManager get managers => $LedgerDatabaseManager(this);
@@ -7850,6 +8577,8 @@ abstract class _$LedgerDatabase extends GeneratedDatabase {
       $PersonVpaRefusalsTable(this);
   late final $SplitGroupsTable splitGroups = $SplitGroupsTable(this);
   late final $GroupMembersTable groupMembers = $GroupMembersTable(this);
+  late final $BlobFilesTable blobFiles = $BlobFilesTable(this);
+  late final $AttachmentsTable attachments = $AttachmentsTable(this);
   late final Index evidenceMessage = Index(
     'evidence_message',
     'CREATE INDEX evidence_message ON evidence (message_id)',
@@ -7886,6 +8615,10 @@ abstract class _$LedgerDatabase extends GeneratedDatabase {
     'group_members_person',
     'CREATE INDEX group_members_person ON group_members (person_id)',
   );
+  late final Index attachmentsBlob = Index(
+    'attachments_blob',
+    'CREATE INDEX attachments_blob ON attachments (blob_hash)',
+  );
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -7908,6 +8641,8 @@ abstract class _$LedgerDatabase extends GeneratedDatabase {
     personVpaRefusals,
     splitGroups,
     groupMembers,
+    blobFiles,
+    attachments,
     evidenceMessage,
     evidenceTxn,
     evidenceReference,
@@ -7917,6 +8652,7 @@ abstract class _$LedgerDatabase extends GeneratedDatabase {
     splitSharesPerson,
     personVpasPerson,
     groupMembersPerson,
+    attachmentsBlob,
   ];
 }
 
@@ -12123,6 +12859,422 @@ typedef $$GroupMembersTableProcessedTableManager =
       GroupMemberRow,
       PrefetchHooks Function()
     >;
+typedef $$BlobFilesTableCreateCompanionBuilder = BlobFilesCompanion Function({
+  required String hash,
+  required String key,
+  required int size,
+  required String mime,
+  required int createdAt,
+  Value<int> rowid,
+});
+typedef $$BlobFilesTableUpdateCompanionBuilder = BlobFilesCompanion Function({
+  Value<String> hash,
+  Value<String> key,
+  Value<int> size,
+  Value<String> mime,
+  Value<int> createdAt,
+  Value<int> rowid,
+});
+
+class $$BlobFilesTableFilterComposer
+    extends Composer<_$LedgerDatabase, $BlobFilesTable> {
+  $$BlobFilesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get hash => $composableBuilder(
+    column: $table.hash,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get key => $composableBuilder(
+    column: $table.key,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get size => $composableBuilder(
+    column: $table.size,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get mime => $composableBuilder(
+    column: $table.mime,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$BlobFilesTableOrderingComposer
+    extends Composer<_$LedgerDatabase, $BlobFilesTable> {
+  $$BlobFilesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get hash => $composableBuilder(
+    column: $table.hash,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get key => $composableBuilder(
+    column: $table.key,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get size => $composableBuilder(
+    column: $table.size,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get mime => $composableBuilder(
+    column: $table.mime,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get createdAt => $composableBuilder(
+    column: $table.createdAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$BlobFilesTableAnnotationComposer
+    extends Composer<_$LedgerDatabase, $BlobFilesTable> {
+  $$BlobFilesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get hash =>
+      $composableBuilder(column: $table.hash, builder: (column) => column);
+
+  GeneratedColumn<String> get key =>
+      $composableBuilder(column: $table.key, builder: (column) => column);
+
+  GeneratedColumn<int> get size =>
+      $composableBuilder(column: $table.size, builder: (column) => column);
+
+  GeneratedColumn<String> get mime =>
+      $composableBuilder(column: $table.mime, builder: (column) => column);
+
+  GeneratedColumn<int> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+}
+
+class $$BlobFilesTableTableManager
+    extends
+        RootTableManager<
+          _$LedgerDatabase,
+          $BlobFilesTable,
+          BlobFileRow,
+          $$BlobFilesTableFilterComposer,
+          $$BlobFilesTableOrderingComposer,
+          $$BlobFilesTableAnnotationComposer,
+          $$BlobFilesTableCreateCompanionBuilder,
+          $$BlobFilesTableUpdateCompanionBuilder,
+          (
+            BlobFileRow,
+            BaseReferences<_$LedgerDatabase, $BlobFilesTable, BlobFileRow>,
+          ),
+          BlobFileRow,
+          PrefetchHooks Function()
+        > {
+  $$BlobFilesTableTableManager(_$LedgerDatabase db, $BlobFilesTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$BlobFilesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$BlobFilesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$BlobFilesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> hash = const Value.absent(),
+                Value<String> key = const Value.absent(),
+                Value<int> size = const Value.absent(),
+                Value<String> mime = const Value.absent(),
+                Value<int> createdAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => BlobFilesCompanion(
+                hash: hash,
+                key: key,
+                size: size,
+                mime: mime,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String hash,
+                required String key,
+                required int size,
+                required String mime,
+                required int createdAt,
+                Value<int> rowid = const Value.absent(),
+              }) => BlobFilesCompanion.insert(
+                hash: hash,
+                key: key,
+                size: size,
+                mime: mime,
+                createdAt: createdAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$BlobFilesTable, BlobFileRow>(table),
+                  BaseReferences<
+                    _$LedgerDatabase,
+                    $BlobFilesTable,
+                    BlobFileRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$BlobFilesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$LedgerDatabase,
+      $BlobFilesTable,
+      BlobFileRow,
+      $$BlobFilesTableFilterComposer,
+      $$BlobFilesTableOrderingComposer,
+      $$BlobFilesTableAnnotationComposer,
+      $$BlobFilesTableCreateCompanionBuilder,
+      $$BlobFilesTableUpdateCompanionBuilder,
+      (
+        BlobFileRow,
+        BaseReferences<_$LedgerDatabase, $BlobFilesTable, BlobFileRow>,
+      ),
+      BlobFileRow,
+      PrefetchHooks Function()
+    >;
+typedef $$AttachmentsTableCreateCompanionBuilder =
+    AttachmentsCompanion Function({
+      required String txnId,
+      required String blobHash,
+      required int position,
+      required int addedAt,
+      Value<int?> removedAt,
+      Value<int> rowid,
+    });
+typedef $$AttachmentsTableUpdateCompanionBuilder =
+    AttachmentsCompanion Function({
+      Value<String> txnId,
+      Value<String> blobHash,
+      Value<int> position,
+      Value<int> addedAt,
+      Value<int?> removedAt,
+      Value<int> rowid,
+    });
+
+class $$AttachmentsTableFilterComposer
+    extends Composer<_$LedgerDatabase, $AttachmentsTable> {
+  $$AttachmentsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get txnId => $composableBuilder(
+    column: $table.txnId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get blobHash => $composableBuilder(
+    column: $table.blobHash,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get position => $composableBuilder(
+    column: $table.position,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get addedAt => $composableBuilder(
+    column: $table.addedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get removedAt => $composableBuilder(
+    column: $table.removedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$AttachmentsTableOrderingComposer
+    extends Composer<_$LedgerDatabase, $AttachmentsTable> {
+  $$AttachmentsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get txnId => $composableBuilder(
+    column: $table.txnId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get blobHash => $composableBuilder(
+    column: $table.blobHash,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get position => $composableBuilder(
+    column: $table.position,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get addedAt => $composableBuilder(
+    column: $table.addedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get removedAt => $composableBuilder(
+    column: $table.removedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$AttachmentsTableAnnotationComposer
+    extends Composer<_$LedgerDatabase, $AttachmentsTable> {
+  $$AttachmentsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get txnId =>
+      $composableBuilder(column: $table.txnId, builder: (column) => column);
+
+  GeneratedColumn<String> get blobHash =>
+      $composableBuilder(column: $table.blobHash, builder: (column) => column);
+
+  GeneratedColumn<int> get position =>
+      $composableBuilder(column: $table.position, builder: (column) => column);
+
+  GeneratedColumn<int> get addedAt =>
+      $composableBuilder(column: $table.addedAt, builder: (column) => column);
+
+  GeneratedColumn<int> get removedAt =>
+      $composableBuilder(column: $table.removedAt, builder: (column) => column);
+}
+
+class $$AttachmentsTableTableManager
+    extends
+        RootTableManager<
+          _$LedgerDatabase,
+          $AttachmentsTable,
+          AttachmentRow,
+          $$AttachmentsTableFilterComposer,
+          $$AttachmentsTableOrderingComposer,
+          $$AttachmentsTableAnnotationComposer,
+          $$AttachmentsTableCreateCompanionBuilder,
+          $$AttachmentsTableUpdateCompanionBuilder,
+          (
+            AttachmentRow,
+            BaseReferences<_$LedgerDatabase, $AttachmentsTable, AttachmentRow>,
+          ),
+          AttachmentRow,
+          PrefetchHooks Function()
+        > {
+  $$AttachmentsTableTableManager(_$LedgerDatabase db, $AttachmentsTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$AttachmentsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$AttachmentsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$AttachmentsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> txnId = const Value.absent(),
+                Value<String> blobHash = const Value.absent(),
+                Value<int> position = const Value.absent(),
+                Value<int> addedAt = const Value.absent(),
+                Value<int?> removedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => AttachmentsCompanion(
+                txnId: txnId,
+                blobHash: blobHash,
+                position: position,
+                addedAt: addedAt,
+                removedAt: removedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String txnId,
+                required String blobHash,
+                required int position,
+                required int addedAt,
+                Value<int?> removedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => AttachmentsCompanion.insert(
+                txnId: txnId,
+                blobHash: blobHash,
+                position: position,
+                addedAt: addedAt,
+                removedAt: removedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$AttachmentsTable, AttachmentRow>(table),
+                  BaseReferences<
+                    _$LedgerDatabase,
+                    $AttachmentsTable,
+                    AttachmentRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$AttachmentsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$LedgerDatabase,
+      $AttachmentsTable,
+      AttachmentRow,
+      $$AttachmentsTableFilterComposer,
+      $$AttachmentsTableOrderingComposer,
+      $$AttachmentsTableAnnotationComposer,
+      $$AttachmentsTableCreateCompanionBuilder,
+      $$AttachmentsTableUpdateCompanionBuilder,
+      (
+        AttachmentRow,
+        BaseReferences<_$LedgerDatabase, $AttachmentsTable, AttachmentRow>,
+      ),
+      AttachmentRow,
+      PrefetchHooks Function()
+    >;
 
 class $LedgerDatabaseManager {
   final _$LedgerDatabase _db;
@@ -12160,4 +13312,8 @@ class $LedgerDatabaseManager {
       $$SplitGroupsTableTableManager(_db, _db.splitGroups);
   $$GroupMembersTableTableManager get groupMembers =>
       $$GroupMembersTableTableManager(_db, _db.groupMembers);
+  $$BlobFilesTableTableManager get blobFiles =>
+      $$BlobFilesTableTableManager(_db, _db.blobFiles);
+  $$AttachmentsTableTableManager get attachments =>
+      $$AttachmentsTableTableManager(_db, _db.attachments);
 }

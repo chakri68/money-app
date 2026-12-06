@@ -17,9 +17,18 @@ import 'splits_test.dart' show post;
 const v8Splits =
     'SELECT id, txn_id, total_minor, direction, method, your_minor, your_weight, created_at, updated_at FROM splits';
 
+/// Takes a current ledger file back to schema 9 (before blobs and
+/// attachments, T19).
+void undoSchema10(Database raw) {
+  raw.execute('DROP INDEX IF EXISTS attachments_blob');
+  raw.execute('DROP TABLE IF EXISTS attachments');
+  raw.execute('DROP TABLE IF EXISTS blob_files');
+}
+
 /// Takes a current ledger file back to schema 8 (before groups): the test
 /// files of older versions are made from a current one.
 void undoSchema9(Database raw) {
+  undoSchema10(raw);
   raw.execute('DROP INDEX IF EXISTS splits_group');
   for (final c in ['group_id', 'paid_by', 'kind', 'title', 'occurred_at']) {
     raw.execute('ALTER TABLE splits DROP COLUMN $c');
@@ -501,7 +510,7 @@ void main() {
       final s = LedgerStore.open(NativeDatabase(File(path)), clock: () => fixedClock);
       expect((await s.split(txn))!.groupId, isNull);
       await s.close();
-      expect(version(), 9);
+      expect(version(), ledgerSchemaVersion);
       expect(dump(), before, reason: 'no row of the v8 tables changed');
       final fresh = '${dir.path}/fresh.db';
       final f = LedgerStore.open(NativeDatabase(File(fresh)), clock: () => fixedClock);
@@ -530,7 +539,7 @@ void main() {
       final s = LedgerStore.open(NativeDatabase(File(path), setup: setup), clock: () => fixedClock);
       await expectUpgraded(s, txn);
       await s.close();
-      expect(version(key: key), 9);
+      expect(version(key: key), ledgerSchemaVersion);
       expect(rows(key: key, sql: 'PRAGMA integrity_check').single, '[ok]');
       final fresh = '${dir.path}/fresh.db';
       final f = LedgerStore.open(NativeDatabase(File(fresh), setup: setup), clock: () => fixedClock);
@@ -561,7 +570,7 @@ void main() {
       expect((await s.groups()).single.name, 'Goa');
       await s.close();
       expect([for (final q in all) ...rows(sql: q)], before);
-      expect(version(), 9);
+      expect(version(), ledgerSchemaVersion);
     });
 
     for (final encrypted in [false, true]) {
@@ -592,7 +601,7 @@ void main() {
           for (final x in stores) {
             await x.close();
           }
-          expect(version(key: encrypted ? key : null), 9);
+          expect(version(key: encrypted ? key : null), ledgerSchemaVersion);
           expect(rows(key: encrypted ? key : null, sql: 'PRAGMA integrity_check').single, '[ok]');
           final after = dump(key: encrypted ? key : null);
           // Only the split's updated time changed (moved into the group).

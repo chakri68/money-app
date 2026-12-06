@@ -52,6 +52,8 @@ abstract final class BackupScope {
     'selftest:',
     // Ask's questions (T18): may be sensitive, and describe one phone's use.
     'ask:',
+    // Receipts being added (T19): uris of this phone's pickers and cache.
+    'receiptImport:',
   ];
 
   /// Whether [key] goes into a backup (and is replaced by a restore). A key
@@ -156,6 +158,7 @@ class BackupSummary {
     this.entries = 0,
     this.settings = 0,
     this.messages,
+    this.receipts = 0,
     this.appVersion = '',
     this.sequence = 0,
   });
@@ -174,6 +177,9 @@ class BackupSummary {
 
   /// Message texts, or null when the backup was made without them.
   final int? messages;
+
+  /// Receipts (photos, PDFs) in it (T19).
+  final int receipts;
   final String appVersion;
 
   /// The backup counter it was made with (BackupLog.nextSequence); 0: unknown.
@@ -185,6 +191,7 @@ class BackupSummary {
     if (people > 0) _n(people, 'person', 'people'),
     if (splits > 0) _n(splits, 'split'),
     if (groups > 0) _n(groups, 'group'),
+    if (receipts > 0) _n(receipts, 'receipt'),
     if (messages case final m?) _n(m, 'message text'),
   ].join(' · ');
 
@@ -199,6 +206,7 @@ class BackupSummary {
     'entries': entries,
     'settings': settings,
     'messages': messages,
+    if (receipts > 0) 'receipts': receipts,
     'app': appVersion,
     if (sequence > 0) 'seq': sequence,
   };
@@ -221,6 +229,7 @@ class BackupSummary {
         final int m => m,
         _ => null,
       },
+      receipts: n('receipts'),
       appVersion: j['app'] is String ? j['app'] as String : '',
       sequence: n('seq'),
     );

@@ -14,6 +14,7 @@ import 'ask.dart';
 import 'budgets.dart';
 import 'card_bills.dart';
 import 'entry_actions.dart';
+import 'receipts.dart';
 import 'money_source.dart';
 import 'nudges/nudge.dart';
 import 'nudges/nudge_center.dart';
@@ -45,6 +46,7 @@ class RouteOpener {
     required this.decisions,
     required this.splits,
     required this.entries,
+    this.receipts,
     required this.payees,
     required this.openSettings,
     this.budgets,
@@ -61,6 +63,9 @@ class RouteOpener {
   final ReviewActions decisions;
   final SplitActions splits;
   final EntryActions entries;
+
+  /// Receipts on a payment's sheet (T19).
+  final ReceiptActions? receipts;
   final PayeeActions payees;
 
   /// Setting budgets (the Budgets page); null: `money://budget` only shows
@@ -105,6 +110,7 @@ class RouteOpener {
     splits: splits,
     knownPeople: data.knownPeople,
     entries: entries,
+    receipts: receipts,
     payees: payees,
     payeeMemory: data.payees,
     accounts: data.accounts,

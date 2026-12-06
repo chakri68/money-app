@@ -47,6 +47,8 @@ void main() {
       // The alert chip stands out from the pear card it sits on.
       atLeast(3, 'brandAlert', c.brandAlert, 'brand', c.brand);
       atLeast(4.5, 'onIntelligence', c.onIntelligence, 'intelligence', c.intelligence);
+      // The receipt viewer's chrome over its scrim (T19).
+      atLeast(4.5, 'onScrim', c.onScrim, 'scrim', c.scrim);
     });
 
     test('$name: text on the soft tints, over a card and over chrome', () {

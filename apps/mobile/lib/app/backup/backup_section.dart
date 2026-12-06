@@ -12,8 +12,8 @@ import 'restore_page.dart';
 
 /// Settings → Backup (T16, device and preview): the last backup (when,
 /// where, size) and the date of each of the pair of backup files (A and B,
-/// written in turn), Back up now, weekly backups, whether message texts go
-/// in, and Restore. Starts jobs and shows what they saved ([BackupService]);
+/// written in turn), Back up now, weekly backups, whether message texts and
+/// receipts go in (with what receipts add), and Restore. Starts jobs and shows what they saved ([BackupService]);
 /// while a backup runs it reads that state again every second.
 class BackupSection extends StatefulWidget {
   const BackupSection({super.key, required this.service, this.onRestored, this.now});
@@ -248,6 +248,18 @@ class _BackupSectionState extends State<BackupSection> {
           value: s.includeMessages,
           onChanged: _busy ? null : (on) => _act(() => _s.setIncludeMessages(on)),
         ),
+        SwitchListTile(
+          key: const ValueKey('backup-receipts'),
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Include receipts'),
+          subtitle: Text(
+            _receiptsLine(s.includeReceipts, s.receipts),
+            key: const ValueKey('backup-receipts-size'),
+            style: t.bodySmall?.copyWith(color: c.muted),
+          ),
+          value: s.includeReceipts,
+          onChanged: _busy ? null : (on) => _act(() => _s.setIncludeReceipts(on)),
+        ),
         const Divider(height: Space.xxl),
         // It replaces what is here: the destructive style (its page confirms).
         Align(
@@ -266,6 +278,20 @@ class _BackupSectionState extends State<BackupSection> {
       ],
     );
   }
+}
+
+/// What "Include receipts" says: how many receipts payments have and how
+/// much they add to each backup (T19).
+String _receiptsLine(bool on, ({int count, int bytes})? receipts) {
+  final what = switch (receipts) {
+    null => null,
+    (count: 0, bytes: _) => 'No receipts yet.',
+    (:final count, :final bytes) => '${count == 1 ? '1 receipt' : '$count receipts'}, ${sizeLabel(bytes)}.',
+  };
+  final how = on
+      ? 'Photos and PDFs on your payments go in, encrypted with the rest.'
+      : 'Off: backups are smaller; a restore on another phone shows the receipts as not on it.';
+  return what == null ? how : '$what $how';
 }
 
 /// The pair of backup files: each one's name and when it was last written

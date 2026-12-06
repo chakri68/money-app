@@ -197,7 +197,7 @@ void main() {
       await s.close();
 
       final after = sqlite3.open(path);
-      expect(after.select('PRAGMA user_version').single.values.single, 9);
+      expect(after.select('PRAGMA user_version').single.values.single, ledgerSchemaVersion);
       for (final t in tables) {
         expect(
           after.select('SELECT * FROM "$t" ORDER BY 1').map((r) => r.values.toString()).toList(),
@@ -231,7 +231,7 @@ void main() {
       expect(split.shares.single.person.name, 'Asha');
       await s.close();
       final after = sqlite3.open(path);
-      expect(after.select('PRAGMA user_version').single.values.single, 9);
+      expect(after.select('PRAGMA user_version').single.values.single, ledgerSchemaVersion);
       after.close();
     });
 

@@ -43,6 +43,8 @@ class AppColors extends ThemeExtension<AppColors> {
     required this.chrome,
     required this.sheet,
     required this.shadow,
+    required this.scrim,
+    required this.onScrim,
   });
 
   final Brightness brightness;
@@ -122,6 +124,11 @@ class AppColors extends ThemeExtension<AppColors> {
   /// The soft shadow under floating chrome (the tab bar).
   final Color shadow;
 
+  /// Behind a full-screen photo (the receipt viewer, T19): near black in
+  /// both themes, so a photo reads as it is; [onScrim] for its chrome.
+  final Color scrim;
+  final Color onScrim;
+
   static const dark = AppColors(
     brightness: Brightness.dark,
     background: Color(0xFF151915),
@@ -151,6 +158,8 @@ class AppColors extends ThemeExtension<AppColors> {
     chrome: Color(0xF5202720),
     sheet: Color(0xFC202720),
     shadow: Color(0x52000000),
+    scrim: Color(0xFF0D100D),
+    onScrim: Color(0xFFF6F4EC),
   );
 
   static const light = AppColors(
@@ -182,6 +191,8 @@ class AppColors extends ThemeExtension<AppColors> {
     chrome: Color(0xF5FFFFFF),
     sheet: Color(0xFCFFFFFF),
     shadow: Color(0x24202A20),
+    scrim: Color(0xFF0D100D),
+    onScrim: Color(0xFFF6F4EC),
   );
 
   static AppColors of(BuildContext context) {
@@ -250,6 +261,8 @@ class AppColors extends ThemeExtension<AppColors> {
       chrome: l(chrome, other.chrome),
       sheet: l(sheet, other.sheet),
       shadow: l(shadow, other.shadow),
+      scrim: l(scrim, other.scrim),
+      onScrim: l(onScrim, other.onScrim),
     );
   }
 }

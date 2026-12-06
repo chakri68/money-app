@@ -13,6 +13,7 @@ import '../../app/card_bills.dart';
 import '../../app/controls.dart';
 import '../../app/insights.dart' show daysBetween;
 import '../../app/entry_actions.dart';
+import '../../app/receipts.dart';
 import '../../app/money_view.dart';
 import '../../app/motion.dart';
 import '../../app/payee_memory.dart';
@@ -57,6 +58,7 @@ class OverviewPage extends StatelessWidget {
     this.splits,
     this.onSplits,
     this.entries,
+    this.receipts,
     this.payees,
     this.now,
     this.onBudget,
@@ -85,6 +87,9 @@ class OverviewPage extends StatelessWidget {
 
   /// Adding a payment by hand ("+"), and editing payments from their sheet.
   final EntryActions? entries;
+
+  /// Receipts on a payment's sheet (T19).
+  final ReceiptActions? receipts;
 
   /// Changing a payee's category from a payment's sheet (payee memory).
   final PayeeActions? payees;
@@ -128,6 +133,7 @@ class OverviewPage extends StatelessWidget {
       splits: splits,
       knownPeople: data.knownPeople,
       entries: entries,
+      receipts: receipts,
       payees: payees,
       payeeMemory: data.payees,
       accounts: data.accounts,

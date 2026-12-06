@@ -6,11 +6,15 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
 
 ## Next
 
-- **T19 receipt photos: paused by the owner (2026-12-05).** The unfinished,
-  unreviewed work (blob store F8, schema v10, receipt screens) is in
-  `git stash` as "T19 receipts WIP (stopped 2026-12-04, unreviewed)" on
-  branch `everyday`. Resume with `git stash pop`, finish, then review. The UI
-  exploration with the owner comes after.
+- **T19 receipt photos: done and reviewed** (`f1ff79c`, fix waves `a19373e`, `40b832a`):
+  encrypted blob store F8, schema v10, add/view/share/remove, backup with receipts. Phone
+  checks: camera, photo picker (GPS stripped), a PDF, two PDFs on one payment (swipe both
+  ways), share to Drive/Quick Share and come straight back, a tall till-slip PDF, P3 photo
+  colours, Undo, privacy mode, restore. Known, accepted for now: a receipt on a payment
+  marked "Not a payment" stays kept (not shown, in backups) so Undo can bring it back;
+  undoing a "Same as" leaves merged receipts on the target; two messages leaving one
+  payment in the same millisecond tie (unreachable by hand; tie-break by evidence id if
+  ever needed). The old WIP stash can be dropped once the phone checks pass.
 - **Queued by the owner (2026-12-06), in this order, after T19:**
   1. **Activity filters:** stackable chips with Clear: amount range, account/card,
      several categories, custom date range, split / labelled / needs-review toggles.

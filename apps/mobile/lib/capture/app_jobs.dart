@@ -385,9 +385,14 @@ Future<void> _quickLabels(
   required DateTime now,
 }) async {
   try {
-    final asks = await center.prefs.read(Prefs.nudgeOn(NudgeKind.askCategory))
-        ? {for (final c in askCandidates(s.txns, s.payeeChoices, now: now)) c.payee}
-        : const <PayeeRef>{};
+    // Payees ask once will ask about: candidates whose newest payment came
+    // live, as `AskOnce.run` checks (re-review R2: never leave a payment
+    // with neither question).
+    final asks = <PayeeRef>{
+      if (await center.prefs.read(Prefs.nudgeOn(NudgeKind.askCategory)))
+        for (final c in askCandidates(s.txns, s.payeeChoices, now: now))
+          if (await capturedLive(api, store, c.txnId, now: now)) c.payee,
+    };
     // A payee whose ask-once question is still on screen (review M4): no
     // second question about that shop beside it.
     final active = await center.activeIds() ?? const <int>{};

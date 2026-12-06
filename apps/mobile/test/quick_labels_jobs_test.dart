@@ -40,6 +40,9 @@ class _Api extends CaptureApi {
   Future<void> widgetRefresh() async {}
 
   String source = 'sms-live';
+
+  /// A source per capture queue event, over [source].
+  final sources = <int, String>{};
   DateTime Function() receivedAt = DateTime.now;
 
   /// A local model is installed (and active).
@@ -58,7 +61,7 @@ class _Api extends CaptureApi {
         sentAt: receivedAt(),
         sender: 'XX-TESTBK',
         body: 'synthetic',
-        source: source,
+        source: sources[id] ?? source,
         receivedAt: receivedAt(),
       ),
   ];
@@ -181,6 +184,22 @@ void main() {
     await run(JobKind.insights);
     expect([for (final n in notifier.shown) n.kind], [NudgeKind.quickLabel, NudgeKind.askCategory]);
     expect(notifier.cancelled, contains(NudgeCenter.notificationId(NudgeKind.quickLabel, label.tag!)));
+  });
+
+  test('a payee ask once will not ask about (its newest payment not live) never takes a quick label back', () async {
+    await prefsOf(api).write(Prefs.nudgeOn(NudgeKind.askCategory), false);
+    await cardSpend('sms:1', 46000, DateTime(2026, 12, 15, 11, 30));
+    await run(JobKind.insights);
+    final label = notifier.shown.single;
+    expect(label.kind, NudgeKind.quickLabel);
+    // A newer payment to the same shop from a history import (not live).
+    api.sources[2] = 'sms-history';
+    await cardSpend('sms:2', 12000, DateTime(2026, 12, 15, 11, 45));
+    await prefsOf(api).write(Prefs.nudgeOn(NudgeKind.askCategory), true);
+    now = DateTime(2026, 12, 15, 12, 10);
+    await run(JobKind.insights);
+    expect([for (final n in notifier.shown) n.kind], [NudgeKind.quickLabel], reason: 'ask once does not ask');
+    expect(notifier.cancelled, isNot(contains(NudgeCenter.notificationId(NudgeKind.quickLabel, label.tag!))));
   });
 
   test('no quick label about a shop while its ask-once question is on screen; one once it is gone', () async {

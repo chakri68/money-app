@@ -17,6 +17,7 @@
 library;
 
 import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:math';
@@ -107,6 +108,8 @@ void writeBlobFile(String path, String hexKey, Uint8List bytes) {
       throw const BlobUnreadable('read back');
     }
     File(part).renameSync(path);
+    // The rename made durable before the row naming the file is written.
+    syncDirectory(File(path).parent.path);
   } on Object {
     _deleteQuietly(part);
     rethrow;
@@ -132,6 +135,50 @@ Uint8List readBlobFile(String path, String hexKey, {String? hash}) {
   }
 }
 
+typedef _OpenC = Int32 Function(Pointer<Uint8>, Int32);
+typedef _OpenD = int Function(Pointer<Uint8>, int);
+typedef _FdC = Int32 Function(Int32);
+typedef _FdD = int Function(int);
+typedef _MallocC = Pointer<Uint8> Function(IntPtr);
+typedef _MallocD = Pointer<Uint8> Function(int);
+typedef _FreeC = Void Function(Pointer<Uint8>);
+typedef _FreeD = void Function(Pointer<Uint8>);
+
+/// fsyncs directory [path] (libc `open` + `fsync`), so a rename in it
+/// survives a power cut. Linux and Android only; elsewhere, or on any
+/// failure, it does nothing and answers false (best effort: the file's own
+/// data is synced either way).
+bool syncDirectory(String path) {
+  if (!(Platform.isLinux || Platform.isAndroid)) return false;
+  try {
+    final libc = DynamicLibrary.process();
+    final open = libc.lookupFunction<_OpenC, _OpenD>('open');
+    final fsync = libc.lookupFunction<_FdC, _FdD>('fsync');
+    final close = libc.lookupFunction<_FdC, _FdD>('close');
+    final malloc = libc.lookupFunction<_MallocC, _MallocD>('malloc');
+    final free = libc.lookupFunction<_FreeC, _FreeD>('free');
+    final name = utf8.encode(path);
+    final c = malloc(name.length + 1);
+    if (c == nullptr) return false;
+    try {
+      c.asTypedList(name.length + 1)
+        ..setAll(0, name)
+        ..[name.length] = 0;
+      final fd = open(c, 0); // O_RDONLY: enough to fsync a directory.
+      if (fd < 0) return false;
+      try {
+        return fsync(fd) == 0;
+      } finally {
+        close(fd);
+      }
+    } finally {
+      free(c);
+    }
+  } on Object {
+    return false;
+  }
+}
+
 /// What [BlobStore.collect] did, and when to run it again.
 final class BlobSweep {
   const BlobSweep({this.blobs = 0, this.files = 0, this.next});
@@ -142,7 +189,8 @@ final class BlobSweep {
   /// Files deleted that no row named (cut writes, leftovers).
   final int files;
 
-  /// When the next unused blob's grace ends (null: none waiting).
+  /// When the next unused blob's grace, or a file's orphan grace, ends
+  /// (null: none waiting).
   final DateTime? next;
 }
 
@@ -218,6 +266,7 @@ final class BlobStore {
       _deleteQuietly(_path(b));
     }
     var files = 0;
+    DateTime? next;
     final dir = Directory(directory);
     if (dir.existsSync()) {
       final named = {for (final b in await ledger.blobs()) blobFileName(b.hash, b.key)};
@@ -227,9 +276,14 @@ final class BlobStore {
         final ours = isBlobFileName(name) || name.endsWith('.part') || name.endsWith('.part-journal');
         if (!ours || named.contains(name)) continue;
         try {
-          if (f.lastModifiedSync().isBefore(cutoff)) {
+          final modified = f.lastModifiedSync();
+          if (modified.isBefore(cutoff)) {
             f.deleteSync();
             files++;
+          } else {
+            // Not old enough yet: the run comes back for it.
+            final due = modified.add(orphanGrace);
+            if (next == null || due.isBefore(next)) next = due;
           }
         } on FileSystemException {
           // Gone meanwhile.
@@ -237,7 +291,6 @@ final class BlobStore {
       }
     }
     final waiting = await ledger.unusedBlobs();
-    DateTime? next;
     for (final u in waiting) {
       final due = u.since.add(grace);
       if (next == null || due.isBefore(next)) next = due;

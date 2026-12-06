@@ -331,6 +331,9 @@ void main() {
     reader.verify();
     final newKey = 'f6' * 32;
     reader.restoreLedger(at('restored.db'), hexKey: newKey);
+    // No receipts in a backup from before them: nothing written, nothing fails.
+    expect(reader.restoreBlobs(at('blobs')), (written: 0, kept: 0, damaged: 0));
+    expect(Directory(at('blobs')).existsSync(), isFalse);
     reader.close();
     expect(_hashes(at('restored.db'), newKey)['user_version'], '8');
 

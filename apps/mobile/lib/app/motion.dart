@@ -8,6 +8,11 @@ abstract final class Motion {
   /// Safety, direct manipulation, reduced motion.
   static const instant = Duration.zero;
 
+  /// Not an animation: how often a screen reads a running job's saved
+  /// state again (a backup, a receipt being added). Never shortened by
+  /// reduced motion.
+  static const poll = Duration(seconds: 1);
+
   /// Press and release feedback.
   static const micro = Duration(milliseconds: 120);
 

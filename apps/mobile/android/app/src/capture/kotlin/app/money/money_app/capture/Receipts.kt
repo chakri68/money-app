@@ -35,8 +35,8 @@ import java.util.UUID
  * no metadata, so no location; a PDF kept as it is, up to 20 MB), drawing
  * PDF pages for the in-app viewer ([PdfRenderer] over a memory file, never
  * a named file from API 30 on), and sharing on an explicit tap (a cache
- * file served by a FileProvider with a one-time read grant, deleted when
- * the share sheet returns). Dart encrypts and stores (blob store, F8); a
+ * file served by a FileProvider with a read grant for that share, kept
+ * [SHARE_KEEP_MS] for the app it went to, then deleted). Dart encrypts and stores (blob store, F8); a
  * plaintext copy is never kept here: the camera's file and a shared file
  * live in the cache only until they are used, and [sweep] removes any left
  * at the next start. Nothing read or written here is logged.
@@ -53,11 +53,16 @@ object Receipts {
     private val CAMERA_NAME = Regex("^cam-[0-9a-f-]{36}\\.jpg$")
 
     /** The widest PDF page drawn. */
-    const val MAX_PAGE_WIDTH = 2048
+    const val MAX_PAGE_WIDTH = ReceiptImage.MAX_PAGE_WIDTH
 
     private var pendingPick: MethodChannel.Result? = null
     private var pendingCamera: File? = null
-    private var pendingShare: Pair<File, Uri>? = null
+
+    /** How long a shared copy is kept for the app it went to (then deleted). */
+    const val SHARE_KEEP_MS = 10 * 60 * 1000L
+
+    /** A viewer or prepare temp file younger than this is in use: the start-up sweep leaves it. */
+    private const val TEMP_IN_USE_MS = 60 * 1000L
 
     fun authority(context: Context) = context.packageName + ".receipts"
 
@@ -126,12 +131,9 @@ object Receipts {
     fun onActivityResult(activity: Activity, requestCode: Int, resultCode: Int, data: Intent?): Boolean {
         when (requestCode) {
             SHARE_REQUEST -> {
-                // Back from the share sheet: the copy and its grant go.
-                pendingShare?.let { (file, uri) ->
-                    runCatching { activity.revokeUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-                    file.delete()
-                }
-                pendingShare = null
+                // Back from the chooser: the target may still be about to read
+                // the file (another task, a trampoline, a later upload), so
+                // the file and its grant stay; [shareCleanUp] removes it later.
                 return true
             }
             CAMERA_REQUEST -> {
@@ -287,17 +289,37 @@ object Receipts {
         }
     }
 
-    /** At start: cache files no import waits for ([keep]: their uris), and every shared or viewed copy, go. */
+    /**
+     * At start: cache files no import waits for ([keep]: their uris), every
+     * shared copy, and viewer temp files no longer in use (one a running
+     * import's PDF check made a moment ago is left) go.
+     */
     fun sweep(context: Context, keep: List<String>) {
         val kept = keep.filter { it.startsWith(CAMERA) }.map { it.removePrefix(CAMERA) }.toSet()
         File(context.cacheDir, IN_DIR).listFiles()?.forEach { if (it.name !in kept) it.delete() }
         File(context.cacheDir, SHARE_DIR).listFiles()?.forEach { it.delete() }
-        File(context.cacheDir, VIEW_DIR).listFiles()?.forEach { it.delete() }
+        val now = System.currentTimeMillis()
+        File(context.cacheDir, VIEW_DIR).listFiles()?.forEach {
+            if (now - it.lastModified() > TEMP_IN_USE_MS) it.delete()
+        }
+    }
+
+    /** Shared copies older than [SHARE_KEEP_MS] (or all, with [all]) are deleted. */
+    fun shareCleanUp(context: Context, all: Boolean = false) {
+        val now = System.currentTimeMillis()
+        File(context.cacheDir, SHARE_DIR).listFiles()?.forEach {
+            if (all || now - it.lastModified() >= SHARE_KEEP_MS) it.delete()
+        }
     }
 
     // --- The in-app PDF viewer ---------------------------------------------
 
-    private var viewer: PdfRenderer? = null
+    /** The PDFs open in viewers, by handle (one renderer per document). */
+    private val viewers = LinkedHashMap<Int, PdfRenderer>()
+    private var nextViewer = 1
+
+    /** At most this many PDFs open at once; opening one more closes the oldest. */
+    private const val MAX_OPEN = 4
 
     /**
      * A [PdfRenderer] over [bytes] held in memory: a memory file from API 30
@@ -333,26 +355,31 @@ object Receipts {
         }
     }
 
-    /** Opens [bytes] for the viewer (closing one open before); its page count. */
-    fun viewerOpen(context: Context, bytes: ByteArray): Int {
-        viewerClose()
+    /** Opens [bytes] for a viewer: {id, pages}; [viewerPage] and [viewerClose] take the id. */
+    @Synchronized
+    fun viewerOpen(context: Context, bytes: ByteArray): Map<String, Int> {
         require(ReceiptImage.isPdf(bytes) && bytes.size <= ReceiptImage.MAX_PDF_BYTES) { "unsupported" }
         val r = try {
             openPdf(context, bytes)
         } catch (e: Exception) {
             throw IllegalArgumentException("unsupported")
         }
-        viewer = r
-        return r.pageCount
+        while (viewers.size >= MAX_OPEN) {
+            val oldest = viewers.keys.first()
+            viewers.remove(oldest)?.let { runCatching { it.close() } }
+        }
+        val id = nextViewer++
+        viewers[id] = r
+        return mapOf("id" to id, "pages" to r.pageCount)
     }
 
-    /** Page [index] of the open PDF drawn [width] pixels wide on white, as PNG. */
-    fun viewerPage(index: Int, width: Int): ByteArray {
-        val r = viewer ?: throw IllegalStateException("no pdf open")
+    /** Page [index] of PDF [id] drawn on white, as PNG, at most [MAX_PAGE_WIDTH] by [MAX_PAGE_HEIGHT]. */
+    @Synchronized
+    fun viewerPage(id: Int, index: Int, width: Int): ByteArray {
+        val r = viewers[id] ?: throw IllegalStateException("no such pdf open")
         require(index in 0 until r.pageCount) { "bad page" }
-        val w = width.coerceIn(64, MAX_PAGE_WIDTH)
         r.openPage(index).use { page ->
-            val h = maxOf(1, (page.height.toLong() * w / maxOf(1, page.width)).toInt()).coerceAtMost(w * 4)
+            val (w, h) = ReceiptImage.pageSize(page.width, page.height, width)
             val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             bitmap.eraseColor(Color.WHITE)
             page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
@@ -363,9 +390,10 @@ object Receipts {
         }
     }
 
-    fun viewerClose() {
-        viewer?.let { runCatching { it.close() } }
-        viewer = null
+    /** Closes PDF [id] (another viewer's stays open). */
+    @Synchronized
+    fun viewerClose(id: Int) {
+        viewers.remove(id)?.let { runCatching { it.close() } }
     }
 
     // --- Share ---------------------------------------------------------------
@@ -373,8 +401,10 @@ object Receipts {
     /**
      * UI only, on the owner's tap: [bytes] (already decrypted by Dart) to
      * another app through the share sheet, from a cache file served by the
-     * FileProvider with a read grant for that one share; the file and the
-     * grant go when the sheet returns (and at the next start, [sweep]).
+     * FileProvider with a read grant for that one share. Not deleted when
+     * the chooser returns (the target may read it later): deleted after
+     * [SHARE_KEEP_MS], at the next share once that old, and at the next
+     * start ([sweep]). Called on the receipts task queue.
      */
     fun share(activity: Activity, bytes: ByteArray, mime: String, result: MethodChannel.Result) {
         val ext = when (mime) {
@@ -386,34 +416,36 @@ object Receipts {
             }
         }
         val main = Handler(Looper.getMainLooper())
-        Thread {
-            try {
-                val dir = File(activity.cacheDir, SHARE_DIR).apply { mkdirs() }
-                dir.listFiles()?.forEach { it.delete() }
-                val file = File(dir, "receipt.$ext")
-                file.writeBytes(bytes)
-                val uri = FileProvider.getUriForFile(activity, authority(activity), file)
-                main.post {
-                    val send = Intent(Intent.ACTION_SEND).apply {
-                        type = mime
-                        putExtra(Intent.EXTRA_STREAM, uri)
-                        clipData = ClipData.newRawUri("", uri)
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                    try {
-                        @Suppress("DEPRECATION")
-                        activity.startActivityForResult(Intent.createChooser(send, null), SHARE_REQUEST)
-                        pendingShare = file to uri
-                        result.success(true)
-                    } catch (e: ActivityNotFoundException) {
-                        file.delete()
-                        result.error("NO_APP", "Nothing to share with", null)
-                    }
+        try {
+            // Called on the receipts task queue (off the main thread).
+            shareCleanUp(activity)
+            val dir = File(activity.cacheDir, SHARE_DIR).apply { mkdirs() }
+            val file = File(dir, "receipt-${UUID.randomUUID()}.$ext")
+            file.writeBytes(bytes)
+            val uri = FileProvider.getUriForFile(activity, authority(activity), file)
+            val app = activity.applicationContext
+            main.post {
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = mime
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    clipData = ClipData.newRawUri("", uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
-            } catch (e: Exception) {
-                Log.w("MoneyReceipts", "share failed: ${e.javaClass.simpleName}")
-                main.post { result.error("FAILED", e.javaClass.simpleName, null) }
+                try {
+                    @Suppress("DEPRECATION")
+                    activity.startActivityForResult(Intent.createChooser(send, null), SHARE_REQUEST)
+                    // Deleted once the app it went to has had time to read it
+                    // (and at the next share, and at the next start).
+                    main.postDelayed({ Thread { shareCleanUp(app) }.start() }, SHARE_KEEP_MS + 1000L)
+                    result.success(true)
+                } catch (e: ActivityNotFoundException) {
+                    file.delete()
+                    result.error("NO_APP", "Nothing to share with", null)
+                }
             }
-        }.start()
+        } catch (e: Exception) {
+            Log.w("MoneyReceipts", "share failed: ${e.javaClass.simpleName}")
+            main.post { result.error("FAILED", e.javaClass.simpleName, null) }
+        }
     }
 }

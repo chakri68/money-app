@@ -64,3 +64,13 @@ final class UnusedBlob {
   final String hash;
   final DateTime since;
 }
+
+/// A receipt cannot go on this payment: there is no such transaction, or
+/// it is void (deleted, "Not a payment", or replaced by a new one while the
+/// receipt waited to be added).
+final class PaymentGone implements Exception {
+  const PaymentGone(this.txnId);
+  final String txnId;
+  @override
+  String toString() => 'PaymentGone';
+}

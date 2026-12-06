@@ -13,6 +13,17 @@ import 'package:flutter/foundation.dart';
 
 import 'kv.dart';
 
+/// The longest side a stored photo has (Kotlin's `ReceiptImage.MAX_SIDE`),
+/// and the widest a PDF page is drawn (`MAX_PAGE_WIDTH`).
+const receiptMaxPixels = 2048;
+
+/// The narrowest a PDF page is asked to be drawn, in pixels.
+const receiptMinPagePixels = 320;
+
+/// The full-screen viewer decodes a photo at this many times the screen's
+/// width (zoom stays sharp enough without the full photo in memory).
+const receiptViewerDecodeFactor = 2;
+
 /// Where a receipt is picked from. No permission is needed for any:
 /// the camera app writes into the app's own cache, the system photo picker
 /// and the document picker hand over one item.
@@ -53,6 +64,7 @@ enum ReceiptProblem {
   gone("The photo or file is no longer there. Pick it again."),
   tooLarge('That file is too large. PDFs can be up to 20 MB.'),
   unsupported("That file can't be read as a photo or a PDF."),
+  paymentGone("That payment is no longer there, so the receipt wasn't added."),
   failed("Couldn't add the receipt. Try again.");
 
   const ReceiptProblem(this.message);
@@ -205,8 +217,14 @@ class PaymentReceipts {
   final List<ReceiptRef> attached;
   final List<ReceiptImport> importing;
 
-  List<ReceiptImport> get waiting => [for (final i in importing) if (i.waiting) i];
-  List<ReceiptImport> get failed => [for (final i in importing) if (!i.waiting) i];
+  List<ReceiptImport> get waiting => [
+    for (final i in importing)
+      if (i.waiting) i,
+  ];
+  List<ReceiptImport> get failed => [
+    for (final i in importing)
+      if (!i.waiting) i,
+  ];
   bool get isEmpty => attached.isEmpty && importing.isEmpty;
 }
 
@@ -276,4 +294,50 @@ class ReceiptPickFailed implements Exception {
   final ReceiptSource source;
   @override
   String toString() => 'ReceiptPickFailed(${source.name})';
+}
+
+/// A JPEG's pixel size from its frame header (SOF0–SOF15, not DHT/JPG/DAC),
+/// read without decoding; null when [bytes] are not a JPEG it can read.
+/// Stored photos are always JPEG (Kotlin re-encodes them).
+(int, int)? jpegSize(Uint8List bytes) {
+  if (bytes.length < 4 || bytes[0] != 0xff || bytes[1] != 0xd8) return null;
+  var i = 2;
+  while (i + 4 <= bytes.length) {
+    if (bytes[i] != 0xff) return null;
+    final m = bytes[i + 1];
+    if (m == 0xff) {
+      i++;
+      continue;
+    }
+    if (m == 0xd8 || m == 0x01 || (m >= 0xd0 && m <= 0xd7)) {
+      i += 2;
+      continue;
+    }
+    if (m == 0xd9 || m == 0xda) return null;
+    final len = (bytes[i + 2] << 8) | bytes[i + 3];
+    if (len < 2 || i + 2 + len > bytes.length) return null;
+    final frame = m >= 0xc0 && m <= 0xcf && m != 0xc4 && m != 0xc8 && m != 0xcc;
+    if (frame) {
+      if (len < 7) return null;
+      final h = (bytes[i + 5] << 8) | bytes[i + 6];
+      final w = (bytes[i + 7] << 8) | bytes[i + 8];
+      return w > 0 && h > 0 ? (w, h) : null;
+    }
+    i += 2 + len;
+  }
+  return null;
+}
+
+/// The width to decode a [width] x [height] photo at, to fill a [boxWidth]
+/// x [boxHeight] box (`BoxFit.cover`) at [pixelRatio] without being drawn
+/// larger than decoded: its shorter side (relative to the box) decides.
+/// Never more than the photo's own width. Unknown size: the box's longer
+/// side, so a portrait or landscape photo is still sharp enough.
+int coverDecodeWidth((int, int)? size, double boxWidth, double boxHeight, double pixelRatio) {
+  final bw = boxWidth * pixelRatio;
+  final bh = boxHeight * pixelRatio;
+  if (size == null) return max(bw, bh).ceil();
+  final (w, h) = size;
+  final scale = max(bw / w, bh / h);
+  return min(w, (w * scale).ceil());
 }

@@ -357,6 +357,10 @@ final class LedgerStore {
             review: review is Review ? review : null,
           ),
         );
+    // Receipts follow the message to a new payment (T19): "Not a payment"
+    // then Undo, or a re-read that changed the amount or direction, leaves
+    // the old one void and posts a new one.
+    if (mem.liveEvidenceFor(messageId)?.txnId case final live?) await _followMessage(messageId, live);
     if (voided.isNotEmpty) await _refreshManualReviews(voided, now);
     final detached = {
       for (Decision x = d; x is Detach; x = x.next)
@@ -971,15 +975,7 @@ final class LedgerStore {
   /// Moves the split and the category chosen for transaction [from] to [to],
   /// unless [to] has its own, and its attachments.
   Future<void> _carryOver(String from, String to) async {
-    // Attachments (receipts) follow, after the new one's own, taken-off
-    // ones too (their grace runs on); one already on [to] stays as it is.
-    await _db.customStatement(
-      'INSERT OR IGNORE INTO attachments (txn_id, blob_hash, position, added_at, removed_at) '
-      'SELECT ?, blob_hash, position + (SELECT coalesce(max(position) + 1, 0) FROM attachments WHERE txn_id = ?), '
-      'added_at, removed_at FROM attachments WHERE txn_id = ?',
-      [to, to, from],
-    );
-    await (_db.delete(_db.attachments)..where((a) => a.txnId.equals(from))).go();
+    await _moveAttachments(from, to);
     final theirs = await (_db.select(_db.splits)..where((r) => r.txnId.equals(to))).getSingleOrNull();
     if (theirs == null) {
       await (_db.update(_db.splits)..where((r) => r.txnId.equals(from))).write(SplitsCompanion(txnId: Value(to)));
@@ -999,6 +995,35 @@ final class LedgerStore {
             mode: InsertMode.insertOrIgnore,
           );
       await (_db.delete(_db.categoryChoices)..where((r) => r.key.equals(txnCategoryKey(from)))).go();
+    }
+  }
+
+  /// Attachments (receipts) of [from] move to [to], after [to]'s own,
+  /// taken-off ones too (their grace runs on); one already on [to] stays as
+  /// it is.
+  Future<void> _moveAttachments(String from, String to) async {
+    await _db.customStatement(
+      'INSERT OR IGNORE INTO attachments (txn_id, blob_hash, position, added_at, removed_at) '
+      'SELECT ?, blob_hash, position + (SELECT coalesce(max(position) + 1, 0) FROM attachments WHERE txn_id = ?), '
+      'added_at, removed_at FROM attachments WHERE txn_id = ?',
+      [to, to, from],
+    );
+    await (_db.delete(_db.attachments)..where((a) => a.txnId.equals(from))).go();
+  }
+
+  /// Message [messageId] is now on payment [live]: the receipts of a void
+  /// payment it was on before (its evidence there removed) move to [live].
+  /// A payment still posted (other messages back it) keeps its own.
+  Future<void> _followMessage(String messageId, String live) async {
+    final rows = await _db.customSelect(
+      'SELECT DISTINCT e.txn_id AS txn_id FROM evidence e WHERE e.message_id = ? AND e.txn_id != ? '
+      'AND EXISTS (SELECT 1 FROM attachments a WHERE a.txn_id = e.txn_id)',
+      variables: [Variable.withString(messageId), Variable.withString(live)],
+      readsFrom: {_db.evidenceRows, _db.attachments},
+    ).get();
+    for (final r in rows) {
+      final old = r.read<String>('txn_id');
+      if ((await txn(old))?.state == TxnState.void_) await _moveAttachments(old, live);
     }
   }
 
@@ -2341,9 +2366,12 @@ final class LedgerStore {
   /// Attaches blob [hash] to transaction [txnId] (last in its order), or
   /// puts it back when it was taken off; attached already: nothing changes.
   /// False when there is no such blob (the clean-up dropped it: store it
-  /// again). One database transaction.
+  /// again). Throws [PaymentGone] when [txnId] is missing or void. One
+  /// database transaction.
   Future<bool> attach(String txnId, String hash) => _db.transaction(() async {
     await _writeLock();
+    final payment = await txn(txnId);
+    if (payment == null || payment.state == TxnState.void_) throw PaymentGone(txnId);
     if (await blob(hash) == null) return false;
     final now = _clock().millisecondsSinceEpoch;
     final found = await _attachment(txnId, hash);

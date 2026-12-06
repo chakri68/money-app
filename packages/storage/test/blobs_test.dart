@@ -9,7 +9,7 @@ import 'package:drift/native.dart';
 import 'package:drift_dev/api/migrations_native.dart';
 import 'package:money_domain/money_domain.dart';
 import 'package:money_ingestion/money_ingestion.dart' show Direction;
-import 'package:money_reconciliation/money_reconciliation.dart' show SameAs, TxnState;
+import 'package:money_reconciliation/money_reconciliation.dart' show NotPayment, SameAs, TxnState;
 import 'package:money_storage/money_storage.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
@@ -98,6 +98,12 @@ void main() {
       expect(files(), hasLength(2));
     });
 
+    test('the blob directory is synced after a rename (Linux and Android)', () {
+      Directory(blobs).createSync(recursive: true);
+      expect(syncDirectory(blobs), Platform.isLinux || Platform.isAndroid);
+      expect(syncDirectory('${dir.path}/no-such-directory'), isFalse);
+    });
+
     test('a file name stands for one content and one key', () {
       final h = 'a1' * 32;
       expect(blobFileName(h, 'b2' * 32), isNot(blobFileName(h, 'c3' * 32)));
@@ -142,6 +148,8 @@ void main() {
       expect(await store.has(hash), isFalse);
       var sweep = await store.collect();
       expect(sweep.files, 0, reason: 'fresh: another engine may be writing it');
+      final modified = File(part).lastModifiedSync();
+      expect(sweep.next, modified.add(blobOrphanGrace), reason: 'the clean-up comes back for it');
       age(part.split('/').last, const Duration(days: 2));
       sweep = await store.collect();
       expect(sweep.files, 1);
@@ -237,6 +245,55 @@ void main() {
       await ledger.record(message('sms:1', again), again);
       expect((await ledger.observation('sms:1'))!.txnId, txn);
       expect([for (final x in await ledger.attachmentsOf(txn)) x.hash], [a.hash]);
+    });
+
+    test('"Not a payment" then Undo: the receipts follow the message to its new payment', () async {
+      final a = await store.put(receiptBytes(16), mime: 'image/jpeg');
+      await ledger.attach(txn, a.hash);
+      await ledger.settle('sms:1', const NotPayment());
+      expect((await ledger.txn(txn))!.state, TxnState.void_);
+      await ledger.settle('sms:1', null);
+      final live = (await ledger.observation('sms:1'))!.txnId!;
+      expect(live, isNot(txn), reason: 'Undo posts a new payment');
+      expect([for (final x in await ledger.attachmentsOf(live)) x.hash], [a.hash]);
+      expect(await ledger.attachmentsOf(txn), isEmpty, reason: 'nothing left on the void one');
+      expect(await ledger.attachmentCounts(), {live: 1});
+    });
+
+    test('a re-read that changes the amount: the receipts follow to the new payment', () async {
+      final a = await store.put(receiptBytes(17), mime: 'image/jpeg');
+      await ledger.attach(txn, a.hash);
+      final changed = reading(amount: 1500, parser: 'ai:model');
+      await ledger.record(message('sms:1', changed), changed);
+      final live = (await ledger.observation('sms:1'))!.txnId!;
+      expect(live, isNot(txn), reason: 'a different amount is a new payment');
+      expect((await ledger.txn(txn))!.state, TxnState.void_);
+      expect([for (final x in await ledger.attachmentsOf(live)) x.hash], [a.hash]);
+      expect(await ledger.attachmentsOf(txn), isEmpty);
+    });
+
+    test('a payment still backed by another message keeps its own receipts', () async {
+      final both = reading(amount: 2500, reference: 'R7', at: t0.add(const Duration(days: 3)));
+      final paid = await post(ledger, 'sms:5', both);
+      final a = await store.put(receiptBytes(18), mime: 'image/jpeg');
+      await ledger.attach(paid, a.hash);
+      // A second message about the same payment (same reference and amount).
+      await ledger.record(message('sms:6', both), both);
+      expect((await ledger.observation('sms:6'))!.txnId, paid);
+      // One of them is re-read with another amount: it leaves; the payment stays.
+      final changed = reading(amount: 2700, parser: 'ai:model', reference: 'R8', at: t0.add(const Duration(days: 3)));
+      await ledger.record(message('sms:6', changed), changed);
+      expect((await ledger.observation('sms:6'))!.txnId, isNot(paid));
+      expect((await ledger.txn(paid))!.state, TxnState.posted);
+      expect([for (final x in await ledger.attachmentsOf(paid)) x.hash], [a.hash]);
+    });
+
+    test('attaching to a void or unknown payment is refused (PaymentGone)', () async {
+      final a = await store.put(receiptBytes(19), mime: 'image/jpeg');
+      await ledger.settle('sms:1', const NotPayment());
+      expect(() => ledger.attach(txn, a.hash), throwsA(isA<PaymentGone>()));
+      expect(() => ledger.attach('txn:999', a.hash), throwsA(isA<PaymentGone>()));
+      expect(await ledger.attachmentCounts(), isEmpty);
     });
 
     test('deleting a payment entered by hand takes its receipts off; Undo brings them to its new id', () async {

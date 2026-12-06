@@ -557,6 +557,8 @@ final class BackupReader {
     } finally {
       statement.close();
     }
+    // The renames made durable before the ledger that names them is switched in.
+    if (written > 0) syncDirectory(directory);
     return (written: written, kept: kept, damaged: damaged);
   }
 

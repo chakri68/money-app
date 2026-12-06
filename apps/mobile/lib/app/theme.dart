@@ -45,6 +45,7 @@ class AppColors extends ThemeExtension<AppColors> {
     required this.shadow,
     required this.scrim,
     required this.onScrim,
+    required this.onScrimMuted,
   });
 
   final Brightness brightness;
@@ -129,6 +130,9 @@ class AppColors extends ThemeExtension<AppColors> {
   final Color scrim;
   final Color onScrim;
 
+  /// Secondary text over [scrim].
+  final Color onScrimMuted;
+
   static const dark = AppColors(
     brightness: Brightness.dark,
     background: Color(0xFF151915),
@@ -160,6 +164,7 @@ class AppColors extends ThemeExtension<AppColors> {
     shadow: Color(0x52000000),
     scrim: Color(0xFF0D100D),
     onScrim: Color(0xFFF6F4EC),
+    onScrimMuted: Color(0xFFB9BDB3),
   );
 
   static const light = AppColors(
@@ -193,6 +198,7 @@ class AppColors extends ThemeExtension<AppColors> {
     shadow: Color(0x24202A20),
     scrim: Color(0xFF0D100D),
     onScrim: Color(0xFFF6F4EC),
+    onScrimMuted: Color(0xFFB9BDB3),
   );
 
   static AppColors of(BuildContext context) {
@@ -263,6 +269,7 @@ class AppColors extends ThemeExtension<AppColors> {
       shadow: l(shadow, other.shadow),
       scrim: l(scrim, other.scrim),
       onScrim: l(onScrim, other.onScrim),
+      onScrimMuted: l(onScrimMuted, other.onScrimMuted),
     );
   }
 }
@@ -388,6 +395,16 @@ abstract final class Sizes {
 
   /// The category badge heading a sheet (a payment's).
   static const sheetBadge = 52.0;
+
+  /// A receipt's thumbnail on a payment's sheet (T19): a portrait tile.
+  static const receiptThumbWidth = 84.0;
+  static const receiptThumbHeight = 108.0;
+
+  /// A document page's shape (A4: 1 ∶ √2), before its picture is drawn.
+  static const pageAspect = 1 / 1.414;
+
+  /// How far a photo or page in a full-screen viewer zooms.
+  static const maxZoom = 6.0;
 }
 
 /// Corner radii.

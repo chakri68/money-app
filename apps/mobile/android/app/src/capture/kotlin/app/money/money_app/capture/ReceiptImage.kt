@@ -16,6 +16,27 @@ object ReceiptImage {
     /** The largest PDF kept (as it is). */
     const val MAX_PDF_BYTES = 20 * 1024 * 1024
 
+    /** The widest and tallest a drawn PDF page may be (a 2048 x 4096 bitmap is 32 MB). */
+    const val MAX_PAGE_WIDTH = 2048
+    const val MAX_PAGE_HEIGHT = 4096
+
+    /**
+     * The bitmap size to draw a [pageWidth] x [pageHeight] PDF page at about
+     * [width] pixels wide: never wider than [MAX_PAGE_WIDTH] nor taller than
+     * [MAX_PAGE_HEIGHT] (a very tall page is drawn narrower), at least 1.
+     */
+    fun pageSize(pageWidth: Int, pageHeight: Int, width: Int): Pair<Int, Int> {
+        val pw = maxOf(1, pageWidth)
+        val ph = maxOf(1, pageHeight)
+        var w = width.coerceIn(64, MAX_PAGE_WIDTH).toLong()
+        var h = maxOf(1L, ph.toLong() * w / pw)
+        if (h > MAX_PAGE_HEIGHT) {
+            h = MAX_PAGE_HEIGHT.toLong()
+            w = maxOf(1L, pw.toLong() * h / ph)
+        }
+        return w.toInt() to h.toInt()
+    }
+
     /** The largest image read in before it is downscaled. */
     const val MAX_IMAGE_BYTES = 40 * 1024 * 1024
 
@@ -130,10 +151,16 @@ object ReceiptImage {
         }
     }
 
+    private const val ICC = "ICC_PROFILE\u0000"
+
+    private fun isIcc(b: ByteArray, at: Int, length: Int): Boolean =
+        length >= ICC.length && String(b, at, ICC.length, Charsets.ISO_8859_1) == ICC
+
     /**
      * [b] without its metadata: every APP1–APP15 segment (EXIF with GPS,
-     * XMP, ICC and maker notes) and comments are dropped; JFIF (APP0), the
-     * tables, the frame and the scan stay. Not a JPEG: as it is (the caller
+     * XMP, maker notes and the like) and comments are dropped, except an
+     * APP2 ICC colour profile; JFIF (APP0), the tables, the frame and the
+     * scan stay. Not a JPEG: as it is (the caller
      * only ever passes its own encoder's output). A malformed JPEG throws
      * [IllegalArgumentException].
      */
@@ -164,7 +191,9 @@ object ReceiptImage {
                     require(i + 4 <= b.size) { "malformed jpeg" }
                     val len = (u8(b, i + 2) shl 8) or u8(b, i + 3)
                     require(len >= 2 && i + 2 + len <= b.size) { "malformed jpeg" }
-                    val drop = m in 0xe1..0xef || m == 0xfe
+                    // An APP2 ICC_PROFILE (the colours of a wide-gamut photo)
+                    // stays: it says nothing about where or who.
+                    val drop = (m in 0xe1..0xef || m == 0xfe) && !(m == 0xe2 && isIcc(b, i + 4, len - 2))
                     if (!drop) out.write(b, i, 2 + len)
                     i += 2 + len
                 }

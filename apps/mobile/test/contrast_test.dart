@@ -49,6 +49,7 @@ void main() {
       atLeast(4.5, 'onIntelligence', c.onIntelligence, 'intelligence', c.intelligence);
       // The receipt viewer's chrome over its scrim (T19).
       atLeast(4.5, 'onScrim', c.onScrim, 'scrim', c.scrim);
+      atLeast(4.5, 'onScrimMuted', c.onScrimMuted, 'scrim', c.scrim);
     });
 
     test('$name: text on the soft tints, over a card and over chrome', () {

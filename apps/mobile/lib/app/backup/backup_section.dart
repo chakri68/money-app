@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../settings_frame.dart';
 import '../surfaces.dart';
+import '../motion.dart';
 import '../theme.dart';
 import 'backup_service.dart';
 import 'backup_state.dart';
@@ -55,7 +56,7 @@ class _BackupSectionState extends State<BackupSection> {
       if (!mounted) return;
       setState(() => _status = status);
       if (status.running) {
-        _poll ??= Timer.periodic(const Duration(seconds: 1), (_) => _load());
+        _poll ??= Timer.periodic(Motion.poll, (_) => _load());
       } else {
         _poll?.cancel();
         _poll = null;

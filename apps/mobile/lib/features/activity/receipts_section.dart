@@ -6,19 +6,11 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/amount.dart' show PrivacyMode;
 import '../../app/backup/backup_service.dart' show sizeLabel;
 import '../../app/controls.dart';
+import '../../app/motion.dart';
 import '../../app/receipts.dart';
 import '../../app/surfaces.dart';
 import '../../app/theme.dart';
 import 'receipt_viewer.dart';
-
-/// A thumbnail's size on the payment's sheet.
-const receiptThumbWidth = 84.0;
-const receiptThumbHeight = 108.0;
-
-/// How often the sheet looks at the `receipts` job's saved state while a
-/// receipt is being added (the key-value records only; the ledger is read
-/// again once one is done).
-const _pollEvery = Duration(seconds: 1);
 
 /// Receipts on a payment's sheet (T19): thumbnails (decrypted in memory,
 /// drawn small; covered in privacy mode), those being added (from the
@@ -43,7 +35,9 @@ class _ReceiptsSectionState extends State<ReceiptsSection> {
   RemovedReceipt? _removed;
   Timer? _poll;
 
-  /// Thumbnails' bytes, read once per sheet (in memory only).
+  /// Thumbnails' bytes, read once per sheet (in memory only). The sheet
+  /// looks at the `receipts` job's saved records every [Motion.poll] while
+  /// one is being added (the ledger only once one is done).
   final _bytes = <String, Future<Uint8List>>{};
 
   ReceiptActions get _a => widget.actions;
@@ -80,7 +74,7 @@ class _ReceiptsSectionState extends State<ReceiptsSection> {
         _failed = false;
       });
       if (s.waiting.isNotEmpty) {
-        _poll ??= Timer.periodic(_pollEvery, (_) => _check());
+        _poll ??= Timer.periodic(Motion.poll, (_) => _check());
       } else {
         _poll?.cancel();
         _poll = null;
@@ -226,7 +220,7 @@ class _ReceiptsSectionState extends State<ReceiptsSection> {
             ],
           )
         else if (s == null)
-          const SizedBox(height: receiptThumbHeight)
+          const SizedBox(height: Sizes.receiptThumbHeight)
         else if (s.isEmpty)
           GroupedRows(
             children: [
@@ -245,7 +239,7 @@ class _ReceiptsSectionState extends State<ReceiptsSection> {
             radius: Radii.card,
             padding: const EdgeInsets.all(Space.md),
             child: SizedBox(
-              height: receiptThumbHeight,
+              height: Sizes.receiptThumbHeight,
               child: ListView(
                 scrollDirection: Axis.horizontal,
                 children: [
@@ -270,7 +264,11 @@ class _ReceiptsSectionState extends State<ReceiptsSection> {
           const SizedBox(height: Space.sm),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: Space.xs),
-            child: Text(note, key: const ValueKey('receipt-note'), style: t.bodySmall?.copyWith(color: c.negative)),
+            child: Text(
+              note,
+              key: const ValueKey('receipt-note'),
+              style: t.bodySmall?.copyWith(color: c.negative),
+            ),
           ),
         ],
       ],
@@ -287,8 +285,8 @@ class ReceiptThumb extends StatelessWidget {
     required this.receipt,
     required this.read,
     this.onTap,
-    this.width = receiptThumbWidth,
-    this.height = receiptThumbHeight,
+    this.width = Sizes.receiptThumbWidth,
+    this.height = Sizes.receiptThumbHeight,
   });
   final ReceiptRef receipt;
   final Future<Uint8List> Function(ReceiptRef) read;
@@ -336,12 +334,15 @@ class ReceiptThumb extends StatelessWidget {
           if (snap.hasError) return label(Icons.broken_image_outlined, "Can't\nshow it");
           final bytes = snap.data;
           // Still being decrypted: a still mark (no spinner on every thumbnail).
-          if (bytes == null) return Center(child: Icon(Icons.image_outlined, color: c.faint, size: Sizes.icon));
+          if (bytes == null) {
+            return Center(child: Icon(Icons.image_outlined, color: c.faint, size: Sizes.icon));
+          }
           return Image.memory(
             bytes,
             fit: BoxFit.cover,
-            // Decoded at the thumbnail's size, not the photo's 2048 px.
-            cacheWidth: (width * dpr).round(),
+            // Decoded at the thumbnail's size (not the photo's 2048 px), by
+            // the side that fills the tile, so `cover` never enlarges it.
+            cacheWidth: coverDecodeWidth(jpegSize(bytes), width, height, dpr),
             gaplessPlayback: true,
             errorBuilder: (_, _, _) => label(Icons.broken_image_outlined, "Can't\nshow it"),
           );
@@ -374,8 +375,8 @@ class _Adding extends StatelessWidget {
     final c = AppColors.of(context);
     return SizedBox(
       key: const ValueKey('receipt-adding'),
-      width: receiptThumbWidth,
-      height: receiptThumbHeight,
+      width: Sizes.receiptThumbWidth,
+      height: Sizes.receiptThumbHeight,
       child: Material(
         color: fillOn(context),
         borderRadius: BorderRadius.circular(Radii.tile),

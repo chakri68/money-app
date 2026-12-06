@@ -7,6 +7,9 @@ class CaptureApi {
 
   static const _ch = MethodChannel('money/capture');
 
+  /// Receipts' bytes (T19): Kotlin takes them on a background task queue.
+  static const _receipts = MethodChannel('money/receipts');
+
   Future<CaptureStatus> capabilities() async {
     final m = await _ch.invokeMapMethod<String, Object?>('capabilities');
     return CaptureStatus.fromMap(m ?? const {});
@@ -319,7 +322,7 @@ class CaptureApi {
   /// Refused (`BAD_ARGS`) with the message `gone`, `too large` or
   /// `unsupported`.
   Future<({Uint8List bytes, String mime, int? pages})> receiptPrepare(String uri, String mime) async {
-    final m = await _ch.invokeMapMethod<String, Object?>('receiptPrepare', {'uri': uri, 'mime': mime});
+    final m = await _receipts.invokeMapMethod<String, Object?>('receiptPrepare', {'uri': uri, 'mime': mime});
     return (
       bytes: m!['bytes']! as Uint8List,
       mime: m['mime']! as String,
@@ -334,21 +337,24 @@ class CaptureApi {
   /// Deletes cached receipt files no import waits for ([keep]: their uris).
   Future<void> receiptSweep(List<String> keep) => _ch.invokeMethod('receiptSweep', {'keep': keep});
 
-  /// Opens a decrypted PDF for the in-app viewer (closing one open before):
-  /// its page count.
-  Future<int> receiptPdfOpen(Uint8List bytes) async =>
-      await _ch.invokeMethod<int>('receiptPdfOpen', {'bytes': bytes}) ?? 0;
+  /// Opens a decrypted PDF for an in-app viewer: its handle and page count
+  /// (each open PDF has its own; close it with [receiptPdfClose]).
+  Future<({int id, int pages})> receiptPdfOpen(Uint8List bytes) async {
+    final m = await _receipts.invokeMapMethod<String, Object?>('receiptPdfOpen', {'bytes': bytes});
+    return (id: (m!['id']! as num).toInt(), pages: (m['pages']! as num).toInt());
+  }
 
-  /// Page [page] of the open PDF drawn [width] pixels wide, as PNG.
-  Future<Uint8List> receiptPdfPage(int page, int width) async =>
-      (await _ch.invokeMethod<Uint8List>('receiptPdfPage', {'page': page, 'width': width}))!;
+  /// Page [page] of open PDF [id] drawn about [width] pixels wide, as PNG.
+  Future<Uint8List> receiptPdfPage(int id, int page, int width) async =>
+      (await _receipts.invokeMethod<Uint8List>('receiptPdfPage', {'id': id, 'page': page, 'width': width}))!;
 
-  Future<void> receiptPdfClose() => _ch.invokeMethod('receiptPdfClose');
+  Future<void> receiptPdfClose(int id) => _receipts.invokeMethod('receiptPdfClose', {'id': id});
 
   /// UI only, on the owner's tap: the share sheet for one decrypted
-  /// receipt (a one-time cache copy Kotlin deletes when the sheet returns).
+  /// receipt (a cache copy Kotlin keeps a few minutes for the app it goes
+  /// to, then deletes).
   Future<void> receiptShare(Uint8List bytes, String mime) =>
-      _ch.invokeMethod('receiptShare', {'bytes': bytes, 'mime': mime});
+      _receipts.invokeMethod('receiptShare', {'bytes': bytes, 'mime': mime});
 }
 
 /// The ledger file to open and its key ([CaptureApi.ledgerTarget]).

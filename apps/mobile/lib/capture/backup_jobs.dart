@@ -428,7 +428,8 @@ Future<void> _finishRestore(CaptureApi api, JobScheduler jobs, RestoreRun run) a
   await _cleanUpRestore(api, run.file);
   await _quietly(() => jobs.chain(JobKind.insights));
   // The receipts the replaced ledger used and the restored one does not.
-  await _quietly(() => jobs.schedule(JobKind.receiptsCleanup, DateTime.now().add(blobOrphanGrace)));
+  // Run now: it books itself again for when the leftovers' grace ends.
+  await _quietly(() => jobs.schedule(JobKind.receiptsCleanup, DateTime.now()));
   await _quietly(() async {
     await api.aiJobStart('apply');
   });

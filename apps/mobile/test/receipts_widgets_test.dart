@@ -264,4 +264,46 @@ void main() {
     expect(find.byKey(const ValueKey('receipt-source-file')), findsOneWidget);
     expect(t.takeException(), isNull);
   });
+
+  testWidgets('a receipt not on this phone can still be removed from the payment', (t) async {
+    receipts.attached = [const ReceiptRef(hash: 'h3', mime: 'image/jpeg', size: 1, missing: true)];
+    await pump(t);
+    await t.tap(find.byKey(const ValueKey('receipt-thumb-0')));
+    await t.pumpAndSettle();
+    expect(find.text('Not on this phone'), findsOneWidget);
+    expect(t.widget<IconButton>(find.byKey(const ValueKey('receipt-share'))).onPressed, isNull);
+    await t.tap(find.byKey(const ValueKey('receipt-remove')));
+    await t.pumpAndSettle();
+    expect(receipts.calls, ['remove:h3'], reason: 'nothing read; taken off, so the clean-up drops it');
+  });
+
+  group('thumbnail decode size', () {
+    /// A synthetic JPEG header: JFIF, a table, then a baseline frame of [w] x [h].
+    Uint8List header(int w, int h) => Uint8List.fromList([
+      0xff, 0xd8, //
+      0xff, 0xe0, 0, 16, ...'JFIF'.codeUnits, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0,
+      0xff, 0xc4, 0, 4, 0, 0, // a Huffman table (not a frame)
+      0xff, 0xc0, 0, 11, 8, h >> 8, h & 0xff, w >> 8, w & 0xff, 1, 1, 0x11, 0,
+      0xff, 0xda, 0, 8, 1, 1, 0, 0, 0x3f, 0,
+    ]);
+
+    test('the frame header gives the size; not a JPEG: null', () {
+      expect(jpegSize(header(2048, 1536)), (2048, 1536));
+      expect(jpegSize(header(600, 1800)), (600, 1800));
+      expect(jpegSize(_png), isNull);
+      expect(jpegSize(Uint8List.fromList([0xff, 0xd8])), isNull);
+    });
+
+    test('decoded by the side that fills the tile, never above the photo', () {
+      // A landscape photo in an 84 x 108 tile at 3x: its height decides
+      // (324 px tall means 432 px wide), not the tile's width (252).
+      expect(coverDecodeWidth((2048, 1536), 84, 108, 3), 432);
+      // A tall till slip: the width decides.
+      expect(coverDecodeWidth((600, 1800), 84, 108, 3), 252);
+      // A small photo is never enlarged in decoding.
+      expect(coverDecodeWidth((200, 100), 84, 108, 3), 200);
+      // Unknown: the tile's longer side.
+      expect(coverDecodeWidth(null, 84, 108, 3), 324);
+    });
+  });
 }

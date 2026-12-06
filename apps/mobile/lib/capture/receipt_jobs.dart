@@ -143,7 +143,8 @@ class DeviceReceipts extends ChangeNotifier implements ReceiptActions {
   Future<ReceiptPdf> openPdf(ReceiptRef receipt) async {
     final content = await bytes(receipt);
     try {
-      return _DevicePdf(api, await api.receiptPdfOpen(content));
+      final open = await api.receiptPdfOpen(content);
+      return DevicePdf(api, open.id, open.pages);
     } on PlatformException {
       throw const ReceiptUnreadable();
     }
@@ -156,7 +157,9 @@ class DeviceReceipts extends ChangeNotifier implements ReceiptActions {
     notifyListeners();
     try {
       // The clean-up after the grace period (Undo works until then).
-      await jobs.schedule(JobKind.receiptsCleanup, removed.removedAt.add(blobGrace + const Duration(minutes: 1)));
+      // A run now (not at this one's grace end: that would replace an
+      // earlier pending run); it books itself for the earliest due work.
+      await jobs.schedule(JobKind.receiptsCleanup, _clock());
     } on Object catch (e) {
       debugPrint('Receipt clean-up not scheduled: ${e.runtimeType}');
     }
@@ -187,19 +190,23 @@ class DeviceReceipts extends ChangeNotifier implements ReceiptActions {
   }
 }
 
-class _DevicePdf implements ReceiptPdf {
-  _DevicePdf(this.api, this.pages);
+/// One PDF open in Kotlin, addressed by its own handle: two viewers never
+/// draw or close each other's.
+@visibleForTesting
+class DevicePdf implements ReceiptPdf {
+  DevicePdf(this.api, this.id, this.pages);
   final CaptureApi api;
+  final int id;
   @override
   final int pages;
 
   @override
-  Future<Uint8List> page(int index, int width) => api.receiptPdfPage(index, width);
+  Future<Uint8List> page(int index, int width) => api.receiptPdfPage(id, index, width);
 
   @override
   Future<void> close() async {
     try {
-      await api.receiptPdfClose();
+      await api.receiptPdfClose(id);
     } on Object catch (e) {
       debugPrint('PDF viewer not closed: ${e.runtimeType}');
     }
@@ -249,6 +256,11 @@ Future<void> runReceiptsJob(
       } on PlatformException catch (e) {
         debugPrint('Receipt not added: ${e.code}');
         await imports.fail(i, e.code == 'BAD_ARGS' ? ReceiptProblem.of(e.message) : ReceiptProblem.failed);
+        await _quietly(() => api.receiptRelease(i.uri));
+      } on PaymentGone {
+        // Deleted, or replaced by a new one, while the receipt waited: its
+        // blob is unused and goes with the clean-up.
+        await imports.fail(i, ReceiptProblem.paymentGone);
         await _quietly(() => api.receiptRelease(i.uri));
       } on LedgerBusy {
         retry = true;
@@ -300,7 +312,9 @@ Future<void> resumeReceipts(CaptureApi api, {JobScheduler? scheduler}) async {
     ];
     await api.receiptSweep([for (final i in waiting) i.uri]);
     if (waiting.isNotEmpty) await jobs.schedule(JobKind.receipts, DateTime.now());
-    await jobs.chain(JobKind.receiptsCleanup);
+    // Really now: `chain` leaves a pending run where it is (possibly days
+    // out); the run books itself again for the earliest due work.
+    await jobs.schedule(JobKind.receiptsCleanup, DateTime.now());
   } on MissingPluginException {
     // No platform side (tests).
   } on Object catch (e) {

@@ -221,14 +221,16 @@ class _Photo extends StatelessWidget {
       if (data == null) return const _Waiting();
       return LayoutBuilder(
         builder: (context, box) => InteractiveViewer(
-          maxScale: 6,
+          maxScale: Sizes.maxZoom,
           child: Center(
             child: Image.memory(
               data,
               fit: BoxFit.contain,
               // Decoded no wider than the screen draws it (zoom stays sharp
-              // enough; a 2048 px photo is not held at full size).
-              cacheWidth: (box.maxWidth * MediaQuery.devicePixelRatioOf(context) * 2).round().clamp(1, 2048),
+              // enough; a full-size photo is not held in memory).
+              cacheWidth: (box.maxWidth * MediaQuery.devicePixelRatioOf(context) * receiptViewerDecodeFactor)
+                  .round()
+                  .clamp(1, receiptMaxPixels),
               errorBuilder: (_, _, _) => const _Unreadable(),
             ),
           ),
@@ -267,9 +269,12 @@ class _PdfPagesState extends State<_PdfPages> {
       if (pdf == null) return const _Waiting();
       return LayoutBuilder(
         builder: (context, box) {
-          final width = (box.maxWidth * MediaQuery.devicePixelRatioOf(context)).round().clamp(320, 2048);
+          final width = (box.maxWidth * MediaQuery.devicePixelRatioOf(context)).round().clamp(
+            receiptMinPagePixels,
+            receiptMaxPixels,
+          );
           return InteractiveViewer(
-            maxScale: 6,
+            maxScale: Sizes.maxZoom,
             child: ListView.separated(
               padding: const EdgeInsets.all(Space.lg),
               itemCount: pdf.pages,
@@ -277,12 +282,12 @@ class _PdfPagesState extends State<_PdfPages> {
               itemBuilder: (context, i) => FutureBuilder<Uint8List>(
                 future: _drawn.putIfAbsent(i, () => pdf.page(i, width)),
                 builder: (context, page) {
-                  if (page.hasError) return const SizedBox(height: 200, child: _Unreadable());
+                  if (page.hasError) return const AspectRatio(aspectRatio: Sizes.pageAspect, child: _Unreadable());
                   final png = page.data;
                   return ClipRRect(
                     borderRadius: BorderRadius.circular(Radii.bar),
                     child: png == null
-                        ? const AspectRatio(aspectRatio: 0.71, child: _Waiting())
+                        ? const AspectRatio(aspectRatio: Sizes.pageAspect, child: _Waiting())
                         : Image.memory(png, fit: BoxFit.fitWidth),
                   );
                 },
@@ -299,8 +304,7 @@ class _Waiting extends StatelessWidget {
   const _Waiting();
 
   @override
-  Widget build(BuildContext context) =>
-      Center(child: CircularProgressIndicator(color: AppColors.of(context).onScrim));
+  Widget build(BuildContext context) => Center(child: CircularProgressIndicator(color: AppColors.of(context).onScrim));
 }
 
 class _Unreadable extends StatelessWidget {
@@ -332,11 +336,15 @@ class _Message extends StatelessWidget {
           children: [
             Icon(icon, color: c.onScrim, size: Sizes.control),
             const SizedBox(height: Space.lg),
-            Text(title, style: t.titleMedium?.copyWith(color: c.onScrim), textAlign: TextAlign.center),
+            Text(
+              title,
+              style: t.titleMedium?.copyWith(color: c.onScrim),
+              textAlign: TextAlign.center,
+            ),
             const SizedBox(height: Space.xs),
             Text(
               detail,
-              style: t.bodyMedium?.copyWith(color: c.onScrim.withValues(alpha: 0.75)),
+              style: t.bodyMedium?.copyWith(color: c.onScrimMuted),
               textAlign: TextAlign.center,
             ),
           ],

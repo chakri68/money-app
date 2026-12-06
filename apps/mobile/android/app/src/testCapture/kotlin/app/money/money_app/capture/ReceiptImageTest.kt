@@ -72,6 +72,9 @@ class ReceiptImageTest {
         segment(out, 0xe1, exif(orientation, little))
         segment(out, 0xe1, "http://ns.adobe.com/xap/1.0/\u0000<x:xmpmeta>$gpsMark</x:xmpmeta>".toByteArray(Charsets.ISO_8859_1))
         segment(out, 0xfe, comment.toByteArray(Charsets.ISO_8859_1))
+        // A colour profile (APP2 ICC_PROFILE) and another APP2 (e.g. FlashPix) that hides a mark.
+        segment(out, 0xe2, "ICC_PROFILE\u0000\u0001\u0001SYNTHETIC-ICC".toByteArray(Charsets.ISO_8859_1))
+        segment(out, 0xe2, "FPXR\u0000$gpsMark".toByteArray(Charsets.ISO_8859_1))
         segment(out, 0xdb, ByteArray(65) { (it % 7).toByte() })
         segment(out, 0xc0, byteArrayOf(8, 0, 1, 0, 1, 1, 1, 0x11, 0))
         segment(out, 0xda, byteArrayOf(1, 1, 0, 0, 0x3f, 0))
@@ -93,6 +96,8 @@ class ReceiptImageTest {
         assertFalse(out.has("xmpmeta"))
         assertFalse(out.has(comment))
         assertTrue("JFIF stays", out.has("JFIF"))
+        assertTrue("the ICC colour profile stays", out.has("ICC_PROFILE\u0000\u0001\u0001SYNTHETIC-ICC"))
+        assertFalse("any other APP2 goes", out.has("FPXR"))
         assertEquals(1, ReceiptImage.exifOrientation(out))
         // Starts as a JPEG, ends with the scan as it was.
         assertEquals(0xff, out[0].toInt() and 0xff)
@@ -154,6 +159,20 @@ class ReceiptImageTest {
             assertTrue(w / s >= ReceiptImage.MAX_SIDE)
             assertTrue(w / (s * 2) < ReceiptImage.MAX_SIDE)
         }
+    }
+
+    @Test
+    fun pdfPagesAreDrawnWithinTheBitmapCap() {
+        // A4 at the asked width.
+        assertEquals(1000 to 1415, ReceiptImage.pageSize(595, 842, 1000))
+        // Never wider than the cap.
+        assertEquals(2048 to 2898, ReceiptImage.pageSize(595, 842, 5000))
+        // A very tall page (a long till slip) is drawn narrower, at most 4096 tall.
+        val (w, h) = ReceiptImage.pageSize(200, 20000, 2048)
+        assertEquals(ReceiptImage.MAX_PAGE_HEIGHT, h)
+        assertEquals(40, w)
+        // Odd sizes never give an empty bitmap.
+        assertEquals(64 to 64, ReceiptImage.pageSize(0, 0, 1))
     }
 
     @Test

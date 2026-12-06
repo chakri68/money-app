@@ -66,6 +66,23 @@ class _Api extends CaptureApi {
   Future<void> receiptRelease(String uri) async => released.add(uri);
   @override
   Future<void> receiptSweep(List<String> keep) async => swept = keep;
+  var _nextPdf = 7;
+  @override
+  Future<({int id, int pages})> receiptPdfOpen(Uint8List bytes) async {
+    final id = _nextPdf++;
+    calls.add('pdf-open:$id');
+    return (id: id, pages: 2);
+  }
+
+  @override
+  Future<Uint8List> receiptPdfPage(int id, int page, int width) async {
+    calls.add('pdf-page:$id:$page');
+    return Uint8List(0);
+  }
+
+  @override
+  Future<void> receiptPdfClose(int id) async => calls.add('pdf-close:$id');
+
   @override
   Future<void> receiptShare(Uint8List bytes, String mime) async => shared = (bytes: bytes, mime: mime);
 }
@@ -234,8 +251,10 @@ void main() {
       await imports().fail(failed, ReceiptProblem.gone);
       await resumeReceipts(api, scheduler: jobs);
       expect(api.swept, [waiting.uri]);
-      expect(jobs.scheduled.keys, [JobKind.receipts]);
-      expect(jobs.chained, [JobKind.receiptsCleanup]);
+      expect(jobs.scheduled.keys, unorderedEquals([JobKind.receipts, JobKind.receiptsCleanup]));
+      // Booked now, not chained: a chain would leave a pending run days out.
+      expect(jobs.scheduled[JobKind.receiptsCleanup]!.isAfter(DateTime.now().subtract(const Duration(minutes: 1))), isTrue);
+      expect(jobs.chained, isEmpty);
     });
   });
 
@@ -268,7 +287,7 @@ void main() {
       await expectLater(receipts.add(txn, ReceiptSource.file), throwsA(isA<ReceiptPickFailed>()));
     });
 
-    test('read, remove (the clean-up booked after the week), Undo, share', () async {
+    test('read, remove (the clean-up run now, booking itself for the week), Undo, share', () async {
       final b = await BlobStore(ledger, blobs(), clock: clock).put(_bytes(8), mime: 'image/jpeg');
       await ledger.attach(txn, b.hash);
       final ref = (await receipts.receipts(txn)).attached.single;
@@ -278,6 +297,8 @@ void main() {
       final removed = await receipts.remove(txn, ref);
       expect(removed, isNotNull);
       expect((await receipts.receipts(txn)).attached, isEmpty);
+      expect(jobs.scheduled[JobKind.receiptsCleanup], now, reason: 'never later than work already due');
+      await runReceiptsCleanupJob(api, ledger: ledger, clock: clock, scheduler: jobs);
       expect(jobs.scheduled[JobKind.receiptsCleanup], now.add(blobGrace + const Duration(minutes: 1)));
       expect(await receipts.undoRemove(removed!), isTrue);
       expect((await receipts.receipts(txn)).attached.single.hash, b.hash);
@@ -285,6 +306,35 @@ void main() {
       await receipts.share(ref);
       expect(api.shared?.bytes, _bytes(8));
       expect(api.shared?.mime, 'image/jpeg');
+    });
+
+    test('two PDFs open at once: each page and close goes to its own document', () async {
+      final store = BlobStore(ledger, blobs(), clock: clock);
+      final a = await store.put(_bytes(20), mime: 'application/pdf');
+      final b = await store.put(_bytes(21), mime: 'application/pdf');
+      await ledger.attach(txn, a.hash);
+      await ledger.attach(txn, b.hash);
+      final refs = (await receipts.receipts(txn)).attached;
+      final first = await receipts.openPdf(refs[0]);
+      final second = await receipts.openPdf(refs[1]);
+      api.calls.clear();
+      await first.page(1, 800);
+      await second.page(0, 800);
+      await first.close();
+      await second.page(1, 800);
+      await second.close();
+      expect(api.calls, ['pdf-page:7:1', 'pdf-page:8:0', 'pdf-close:7', 'pdf-page:8:1', 'pdf-close:8']);
+    });
+
+    test('a receipt picked for a payment that went away is marked, not attached', () async {
+      api.prepared['content://late'] = (bytes: _bytes(22), mime: 'image/jpeg', pages: null);
+      await imports().add(txnId: 'txn:999', uri: 'content://late', mime: 'image/jpeg', source: ReceiptSource.photos);
+      await runReceiptsJob(api, ledger: ledger, clock: clock, scheduler: jobs);
+      expect([for (final i in await imports().all()) i.problem], [ReceiptProblem.paymentGone]);
+      expect(api.released, ['content://late']);
+      expect(await ledger.attachmentCounts(), isEmpty);
+      // Its blob is unused: the clean-up drops it after the grace.
+      expect((await ledger.unusedBlobs()).single.hash, blobHashOf(_bytes(22)));
     });
 
     test('a receipt whose file is not on this phone shows as missing and cannot be read', () async {

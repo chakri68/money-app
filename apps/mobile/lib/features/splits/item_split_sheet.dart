@@ -212,6 +212,8 @@ class ItemSplitSheetState extends State<ItemSplitSheet> {
   void _startOver() => setState(() {
     reading = const ReceiptReading();
     _assigned = [];
+    // Nothing on the list was read by anyone now.
+    _via = null;
   });
 
   void _byHand() => setState(() {
@@ -681,7 +683,8 @@ class _ReadingCard extends StatelessWidget {
           const SizedBox(height: Space.md),
           Text(
             busy
-                ? 'The model is reading your messages. The receipt is read right after, here on your phone.'
+                ? 'The model is reading your messages. While Money is open, the receipt is read when the model is free; '
+                      'otherwise the next time you open this.'
                 : 'On your phone, by the model. It can take a minute; you can close this and come back.',
             style: t.bodySmall?.copyWith(color: c.muted),
           ),

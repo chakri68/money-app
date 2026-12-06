@@ -314,7 +314,7 @@ void main() {
       expect(await items.assignment('t1'), isNull);
     });
 
-    test('fix wave I3: the split fingerprint is your part and each person\'s, in any order', () {
+    test('fix wave I3/R1: the split fingerprint is your part and each person\'s by name, in any order, ids or not', () {
       const a = TxnSplit(
         totalMinor: 1000,
         method: SplitMethod.amounts,
@@ -325,9 +325,9 @@ void main() {
         totalMinor: 1000,
         method: SplitMethod.amounts,
         yourMinor: 400,
-        shares: [SplitShare('ravi', 300), SplitShare('Asha', 300, personId: 3)],
+        shares: [SplitShare('ravi ', 300, personId: 9), SplitShare('Asha', 300)],
       );
-      expect(splitFingerprint(a), 'you=400|n:ravi=300|p3=300');
+      expect(splitFingerprint(a), 'you=400|asha=300|ravi=300');
       expect(splitFingerprint(b), splitFingerprint(a));
       expect(splitFingerprint(null), isNull);
     });

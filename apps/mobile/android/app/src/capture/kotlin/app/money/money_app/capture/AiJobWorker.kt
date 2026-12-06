@@ -192,7 +192,7 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
                 // so it is not left for the next message or app start.
                 val queued = WorkManager.getInstance(context).getWorkInfosForUniqueWork(unique(lane)).get()
                     .filter { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED }
-                    .mapNotNull { it.kind }
+                    .map { LaneWork(it.id, it.kind, it.state, WAITING_TAG in it.tags) }
                 if (chainReadAfter(kind, active.kind, queued)) {
                     wm.enqueueUniqueWork(unique(lane), ExistingWorkPolicy.APPEND_OR_REPLACE, request("read", MODE_AUTO))
                 }
@@ -203,10 +203,8 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
                 wm.enqueueUniqueWork(unique(lane), ExistingWorkPolicy.KEEP, request(kind, mode))
             } else {
                 wm.enqueueUniqueWork(unique(lane), ExistingWorkPolicy.REPLACE, request(kind, mode))
-                if (kind != "read") {
-                    wm.enqueueUniqueWork(
-                        unique(lane), ExistingWorkPolicy.APPEND_OR_REPLACE, request("read", MODE_BACKLOG),
-                    )
+                readAfterReplacingWaitingRead(kind)?.let {
+                    wm.enqueueUniqueWork(unique(lane), ExistingWorkPolicy.APPEND_OR_REPLACE, request("read", it))
                 }
             }
             return true
@@ -271,12 +269,38 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
         }
 
         /**
+         * The read queued after a [kind] job that replaced a read waiting for
+         * charging and screen off (F2 fix wave 2, R2): an auto read, which
+         * reads messages that came meanwhile at once and waits for charging
+         * again by itself for a backlog. A backlog read there would hold
+         * every message that arrives during the job until charging, and a
+         * read asked for meanwhile could not be put ahead of it: cancelling
+         * the queued backlog read and appending (APPEND_OR_REPLACE) makes
+         * WorkManager delete the whole chain, the running job's record
+         * included, because a leaf of it was cancelled.
+         */
+        fun readAfterReplacingWaitingRead(kind: String): String? = if (kind != "read") MODE_AUTO else null
+
+        /**
          * Whether a [kind] start refused because [running] holds the lane
          * queues a read after it: a read asked for while another kind of
-         * model job runs, unless a read is already queued ([queued]).
+         * model job runs, unless a read that does not wait for charging is
+         * already queued ([queued]; a backlog read queued there would hold a
+         * new message until charging).
          */
-        fun chainReadAfter(kind: String, running: String?, queued: List<String>): Boolean =
-            kind == "read" && running != null && running != "read" && "read" !in queued
+        fun chainReadAfter(kind: String, running: String?, queued: List<LaneWork>): Boolean =
+            kind == "read" && running != null && running != "read" && queued.none { it.kind == "read" && !it.waiting }
+
+        /**
+         * Whether a [kind] model job that was stopped (Stop in its
+         * notification, the sheet's Stop, the system) queues a read when its
+         * call has returned (F2 fix wave 2, R4 and R5): a stop also cancels
+         * a read chained after it; queued again here, once the stopped job's
+         * own model call is over, as an auto read (never a backlog one,
+         * R6). A stopped read queues nothing: the owner stopped reading.
+         */
+        fun readAfterStop(kind: String, lane: String, stopped: Boolean): Boolean =
+            stopped && lane == "model" && kind != "read"
 
         /** A model-lane work as [cancelPlan] sees it. */
         data class LaneWork(val id: java.util.UUID?, val kind: String?, val state: WorkInfo.State, val waiting: Boolean)
@@ -287,18 +311,12 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
          * still to finish are cancelled, and only those (F2 fix wave I1: a
          * receipt stopped while an SMS read holds the lane never cancels
          * the read). Cancelling a work also cancels the works chained after
-         * it: a read among those is queued again (null: none), as a backlog
-         * read if it was one.
+         * it: the stopped job queues a read again itself once its model call
+         * has returned ([readAfterStop]).
          */
-        fun cancelPlan(kind: String, works: List<LaneWork>): Pair<List<LaneWork>, String?> {
-            val live = works.filter {
-                it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.BLOCKED
-            }
-            val mine = live.filter { it.kind == kind }
-            if (mine.isEmpty()) return emptyList<LaneWork>() to null
-            val dropped = live.filter { it.kind != kind && it.state != WorkInfo.State.RUNNING && it.kind == "read" }
-            val requeue = dropped.firstOrNull()?.let { if (it.waiting) MODE_BACKLOG else MODE_AUTO }
-            return mine to requeue
+        fun cancelPlan(kind: String, works: List<LaneWork>): List<LaneWork> = works.filter {
+            it.kind == kind &&
+                (it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.BLOCKED)
         }
 
         fun cancel(context: Context, kind: String) {
@@ -306,12 +324,7 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
             val wm = WorkManager.getInstance(context)
             val works = wm.getWorkInfosForUniqueWork(unique(lane)).get()
                 .map { LaneWork(it.id, it.kind, it.state, WAITING_TAG in it.tags) }
-            val (cancel, requeue) = cancelPlan(kind, works)
-            for (w in cancel) wm.cancelWorkById(w.id!!).result.get()
-            when (requeue) {
-                MODE_BACKLOG -> waitAgain(context)
-                MODE_AUTO -> wm.enqueueUniqueWork(unique(lane), ExistingWorkPolicy.APPEND_OR_REPLACE, request("read", MODE_AUTO))
-            }
+            for (w in cancelPlan(kind, works)) wm.cancelWorkById(w.id!!).result.get()
         }
 
         /** The work request of light [kind], starting after [delayMillis]. */
@@ -474,6 +487,15 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
         if (lane == "model") runCatching { LlmEngine.close() }
         Log.i("MoneyLlm", "job $kind finished=$finished stopped=$isStopped deferred=$deferred")
         if (finished && deferred && !isStopped) runCatching { waitAgain(applicationContext) }
+        // A stopped receipt or question: the read its stop cancelled, now
+        // that its model call is over (not while it still holds the model).
+        if (readAfterStop(kind, lane, isStopped)) {
+            runCatching {
+                WorkManager.getInstance(applicationContext).enqueueUniqueWork(
+                    unique(lane), ExistingWorkPolicy.APPEND_OR_REPLACE, request("read", MODE_AUTO),
+                )
+            }
+        }
         return if (finished) Result.success() else Result.retry()
     }
 

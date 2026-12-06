@@ -411,15 +411,18 @@ final class ItemSplitRecord {
 }
 
 /// A split as the item split compares it: your part and each other
-/// person's (by [ItemPerson.key]) with their amount, sorted. Null: no split.
+/// person's amount by their name (trimmed, spaces collapsed, lower case),
+/// sorted. Not by person id: saving remembers a newly typed name and gives
+/// it an id, so the split read back carries ids the saved one did not (F2
+/// fix wave 2, R1). Null: no split.
 String? splitFingerprint(TxnSplit? split) {
   if (split == null) return null;
   final parts = [
-    for (final x in split.shares)
-      '${(x.personId != null ? ItemPerson(x.name, personId: x.personId) : ItemPerson(x.name)).key}=${x.amountMinor}',
+    for (final x in split.shares) '${x.name.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase()}=${x.amountMinor}',
   ]..sort();
   return ['you=${split.yourMinor}', ...parts].join('|');
 }
+
 
 /// The items split per payment (`itemSplit:<txn id>`), in the shared
 /// encrypted store and in backups (`BackupScope`): the owner's own work.

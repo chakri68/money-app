@@ -16,38 +16,52 @@ class ReceiptLaneTest {
 
     @Test
     fun stoppingAReceiptNeverCancelsTheSmsReadHoldingTheLane() {
-        val (cancel, requeue) = AiJobWorker.cancelPlan("receipt", listOf(work("read", WorkInfo.State.RUNNING)))
-        assertTrue(cancel.isEmpty())
-        assertNull(requeue)
+        assertTrue(AiJobWorker.cancelPlan("receipt", listOf(work("read", WorkInfo.State.RUNNING))).isEmpty())
     }
 
     @Test
-    fun stoppingTheRunningReceiptQueuesTheReadChainedAfterItAgain() {
+    fun stoppingTheRunningReceiptCancelsOnlyIt() {
         val receipt = work("receipt", WorkInfo.State.RUNNING)
-        val (cancel, requeue) = AiJobWorker.cancelPlan(
+        val cancel = AiJobWorker.cancelPlan(
             "receipt",
-            listOf(receipt, work("read", WorkInfo.State.BLOCKED, waiting = true), work("read", WorkInfo.State.SUCCEEDED)),
+            listOf(receipt, work("read", WorkInfo.State.BLOCKED, waiting = true), work("receipt", WorkInfo.State.SUCCEEDED)),
         )
         assertEquals(listOf(receipt), cancel)
-        assertEquals(AiJobWorker.MODE_BACKLOG, requeue)
-        val (_, auto) = AiJobWorker.cancelPlan("receipt", listOf(receipt, work("read", WorkInfo.State.BLOCKED)))
-        assertEquals(AiJobWorker.MODE_AUTO, auto)
     }
 
     @Test
     fun stoppingAReadCancelsTheReadsAndNothingElse() {
         val running = work("read", WorkInfo.State.RUNNING)
         val queued = work("read", WorkInfo.State.ENQUEUED, waiting = true)
-        val (cancel, requeue) = AiJobWorker.cancelPlan("read", listOf(running, queued, work("receipt", WorkInfo.State.SUCCEEDED)))
+        val cancel = AiJobWorker.cancelPlan("read", listOf(running, queued, work("receipt", WorkInfo.State.SUCCEEDED)))
         assertEquals(listOf(running, queued), cancel)
-        assertNull(requeue)
+    }
+
+    @Test
+    fun aStoppedReceiptOrQuestionQueuesAnAutoReadOnceItsCallIsOver() {
+        assertTrue(AiJobWorker.readAfterStop("receipt", "model", stopped = true))
+        assertTrue(AiJobWorker.readAfterStop("question", "model", stopped = true))
+        assertFalse(AiJobWorker.readAfterStop("receipt", "model", stopped = false), "finished: its chained read runs")
+        assertFalse(AiJobWorker.readAfterStop("read", "model", stopped = true), "the owner stopped reading")
+        assertFalse(AiJobWorker.readAfterStop("insights", "insights", stopped = true))
+    }
+
+    @Test
+    fun aReceiptReplacingAWaitingBacklogReadChainsAnAutoRead() {
+        // R2: a backlog read there would hold a new message until charging.
+        assertEquals(AiJobWorker.MODE_AUTO, AiJobWorker.readAfterReplacingWaitingRead("receipt"))
+        assertEquals(AiJobWorker.MODE_AUTO, AiJobWorker.readAfterReplacingWaitingRead("question"))
+        assertNull(AiJobWorker.readAfterReplacingWaitingRead("read"))
     }
 
     @Test
     fun aMessageArrivingDuringAReceiptReadIsChainedAfterIt() {
+        val auto = work("read", WorkInfo.State.BLOCKED)
+        val backlog = work("read", WorkInfo.State.BLOCKED, waiting = true)
         assertTrue(AiJobWorker.chainReadAfter("read", "receipt", emptyList()))
         assertTrue(AiJobWorker.chainReadAfter("read", "question", emptyList()))
-        assertFalse(AiJobWorker.chainReadAfter("read", "receipt", listOf("read")), "already queued")
+        assertFalse(AiJobWorker.chainReadAfter("read", "receipt", listOf(auto)), "an auto read is queued: it reads it")
+        assertTrue("a backlog read would wait for charging", AiJobWorker.chainReadAfter("read", "receipt", listOf(backlog)))
         assertFalse(AiJobWorker.chainReadAfter("read", "read", emptyList()), "a running read picks it up")
         assertFalse(AiJobWorker.chainReadAfter("question", "receipt", emptyList()))
         assertFalse(AiJobWorker.chainReadAfter("read", null, emptyList()))
@@ -58,7 +72,9 @@ class ReceiptLaneTest {
         assertEquals(256 * 4 + LlmEngine.TEXT_TOKENS, LlmEngine.visionTokens(256, 4, 32_000))
         assertEquals(4000, LlmEngine.visionTokens(256, 4, 4000))
         assertEquals(8192, LlmEngine.visionTokens(0, 4, 8192))
-        assertNull(LlmEngine.visionTokens(0, 4, 0))
+        // R3: no budget given: never the model's whole (say 32k) context.
+        assertEquals(LlmEngine.VISION_TOKENS_UNKNOWN, LlmEngine.visionTokens(0, 4, 32_768))
+        assertEquals(LlmEngine.VISION_TOKENS_UNKNOWN, LlmEngine.visionTokens(0, 4, 0))
     }
 
     private class Result : MethodChannel.Result {

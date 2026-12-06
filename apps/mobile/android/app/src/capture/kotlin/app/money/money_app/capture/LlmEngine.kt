@@ -45,13 +45,18 @@ object LlmEngine {
     /** Room for the system prompt, the message and a long receipt's JSON (30+ items). */
     const val TEXT_TOKENS = 4096
 
+    /** The vision engine's context when the model file gives no image budget. */
+    const val VISION_TOKENS_UNKNOWN = 8192
+
     /**
      * The vision engine's context (F2 fix wave M11): [images] at [perImage]
      * tokens each plus [TEXT_TOKENS], never more than the model's [context];
-     * null (the library's default) when the file does not say.
+     * [VISION_TOKENS_UNKNOWN] (or less) when the file gives no budget.
      */
     fun visionTokens(perImage: Int, images: Int, context: Int): Int? {
-        if (perImage <= 0) return if (context > 0) context else null
+        // No budget in the file (F2 fix wave 2, R3): a bounded context, never
+        // the model's whole one (a 32k cache is memory the phone may not have).
+        if (perImage <= 0) return if (context > 0) minOf(context, VISION_TOKENS_UNKNOWN) else VISION_TOKENS_UNKNOWN
         val want = perImage * images + TEXT_TOKENS
         return if (context > 0) minOf(want, context) else want
     }

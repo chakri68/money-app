@@ -23,6 +23,13 @@ class _Splits implements SplitActions {
   final saved = <(String, TxnSplit)>[];
   var fail = false;
   Object? error;
+
+  /// Like the ledger: a new name is remembered and its share gets an id.
+  var assignIds = false;
+  var _nextId = 40;
+
+  /// The split as it reads back after the save.
+  TxnSplit? readBack;
   @override
   People? get people => null;
   @override
@@ -34,6 +41,15 @@ class _Splits implements SplitActions {
     if (error case final e?) throw e;
     if (fail) throw StateError('ledger busy');
     saved.add((txnId, split));
+    readBack = !assignIds
+        ? split
+        : TxnSplit(
+            totalMinor: split.totalMinor,
+            method: split.method,
+            yourMinor: split.yourMinor,
+            shares: [for (final x in split.shares) SplitShare(x.name, x.amountMinor, personId: x.personId ?? _nextId++)],
+            groupId: split.groupId,
+          );
   }
 
   @override
@@ -123,7 +139,13 @@ void main() {
     ReceiptRead.waiting('t1', _photo, DateTime(2026, 12, 7)).done(r, ReceiptReadVia.vision, DateTime(2026, 12, 7)),
   );
 
-  Future<void> open(WidgetTester t, {double text = 1, Brightness theme = Brightness.dark, bool settle = true}) async {
+  Future<void> open(
+    WidgetTester t, {
+    double text = 1,
+    Brightness theme = Brightness.dark,
+    bool settle = true,
+    Txn? txn,
+  }) async {
     t.view.physicalSize = const Size(412 * 2, 915 * 2);
     t.view.devicePixelRatio = 2;
     addTearDown(t.view.reset);
@@ -142,7 +164,7 @@ void main() {
                 child: TextButton(
                   onPressed: () async => result = await showItemSplit(
                     context,
-                    _txn,
+                    txn ?? _txn,
                     receipts: const [_photo],
                     items: items,
                     splits: splits,
@@ -543,4 +565,64 @@ void main() {
       }
     });
   });
+
+  testWidgets('fix wave 2 R1: reopened after a save that gave a new name an id: no "changed by hand"', (t) async {
+    await seed(sampleFoodReading());
+    splits.assignIds = true;
+    await open(t);
+    for (final i in [0, 1, 2]) {
+      await scrollTo(t, find.byKey(ValueKey('itemsplit-$i-everyone')));
+      await t.tap(find.byKey(ValueKey('itemsplit-$i-everyone')));
+    }
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('itemsplit-save')));
+    await t.pumpAndSettle();
+    // Ravi was a typed name: the ledger gave him an id.
+    expect(splits.readBack!.shares.map((s) => s.personId), [3, 40]);
+    final reloaded = Txn(
+      id: _txn.id,
+      at: _txn.at,
+      title: _txn.title,
+      amountMinor: _txn.amountMinor,
+      category: _txn.category,
+      split: splits.readBack,
+    );
+    await t.pumpWidget(const SizedBox());
+    await open(t, txn: reloaded);
+    expect(find.byKey(const ValueKey('itemsplit-changed')), findsNothing);
+    expect(find.text('Save split'), findsOneWidget);
+  });
+
+  testWidgets('fix wave 2: Start over clears "Read by AI"; the busy card says when the receipt is read', (t) async {
+    await seed(sampleFoodReading());
+    await open(t);
+    expect(find.textContaining('Read by AI from the photo'), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('itemsplit-start-over')));
+    await t.pumpAndSettle();
+    expect(find.textContaining('Read by AI'), findsNothing);
+    expect(find.byKey(const ValueKey('itemsplit-via-model')), findsNothing);
+  });
+
+  testWidgets('fix wave 2: waiting behind the model, the card tells the truth', (t) async {
+    final busy = ItemSplits(store: kv, job: _BusyJob(), clock: () => DateTime(2026, 12, 7, 20));
+    items = busy;
+    await open(t, settle: false);
+    expect(find.text('Waiting to read the receipt'), findsOneWidget);
+    expect(
+      find.text(
+        'The model is reading your messages. While Money is open, the receipt is read when the model is free; '
+        'otherwise the next time you open this.',
+      ),
+      findsOneWidget,
+    );
+  });
+}
+
+class _BusyJob implements ReceiptReadJob {
+  @override
+  Future<bool> start() async => false;
+  @override
+  Future<bool> running() async => false;
+  @override
+  Future<void> cancel() async {}
 }

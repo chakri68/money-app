@@ -394,6 +394,33 @@ object Receipts {
         }
     }
 
+    /**
+     * The first [maxPages] pages of the PDF [bytes] drawn on white about
+     * [width] px wide, for reading it into items (F2). Under the same lock
+     * as the viewer (one PDFium user at a time); the document is closed
+     * before returning. The caller recycles the bitmaps.
+     */
+    @Synchronized
+    fun renderPages(context: Context, bytes: ByteArray, maxPages: Int, width: Int): List<Bitmap> {
+        require(ReceiptImage.isPdf(bytes) && bytes.size <= ReceiptImage.MAX_PDF_BYTES) { "unsupported" }
+        val r = try {
+            openPdf(context, bytes)
+        } catch (e: Exception) {
+            throw IllegalArgumentException("unsupported")
+        }
+        r.use { pdf ->
+            return (0 until minOf(maxPages, pdf.pageCount)).map { index ->
+                pdf.openPage(index).use { page ->
+                    val (w, h) = ReceiptImage.pageSize(page.width, page.height, width)
+                    Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).apply {
+                        eraseColor(Color.WHITE)
+                        page.render(this, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    }
+                }
+            }
+        }
+    }
+
     /** Closes PDF [id] (another viewer's stays open). */
     @Synchronized
     fun viewerClose(id: Int) {

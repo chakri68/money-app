@@ -30,8 +30,9 @@ abstract final class BackupScope {
   /// Carried: every setting, who was reminded when, what auto-settle did,
   /// which payments were scored for unusual charges (so a restore does not
   /// alert again, T17), and the payments the owner labelled (quick labels,
-  /// T20: their choice, as a category is).
-  static const included = ['settings:', 'reminded:', 'payback:', 'alert:', 'label:'];
+  /// T20: their choice, as a category is), and the items of splits by a
+  /// receipt's items (F2: the owner's edited items and who had what).
+  static const included = ['settings:', 'reminded:', 'payback:', 'alert:', 'label:', 'itemSplit:'];
 
   /// Kept on the phone, whatever a backup holds.
   static const deviceOnly = [
@@ -54,6 +55,9 @@ abstract final class BackupScope {
     'ask:',
     // Receipts being added (T19): uris of this phone's pickers and cache.
     'receiptImport:',
+    // Receipts' readings (F2): the model's, like `read:`; read again on a
+    // phone that wants them (the owner's edited items travel in itemSplit:).
+    'receiptRead:',
   ];
 
   /// Whether [key] goes into a backup (and is replaced by a restore). A key

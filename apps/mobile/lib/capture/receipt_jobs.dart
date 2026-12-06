@@ -13,6 +13,7 @@ import 'package:flutter/services.dart';
 import 'package:money_storage/money_storage.dart';
 
 import '../app/backup/backup_state.dart' show BackupLog;
+import '../app/item_split.dart';
 import '../app/jobs/job_kind.dart';
 import '../app/receipts.dart';
 import 'capture_api.dart';
@@ -36,6 +37,7 @@ class DeviceReceipts extends ChangeNotifier implements ReceiptActions {
     this.onScheduled,
     DateTime Function()? clock,
     this.ledger,
+    this.items,
   }) : jobs = jobs ?? CaptureJobScheduler(api),
        _clock = clock ?? DateTime.now {
     source.addListener(notifyListeners);
@@ -50,6 +52,9 @@ class DeviceReceipts extends ChangeNotifier implements ReceiptActions {
 
   /// A ledger to use instead of opening one (tests); kept open.
   final LedgerStore? ledger;
+
+  @override
+  final ItemSplits? items;
 
   /// A job was scheduled (the session reloads the job status, so its poll
   /// sees the run end and the screens reload).

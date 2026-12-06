@@ -12,4 +12,12 @@ void main() {
     expect(manifest, contains('<uses-permission android:name="android.permission.USE_BIOMETRIC" />'));
     expect(File('android/app/src/main/kotlin/app/money/money_app/AppLock.kt').readAsStringSync(), contains('BiometricPrompt'));
   });
+
+  test('capture: no network (ML Kit\'s logging would add INTERNET) and no ML Kit start-up provider (F2)', () {
+    final manifest = File('android/app/src/capture/AndroidManifest.xml').readAsStringSync();
+    expect(manifest, contains('<uses-permission android:name="android.permission.INTERNET" tools:node="remove" />'));
+    expect(manifest, contains('com.google.mlkit.common.internal.MlKitInitProvider'));
+    expect(RegExp(r'MlKitInitProvider"\s+android:authorities="[^"]+"\s+tools:node="remove"').hasMatch(manifest), isTrue);
+    expect(File('android/app/src/main/AndroidManifest.xml').readAsStringSync(), isNot(contains('android.permission.INTERNET')));
+  });
 }

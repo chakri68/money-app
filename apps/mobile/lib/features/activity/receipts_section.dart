@@ -19,9 +19,13 @@ import 'receipt_viewer.dart';
 /// off, with Undo here while the sheet is open (a snackbar would sit under
 /// the sheet).
 class ReceiptsSection extends StatefulWidget {
-  const ReceiptsSection({super.key, required this.txnId, required this.actions});
+  const ReceiptsSection({super.key, required this.txnId, required this.actions, this.onSplitByItems});
   final String txnId;
   final ReceiptActions actions;
+
+  /// "Split by items" (F2) with the receipts on this phone; null: not
+  /// offered (no splits here, a credit or transfer).
+  final void Function(List<ReceiptRef> receipts)? onSplitByItems;
 
   @override
   State<ReceiptsSection> createState() => _ReceiptsSectionState();
@@ -255,6 +259,19 @@ class _ReceiptsSectionState extends State<ReceiptsSection> {
               ),
             ),
           ),
+        if ((widget.onSplitByItems, s?.attached.where((r) => !r.missing).toList()) case (final split?, final here?)
+            when here.isNotEmpty) ...[
+          const SizedBox(height: Space.sm),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TonalButton(
+              key: const ValueKey('receipt-split-items'),
+              onPressed: () => split(here),
+              icon: Icons.receipt_long_outlined,
+              label: 'Split by items',
+            ),
+          ),
+        ],
         if (notices.isNotEmpty) ...[
           if (s != null && !s.isEmpty && (s.attached.isNotEmpty || s.waiting.isNotEmpty))
             const SizedBox(height: Space.sm),

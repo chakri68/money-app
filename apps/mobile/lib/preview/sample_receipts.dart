@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 
+import '../app/item_split.dart';
 import '../app/receipts.dart';
 
 /// Receipts for the web preview (T19): made-up bills drawn on the fly (no
@@ -10,7 +11,7 @@ import '../app/receipts.dart';
 /// photos and a two-page PDF; adding one "imports" a new drawing after a
 /// moment, the way the phone's job would.
 class SampleReceipts extends ChangeNotifier implements ReceiptActions {
-  SampleReceipts({DateTime Function()? clock}) : _clock = clock ?? DateTime.now {
+  SampleReceipts({DateTime Function()? clock, this.items}) : _clock = clock ?? DateTime.now {
     _on['sample-1'] = [
       _Sample(const ReceiptRef(hash: 'sample-receipt-1', mime: 'image/jpeg', size: 412000), _Bill.food),
       _Sample(const ReceiptRef(hash: 'sample-receipt-2', mime: 'image/jpeg', size: 286000), _Bill.slip),
@@ -27,6 +28,9 @@ class SampleReceipts extends ChangeNotifier implements ReceiptActions {
   }
 
   final DateTime Function() _clock;
+
+  @override
+  final ItemSplits? items;
   final _on = <String, List<_Sample>>{};
   final _importing = <String, List<ReceiptImport>>{};
   final _drawn = <String, Future<Uint8List>>{};

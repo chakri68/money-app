@@ -57,6 +57,17 @@ class ReceiptsChannel(
                         call.argument<Int>("page") ?: throw IllegalArgumentException("page"),
                         call.argument<Int>("width") ?: throw IllegalArgumentException("width"),
                     )
+                    // The receipt-reading job (F2): the model looks at it, or
+                    // text recognition reads it. Long: the model and the text
+                    // recognition run here, off the main thread.
+                    "receiptRead" -> ReceiptReader.read(
+                        context,
+                        call.argument<ByteArray>("bytes") ?: throw IllegalArgumentException("bytes"),
+                        call.argument<String>("mime") ?: throw IllegalArgumentException("mime"),
+                        call.argument<String>("mode") ?: throw IllegalArgumentException("mode"),
+                        call.argument<String>("system") ?: throw IllegalArgumentException("system"),
+                        call.argument<String>("message") ?: throw IllegalArgumentException("message"),
+                    )
                     "receiptPdfClose" -> {
                         Receipts.viewerClose(call.argument<Int>("id") ?: throw IllegalArgumentException("id"))
                         null

@@ -35,7 +35,12 @@ class CaptureMethodHandler(
         const val CHANNEL = "money/capture"
         const val PERMISSION_REQUEST = 4201
         private val io = Executors.newSingleThreadExecutor()
-        private val llmIo = Executors.newSingleThreadExecutor()
+        /**
+         * The model's one thread: every LiteRT-LM call (SMS reads, Ask,
+         * receipts read by the model on the receipts channel) runs here,
+         * one at a time.
+         */
+        val llmIo: java.util.concurrent.ExecutorService = Executors.newSingleThreadExecutor()
         /**
          * Notifications and the widget (binder calls): off the main thread,
          * where touch events wait (PERF-1), and not behind a long [io] call.

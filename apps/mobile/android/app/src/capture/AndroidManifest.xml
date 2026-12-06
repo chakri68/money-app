@@ -8,8 +8,19 @@
     <!-- Local-model jobs run as a foreground job so they survive the UI. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- No network (F2): ML Kit's text recognition brings Google's usage
+         logging, which declares INTERNET. The app never goes online; the
+         debug build keeps it (its own manifest, higher priority) for
+         Flutter's tooling. -->
+    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
 
     <application>
+        <!-- ML Kit is started when a receipt is first read (ReceiptText),
+             not at every process start (the SMS receiver's too). -->
+        <provider
+            android:name="com.google.mlkit.common.internal.MlKitInitProvider"
+            android:authorities="${applicationId}.mlkitinitprovider"
+            tools:node="remove" />
         <!-- LiteRT-LM GPU backend (ADR-001). -->
         <uses-native-library android:name="libvndksupport.so" android:required="false" />
         <uses-native-library android:name="libOpenCL.so" android:required="false" />

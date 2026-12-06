@@ -9,6 +9,7 @@ import 'app/backup/restore_page.dart';
 import 'app/budgets.dart';
 import 'app/fonts.dart';
 import 'app/insights.dart' show AskVocabulary;
+import 'app/item_split.dart';
 import 'app/jobs/job_runner.dart';
 import 'app/kv.dart';
 import 'app/links.dart';
@@ -38,11 +39,13 @@ import 'features/quick_labels/quick_labels_page.dart';
 import 'features/review/review_page.dart';
 import 'features/setup/first_run_page.dart';
 import 'features/splits/group_sheets.dart';
+import 'features/splits/item_split_sheet.dart';
 import 'features/splits/remind.dart';
 import 'features/splits/split_editor.dart';
 import 'features/splits/splits_page.dart';
 import 'preview/sample_ask.dart';
 import 'preview/sample_backup.dart';
+import 'preview/sample_item_split.dart';
 import 'preview/sample_nudge.dart';
 import 'preview/sample_receipts.dart';
 import 'preview/sample_security.dart';
@@ -138,7 +141,18 @@ class _PreviewAppState extends State<PreviewApp> {
   // ?backup=never|running|restoring|restored: no backup yet, one being written, a restore part way, or
   // one done (else backups three and ten days ago in files A and B, weekly on).
   late final _backup = SampleBackup(Uri.base.queryParameters['backup'], now: _sampleNow);
-  final _receipts = SampleReceipts();
+  late final _receipts = SampleReceipts(items: _items);
+
+  /// Splitting by items (F2) with a faked reading job (two seconds; never
+  /// for `?open=itemsplit-reading`).
+  late final ItemSplits _items = ItemSplits(
+    store: _kv,
+    job: SampleReceiptReadJob(
+      _kv,
+      never: Uri.base.queryParameters['open'] == 'itemsplit-reading',
+      done: () => _items.changed(),
+    ),
+  );
 
   // ?link=money://… opens as if the app were started by that link.
   final _links = StaticLinks.parse(Uri.base.queryParameters['link']);
@@ -183,6 +197,7 @@ class _PreviewAppState extends State<PreviewApp> {
     super.initState();
     // ?open=settings|security|notifications|backup|restore|restoreconfirm|passphrase|txn|unusual|message|split|splitask|person|payback|nudge|remind|add|entry|category|budget|budgetsheet|subscriptions|bill|billpaid
     // |group|groupsettle|groupadd|groupexpense|newgroup|ask|askunknown|askfresh|label|labelled|quicklabels|receipt|receiptadd
+    // |itemsplit|itemsplit-summary|itemsplit-mismatch|itemsplit-reading (F2)
     // |filters|filtered|nomatch (Activity, set up by the page itself)
     // (&scroll=receipts on txn; &receipt=<n> on receipt)
     // opens that page or sheet (screenshots).
@@ -281,6 +296,41 @@ class _PreviewAppState extends State<PreviewApp> {
         if (!context.mounted || r.attached.isEmpty) return;
         final index = int.tryParse(Uri.base.queryParameters['receipt'] ?? '') ?? 0;
         unawaited(showReceiptViewer(context, receipts: r.attached, initial: index.clamp(0, r.attached.length - 1), actions: _receipts));
+      case 'itemsplit' || 'itemsplit-summary' || 'itemsplit-mismatch' || 'itemsplit-reading' when data.txns.isNotEmpty:
+        // Split by items (F2) on the first sample payment's food bill.
+        final txn = data.txns.first;
+        final r = await _receipts.receipts(txn.id!);
+        await seedSampleItemSplits(_items, what, txnId: txn.id!, hash: r.attached.first.hash);
+        if (!context.mounted) return;
+        unawaited(
+          showItemSplit(
+            context,
+            txn,
+            receipts: [for (final x in r.attached) if (!x.missing) x],
+            items: _items,
+            splits: _source,
+            knownPeople: data.knownPeople,
+          ),
+        );
+        if (what == 'itemsplit-summary') {
+          // Screenshots: the sheet scrolled to who pays what.
+          await Future<void>.delayed(const Duration(milliseconds: 900));
+          final top = _nav.currentContext;
+          if (top == null || !top.mounted) return;
+          ScrollableState? list;
+          void visit(Element e) {
+            if (list != null) return;
+            if (e is StatefulElement && e.state is ScrollableState) {
+              list = e.state as ScrollableState;
+              return;
+            }
+            e.visitChildren(visit);
+          }
+
+          _find(top, const ValueKey('itemsplit-list'))?.visitChildElements(visit);
+          final p = list?.position;
+          if (p != null) p.jumpTo(p.maxScrollExtent);
+        }
       case 'receiptadd':
         unawaited(showAddReceiptSheet(context));
       case 'unusual' when data.txns.any((t) => t.unusual != null):

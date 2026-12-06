@@ -42,6 +42,14 @@ android {
         }
     }
 
+    packaging {
+        jniLibs {
+            // ML Kit's text recognition (F2) ships a 32-bit ARM library too;
+            // the capture app needs 64-bit (LiteRT-LM has no 32-bit build).
+            excludes += "lib/armeabi-v7a/libmlkit_google_ocr_pipeline.so"
+        }
+    }
+
     buildFeatures {
         // BuildConfig.APPLICATION_ID: QuickLinksTest checks shortcuts.xml's
         // literal targetPackage against each variant's id.
@@ -73,6 +81,11 @@ dependencies {
     "captureImplementation"("androidx.core:core:1.15.0")
     // On-device LLM for format proposals (ADR-001).
     "captureImplementation"("com.google.ai.edge.litertlm:litertlm-android:0.20.0")
+    // Receipts' text when the model cannot see images (F2): ML Kit text
+    // recognition v2, the bundled Latin model (in the APK: no Play services
+    // download, works offline). Its network permissions and start-up
+    // provider are removed in the capture manifest.
+    "captureImplementation"("com.google.mlkit:text-recognition:16.0.1")
     // JVM unit tests for the pure capture code (SmsFilter).
     "testCaptureImplementation"("junit:junit:4.13.2")
     // The real org.json for JVM tests (android.jar's is a stub): the privacy

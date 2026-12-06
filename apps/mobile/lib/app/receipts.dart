@@ -11,6 +11,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
+import 'item_split.dart';
 import 'kv.dart';
 
 /// The longest side a stored photo has (Kotlin's `ReceiptImage.MAX_SIDE`),
@@ -286,6 +287,9 @@ abstract interface class ReceiptActions implements Listenable {
 
   /// The share sheet for [receipt], on the owner's tap only.
   Future<void> share(ReceiptRef receipt);
+
+  /// Splitting a payment by its receipt's items (F2); null: not here.
+  ItemSplits? get items;
 }
 
 /// No app to take a photo or pick a file with.

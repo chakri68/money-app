@@ -19,6 +19,7 @@ import '../../app/theme.dart';
 import '../../app/txn_detail.dart';
 import '../../app/unusual_charges.dart';
 import '../entry/entry_sheet.dart';
+import '../splits/item_split_sheet.dart';
 import '../splits/split_editor.dart';
 import 'quick_label_card.dart';
 import 'receipts_section.dart';
@@ -452,6 +453,24 @@ class _TxnSheetState extends State<TxnSheet> {
     messenger?.showSnackBar(SnackBar(content: Text(done == SplitEdit.saved ? 'Split saved.' : 'Split deleted.')));
   }
 
+  /// "Split by items" (F2) over the sheet; after a save the sheet closes,
+  /// as after the split editor.
+  Future<void> _splitByItems(BuildContext context, List<ReceiptRef> receipts) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final navigator = Navigator.of(context);
+    final done = await showItemSplit(
+      context,
+      widget.txn,
+      receipts: receipts,
+      items: widget.receipts!.items!,
+      splits: widget.splits!,
+      knownPeople: widget.knownPeople,
+    );
+    if (done == null) return;
+    if (navigator.mounted) navigator.pop();
+    messenger?.showSnackBar(const SnackBar(content: Text('Split saved.')));
+  }
+
   @override
   Widget build(BuildContext context) {
     final txn = widget.txn;
@@ -616,7 +635,14 @@ class _TxnSheetState extends State<TxnSheet> {
             // Photos and PDFs of the bill (T19): the owner's own, so above how
             // it was read.
             if ((widget.receipts, txn.id) case (final receipts?, final id?))
-              ReceiptsSection(key: ValueKey('receipts-$id'), txnId: id, actions: receipts),
+              ReceiptsSection(
+                key: ValueKey('receipts-$id'),
+                txnId: id,
+                actions: receipts,
+                onSplitByItems: receipts.items == null || widget.splits == null || txn.credit || txn.transfer
+                    ? null
+                    : (list) => _splitByItems(context, list),
+              ),
             const SectionTitle('How it was read'),
             GroupedRows(
               children: [

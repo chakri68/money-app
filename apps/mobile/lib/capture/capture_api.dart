@@ -307,6 +307,30 @@ class CaptureApi {
 
   // --- Receipts (T19) -----------------------------------------------------
 
+  /// Inside the receipt-reading job only (F2): what Kotlin makes of a
+  /// stored receipt's [bytes]. [mode] `auto`: the local model looks at it
+  /// (the photo, or a PDF's first pages) when the active model can see
+  /// images, answering `raw`; else (and with `text`) on-device text
+  /// recognition, answering `text`. `model`: a model is installed. On the
+  /// receipts channel (a background task queue: the bytes never cross the
+  /// main thread); the model runs on the model thread, one call at a time.
+  Future<({String? raw, String? text, bool model})> receiptRead(
+    Uint8List bytes,
+    String mime, {
+    required String mode,
+    required String system,
+    required String message,
+  }) async {
+    final m = await _receipts.invokeMapMethod<String, Object?>('receiptRead', {
+      'bytes': bytes,
+      'mime': mime,
+      'mode': mode,
+      'system': system,
+      'message': message,
+    });
+    return (raw: m?['raw'] as String?, text: m?['text'] as String?, model: m?['model'] as bool? ?? false);
+  }
+
   /// UI only: picks one receipt from [source] (`camera`, `photos`, `file`):
   /// the uri the import job reads (a content uri, or `camera:<name>` for a
   /// photo just taken into the app's cache) and its type; null when

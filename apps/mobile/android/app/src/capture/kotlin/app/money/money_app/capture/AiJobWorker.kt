@@ -33,7 +33,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * Long-running local-model job ("formats", "selftest", Ask's "question") that survives the UI:
+ * Long-running local-model job ("formats", "selftest", Ask's "question", a receipt's "receipt") that survives the UI:
  * scrolling, leaving the app, screen off, and process death (WorkManager
  * re-runs it; the Dart side skips work already saved). Runs as a foreground
  * job with a progress notification; WorkManager holds a wake lock meanwhile.
@@ -104,6 +104,9 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
             // Ask (T18): the model reads one question; one engine at a time,
             // so a running read makes the sheet's start return busy.
             "question" to "model",
+            // F2: a receipt read into items by the model (or text
+            // recognition); started by the "Split by items" sheet.
+            "receipt" to "model",
             "apply" to "rules",
             "applyVerified" to "rules",
             // Light jobs (F6): one lane each, so a scheduled one never
@@ -451,6 +454,7 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
         val title = when (kind) {
             "selftest" -> "Testing local model"
             "question" -> "Reading your question"
+            "receipt" -> "Reading a receipt"
             "read" -> "Reading messages with AI"
             "formats" -> "Reading message formats"
             else -> "Applying confirmed formats"

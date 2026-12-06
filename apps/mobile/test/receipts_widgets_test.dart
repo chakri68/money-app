@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:money_app/app/amount.dart' show PrivacyMode;
+import 'package:money_app/app/item_split.dart';
 import 'package:money_app/app/receipts.dart';
 import 'package:money_app/app/theme.dart';
 import 'package:money_app/features/activity/receipt_viewer.dart';
@@ -21,6 +22,9 @@ class _Receipts extends ChangeNotifier implements ReceiptActions {
   var imports = <ReceiptImport>[];
   final calls = <String>[];
   var pickResult = true;
+
+  @override
+  ItemSplits? items;
 
   @override
   Future<PaymentReceipts> receipts(String txnId) async =>
@@ -100,14 +104,20 @@ void main() {
   late _Receipts receipts;
   setUp(() => receipts = _Receipts());
 
-  Future<void> pump(WidgetTester t, {bool privacy = false, Brightness theme = Brightness.dark, bool settle = true}) async {
+  Future<void> pump(
+    WidgetTester t, {
+    bool privacy = false,
+    Brightness theme = Brightness.dark,
+    bool settle = true,
+    void Function(List<ReceiptRef>)? onSplitByItems,
+  }) async {
     await t.pumpWidget(
       MaterialApp(
         theme: buildTheme(theme),
         home: PrivacyMode(
           notifier: ValueNotifier(privacy),
           child: Scaffold(
-            body: ListView(children: [ReceiptsSection(txnId: 't1', actions: receipts)]),
+            body: ListView(children: [ReceiptsSection(txnId: 't1', actions: receipts, onSplitByItems: onSplitByItems)]),
           ),
         ),
       ),
@@ -166,6 +176,23 @@ void main() {
     expect(find.text('Hidden'), findsNothing);
     expect(find.byType(Image), findsOneWidget);
     expect(receipts.calls, ['bytes:h1']);
+  });
+
+  testWidgets('"Split by items" (F2): offered with receipts on this phone, given those', (t) async {
+    const missing = ReceiptRef(hash: 'h3', mime: 'image/jpeg', size: 1, missing: true);
+    receipts.attached = [missing, const ReceiptRef(hash: 'h4', mime: 'application/pdf', size: 1)];
+    List<ReceiptRef>? given;
+    await pump(t, onSplitByItems: (l) => given = l);
+    await t.tap(find.byKey(const ValueKey('receipt-split-items')));
+    expect([for (final r in given!) r.hash], ['h4']);
+    expect(t.getSize(find.byKey(const ValueKey('receipt-split-items'))).height, greaterThanOrEqualTo(48));
+    // Not offered without the callback (a credit, no splits), nor when none is here.
+    await pump(t);
+    expect(find.byKey(const ValueKey('receipt-split-items')), findsNothing);
+    receipts.attached = [missing];
+    await t.pumpWidget(const SizedBox());
+    await pump(t, onSplitByItems: (l) => given = l);
+    expect(find.byKey(const ValueKey('receipt-split-items')), findsNothing);
   });
 
   testWidgets('a receipt not on this phone says so', (t) async {

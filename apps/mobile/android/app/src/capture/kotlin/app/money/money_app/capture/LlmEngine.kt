@@ -5,10 +5,12 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
 import com.google.ai.edge.litertlm.Backend
+import com.google.ai.edge.litertlm.Content
 import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.ConversationConfig
 import com.google.ai.edge.litertlm.Engine
 import com.google.ai.edge.litertlm.EngineConfig
+import com.google.ai.edge.litertlm.ModelInfo
 import com.google.ai.edge.litertlm.SamplerConfig
 import java.io.File
 
@@ -27,6 +29,15 @@ object LlmEngine {
     private var engine: Engine? = null
     private var loadedName: String? = null
     private var loadedBackend: String? = null
+
+    /** The engine was created with a vision encoder (F2: receipts). */
+    private var loadedVision = false
+
+    /** The most images one receipt is sent as (a PDF's pages, a long photo's parts). */
+    const val MAX_IMAGES = 4
+
+    /** Whether each model file (by name and size) takes images: read once per file. */
+    private val seesImages = HashMap<String, Boolean>()
 
     fun modelsDir(context: Context) = File(context.filesDir, "llm/models").apply { mkdirs() }
 
@@ -94,27 +105,84 @@ object LlmEngine {
         return name
     }
 
+    /** The engine for the active model, loaded (again) when the model, backend or vision changed. */
+    private fun load(context: Context, backend: String, vision: Boolean): Engine {
+        val name = activeName(context) ?: throw IllegalStateException("NO_MODEL")
+        val current = engine
+        // An engine with a vision encoder also reads text: kept for text.
+        if (current != null && loadedName == name && loadedBackend == backend && (loadedVision || !vision)) return current
+        close()
+        val t0 = System.currentTimeMillis()
+        val gpu = backend != "cpu"
+        val e = Engine(
+            EngineConfig(
+                modelPath = File(modelsDir(context), name).path,
+                backend = if (gpu) Backend.GPU() else Backend.CPU(),
+                visionBackend = if (!vision) null else if (gpu) Backend.GPU() else Backend.CPU(),
+                maxNumImages = if (vision) MAX_IMAGES else null,
+                cacheDir = context.cacheDir.path,
+            ),
+        )
+        e.initialize()
+        engine = e
+        loadedName = name
+        loadedBackend = backend
+        loadedVision = vision
+        Log.i(TAG, "loaded $name on $backend vision=$vision in ${System.currentTimeMillis() - t0}ms")
+        return e
+    }
+
+    /**
+     * Whether the active model takes images (its file has a vision encoder):
+     * the model file's own metadata (`ModelInfo.inputModalities`), read once
+     * per file. False with no model, or when it cannot be read.
+     */
+    @Synchronized
+    fun seesImages(context: Context): Boolean {
+        val name = activeName(context) ?: return false
+        val file = File(modelsDir(context), name)
+        val key = "$name:${file.length()}"
+        return seesImages.getOrPut(key) {
+            try {
+                ModelInfo.from(file.path).use { it.inputModalities().vision }
+            } catch (e: Throwable) {
+                Log.w(TAG, "model info unreadable: ${e.javaClass.simpleName}")
+                false
+            }
+        }
+    }
+
+    /**
+     * The model looking at [images] (JPEG bytes, at most [MAX_IMAGES]) with
+     * [system] and [message]; null when the active model cannot see images
+     * or its vision engine does not load (the caller falls back to text
+     * recognition). Blocking: on [CaptureMethodHandler.llmIo] only.
+     */
+    @Synchronized
+    fun proposeImages(context: Context, system: String, message: String, images: List<ByteArray>, backend: String = "gpu"): String? {
+        require(images.isNotEmpty() && images.size <= MAX_IMAGES) { "images" }
+        if (!seesImages(context)) return null
+        val e = try {
+            load(context, backend, vision = true)
+        } catch (ex: Exception) {
+            Log.w(TAG, "vision engine not loaded: ${ex.javaClass.simpleName}")
+            close()
+            return null
+        }
+        val parts = images.map { Content.ImageBytes(it) } + Content.Text(message)
+        return e.createConversation(
+            ConversationConfig(
+                systemInstruction = Contents.of(system),
+                samplerConfig = SamplerConfig(topK = 1, topP = 1.0, temperature = 0.0),
+            ),
+        ).use { it.sendMessage(Contents.of(parts)).toString() }
+    }
+
     /** One structured-extraction call. Returns raw model text. */
     @Synchronized
     fun propose(context: Context, system: String, message: String, backend: String = "gpu"): String {
-        val name = activeName(context) ?: throw IllegalStateException("NO_MODEL")
-        if (engine == null || loadedName != name || loadedBackend != backend) {
-            close()
-            val t0 = System.currentTimeMillis()
-            val e = Engine(
-                EngineConfig(
-                    modelPath = File(modelsDir(context), name).path,
-                    backend = if (backend == "cpu") Backend.CPU() else Backend.GPU(),
-                    cacheDir = context.cacheDir.path,
-                ),
-            )
-            e.initialize()
-            engine = e
-            loadedName = name
-            loadedBackend = backend
-            Log.i(TAG, "loaded $name on $backend in ${System.currentTimeMillis() - t0}ms")
-        }
-        return engine!!.createConversation(
+        val e = load(context, backend, vision = false)
+        return e.createConversation(
             ConversationConfig(
                 systemInstruction = Contents.of(system),
                 samplerConfig = SamplerConfig(topK = 1, topP = 1.0, temperature = 0.0),
@@ -132,6 +200,7 @@ object LlmEngine {
         engine = null
         loadedName = null
         loadedBackend = null
+        loadedVision = false
     }
 
     private fun safeName(name: String): String {

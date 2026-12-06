@@ -67,6 +67,25 @@ object NudgeActions {
     /** Whether button [id] opens the notification's link instead of storing a tap. */
     fun opensLink(id: String): Boolean = id == OPEN
 
+    /** What a button's intent does (the order [Notifier.post] follows). */
+    enum class ButtonIntent {
+        /** Its own link ([NudgeButton.route]): [linkIntent], an activity to [Links.TARGET]. */
+        LINK,
+
+        /** The notification's own link, as a tap ([OPEN]). */
+        OPEN,
+
+        /** A broadcast to [NudgeActionReceiver]: the tap is stored. */
+        TAP,
+    }
+
+    /** A button's own link wins over its id; then "open"; else a stored tap. */
+    fun intentFor(b: NudgeButton): ButtonIntent = when {
+        b.route != null -> ButtonIntent.LINK
+        opensLink(b.id) -> ButtonIntent.OPEN
+        else -> ButtonIntent.TAP
+    }
+
     fun validTag(tag: String): Boolean = tag.isNotEmpty() && tag.length <= MAX_TAG
 
     /**

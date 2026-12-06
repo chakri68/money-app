@@ -127,8 +127,8 @@ void main() {
     now = now.add(const Duration(minutes: 1));
     await rec('sms:2', spend(42000, DateTime(2026, 12, 15, 10), 'acme.cafe@okicici', merchant: 'Acme Coffee'));
     await run(JobKind.insights);
-    // Not asked once (a quick label may still ask about the payment, T21).
-    expect(notifier.shown.where((n) => n.kind == NudgeKind.askCategory), isEmpty);
+    // Not asked once: the payment, live and left as Other, gets a quick label (T21), and only that.
+    expect([for (final n in notifier.shown) n.kind], [NudgeKind.quickLabel]);
   });
 
   test('a hand entry to a person (payee typed, category left as shown) is never asked', () async {

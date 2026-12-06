@@ -279,7 +279,8 @@ void main() {
       source: source,
       verified: verified,
       entry: entry,
-      account: 'Card ••2391',
+      // As the loader labels an account: its institution and last four.
+      account: 'Testbank ••2391',
     );
 
     test('eligible: a validated card spend still Other; never a known category, a transfer, income or provisional', () {
@@ -357,7 +358,19 @@ void main() {
       expect(n.body, 'Tap a label, or Other… for any category.');
       expect(n.route?.toUri().toString(), 'money://txn/c1', reason: 'a tap opens the sheet, all labels there');
       expect(n.kind.lockScreen, 'A payment to label', reason: 'the lock screen never shows the amount');
-      expect(quickLabelNudge(card('c2', named: false), now: now).title, '₹460 by card: what was it?');
+      expect(quickLabelNudge(card('c2', named: false), now: now).title, '₹460 paid: what was it?');
+      // A person paid by IMPS or NEFT (no UPI) is paid "to", never "at".
+      final imps = Txn(
+        id: 'i1',
+        at: now,
+        title: 'Rekha Sharma',
+        payee: 'REKHA SHARMA',
+        amountMinor: 90000,
+        category: Category.other,
+        account: 'Testbank ••1234',
+      );
+      expect(isUpiPayment(imps), isFalse);
+      expect(quickLabelNudge(imps, now: now).title, '₹900 to Rekha Sharma');
       // The action's route survives a wait for quiet hours (stored as JSON).
       final back = Nudge.fromJson(n.toJson())!;
       expect(back.actions, n.actions);

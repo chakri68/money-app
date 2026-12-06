@@ -178,18 +178,30 @@ List<AskCandidate> askCandidates(List<Txn> txns, Map<PayeeRef, PayeeChoices> sto
   return out;
 }
 
+/// How far a payment's time (its message's, the network's clock) may run
+/// ahead of the phone's when [askCovers] compares it with the time ask once
+/// asked (T21 review M3): a payment up to this long "after" the question is
+/// still the one it was about.
+const askClockSkew = Duration(minutes: 15);
+
 /// Whether ask once has payment [t] (T21: one notification per payment):
 /// its payee is a candidate waiting to be asked ([waiting]: the payees of
-/// `askCandidates`, while the kind is on) or was asked about at or after
-/// [t] was made (payee memory's `askedCategoryAt` in [stored]: the question
-/// covered it). Quick labels then leave it to ask once's question, which
-/// sorts every payment to that business.
-bool askCovers(Txn t, Set<PayeeRef> waiting, Map<PayeeRef, PayeeChoices> stored) {
+/// `askCandidates`, while the kind is on), its question is still on screen
+/// ([showing]: their payees), or it was asked about at or after [t] was
+/// made, give or take [askClockSkew] (payee memory's `askedCategoryAt` in
+/// [stored]: the question covered it). Quick labels then leave it to ask
+/// once's question, which sorts every payment to that business.
+bool askCovers(
+  Txn t,
+  Set<PayeeRef> waiting,
+  Map<PayeeRef, PayeeChoices> stored, {
+  Set<PayeeRef> showing = const {},
+}) {
   final p = t.payeeRef;
   if (p == null) return false;
-  if (waiting.contains(p)) return true;
+  if (waiting.contains(p) || showing.contains(p)) return true;
   final asked = stored[p]?.askedCategoryAt;
-  return asked != null && !asked.isBefore(t.at);
+  return asked != null && !asked.isBefore(t.at.subtract(askClockSkew));
 }
 
 const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];

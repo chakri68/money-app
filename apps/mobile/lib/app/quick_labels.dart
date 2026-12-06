@@ -513,8 +513,9 @@ String quickLabelAction(QuickLabel l) {
 QuickLabel? labelOfAction(String actionId, List<QuickLabel> labels) =>
     labels.where((l) => quickLabelAction(l) == actionId).firstOrNull;
 
-/// "₹120 to Ramesh K" (a person-like UPI payment) or "₹460 at Acme: what
-/// was it?" (a spend left as Other; "₹460 by card" with no payee's name):
+/// "₹120 to Ramesh K" (a payee that is not a business, on any rail) or
+/// "₹460 at Acme: what was it?" (a business's spend left as Other; "₹460
+/// paid" with no payee's name):
 /// the payment in the title (the lock screen shows the kind's line
 /// instead), a tap opening its sheet (all labels there), a button for each
 /// of the first [quickLabelButtons] of its labels (most used first), and
@@ -522,18 +523,17 @@ QuickLabel? labelOfAction(String actionId, List<QuickLabel> labels) =>
 Nudge quickLabelNudge(Txn t, {required DateTime now}) {
   final id = t.id!;
   final amount = amountText(t.amountMinor);
-  final toPerson = isUpiPayment(t) && !looksLikeBusiness(t.payee, merchant: t.merchant);
-  final title = toPerson && t.named
+  // A person's name (UPI, IMPS, NEFT…) is paid "to", never "at" (review M2).
+  final toPerson = t.named && !looksLikeBusiness(t.payee, merchant: t.merchant);
+  final title = toPerson
       ? '$amount to ${t.title}'
       : t.named
       ? '$amount at ${t.title}: what was it?'
-      : (t.account?.startsWith('Card') ?? false)
-      ? '$amount by card: what was it?'
       : '$amount paid: what was it?';
   return Nudge(
     kind: NudgeKind.quickLabel,
     title: title,
-    body: toPerson && t.named
+    body: toPerson
         ? 'What was it? Tap a label, or Other… for any category.'
         : 'Tap a label, or Other… for any category.',
     dedupeKey: '${quickLabelTagOf(id)}:${t.at.millisecondsSinceEpoch}',
@@ -608,8 +608,9 @@ class QuickLabelAsk {
   }
 
   /// Cancels the questions asked (by the log's dedupe keys) about payments
-  /// listed in [txns] that are no longer offered labels and not labelled
-  /// (labelling cancels its own). Never throws.
+  /// listed in [txns] that are no longer offered labels, or that another
+  /// question has now ([skip]), and not labelled (labelling cancels its
+  /// own). Never throws.
   Future<void> _takeBack(List<Txn> txns, DateTime now) async {
     try {
       final asked = {
@@ -619,7 +620,10 @@ class QuickLabelAsk {
       if (asked.isEmpty) return;
       for (final t in txns) {
         final id = t.id;
-        if (id == null || !asked.contains(id) || t.label != null || t.labelOptions.isNotEmpty) continue;
+        if (id == null || !asked.contains(id) || t.label != null) continue;
+        // Still offered, and no other question has it (T21 review I1: ask
+        // once took the payment over after its quick label was asked).
+        if (t.labelOptions.isNotEmpty && !(skip?.call(t) ?? false)) continue;
         if (now.difference(t.at) > quickLabelWindow) continue;
         await center.cancel(kind, quickLabelTagOf(id));
       }

@@ -154,6 +154,19 @@ class NudgeActionsTest {
     }
 
     @Test
+    fun aRoutedButtonOpensItsLinkInMainActivityNeverTheReceiver() {
+        // The order Notifier.post follows: a link first, then "open", else a stored tap.
+        val link = NudgeButton("other", "Other…", "money://txn/t1?section=category")
+        assertEquals(NudgeActions.ButtonIntent.LINK, NudgeActions.intentFor(link))
+        assertEquals(NudgeActions.ButtonIntent.LINK, NudgeActions.intentFor(NudgeButton("open", "Open", "money://txn/t1")))
+        assertEquals(NudgeActions.ButtonIntent.OPEN, NudgeActions.intentFor(NudgeButton("open", "Open")))
+        assertEquals(NudgeActions.ButtonIntent.TAP, NudgeActions.intentFor(NudgeButton("ql:0a1b2c3d", "Synthetic A")))
+        // linkIntent is Links.viewIntent: an explicit VIEW to MainActivity, not the receiver.
+        assertEquals("app.money.money_app.MainActivity", app.money.money_app.Links.TARGET)
+        assertFalse(app.money.money_app.Links.TARGET == NudgeActions.TARGET)
+    }
+
+    @Test
     fun keysAreDartsInboxKeysAndHoldNoPayee() {
         val k = NudgeActions.key(1_765_432_100_000, 2)
         assertEquals("nudgeAction:1765432100000-2", k)

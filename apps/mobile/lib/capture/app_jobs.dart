@@ -388,10 +388,19 @@ Future<void> _quickLabels(
     final asks = await center.prefs.read(Prefs.nudgeOn(NudgeKind.askCategory))
         ? {for (final c in askCandidates(s.txns, s.payeeChoices, now: now)) c.payee}
         : const <PayeeRef>{};
+    // A payee whose ask-once question is still on screen (review M4): no
+    // second question about that shop beside it.
+    final active = await center.activeIds() ?? const <int>{};
+    final showing = {
+      for (final t in s.txns)
+        if (t.payeeRef case final p?
+            when !t.credit && active.contains(NudgeCenter.notificationId(NudgeKind.askCategory, askTag(p))))
+          p,
+    };
     await QuickLabelAsk(
       center: center,
       liveEvents: (txnId) => liveEventsOf(api, store, txnId, now: now),
-      skip: (t) => askCovers(t, asks, s.payeeChoices),
+      skip: (t) => askCovers(t, asks, s.payeeChoices, showing: showing),
     ).run(s.txns, now: now, modelInstalled: await modelInstalled(api));
   } on Object catch (e) {
     debugPrint('Quick labels not asked: ${e.runtimeType}');

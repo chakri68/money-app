@@ -179,10 +179,10 @@ object Notifier {
             // A button with a link opens it; "Open" opens the nudge's own
             // link, as a tap on it does (no tap stored either way); every
             // other button reaches the receiver.
-            val intent = when {
-                a.route != null -> NudgeActions.linkIntent(context, r, i, a.route)
-                NudgeActions.opensLink(a.id) -> tap
-                else -> NudgeActions.pendingIntent(context, r, i, a)
+            val intent = when (NudgeActions.intentFor(a)) {
+                NudgeActions.ButtonIntent.LINK -> NudgeActions.linkIntent(context, r, i, a.route!!)
+                NudgeActions.ButtonIntent.OPEN -> tap
+                NudgeActions.ButtonIntent.TAP -> NudgeActions.pendingIntent(context, r, i, a)
             }
             if (intent != null) b.addAction(0, a.label, intent)
         }

@@ -168,6 +168,37 @@ void main() {
     },
   );
 
+  test('a quick label asked first, then ask once takes the payment: the quick label is taken back', () async {
+    // Ask once off when the quick label is asked (in the review's case: the
+    // model had not named the business yet).
+    await prefsOf(api).write(Prefs.nudgeOn(NudgeKind.askCategory), false);
+    await cardSpend('sms:1', 46000, DateTime(2026, 12, 15, 11, 30));
+    await run(JobKind.insights);
+    final label = notifier.shown.single;
+    expect(label.kind, NudgeKind.quickLabel);
+    await prefsOf(api).write(Prefs.nudgeOn(NudgeKind.askCategory), true);
+    now = DateTime(2026, 12, 15, 12, 10);
+    await run(JobKind.insights);
+    expect([for (final n in notifier.shown) n.kind], [NudgeKind.quickLabel, NudgeKind.askCategory]);
+    expect(notifier.cancelled, contains(NudgeCenter.notificationId(NudgeKind.quickLabel, label.tag!)));
+  });
+
+  test('no quick label about a shop while its ask-once question is on screen; one once it is gone', () async {
+    await cardSpend('sms:1', 46000, DateTime(2026, 12, 15, 11, 30));
+    await run(JobKind.insights);
+    final ask = notifier.shown.single;
+    expect(ask.kind, NudgeKind.askCategory);
+    // Its question and the new payment's own notification are on screen.
+    notifier.onScreen = {ask.id, NudgeCenter.notificationId(NudgeKind.newPayment, newPaymentTag(2))};
+    now = DateTime(2026, 12, 15, 13);
+    await cardSpend('sms:2', 12000, DateTime(2026, 12, 15, 12, 50));
+    await run(JobKind.insights);
+    expect(notifier.shown, hasLength(1), reason: 'its question is still up');
+    notifier.onScreen = null;
+    await run(JobKind.insights);
+    expect([for (final n in notifier.shown) n.kind], [NudgeKind.askCategory, NudgeKind.quickLabel]);
+  });
+
   test('a card payment left as Other: asked with two labels and "Other…"; a tapped label applies to it', () async {
     // Ask once off: quick labels have every payment left as Other.
     await prefsOf(api).write(Prefs.nudgeOn(NudgeKind.askCategory), false);

@@ -449,6 +449,15 @@ class _TxnSheetState extends State<TxnSheet> {
     final navigator = Navigator.of(context);
     final done = await showSplitEditor(context, widget.txn, actions: widget.splits!, knownPeople: widget.knownPeople);
     if (done == null) return;
+    // A deleted split's items go too (F2): reopening them would bring back
+    // a split the owner removed.
+    if (done == SplitEdit.deleted && widget.txn.id != null) {
+      try {
+        await widget.receipts?.items?.forget(widget.txn.id!);
+      } on Object catch (e) {
+        debugPrint('Item split not forgotten: ${e.runtimeType}');
+      }
+    }
     if (navigator.mounted) navigator.pop();
     messenger?.showSnackBar(SnackBar(content: Text(done == SplitEdit.saved ? 'Split saved.' : 'Split deleted.')));
   }

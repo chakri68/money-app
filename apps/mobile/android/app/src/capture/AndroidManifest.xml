@@ -21,6 +21,20 @@
             android:name="com.google.mlkit.common.internal.MlKitInitProvider"
             android:authorities="${applicationId}.mlkitinitprovider"
             tools:node="remove" />
+        <!-- ML Kit's usage logging (Google's datatransport), F2 fix wave M10:
+             without its backend discovery no backend is registered, so
+             events are dropped instead of stored and nothing is scheduled
+             (DefaultScheduler: "backend not registered"); its job service
+             and alarm receiver go too. ML Kit has no public switch for it. -->
+        <service
+            android:name="com.google.android.datatransport.runtime.backends.TransportBackendDiscovery"
+            tools:node="remove" />
+        <service
+            android:name="com.google.android.datatransport.runtime.scheduling.jobscheduling.JobInfoSchedulerService"
+            tools:node="remove" />
+        <receiver
+            android:name="com.google.android.datatransport.runtime.scheduling.jobscheduling.AlarmManagerSchedulerBroadcastReceiver"
+            tools:node="remove" />
         <!-- LiteRT-LM GPU backend (ADR-001). -->
         <uses-native-library android:name="libvndksupport.so" android:required="false" />
         <uses-native-library android:name="libOpenCL.so" android:required="false" />

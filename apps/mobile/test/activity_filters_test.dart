@@ -76,6 +76,9 @@ void main() {
       expect(edit('', 'Rs. 2,499').text, '2499');
       expect(edit('', 'INR 75').text, '75');
       expect(edit('', '1,000').text, '1000');
+      expect(edit('', '₹1,180/-').text, '1180', reason: 'fix wave M1');
+      expect(edit('', 'INR500').text, '500');
+      expect(edit('', 'Rs.75').text, '75');
       expect(edit('', '₹1,000').selection.baseOffset, 4, reason: 'caret at the end of what was kept');
     });
 
@@ -575,6 +578,45 @@ void main() {
       expect(shows('later'), isTrue, reason: '3–9 Dec');
       expect(shows('bill'), isFalse, reason: '2 Dec dropped out');
       // Disposing cancels the next day's timer (a pending timer fails the test).
+      await t.pumpWidget(const SizedBox());
+    });
+
+    testWidgets('fix wave M8: back from the background after midnight, the preset moves at once', (t) async {
+      t.view.physicalSize = const Size(412 * 2, 915 * 2);
+      t.view.devicePixelRatio = 2;
+      addTearDown(t.view.reset);
+      var clock = DateTime(2026, 12, 8, 22);
+      final later = txn('later', at: DateTime(2026, 12, 9, 0, 0, 30), amount: 4200);
+      await t.pumpWidget(
+        MaterialApp(
+          theme: buildTheme(Brightness.light),
+          home: Scaffold(
+            body: TransactionsPage(
+              txns: [later, ...txns],
+              clock: () => clock,
+              initialFilters: const ActivityFilters(dates: DateRangeFilter.preset(DatePreset.last7)),
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(shows('bill'), isTrue);
+      // The phone slept through midnight: the timer (2 h of awake time) has
+      // not fired; coming back shows the new day.
+      clock = DateTime(2026, 12, 9, 7);
+      for (final state in [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        t.binding.handleAppLifecycleStateChanged(state);
+      }
+      await t.pump();
+      expect(shows('later'), isTrue);
+      expect(shows('bill'), isFalse);
       await t.pumpWidget(const SizedBox());
     });
 

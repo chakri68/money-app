@@ -1,7 +1,8 @@
 import 'package:flutter/services.dart' show TextEditingValue, TextInputFormatter, TextSelection;
 
-/// A typed or pasted rupee amount ("1000", "199.5", "₹1,000.50" pasted):
-/// "₹", "Rs"/"INR", spaces and grouping commas are dropped, "." stays the
+/// A typed or pasted rupee amount ("1000", "199.5", "₹1,000.50",
+/// "INR500", "₹1,180/-" pasted): "₹", "Rs"/"INR" (glued or not), a
+/// trailing "/-", spaces and grouping commas are dropped, "." stays the
 /// decimal point, at most two paise digits and nine rupee digits. An edit
 /// that would not be such an amount (a second ".", letters, three paise
 /// digits) is refused whole, so the field keeps what it had rather than a
@@ -12,8 +13,9 @@ class RupeesInputFormatter extends TextInputFormatter {
   static final _valid = RegExp(r'^\d{0,9}(\.\d{0,2})?$');
 
   /// [text] without "₹", "Rs", "INR", spaces and commas.
-  static String clean(String text) =>
-      text.replaceAll(RegExp(r'(?:₹|\bRs\.?|\bINR\b|[\s,])', caseSensitive: false), '');
+  static String clean(String text) => text
+      .replaceAll(RegExp(r'/-\s*$'), '')
+      .replaceAll(RegExp(r'(?:₹|Rs\.?|INR|[\s,])', caseSensitive: false), '');
 
   @override
   TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {

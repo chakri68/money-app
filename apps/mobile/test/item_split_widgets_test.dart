@@ -1,4 +1,6 @@
 // Every receipt, payment and person in this file is synthetic.
+import 'dart:typed_data';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:money_app/app/amount.dart';
@@ -11,6 +13,7 @@ import 'package:money_app/app/receipts.dart';
 import 'package:money_app/app/snapshot.dart';
 import 'package:money_app/app/split_actions.dart';
 import 'package:money_app/app/theme.dart';
+import 'package:money_app/features/activity/txn_sheet.dart';
 import 'package:money_app/features/splits/item_split_sheet.dart';
 import 'package:money_app/features/splits/split_editor.dart' show SplitEdit;
 import 'package:money_app/preview/sample_item_split.dart';
@@ -19,6 +22,7 @@ import 'package:money_domain/money_domain.dart';
 class _Splits implements SplitActions {
   final saved = <(String, TxnSplit)>[];
   var fail = false;
+  Object? error;
   @override
   People? get people => null;
   @override
@@ -27,6 +31,7 @@ class _Splits implements SplitActions {
   Groups? get groups => null;
   @override
   Future<void> saveSplit(String txnId, TxnSplit split) async {
+    if (error case final e?) throw e;
     if (fail) throw StateError('ledger busy');
     saved.add((txnId, split));
   }
@@ -57,6 +62,31 @@ class _Job implements ReceiptReadJob {
 }
 
 const _photo = ReceiptRef(hash: 'r1', mime: 'image/jpeg', size: 1000);
+
+/// A payment's receipts for its sheet (thumbnails covered: privacy on).
+class _Receipts extends ChangeNotifier implements ReceiptActions {
+  _Receipts(this.items);
+  @override
+  final ItemSplits? items;
+  @override
+  Future<PaymentReceipts> receipts(String txnId) async => const PaymentReceipts(attached: [_photo]);
+  @override
+  Future<List<ReceiptImport>> importing(String txnId) async => const [];
+  @override
+  Future<bool> add(String txnId, ReceiptSource source) async => false;
+  @override
+  Future<Uint8List> bytes(ReceiptRef receipt) async => throw const ReceiptUnreadable();
+  @override
+  Future<ReceiptPdf> openPdf(ReceiptRef receipt) async => throw const ReceiptUnreadable();
+  @override
+  Future<RemovedReceipt?> remove(String txnId, ReceiptRef receipt) async => null;
+  @override
+  Future<bool> undoRemove(RemovedReceipt removed) async => false;
+  @override
+  Future<void> dismiss(ReceiptImport import) async {}
+  @override
+  Future<void> share(ReceiptRef receipt) async {}
+}
 
 final _txn = Txn(
   id: 't1',
@@ -188,6 +218,7 @@ void main() {
     await seed(sampleFoodReading());
     await open(t);
     expect(job.starts, 0);
+    await scrollTo(t, find.text('Dal makhani'));
     expect(find.text('Dal makhani'), findsOneWidget);
   });
 
@@ -344,5 +375,172 @@ void main() {
     await scrollTo(t, find.byKey(const ValueKey('itemsplit-2-everyone')));
     expect(t.getSize(find.byKey(const ValueKey('itemsplit-2-everyone'))).height, greaterThanOrEqualTo(48));
     expect(t.takeException(), isNull);
+  });
+
+  testWidgets('fix wave I3: a split changed by hand after the items: said plainly, Save becomes Replace split', (t) async {
+    final record = ItemSplitRecord(
+      receiptHash: 'r1',
+      paymentMinor: 64800,
+      reading: sampleFoodReading(),
+      people: const [ItemPerson('Asha', personId: 3), ItemPerson('Ravi')],
+      assigned: [
+        {'you'},
+        {'p3'},
+        {'n:ravi'},
+      ],
+      at: DateTime(2026, 12, 7),
+      // What these items saved: not the equal split now on the payment.
+      split: 'you=29400|n:ravi=13500|p3=22000',
+    );
+    await items.keep('t1', record);
+    await open(t);
+    expect(find.text('You changed this split by hand after splitting it by items. Saving here replaces that split.'), findsOneWidget);
+    await scrollTo(t, find.byKey(const ValueKey('itemsplit-summary-n:ravi')));
+    expect(find.text('Replace split'), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('itemsplit-save')));
+    await t.pumpAndSettle();
+    // The new record stores what it saved, so reopening matches.
+    final kept = (await items.assignment('t1'))!;
+    expect(kept.split, splitFingerprint(splits.saved.single.$2));
+  });
+
+  testWidgets('fix wave I3: the split saved by these items: no notice, Save split', (t) async {
+    await items.keep(
+      't1',
+      ItemSplitRecord(
+        receiptHash: 'r1',
+        paymentMinor: 64800,
+        reading: sampleFoodReading(),
+        people: const [ItemPerson('Asha', personId: 3), ItemPerson('Ravi')],
+        assigned: [
+          {'you'},
+          {'p3'},
+          {'n:ravi'},
+        ],
+        at: DateTime(2026, 12, 7),
+        split: splitFingerprint(_txn.split),
+      ),
+    );
+    await open(t);
+    expect(find.byKey(const ValueKey('itemsplit-changed')), findsNothing);
+    expect(find.text('Save split'), findsOneWidget);
+  });
+
+  testWidgets('fix wave M3: editing a negative charge keeps its sign', (t) async {
+    await seed(
+      sampleFoodReading().copyWith(
+        extras: const [
+          ReceiptExtra(kind: ReceiptExtraKind.other, name: 'Packing', amountMinor: 1340),
+          ReceiptExtra(kind: ReceiptExtraKind.other, name: 'Round off', amountMinor: -40),
+        ],
+      ),
+    );
+    await open(t);
+    await scrollTo(t, find.byKey(const ValueKey('itemsplit-extra-1')));
+    await t.tap(find.byKey(const ValueKey('itemsplit-extra-1')));
+    await t.pumpAndSettle();
+    expect(t.widget<Switch>(find.byKey(const ValueKey('line-takes-off'))).value, isTrue);
+    await t.enterText(find.byKey(const ValueKey('line-name')), 'Rounding');
+    await t.pump();
+    await t.tap(find.byKey(const ValueKey('line-done')));
+    await t.pumpAndSettle();
+    final r = t.state<ItemSplitSheetState>(find.byType(ItemSplitSheet)).reading!;
+    expect((r.extras[1].name, r.extras[1].amountMinor), ('Rounding', -40));
+    expect(checkReceipt(r, 64800).roundingMinor, 0);
+  });
+
+  testWidgets('fix wave M4: Read again and Start over from the items; an unknown currency confirmed as rupees', (t) async {
+    await seed(sampleFoodReading().copyWith(currency: () => 'Rupaye'));
+    await open(t);
+    expect(find.text("This receipt isn't in rupees, so it can't be split against the payment."), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('itemsplit-rupees')));
+    await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey('itemsplit-balanced')), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('itemsplit-start-over')));
+    await t.pumpAndSettle();
+    expect(t.state<ItemSplitSheetState>(find.byType(ItemSplitSheet)).reading!.items, isEmpty);
+    await t.tap(find.byKey(const ValueKey('itemsplit-read-again')));
+    await step(t);
+    expect(job.starts, 1, reason: 'read again: the job');
+    expect(find.text('Reading the receipt…'), findsOneWidget);
+  });
+
+  testWidgets('fix wave M5: the model mark only on what the model read', (t) async {
+    await items.readings.save(
+      ReceiptRead.waiting('t1', _photo, DateTime(2026, 12, 7))
+          .done(sampleFoodReading(), ReceiptReadVia.textLines, DateTime(2026, 12, 7)),
+    );
+    await open(t);
+    expect(find.byKey(const ValueKey('itemsplit-via-lines')), findsOneWidget);
+    expect(find.byKey(const ValueKey('itemsplit-via-model')), findsNothing);
+  });
+
+  testWidgets('fix wave M6: a group refusal says why, as the split editor does', (t) async {
+    await seed(sampleFoodReading());
+    splits.error = const GroupProblem(GroupProblemKind.inAnotherGroup);
+    await open(t);
+    for (final i in [0, 1, 2]) {
+      await scrollTo(t, find.byKey(ValueKey('itemsplit-$i-everyone')));
+      await t.tap(find.byKey(ValueKey('itemsplit-$i-everyone')));
+    }
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('itemsplit-save')));
+    await t.pumpAndSettle();
+    expect(find.text('That payment is in another group.'), findsOneWidget);
+  });
+
+  group('fix wave M7: "Split by items" on a payment\'s sheet', () {
+    Future<void> sheet(WidgetTester t, Txn txn, {bool withSplits = true}) async {
+      hidden.value = true;
+      await t.pumpWidget(
+        MaterialApp(
+          theme: buildTheme(Brightness.dark),
+          home: PrivacyMode(
+            notifier: hidden,
+            child: Scaffold(
+              body: Builder(
+                builder: (context) => TextButton(
+                  onPressed: () => showTxnSheet(context, txn, splits: withSplits ? splits : null, receipts: _Receipts(items)),
+                  child: const Text('open'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.tap(find.text('open'));
+      await t.pumpAndSettle();
+    }
+
+    Finder button() => find.byKey(const ValueKey('receipt-split-items'), skipOffstage: false);
+
+    Future<void> toReceipts(WidgetTester t) async {
+      await t.scrollUntilVisible(
+        find.byKey(const ValueKey('receipts-t1'), skipOffstage: false),
+        300,
+        scrollable: find.descendant(of: find.byKey(const ValueKey('txn-sheet-list')), matching: find.byType(Scrollable)).first,
+      );
+      await t.pumpAndSettle();
+    }
+
+    testWidgets('a payment made: offered', (t) async {
+      await sheet(t, _txn);
+      await toReceipts(t);
+      expect(button(), findsOneWidget);
+    });
+
+    testWidgets('money received, a transfer, or no splits here: not offered', (t) async {
+      for (final (txn, withSplits) in [
+        (Txn(id: 't1', at: DateTime(2026, 12, 7), title: 'Refund', amountMinor: 64800, category: Category.income, credit: true), true),
+        (Txn(id: 't1', at: DateTime(2026, 12, 7), title: 'Card bill', amountMinor: 64800, category: Category.bills, transfer: true), true),
+        (_txn, false),
+      ]) {
+        await t.pumpWidget(const SizedBox());
+        await sheet(t, txn, withSplits: withSplits);
+        await toReceipts(t);
+        expect(find.byKey(const ValueKey('receipts-t1'), skipOffstage: false), findsOneWidget);
+        expect(button(), findsNothing);
+      }
+    });
   });
 }

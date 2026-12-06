@@ -112,7 +112,7 @@ class TransactionsPage extends StatefulWidget {
   State<TransactionsPage> createState() => _TransactionsPageState();
 }
 
-class _TransactionsPageState extends State<TransactionsPage> {
+class _TransactionsPageState extends State<TransactionsPage> with WidgetsBindingObserver {
   /// What the list keeps besides the search: in this page's state only (a
   /// restart shows everything; a link sets them).
   late ActivityFilters _filters = widget.initialFilters;
@@ -155,6 +155,7 @@ class _TransactionsPageState extends State<TransactionsPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _seen = {for (final t in widget.txns) ?t.id};
     widget.focus?.addListener(_linked);
     _apply(widget.focus?.take());
@@ -177,6 +178,7 @@ class _TransactionsPageState extends State<TransactionsPage> {
   @override
   void dispose() {
     _midnight?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     widget.focus?.removeListener(_linked);
     _search.dispose();
     _scroll.dispose();
@@ -214,6 +216,17 @@ class _TransactionsPageState extends State<TransactionsPage> {
   /// open with nothing else happening. One-shot, set again by that build;
   /// cancelled on dispose.
   Timer? _midnight;
+
+  /// Back from the background: a sleeping phone holds Dart's timer (it
+  /// counts awake time), so the day is looked at again now and the timer
+  /// set afresh by the build.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed || !mounted) return;
+    _midnight?.cancel();
+    _midnight = null;
+    setState(() {});
+  }
 
   void _wakeAtMidnight() {
     if (_midnight != null) return;

@@ -36,8 +36,25 @@ object LlmEngine {
     /** The most images one receipt is sent as (a PDF's pages, a long photo's parts). */
     const val MAX_IMAGES = 4
 
-    /** Whether each model file (by name and size) takes images: read once per file. */
-    private val seesImages = HashMap<String, Boolean>()
+    /** What each model file (by name and size) says about images: read once per file. */
+    private val visionInfo = HashMap<String, VisionInfo>()
+
+    /** A model file's images: whether it takes them, its tokens per image, its context. */
+    data class VisionInfo(val sees: Boolean, val perImage: Int, val context: Int)
+
+    /** Room for the system prompt, the message and a long receipt's JSON (30+ items). */
+    const val TEXT_TOKENS = 4096
+
+    /**
+     * The vision engine's context (F2 fix wave M11): [images] at [perImage]
+     * tokens each plus [TEXT_TOKENS], never more than the model's [context];
+     * null (the library's default) when the file does not say.
+     */
+    fun visionTokens(perImage: Int, images: Int, context: Int): Int? {
+        if (perImage <= 0) return if (context > 0) context else null
+        val want = perImage * images + TEXT_TOKENS
+        return if (context > 0) minOf(want, context) else want
+    }
 
     fun modelsDir(context: Context) = File(context.filesDir, "llm/models").apply { mkdirs() }
 
@@ -114,12 +131,14 @@ object LlmEngine {
         close()
         val t0 = System.currentTimeMillis()
         val gpu = backend != "cpu"
+        val info = if (vision) visionInfo(context) else null
         val e = Engine(
             EngineConfig(
                 modelPath = File(modelsDir(context), name).path,
                 backend = if (gpu) Backend.GPU() else Backend.CPU(),
                 visionBackend = if (!vision) null else if (gpu) Backend.GPU() else Backend.CPU(),
                 maxNumImages = if (vision) MAX_IMAGES else null,
+                maxNumTokens = info?.let { visionTokens(it.perImage, MAX_IMAGES, it.context) },
                 cacheDir = context.cacheDir.path,
             ),
         )
@@ -138,16 +157,21 @@ object LlmEngine {
      * per file. False with no model, or when it cannot be read.
      */
     @Synchronized
-    fun seesImages(context: Context): Boolean {
-        val name = activeName(context) ?: return false
+    fun seesImages(context: Context): Boolean = visionInfo(context).sees
+
+    @Synchronized
+    private fun visionInfo(context: Context): VisionInfo {
+        val name = activeName(context) ?: return VisionInfo(false, 0, 0)
         val file = File(modelsDir(context), name)
         val key = "$name:${file.length()}"
-        return seesImages.getOrPut(key) {
+        return visionInfo.getOrPut(key) {
             try {
-                ModelInfo.from(file.path).use { it.inputModalities().vision }
+                ModelInfo.from(file.path).use {
+                    VisionInfo(it.inputModalities().vision, runCatching { it.maxVisionTokenBudget() }.getOrDefault(0), runCatching { it.maxContextTokens() }.getOrDefault(0))
+                }
             } catch (e: Throwable) {
                 Log.w(TAG, "model info unreadable: ${e.javaClass.simpleName}")
-                false
+                VisionInfo(false, 0, 0)
             }
         }
     }

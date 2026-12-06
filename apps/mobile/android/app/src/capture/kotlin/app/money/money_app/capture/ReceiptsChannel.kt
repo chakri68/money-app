@@ -20,6 +20,30 @@ class ReceiptsChannel(
 
     companion object {
         const val CHANNEL = "money/receipts"
+
+        /** Runs [block] here (the task queue's thread) and answers from here. */
+        internal fun answer(result: MethodChannel.Result, block: () -> Any?) {
+            try {
+                result.success(block())
+            } catch (e: UnsupportedOperationException) {
+                result.notImplemented()
+            } catch (e: IllegalArgumentException) {
+                result.error("BAD_ARGS", e.message, null)
+            } catch (e: IllegalStateException) {
+                result.error("STATE", e.message, null)
+            } catch (e: Exception) {
+                Log.e("MoneyReceipts", "channel op failed: ${e.javaClass.simpleName}")
+                result.error("FAILED", e.javaClass.simpleName, null)
+            } catch (e: OutOfMemoryError) {
+                // A receipt too large to draw (F2 fix wave M9): an error, not a crash of the app's process.
+                runCatching { Log.e("MoneyReceipts", "channel op out of memory") }
+                result.error("FAILED", "OutOfMemoryError", null)
+            } catch (e: LinkageError) {
+                // A native library missing on this phone (ML Kit, LiteRT-LM).
+                runCatching { Log.e("MoneyReceipts", "channel op link failed: ${e.javaClass.simpleName}") }
+                result.error("FAILED", e.javaClass.simpleName, null)
+            }
+        }
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -75,22 +99,6 @@ class ReceiptsChannel(
                     else -> throw UnsupportedOperationException()
                 }
             }
-        }
-    }
-
-    /** Runs [block] here (the task queue's thread) and answers from here. */
-    private fun answer(result: MethodChannel.Result, block: () -> Any?) {
-        try {
-            result.success(block())
-        } catch (e: UnsupportedOperationException) {
-            result.notImplemented()
-        } catch (e: IllegalArgumentException) {
-            result.error("BAD_ARGS", e.message, null)
-        } catch (e: IllegalStateException) {
-            result.error("STATE", e.message, null)
-        } catch (e: Exception) {
-            Log.e("MoneyReceipts", "channel op failed: ${e.javaClass.simpleName}")
-            result.error("FAILED", e.javaClass.simpleName, null)
         }
     }
 }

@@ -7,6 +7,7 @@ import 'package:money_domain/money_domain.dart';
 import '../../app/amount.dart';
 import '../../app/amount_input.dart';
 import '../../app/controls.dart';
+import '../../app/groups.dart' show GroupProblem;
 import '../../app/item_split.dart';
 import '../../app/motion.dart';
 import '../../app/people.dart' show KnownPerson;
@@ -94,6 +95,9 @@ class ItemSplitSheetState extends State<ItemSplitSheet> {
   String? _error;
   Timer? _poll;
 
+  /// The split on the payment differs from the one saved by these items.
+  var changedByHand = false;
+
   int get _payment => widget.txn.amountMinor;
   ItemSplits get _items => widget.items;
 
@@ -136,6 +140,9 @@ class ItemSplitSheetState extends State<ItemSplitSheet> {
             ..clear()
             ..addAll(saved.people);
           _assigned = [for (final a in saved.assigned) {...a}];
+          // The payment's split is not the one these items saved: changed
+          // (or deleted) by hand since. Saving here replaces it.
+          changedByHand = saved.split != splitFingerprint(widget.txn.split);
           phase = ItemSplitPhase.items;
         });
         final r = await _items.reading(_receipt.hash);
@@ -195,6 +202,17 @@ class ItemSplitSheetState extends State<ItemSplitSheet> {
     await _items.stop(_receipt.hash);
     await _refresh();
   }
+
+  /// From the items: the receipt read again (the job), or an empty list.
+  Future<void> _readAgain() async {
+    setState(() => phase = ItemSplitPhase.loading);
+    await _readReceipt(again: true);
+  }
+
+  void _startOver() => setState(() {
+    reading = const ReceiptReading();
+    _assigned = [];
+  });
 
   void _byHand() => setState(() {
     _poll?.cancel();
@@ -285,6 +303,7 @@ class ItemSplitSheetState extends State<ItemSplitSheet> {
         name: old?.name,
         amountMinor: old?.amountMinor.abs(),
         kind: old?.kind ?? ReceiptExtraKind.tax,
+        takesOff: old != null && old.amountMinor < 0,
       ),
     );
     if (edit == null || !mounted) return;
@@ -293,11 +312,10 @@ class ItemSplitSheetState extends State<ItemSplitSheet> {
       extras.removeAt(index!);
     } else {
       final kind = edit.kind!;
-      final x = ReceiptExtra(
-        kind: kind,
-        name: edit.name,
-        amountMinor: kind == ReceiptExtraKind.discount ? -edit.amountMinor! : edit.amountMinor!,
-      );
+      // A discount always takes off; another line keeps the sign it has
+      // (a round-off of −₹0.40 renamed stays −₹0.40).
+      final off = kind == ReceiptExtraKind.discount || edit.takesOff;
+      final x = ReceiptExtra(kind: kind, name: edit.name, amountMinor: off ? -edit.amountMinor! : edit.amountMinor!);
       if (index == null) {
         extras.add(x);
       } else {
@@ -355,18 +373,16 @@ class ItemSplitSheetState extends State<ItemSplitSheet> {
       for (final p in _people)
         if ((s.byPerson[p.key] ?? 0) > 0) p,
     ];
+    // The same records as a split typed by hand: amounts, yours the rest.
+    final split = TxnSplit(
+      totalMinor: _payment,
+      method: SplitMethod.amounts,
+      yourMinor: s.byPerson['you']!,
+      shares: [for (final p in others) SplitShare(p.name, s.byPerson[p.key]!, personId: p.personId)],
+      groupId: widget.txn.split?.groupId,
+    );
     try {
-      // The same records as a split typed by hand: amounts, yours the rest.
-      await widget.splits.saveSplit(
-        id,
-        TxnSplit(
-          totalMinor: _payment,
-          method: SplitMethod.amounts,
-          yourMinor: s.byPerson['you']!,
-          shares: [for (final p in others) SplitShare(p.name, s.byPerson[p.key]!, personId: p.personId)],
-          groupId: widget.txn.split?.groupId,
-        ),
-      );
+      await widget.splits.saveSplit(id, split);
       try {
         await _items.keep(
           id,
@@ -377,6 +393,7 @@ class ItemSplitSheetState extends State<ItemSplitSheet> {
             people: _people,
             assigned: _assigned,
             at: DateTime.now(),
+            split: splitFingerprint(split),
           ),
         );
       } on Object catch (e) {
@@ -389,7 +406,7 @@ class ItemSplitSheetState extends State<ItemSplitSheet> {
       if (mounted) {
         setState(() {
           _busy = false;
-          _error = "Couldn't save the split. Try again.";
+          _error = e is GroupProblem ? e.message : "Couldn't save the split. Try again.";
         });
       }
     }
@@ -466,6 +483,10 @@ class ItemSplitSheetState extends State<ItemSplitSheet> {
                         reading: r!,
                         check: check!,
                         via: _via,
+                        changedByHand: changedByHand,
+                        onReadAgain: _items.job == null ? null : () => unawaited(_readAgain()),
+                        onStartOver: _startOver,
+                        onRupees: () => _setReading(r.copyWith(currency: () => 'INR')),
                       ),
                     },
                   ),
@@ -581,7 +602,7 @@ class ItemSplitSheetState extends State<ItemSplitSheet> {
                     FilledButton(
                       key: const ValueKey('itemsplit-save'),
                       onPressed: _busy || result?.shares == null ? null : () => _save(result!.shares!),
-                      child: const Text('Save split'),
+                      child: Text(changedByHand ? 'Replace split' : 'Save split'),
                     ),
                   ],
                 ),
@@ -726,10 +747,23 @@ class _NotReadCard extends StatelessWidget {
 /// Whether the reading adds up: the issues in plain words, or "Adds up to
 /// the payment" (with any rounding), and how it was read.
 class _CheckCard extends StatelessWidget {
-  const _CheckCard({super.key, required this.reading, required this.check, this.via});
+  const _CheckCard({
+    super.key,
+    required this.reading,
+    required this.check,
+    this.via,
+    this.changedByHand = false,
+    this.onReadAgain,
+    required this.onStartOver,
+    required this.onRupees,
+  });
   final ReceiptReading reading;
   final ReceiptCheck check;
   final ReceiptReadVia? via;
+  final bool changedByHand;
+  final VoidCallback? onReadAgain;
+  final VoidCallback onStartOver;
+  final VoidCallback onRupees;
 
   @override
   Widget build(BuildContext context) {
@@ -752,7 +786,11 @@ class _CheckCard extends StatelessWidget {
             padding: const EdgeInsets.only(bottom: Space.sm),
             child: Row(
               children: [
-                const IntelligenceMark(),
+                // The model's mark only on what the model read.
+                if (via == ReceiptReadVia.textLines)
+                  Icon(Icons.notes, key: const ValueKey('itemsplit-via-lines'), size: Sizes.icon, color: c.muted)
+                else
+                  const IntelligenceMark(key: ValueKey('itemsplit-via-model')),
                 const SizedBox(width: Space.sm),
                 Expanded(
                   child: Text(
@@ -795,12 +833,54 @@ class _CheckCard extends StatelessWidget {
                           padding: const EdgeInsets.only(top: Space.xs),
                           child: Text(g, style: t.bodyMedium),
                         ),
+                      // An unknown currency the owner knows is rupees.
+                      if (check.has(ReceiptIssueKind.currency))
+                        Padding(
+                          padding: const EdgeInsets.only(top: Space.sm),
+                          child: TonalButton(
+                            key: const ValueKey('itemsplit-rupees'),
+                            onPressed: onRupees,
+                            label: "It's in rupees",
+                          ),
+                        ),
                     ],
                   ],
                 ),
               ),
             ],
           ),
+        ),
+        if (changedByHand)
+          Padding(
+            padding: const EdgeInsets.only(top: Space.sm),
+            child: _Tinted(
+              key: const ValueKey('itemsplit-changed'),
+              radius: Radii.card,
+              tint: c.tint(c.attention),
+              padding: const EdgeInsets.all(Space.lg),
+              child: Text(
+                'You changed this split by hand after splitting it by items. Saving here replaces that split.',
+                style: t.bodyMedium,
+              ),
+            ),
+          ),
+        Wrap(
+          spacing: Space.sm,
+          children: [
+            if (onReadAgain != null)
+              TextButton.icon(
+                key: const ValueKey('itemsplit-read-again'),
+                onPressed: onReadAgain,
+                icon: const Icon(Icons.refresh, size: Sizes.iconSmall),
+                label: const Text('Read again'),
+              ),
+            TextButton.icon(
+              key: const ValueKey('itemsplit-start-over'),
+              onPressed: onStartOver,
+              icon: const Icon(Icons.restart_alt, size: Sizes.iconSmall),
+              label: const Text('Start over'),
+            ),
+          ],
         ),
       ],
     );
@@ -1017,17 +1097,21 @@ class _Summary extends StatelessWidget {
 
 /// What a line sheet gave back.
 class _LineEdit {
-  const _LineEdit({this.name = '', this.amountMinor, this.kind, this.delete = false});
+  const _LineEdit({this.name = '', this.amountMinor, this.kind, this.delete = false, this.takesOff = false});
   final String name;
   final int? amountMinor;
   final ReceiptExtraKind? kind;
   final bool delete;
+
+  /// A charge line that takes money off (a negative round-off).
+  final bool takesOff;
 }
 
 /// Editing one line: an item (name, amount), a charge or discount (kind,
 /// name, amount) or a printed subtotal or total (amount, or not printed).
 class _LineSheet extends StatefulWidget {
-  const _LineSheet({required this.title, this.name, this.amountMinor, this.kind, this.printed = false});
+  const _LineSheet({required this.title, this.name, this.amountMinor, this.kind, this.printed = false, this.takesOff = false});
+  final bool takesOff;
   final String title;
   final String? name;
   final int? amountMinor;
@@ -1042,6 +1126,7 @@ class _LineSheetState extends State<_LineSheet> {
   late final _name = TextEditingController(text: widget.name ?? '');
   late final _amount = TextEditingController(text: rupeesText(widget.amountMinor));
   late ReceiptExtraKind? _kind = widget.kind;
+  late var _off = widget.takesOff;
 
   @override
   void dispose() {
@@ -1096,11 +1181,22 @@ class _LineSheetState extends State<_LineSheet> {
               keyboardType: const TextInputType.numberWithOptions(decimal: true),
               inputFormatters: [const RupeesInputFormatter(), LengthLimitingTextInputFormatter(13)],
               decoration: InputDecoration(
-                labelText: _kind == ReceiptExtraKind.discount ? 'Amount taken off' : 'Amount',
+                labelText: _kind == ReceiptExtraKind.discount || _off ? 'Amount taken off' : 'Amount',
                 prefixText: '₹ ',
               ),
               onChanged: (_) => setState(() {}),
             ),
+            if (widget.kind != null && _kind != ReceiptExtraKind.discount)
+              ListRow(
+                title: 'Takes money off',
+                subtitle: 'A round-off or credit printed with a minus',
+                onTap: () => setState(() => _off = !_off),
+                trailing: Switch(
+                  key: const ValueKey('line-takes-off'),
+                  value: _off,
+                  onChanged: (v) => setState(() => _off = v),
+                ),
+              ),
             const SizedBox(height: Space.lg),
             Row(
               children: [
@@ -1117,7 +1213,9 @@ class _LineSheetState extends State<_LineSheet> {
                     key: const ValueKey('line-done'),
                     onPressed: amount == null
                         ? null
-                        : () => Navigator.of(context).pop(_LineEdit(name: _name.text.trim(), amountMinor: amount, kind: _kind)),
+                        : () => Navigator.of(context).pop(
+                            _LineEdit(name: _name.text.trim(), amountMinor: amount, kind: _kind, takesOff: _off),
+                          ),
                     child: const Text('Done'),
                   ),
                 ),

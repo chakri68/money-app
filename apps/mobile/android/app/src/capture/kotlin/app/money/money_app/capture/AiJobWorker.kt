@@ -186,7 +186,18 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
             val wm = WorkManager.getInstance(context)
             val mode = if (kind == "read" && now) MODE_NOW else MODE_AUTO
             val active = active(context, lane)
-            if (active != null && !active.waiting) return false
+            if (active != null && !active.waiting) {
+                // A message arriving while a receipt or a question holds the
+                // model (F2 fix wave I4): its read is chained after that job,
+                // so it is not left for the next message or app start.
+                val queued = WorkManager.getInstance(context).getWorkInfosForUniqueWork(unique(lane)).get()
+                    .filter { it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.BLOCKED }
+                    .mapNotNull { it.kind }
+                if (chainReadAfter(kind, active.kind, queued)) {
+                    wm.enqueueUniqueWork(unique(lane), ExistingWorkPolicy.APPEND_OR_REPLACE, request("read", MODE_AUTO))
+                }
+                return false
+            }
             progress.remove(lane)
             if (active == null) {
                 wm.enqueueUniqueWork(unique(lane), ExistingWorkPolicy.KEEP, request(kind, mode))
@@ -259,9 +270,48 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
             return i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
         }
 
+        /**
+         * Whether a [kind] start refused because [running] holds the lane
+         * queues a read after it: a read asked for while another kind of
+         * model job runs, unless a read is already queued ([queued]).
+         */
+        fun chainReadAfter(kind: String, running: String?, queued: List<String>): Boolean =
+            kind == "read" && running != null && running != "read" && "read" !in queued
+
+        /** A model-lane work as [cancelPlan] sees it. */
+        data class LaneWork(val id: java.util.UUID?, val kind: String?, val state: WorkInfo.State, val waiting: Boolean)
+        // waiting: a backlog read (tagged to wait for charging and screen off).
+
+        /**
+         * What stopping [kind] does on its lane: the works of that kind
+         * still to finish are cancelled, and only those (F2 fix wave I1: a
+         * receipt stopped while an SMS read holds the lane never cancels
+         * the read). Cancelling a work also cancels the works chained after
+         * it: a read among those is queued again (null: none), as a backlog
+         * read if it was one.
+         */
+        fun cancelPlan(kind: String, works: List<LaneWork>): Pair<List<LaneWork>, String?> {
+            val live = works.filter {
+                it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.RUNNING || it.state == WorkInfo.State.BLOCKED
+            }
+            val mine = live.filter { it.kind == kind }
+            if (mine.isEmpty()) return emptyList<LaneWork>() to null
+            val dropped = live.filter { it.kind != kind && it.state != WorkInfo.State.RUNNING && it.kind == "read" }
+            val requeue = dropped.firstOrNull()?.let { if (it.waiting) MODE_BACKLOG else MODE_AUTO }
+            return mine to requeue
+        }
+
         fun cancel(context: Context, kind: String) {
             val lane = screenLane(kind)
-            WorkManager.getInstance(context).cancelUniqueWork(unique(lane))
+            val wm = WorkManager.getInstance(context)
+            val works = wm.getWorkInfosForUniqueWork(unique(lane)).get()
+                .map { LaneWork(it.id, it.kind, it.state, WAITING_TAG in it.tags) }
+            val (cancel, requeue) = cancelPlan(kind, works)
+            for (w in cancel) wm.cancelWorkById(w.id!!).result.get()
+            when (requeue) {
+                MODE_BACKLOG -> waitAgain(context)
+                MODE_AUTO -> wm.enqueueUniqueWork(unique(lane), ExistingWorkPolicy.APPEND_OR_REPLACE, request("read", MODE_AUTO))
+            }
         }
 
         /** The work request of light [kind], starting after [delayMillis]. */

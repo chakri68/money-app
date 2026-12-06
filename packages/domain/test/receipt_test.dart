@@ -23,6 +23,21 @@ void main() {
       expect(receiptAmount('.5'), 50);
     });
 
+    test('fix wave M1: Indian forms, brackets, no wrapping', () {
+      expect(receiptAmount('1180/-'), 118000);
+      expect(receiptAmount('₹1,180/-'), 118000);
+      expect(receiptAmount('INR1180'), 118000);
+      expect(receiptAmount('Rs.1,180.50'), 118050);
+      expect(receiptAmount('rs 75'), 7500);
+      expect(receiptAmount('(-50)'), -5000, reason: 'brackets and a minus: taken off once');
+      expect(receiptAmount('(50)'), -5000);
+      // 184467440737095517 × 100 wraps to 84 in 64 bits: refused, never ₹0.84.
+      expect(receiptAmount(184467440737095517), isNull);
+      expect(receiptAmount(maxAbsMinor ~/ 100), maxAbsMinor);
+      expect(receiptAmount(maxAbsMinor ~/ 100 + 1), isNull);
+      expect(readReceiptAnswer('{"items":[{"name":"A","amount":184467440737095517}]}'), isNull);
+    });
+
     test('not amounts', () {
       expect(receiptAmount(null), isNull);
       expect(receiptAmount(''), isNull);
@@ -319,6 +334,36 @@ Here it is:
         () => splitByItems(r, 20000, participants: ['you'], assigned: [{'you'}]),
         throwsA(isA<ItemSplitRefused>()),
       );
+    });
+
+    test('fix wave M2: rounding paise are the owner\'s, never another person\'s', () {
+      // Three equal ₹100.01 items, ₹10.01 tax: exact parts are ₹103.34⅔ each.
+      final r = ReceiptReading(
+        items: [item('A', 10001), item('B', 10001), item('C', 10001)],
+        extras: const [ReceiptExtra(kind: ReceiptExtraKind.tax, amountMinor: 1001)],
+      );
+      final s = splitByItems(r, 31004, participants: ['you', 'x', 'y'], assigned: [{'you'}, {'x'}, {'y'}]);
+      expect(s.byPerson, {'you': 10336, 'x': 10334, 'y': 10334});
+      // An item shared without the owner: the others still get the floor.
+      final shared = ReceiptReading(items: [item('Cake', 10000)]);
+      final t = splitByItems(shared, 10000, participants: ['you', 'x', 'y', 'z'], assigned: [{'x', 'y', 'z'}]);
+      expect(t.byPerson, {'you': 1, 'x': 3333, 'y': 3333, 'z': 3333});
+      expect(t.itemsByPerson.values.fold(0, (a, b) => a + b), 10000);
+    });
+
+    test('a zero-amount item, and the owner alone', () {
+      final r = ReceiptReading(items: [item('Water', 0), item('Meal', 20000)]);
+      final s = splitByItems(r, 20000, participants: ['you', 'x'], assigned: [{'x'}, {'you'}]);
+      expect(s.byPerson, {'you': 20000, 'x': 0});
+      final alone = splitByItems(r, 20000, participants: ['you'], assigned: [{'you'}, {'you'}]);
+      expect(alone.byPerson, {'you': 20000});
+    });
+
+    test('an owner confirming rupees clears the currency mismatch', () {
+      final r = ReceiptReading(items: [item('A', 1000)], currency: 'Rupaye');
+      expect(checkReceipt(r, 1000).has(ReceiptIssueKind.currency), isTrue);
+      expect(checkReceipt(r.copyWith(currency: () => 'INR'), 1000).balanced, isTrue);
+      expect(ReceiptReading(items: [item('A', 1)], currency: 'Indian Rupee').inRupees, isTrue);
     });
 
     test('an item shared by several: equal parts, remainder to the first', () {

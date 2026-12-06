@@ -13,7 +13,6 @@ library;
 import 'dart:convert';
 
 import 'allocation.dart';
-import 'bill_split.dart';
 import 'money.dart';
 
 /// Rounding a check tolerates: one rupee (receipts round, readers drop a
@@ -140,7 +139,9 @@ final class ReceiptReading {
   /// Rupees: no currency said, or INR in any of its spellings.
   bool get inRupees {
     final c = currency?.trim().toLowerCase().replaceAll('.', '');
-    return c == null || c.isEmpty || const {'inr', '₹', 'rs', 'rupees', 'rupee'}.contains(c);
+    return c == null ||
+        c.isEmpty ||
+        const {'inr', '₹', 'rs', 'rupees', 'rupee', 'indian rupee', 'indian rupees', 'inr ₹', '₹ inr'}.contains(c);
   }
 
   ReceiptReading copyWith({
@@ -148,12 +149,13 @@ final class ReceiptReading {
     List<ReceiptExtra>? extras,
     int? Function()? subtotalMinor,
     int? Function()? totalMinor,
+    String? Function()? currency,
   }) => ReceiptReading(
     items: items ?? this.items,
     extras: extras ?? this.extras,
     subtotalMinor: subtotalMinor == null ? this.subtotalMinor : subtotalMinor(),
     totalMinor: totalMinor == null ? this.totalMinor : totalMinor(),
-    currency: currency,
+    currency: currency == null ? this.currency : currency(),
   );
 
   Map<String, Object?> toJson() => {
@@ -211,7 +213,8 @@ bool _listEq<T>(List<T> a, List<T> b) {
 /// text ("1,180.00", "₹ 1,180", "Rs.1180", "-50", "(50.00)"). Null when it is
 /// not an amount (empty, words, more than two decimals, out of range).
 int? receiptAmount(Object? v) {
-  if (v is int) return _inRange(v * 100);
+  // Guarded before multiplying: a huge int must not wrap into range.
+  if (v is int) return v.abs() > maxAbsMinor ~/ 100 ? null : v * 100;
   if (v is double) {
     if (!v.isFinite) return null;
     final fixed = v.toStringAsFixed(2);
@@ -222,15 +225,20 @@ int? receiptAmount(Object? v) {
   if (v is! String) return null;
   var s = v.trim();
   var negative = false;
+  var bracketed = false;
   if (s.startsWith('(') && s.endsWith(')')) {
-    negative = true;
+    bracketed = true;
     s = s.substring(1, s.length - 1).trim();
   }
-  s = s.replaceAll(RegExp(r'(?:₹|\bINR\b|\bRs\.?|[\s,])', caseSensitive: false), '');
+  // "₹1,180", "INR1180", "Rs.1180", "1180/-" (Indian receipts' "only").
+  s = s.replaceAll(RegExp(r'/-$'), '');
+  s = s.replaceAll(RegExp(r'(?:₹|INR|Rs\.?|[\s,])', caseSensitive: false), '');
   if (s.startsWith('-') || s.startsWith('−')) {
-    negative = !negative;
+    negative = true;
     s = s.substring(1);
   }
+  // "(50)" and "(-50)" are both taken off: the sign is said once.
+  negative = negative || bracketed;
   final m = RegExp(r'^(\d{1,13})(?:\.(\d{1,2}))?$').firstMatch(s) ?? RegExp(r'^()\.(\d{1,2})$').firstMatch(s);
   if (m == null) return null;
   final whole = m.group(1)!.isEmpty ? 0 : int.parse(m.group(1)!);
@@ -466,12 +474,15 @@ class ItemSplitRefused implements Exception {
 }
 
 /// Splits a payment of [paymentMinor] by the items of [r]: item i goes to
-/// [assigned][i] (participant keys, equal parts between several, the
-/// remainder paise by [participants] order), every extra and the rounding
-/// in proportion to each person's items (largest remainder, so the parts
-/// add up to the payment exactly). Throws [ItemSplitRefused] when the
-/// reading is not balanced ([checkReceipt]), an item has nobody, or a
-/// part would be negative.
+/// [assigned][i] (participant keys, equal parts between several), and
+/// every extra and the rounding in proportion to each person's items, so
+/// each person's exact part is `payment × their items ÷ all items`. The
+/// owner, [participants].first, paid: every other person pays the floor of
+/// their exact part and the owner the rest (the manual-split rule: the
+/// owner never asks anyone for a rounding paisa). The parts add up to the
+/// payment exactly. Throws [ItemSplitRefused] when the reading is not
+/// balanced ([checkReceipt]), an item has nobody, or a part would be
+/// negative.
 ItemShares splitByItems(
   ReceiptReading r,
   int paymentMinor, {
@@ -480,44 +491,51 @@ ItemShares splitByItems(
 }) {
   final check = checkReceipt(r, paymentMinor);
   if (!check.balanced) throw const ItemSplitRefused('the receipt does not add up');
+  if (participants.isEmpty || participants.toSet().length != participants.length) {
+    throw const ItemSplitRefused('participants');
+  }
   if (assigned.length != r.items.length) throw const ItemSplitRefused('every item needs someone');
   for (final (i, who) in assigned.indexed) {
     if (who.isEmpty) throw ItemSplitRefused('item $i has nobody');
     if (!who.every(participants.contains)) throw ItemSplitRefused('item $i: unknown person');
   }
-  if (r.itemsMinor <= 0) throw const ItemSplitRefused('the items come to nothing');
-  final bill = Bill(
-    participants: participants,
-    lines: [
-      for (final (i, item) in r.items.indexed)
-        BillLine(id: 'item$i', amountMinor: item.amountMinor, weights: {for (final p in assigned[i]) p: 1}),
-    ],
-    adjustments: [
-      for (final x in r.extras)
-        if (x.amountMinor != 0) BillAdjustment(kind: _kindOf(x.kind), amountMinor: x.amountMinor, label: x.kind.name),
-      if (check.roundingMinor != 0)
-        BillAdjustment(kind: AdjustmentKind.roundOff, amountMinor: check.roundingMinor, label: 'rounding'),
-    ],
-  );
-  final SplitResult result;
-  try {
-    result = splitBill(bill, paidTotalMinor: paymentMinor);
-  } on InvalidBill catch (e) {
-    throw ItemSplitRefused(e.message);
+  final itemsSum = r.itemsMinor;
+  if (itemsSum <= 0) throw const ItemSplitRefused('the items come to nothing');
+  // Each person's items exactly, as a fraction over the lcm of the item
+  // group sizes: itemsTimesL[p] / l.
+  var l = BigInt.one;
+  for (final a in assigned) {
+    final n = BigInt.from(a.length);
+    l = l * n ~/ l.gcd(n);
   }
-  if (result.mismatchMinor != 0) throw const ItemSplitRefused('the parts do not add up to the payment');
-  final by = {for (final p in participants) p: result.shareOf(p)};
-  if (by.values.any((v) => v < 0)) throw const ItemSplitRefused('a part would be negative');
-  return ItemShares(by, {for (final p in participants) p: result.shares[p]!.itemsMinor});
+  final itemsTimesL = {for (final p in participants) p: BigInt.zero};
+  for (final (i, item) in r.items.indexed) {
+    final each = BigInt.from(item.amountMinor) * l ~/ BigInt.from(assigned[i].length);
+    for (final p in assigned[i]) {
+      itemsTimesL[p] = itemsTimesL[p]! + each;
+    }
+  }
+  final owner = participants.first;
+  final payment = BigInt.from(paymentMinor);
+  final total = BigInt.from(itemsSum) * l;
+  final by = <String, int>{};
+  final items = <String, int>{};
+  var others = 0;
+  var othersItems = 0;
+  for (final p in participants.skip(1)) {
+    // Floors: the owner gets what is left.
+    by[p] = (payment * itemsTimesL[p]! ~/ total).toInt();
+    items[p] = (itemsTimesL[p]! ~/ l).toInt();
+    others += by[p]!;
+    othersItems += items[p]!;
+  }
+  final ownerPart = paymentMinor - others;
+  if (ownerPart < 0 || by.values.any((v) => v < 0)) throw const ItemSplitRefused('a part would be negative');
+  return ItemShares(
+    {owner: ownerPart, for (final p in participants.skip(1)) p: by[p]!},
+    {owner: itemsSum - othersItems, for (final p in participants.skip(1)) p: items[p]!},
+  );
 }
-
-AdjustmentKind _kindOf(ReceiptExtraKind k) => switch (k) {
-  ReceiptExtraKind.tax => AdjustmentKind.tax,
-  ReceiptExtraKind.service => AdjustmentKind.serviceCharge,
-  ReceiptExtraKind.tip => AdjustmentKind.tip,
-  ReceiptExtraKind.discount => AdjustmentKind.discount,
-  ReceiptExtraKind.other => AdjustmentKind.other,
-};
 
 /// Equal parts of [amountMinor] between [n] (the remainder paise to the
 /// first ones), for showing what an item costs each.

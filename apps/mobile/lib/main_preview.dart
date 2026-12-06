@@ -300,7 +300,7 @@ class _PreviewAppState extends State<PreviewApp> {
         // Split by items (F2) on the first sample payment's food bill.
         final txn = data.txns.first;
         final r = await _receipts.receipts(txn.id!);
-        await seedSampleItemSplits(_items, what, txnId: txn.id!, hash: r.attached.first.hash);
+        await seedSampleItemSplits(_items, what, txnId: txn.id!, hash: r.attached.first.hash, split: txn.split);
         if (!context.mounted) return;
         unawaited(
           showItemSplit(

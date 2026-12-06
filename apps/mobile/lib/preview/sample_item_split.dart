@@ -4,6 +4,7 @@ import 'package:money_domain/money_domain.dart';
 
 import '../app/item_split.dart';
 import '../app/kv.dart';
+import '../app/snapshot.dart' show TxnSplit;
 
 /// The sample food bill's reading (the made-up "Sample Kitchen" drawn by
 /// `SampleReceipts`): it adds up to the sample payment, ₹648.
@@ -73,10 +74,16 @@ class SampleReceiptReadJob implements ReceiptReadJob {
 }
 
 /// The preview's item splits for `?open=` [open]: `itemsplit` (the bill
-/// read, two items given out), `itemsplit-summary` (all given out),
+/// read, two items given out, the split since changed by hand), `itemsplit-summary` (all given out),
 /// `itemsplit-mismatch` (read badly), `itemsplit-reading` (still reading);
 /// otherwise nothing saved and a sample job that reads in two seconds.
-Future<void> seedSampleItemSplits(ItemSplits items, String? open, {required String txnId, required String hash}) async {
+Future<void> seedSampleItemSplits(
+  ItemSplits items,
+  String? open, {
+  required String txnId,
+  required String hash,
+  TxnSplit? split,
+}) async {
   final at = DateTime(2026, 12, 7, 20);
   switch (open) {
     case 'itemsplit' || 'itemsplit-summary':
@@ -98,6 +105,9 @@ Future<void> seedSampleItemSplits(ItemSplits items, String? open, {required Stri
             if (all) {'you', 'n:asha', 'n:ravi'} else <String>{},
           ],
           at: at,
+          // Saved by these items (the summary screenshot shows no notice);
+          // `itemsplit` shows the one for a split changed by hand.
+          split: all ? splitFingerprint(split) : 'changed',
         ),
       );
     case 'itemsplit-mismatch':

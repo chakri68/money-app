@@ -10,6 +10,7 @@ import 'package:money_app/app/backup/backup_state.dart';
 import 'package:money_app/app/item_split.dart';
 import 'package:money_app/app/kv.dart';
 import 'package:money_app/app/receipts.dart';
+import 'package:money_app/app/snapshot.dart' show SplitShare, TxnSplit;
 import 'package:money_app/capture/capture_api.dart';
 import 'package:money_app/capture/receipt_read_job.dart';
 import 'package:money_domain/money_domain.dart';
@@ -251,15 +252,84 @@ void main() {
       expect(await items.read('t1', _receipt), ReadStart.unavailable);
     });
 
-    test('stop: saved as stopped and the job cancelled; a job ending leaves nothing waiting', () async {
+    test('stop while the receipt job runs it: saved as stopped and the job cancelled', () async {
       await items.read('t1', _receipt);
       await items.stop('aa11');
       expect((await items.reading('aa11'))!.status, ReceiptReadStatus.stopped);
       expect(job.cancels, 1);
-      await items.read('t1', _receipt, again: true);
+    });
+
+    test('fix wave I1: stop while waiting behind an SMS read never cancels the lane', () async {
+      job.busy = true;
+      expect(await items.read('t1', _receipt), ReadStart.busy);
+      await items.stop('aa11');
+      expect((await items.reading('aa11'))!.status, ReceiptReadStatus.stopped);
+      expect(job.cancels, 0, reason: 'the running job is the SMS read');
+    });
+
+    test('fix wave I1: stopping one receipt while another waits for the run leaves the run alone', () async {
+      await items.read('t1', _receipt);
+      await items.read('t2', const ReceiptRef(hash: 'bb22', mime: 'image/jpeg', size: 1));
+      await items.stop('bb22');
+      expect(job.cancels, 0);
+      expect((await items.reading('aa11'))!.status, ReceiptReadStatus.waiting);
+    });
+
+    test('fix wave I2: a job ending stops what its run saw, and reads what was asked for after it began', () async {
+      var now = DateTime(2026, 12, 7, 10);
+      items = ItemSplits(store: kv, job: job, clock: () => now);
+      await items.read('t1', _receipt);
+      // The run begins, then a second receipt is asked for while it reads.
+      await items.readings.markRun(DateTime(2026, 12, 7, 10, 0, 1));
+      now = DateTime(2026, 12, 7, 10, 0, 5);
+      const second = ReceiptRef(hash: 'bb22', mime: 'image/jpeg', size: 1);
+      job.busy = true;
+      expect(await items.read('t2', second), ReadStart.busy);
+      job.busy = false;
+      job.isRunning = false;
+      final starts = job.starts;
+      await items.jobEnded();
+      expect((await items.reading('aa11'))!.status, ReceiptReadStatus.stopped, reason: 'seen by the run, left waiting');
+      expect((await items.reading('bb22'))!.status, ReceiptReadStatus.waiting, reason: 'asked for after the run began');
+      expect(job.starts, starts + 1, reason: 'a new run reads it');
+      // Its run ends too without reading it (the engine failed): not restarted forever.
       job.isRunning = false;
       await items.jobEnded();
-      expect((await items.reading('aa11'))!.status, ReceiptReadStatus.stopped);
+      expect((await items.reading('bb22'))!.status, ReceiptReadStatus.stopped);
+    });
+
+    test('a deleted split forgets its items', () async {
+      await items.keep(
+        't1',
+        ItemSplitRecord(
+          receiptHash: 'aa11',
+          paymentMinor: 1,
+          reading: readReceiptAnswer(_answer)!,
+          people: const [],
+          assigned: const [{'you'}, {'you'}],
+          at: DateTime(2026),
+        ),
+      );
+      await items.forget('t1');
+      expect(await items.assignment('t1'), isNull);
+    });
+
+    test('fix wave I3: the split fingerprint is your part and each person\'s, in any order', () {
+      const a = TxnSplit(
+        totalMinor: 1000,
+        method: SplitMethod.amounts,
+        yourMinor: 400,
+        shares: [SplitShare('Asha', 300, personId: 3), SplitShare('Ravi', 300)],
+      );
+      const b = TxnSplit(
+        totalMinor: 1000,
+        method: SplitMethod.amounts,
+        yourMinor: 400,
+        shares: [SplitShare('ravi', 300), SplitShare('Asha', 300, personId: 3)],
+      );
+      expect(splitFingerprint(a), 'you=400|n:ravi=300|p3=300');
+      expect(splitFingerprint(b), splitFingerprint(a));
+      expect(splitFingerprint(null), isNull);
     });
   });
 
@@ -358,6 +428,53 @@ void main() {
       await log().save(ReceiptRead.waiting(txn, const ReceiptRef(hash: 'missing', mime: 'image/jpeg', size: 1), clock()));
       await runReceiptReadJob(api, ledger: ledger, clock: clock, look: (_, _, _) async => throw StateError('not asked'));
       expect((await log().of('missing'))!.problem, ReceiptReadProblem.unreadable);
+    });
+
+    test('fix wave I2: a receipt asked for during the run is read by it', () async {
+      await wait();
+      final other = Uint8List.fromList(utf8.encode('SYNTHETIC-RECEIPT-TWO ${'y' * 200}'));
+      final blob = await BlobStore(ledger, blobDirectory(dir.path), clock: clock).put(other, mime: 'image/jpeg');
+      await ledger.attach(txn, blob.hash);
+      var looks = 0;
+      await runReceiptReadJob(
+        api,
+        ledger: ledger,
+        clock: clock,
+        look: (_, _, _) async {
+          if (looks++ == 0) {
+            await log().save(
+              ReceiptRead.waiting(txn, ReceiptRef(hash: blob.hash, mime: 'image/jpeg', size: 1), clock().add(const Duration(seconds: 3))),
+            );
+          }
+          return const ReceiptLook(raw: _answer, model: true);
+        },
+      );
+      expect(looks, 2);
+      expect((await log().of(blob.hash))!.status, ReceiptReadStatus.done);
+      expect((await log().of(hash))!.status, ReceiptReadStatus.done);
+      expect(await log().lastRun(), clock());
+    });
+
+    test('fix wave I5: a run cut twice goes to text recognition, then fails clearly; the lane is let go', () async {
+      await wait();
+      final modes = <String>[];
+      Future<ReceiptLook> look(Uint8List b, String m, String mode) async {
+        modes.add(mode);
+        // The process dies mid-read (seen by the job as stopped).
+        api.cancelled = true;
+        return const ReceiptLook(raw: _answer, model: true);
+      }
+
+      await runReceiptReadJob(api, ledger: ledger, clock: clock, look: look);
+      api.cancelled = false;
+      expect((await log().of(hash))!.attempts, 1);
+      await runReceiptReadJob(api, ledger: ledger, clock: clock, look: look);
+      api.cancelled = false;
+      expect(modes, ['auto', 'text'], reason: 'the second attempt skips the model looking');
+      await runReceiptReadJob(api, ledger: ledger, clock: clock, look: look);
+      expect(modes, hasLength(2), reason: 'no third attempt');
+      final r = (await log().of(hash))!;
+      expect((r.status, r.problem), (ReceiptReadStatus.failed, ReceiptReadProblem.tooHard));
     });
 
     test('nothing waiting: nothing done', () async {

@@ -28,8 +28,13 @@ class DeviceReceiptReadJob implements ReceiptReadJob {
   @override
   Future<bool> start() => jobs.start(receiptReadJob);
 
+  /// Only the receipt job: never the SMS read that may hold the lane (and
+  /// Kotlin cancels by kind, so a read chained after it is queued again).
   @override
-  Future<void> cancel() => jobs.cancel(receiptReadJob);
+  Future<void> cancel() async {
+    await jobs.reload();
+    if (jobs.runningKind(receiptReadJob)) await jobs.cancel(receiptReadJob);
+  }
 
   @override
   Future<bool> running() async {
@@ -39,10 +44,15 @@ class DeviceReceiptReadJob implements ReceiptReadJob {
 }
 
 /// The job's body: each waiting receipt, oldest first, read and saved as
-/// it goes (resumable: a run cut before saving leaves it waiting, and the
-/// next run reads it again; a receipt the owner stopped meanwhile keeps
-/// "stopped"). [look], [text] and [propose] stand in for Kotlin and the
-/// model in tests.
+/// it goes, then any asked for meanwhile, until none is left (a second
+/// receipt asked for during a run is read by it, not stopped when it
+/// ends). Resumable: a run cut before saving leaves the reading waiting
+/// and the next run reads it again, but each attempt is saved first: the
+/// second is by text recognition only and a third is not made
+/// ([receiptMaxAttempts]: a receipt the process does not survive never
+/// holds the model lane for good). A receipt the owner stopped meanwhile
+/// keeps "stopped". [look] and [propose] stand in for Kotlin and the model
+/// in tests.
 Future<void> runReceiptReadJob(
   CaptureApi api, {
   LedgerStore? ledger,
@@ -51,8 +61,8 @@ Future<void> runReceiptReadJob(
   Future<String> Function(String system, String message)? propose,
 }) async {
   final log = ReceiptReadLog(CaptureKeyValueStore(api));
-  final waiting = await log.waiting();
-  if (waiting.isEmpty) return;
+  if ((await log.waiting()).isEmpty) return;
+  await log.markRun(clock());
   final see =
       look ??
       (bytes, mime, mode) async {
@@ -66,28 +76,47 @@ Future<void> runReceiptReadJob(
         return ReceiptLook(raw: r.raw, text: r.text, model: r.model);
       };
   final ask = propose ?? (system, message) async => (await api.llmPropose(system, message)).raw;
-  for (final (i, w) in waiting.indexed) {
-    if (await _stopped(api)) return;
-    await _quietly(() => api.jobProgress(i, waiting.length));
-    final content = await _content(api, ledger, w.hash);
-    final ReceiptRead next;
-    if (content == null) {
-      next = w.failed(ReceiptReadProblem.unreadable, clock());
-    } else {
-      next = await readReceiptWith(
-        w,
-        look: () => see(content.bytes, content.mime, 'auto'),
-        text: () => see(content.bytes, content.mime, 'text'),
-        propose: ask,
-        clock: clock,
-      );
+  final tried = <String>{};
+  var done = 0;
+  while (true) {
+    final waiting = [
+      for (final w in await log.waiting())
+        if (!tried.contains('${w.hash}@${w.at.millisecondsSinceEpoch}')) w,
+    ];
+    if (waiting.isEmpty) break;
+    for (final w in waiting) {
+      tried.add('${w.hash}@${w.at.millisecondsSinceEpoch}');
+      if (await _stopped(api)) return;
+      await _quietly(() => api.jobProgress(done, done + waiting.length));
+      done++;
+      if (w.attempts >= receiptMaxAttempts) {
+        await log.replace(w, w.failed(ReceiptReadProblem.tooHard, clock()));
+        continue;
+      }
+      final attempt = w.attempt();
+      if (!await log.replace(w, attempt)) continue;
+      final content = await _content(api, ledger, w.hash);
+      final ReceiptRead next;
+      if (content == null) {
+        next = attempt.failed(ReceiptReadProblem.unreadable, clock());
+      } else {
+        // A first attempt the process did not survive: text only this time.
+        final mode = attempt.attempts >= receiptMaxAttempts ? 'text' : 'auto';
+        next = await readReceiptWith(
+          attempt,
+          look: () => see(content.bytes, content.mime, mode),
+          text: () => see(content.bytes, content.mime, 'text'),
+          propose: ask,
+          clock: clock,
+        );
+      }
+      // Stopped while the model read: nothing saved (read again next time,
+      // unless the owner's stop already says so).
+      if (await _stopped(api)) return;
+      if (!await log.replace(attempt, next)) debugPrint('Receipt read: changed meanwhile; this reading is dropped');
     }
-    // Stopped while the model read: nothing saved (read again next time,
-    // unless the owner's stop already says so).
-    if (await _stopped(api)) return;
-    if (!await log.replace(w, next)) debugPrint('Receipt read: changed meanwhile; this reading is dropped');
   }
-  await _quietly(() => api.jobProgress(waiting.length, waiting.length));
+  await _quietly(() => api.jobProgress(done, done));
 }
 
 /// A receipt's bytes and type from the blob store; null when it cannot be

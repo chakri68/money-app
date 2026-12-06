@@ -18,6 +18,7 @@ import 'package:money_domain/money_domain.dart';
 
 import 'kv.dart';
 import 'receipts.dart';
+import 'snapshot.dart' show TxnSplit;
 
 /// The model's instructions for a receipt it sees (the photo, or a PDF's
 /// pages; long receipts in overlapping parts).
@@ -47,6 +48,12 @@ Rules:
 - discount: the amount taken off, if written.
 - Never add, guess or work out a line or an amount. Leave out payment lines (cash, card, UPI, change, balance).''';
 
+/// Attempts at one reading: the first as usual (the model looks when it
+/// can), the second by text recognition only (a look the process did not
+/// survive, say out of memory, is not repeated), then it fails
+/// ([ReceiptReadProblem.tooHard]) so the model lane is never held by it.
+const receiptMaxAttempts = 2;
+
 /// The longest text given to the model (Kotlin's `llmPropose` limit, less
 /// room).
 const receiptTextLimit = 3900;
@@ -73,6 +80,7 @@ enum ReceiptReadProblem {
   noText('No text could be found on the receipt. Enter the items yourself.'),
   unusable("The receipt couldn't be read into items. Enter them yourself."),
   unreadable("The receipt's file couldn't be read."),
+  tooHard("This receipt couldn't be read after two tries. Enter the items yourself, or read it again."),
   failed("Reading the receipt didn't work. Try again, or enter the items yourself.");
 
   const ReceiptReadProblem(this.message);
@@ -91,6 +99,7 @@ final class ReceiptRead {
     this.reading,
     this.via,
     this.problem,
+    this.attempts = 0,
   });
 
   factory ReceiptRead.waiting(String txnId, ReceiptRef receipt, DateTime at) =>
@@ -107,6 +116,15 @@ final class ReceiptRead {
   final ReceiptReadVia? via;
   final ReceiptReadProblem? problem;
 
+  /// Runs that started reading it (saved before each one): a run the
+  /// process did not survive is not tried the same way forever
+  /// ([receiptMaxAttempts]).
+  final int attempts;
+
+  /// The next attempt, saved before Kotlin is called.
+  ReceiptRead attempt() =>
+      ReceiptRead(hash: hash, txnId: txnId, status: status, at: at, attempts: attempts + 1);
+
   ReceiptRead done(ReceiptReading reading, ReceiptReadVia via, DateTime at) =>
       ReceiptRead(hash: hash, txnId: txnId, status: ReceiptReadStatus.done, at: at, reading: reading, via: via);
   ReceiptRead failed(ReceiptReadProblem problem, DateTime at) =>
@@ -120,6 +138,7 @@ final class ReceiptRead {
     'reading': ?reading?.toJson(),
     'via': ?via?.name,
     'problem': ?problem?.name,
+    if (attempts > 0) 'attempts': attempts,
   };
 
   static ReceiptRead? fromJson(String hash, Object? j) {
@@ -144,6 +163,10 @@ final class ReceiptRead {
       reading: reading,
       via: via is String ? ReceiptReadVia.values.asNameMap()[via] : null,
       problem: problem is String ? ReceiptReadProblem.values.asNameMap()[problem] ?? ReceiptReadProblem.failed : null,
+      attempts: switch (j['attempts']) {
+        final int n when n >= 0 => n,
+        _ => 0,
+      },
     );
   }
 
@@ -156,9 +179,10 @@ final class ReceiptRead {
       other.at == at &&
       other.reading == reading &&
       other.via == via &&
-      other.problem == problem;
+      other.problem == problem &&
+      other.attempts == attempts;
   @override
-  int get hashCode => Object.hash(hash, txnId, status, at, reading, via, problem);
+  int get hashCode => Object.hash(hash, txnId, status, at, reading, via, problem, attempts);
   @override
   String toString() => 'ReceiptRead(${status.name})';
 }
@@ -172,6 +196,23 @@ class ReceiptReadLog {
   final KeyValueStore store;
 
   static const prefix = 'receiptRead:';
+
+  /// When the reading job's last run began (a reading saved before it and
+  /// still waiting when it ended was cut or stopped; a newer one was not
+  /// seen by it and is read next).
+  static const runKey = 'receiptRead:run';
+
+  Future<void> markRun(DateTime at) => store.write(runKey, jsonEncode({'at': at.millisecondsSinceEpoch}));
+
+  Future<DateTime?> lastRun() async {
+    final raw = (await store.read(runKey))[runKey];
+    try {
+      final at = raw == null ? null : (jsonDecode(raw) as Map)['at'];
+      return at is int ? DateTime.fromMillisecondsSinceEpoch(at) : null;
+    } on Object {
+      return null;
+    }
+  }
 
   Future<String?> _raw(String hash) async => (await store.read('$prefix$hash'))['$prefix$hash'];
 
@@ -189,6 +230,7 @@ class ReceiptReadLog {
   Future<List<ReceiptRead>> waiting() async {
     final out = <ReceiptRead>[];
     for (final e in (await store.read(prefix)).entries) {
+      if (e.key == runKey) continue;
       try {
         final r = ReceiptRead.fromJson(e.key.substring(prefix.length), jsonDecode(e.value));
         if (r != null && r.status == ReceiptReadStatus.waiting) out.add(r);
@@ -315,6 +357,7 @@ final class ItemSplitRecord {
     required this.people,
     required this.assigned,
     required this.at,
+    this.split,
   });
 
   final String receiptHash;
@@ -324,7 +367,12 @@ final class ItemSplitRecord {
   final List<Set<String>> assigned;
   final DateTime at;
 
+  /// The split it saved ([splitFingerprint]): a payment whose split differs
+  /// now was changed by hand since (or deleted).
+  final String? split;
+
   Map<String, Object?> toJson() => {
+    'split': ?split,
     'receipt': receiptHash,
     'payment': paymentMinor,
     'reading': reading.toJson(),
@@ -357,8 +405,20 @@ final class ItemSplitRecord {
         for (final a in assigned) {if (a is List) ...a.whereType<String>()},
       ],
       at: DateTime.fromMillisecondsSinceEpoch(at),
+      split: j['split'] is String ? j['split'] as String : null,
     );
   }
+}
+
+/// A split as the item split compares it: your part and each other
+/// person's (by [ItemPerson.key]) with their amount, sorted. Null: no split.
+String? splitFingerprint(TxnSplit? split) {
+  if (split == null) return null;
+  final parts = [
+    for (final x in split.shares)
+      '${(x.personId != null ? ItemPerson(x.name, personId: x.personId) : ItemPerson(x.name)).key}=${x.amountMinor}',
+  ]..sort();
+  return ['you=${split.yourMinor}', ...parts].join('|');
 }
 
 /// The items split per payment (`itemSplit:<txn id>`), in the shared
@@ -455,31 +515,56 @@ class ItemSplits extends ChangeNotifier {
     }
   }
 
-  /// The owner stopped reading [hash]: saved as stopped, the job stopped.
+  /// The owner stopped reading [hash] (Stop, or "Enter items yourself"):
+  /// saved as stopped. The job is cancelled only when it is the receipt job
+  /// that runs and no other receipt waits for it: never an SMS read that
+  /// holds the model while this receipt waited (the run reading another
+  /// receipt drops this one's answer: its record is no longer waiting).
   Future<void> stop(String hash) async {
     final r = await readings.of(hash);
     if (r != null && r.status == ReceiptReadStatus.waiting) await readings.replace(r, r.stopped(clock()));
+    final j = job;
     try {
-      await job?.cancel();
+      if (j != null && (await readings.waiting()).isEmpty && await j.running()) await j.cancel();
     } on Object catch (e) {
       debugPrint('Receipt read: job not stopped: ${e.runtimeType}');
     }
     notifyListeners();
   }
 
-  /// The reading job ended (finished, stopped from its notification, or
-  /// its engine failed): what is still waiting and not running is stopped,
-  /// so the sheet leaves "Reading…".
+  /// The reading job ended (finished, stopped from its notification, or its
+  /// engine failed): a reading it saw and left waiting is stopped, so the
+  /// sheet leaves "Reading…"; one asked for after the run began is read by
+  /// a new run.
   Future<void> jobEnded() async {
     try {
       if (!await (job?.running() ?? Future.value(false))) {
+        final run = await readings.lastRun();
+        var fresh = false;
         for (final r in await readings.waiting()) {
-          await readings.replace(r, r.stopped(clock()));
+          final key = '${r.hash}@${r.at.millisecondsSinceEpoch}';
+          // Seen by the run, or already started again once after a run
+          // ended (a job whose engine keeps failing is not restarted forever).
+          if ((run != null && r.at.isBefore(run)) || !_restarted.add(key)) {
+            await readings.replace(r, r.stopped(clock()));
+          } else {
+            fresh = true;
+          }
         }
+        if (fresh) await resume();
       }
     } on Object catch (e) {
       debugPrint('Receipt read: job end not saved: ${e.runtimeType}');
     }
+    notifyListeners();
+  }
+
+  /// Readings started again after a run ended (once each).
+  final _restarted = <String>{};
+
+  /// The split of [txnId] was deleted: its items go too.
+  Future<void> forget(String txnId) async {
+    await saved.remove(txnId);
     notifyListeners();
   }
 

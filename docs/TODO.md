@@ -34,7 +34,7 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   asked (`askClockSkew`), so a second payment to that shop within 15 minutes never gets a quick
   label. Exact fix: store which payment ask once asked about and cover only payments up to it
   (storage change).
-- **Performance pass, after the UI redesign** (owner, 2026-12-06): random stutters and lags on
+- **Performance pass, after the UI redesign** (owner, 2026-12-06). PERF-1 done and reviewed (`19a7a7e`, `f6e69f6`, `c0c2e82`, `db657a2`): snapshot/settings/queue work on a worker isolate with fallback, hidden tabs idle, lazy Activity, Kotlin binder calls off the main thread, `MoneyPerf` telemetry in profile builds. Next: measure on the phone (`adb logcat -s MoneyPerf`; compare `jank16`/`total_p90`), then the frosted bars and privacy blur if raster time stays high. Original scope: random stutters and lags on
   the phone. Profile on the Pixel 8 in profile mode (frame build/raster times, jank per screen:
   launch, tab switches, Activity scroll, sheets, Overview chart, Ask); make sure nothing heavy runs
   on the UI isolate (DB reads/decoding, snapshot building, JSON, regex/format parsing, model

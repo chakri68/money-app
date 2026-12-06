@@ -584,16 +584,18 @@ final class LedgerStore {
     )..where((e) => e.txnId.isIn(ids) & e.removedAt.isNull())).get()) {
       (readers[e.txnId] ??= {}).add(e.reader);
       if (manualEntryId(e.messageId) case final id?) entryOf[id] = e.txnId;
-      final (m, c) = _displayOf(e.observation);
+      // One decode per reading (PERF-1): the display names and the marks.
+      final facts = _EvidenceFacts.of(e.observation);
+      final (m, c) = (facts.merchant, facts.category);
       final rank = _readerRank(e.reader);
       if (m != null && (merchants[e.txnId]?.$1 ?? -1) < rank) merchants[e.txnId] = (rank, m);
       if (c != null && (categories[e.txnId]?.$1 ?? -1) < rank) categories[e.txnId] = (rank, c);
-      if (_viaMandate(e.observation)) mandates.add(e.txnId);
-      if (_railOf(e.observation) case final r?) {
+      if (facts.mandate) mandates.add(e.txnId);
+      if (facts.rail case final r?) {
         // UPI over another rail over a bank account (the enum's order).
         if (rails[e.txnId] == null || r.index < rails[e.txnId]!.index) rails[e.txnId] = r;
       }
-      if (_cardPaymentOf(e.observation) case final c?) {
+      if (facts.cardPayment case final c?) {
         // A reading that names the card wins over one that does not.
         if (cardPayments[e.txnId]?.card == null) cardPayments[e.txnId] = c;
       }
@@ -2500,17 +2502,6 @@ final class _WorkingSet {
   }
 }
 
-/// A stored reading's card payment mark (`Observation.cardPayment`, T11); a
-/// cheap look before decoding: only readings marked carry the key.
-CardPayment? _cardPaymentOf(String json) {
-  if (!json.contains('"cardPayment"')) return null;
-  try {
-    return CardPayment.fromJson((jsonDecode(json) as Map<String, Object?>)['cardPayment']);
-  } on FormatException {
-    return null;
-  }
-}
-
 CardBill? _billOf(String json) {
   try {
     return CardBill.fromJson((jsonDecode(json) as Map<String, Object?>)['bill']);
@@ -2528,26 +2519,43 @@ String? _institutionOf(String json) {
   }
 }
 
-/// A stored reading's `mandate` flag (`Observation.viaMandate`); a cheap
-/// look before decoding: only readings marked carry the key.
-bool _viaMandate(String json) {
-  if (!json.contains('"mandate"')) return false;
-  try {
-    return (jsonDecode(json) as Map<String, Object?>)['mandate'] == true;
-  } on FormatException {
-    return false;
-  }
-}
+/// What `postedBetween` takes from one stored reading, from a single
+/// `jsonDecode` (it used to decode the same JSON up to four times per
+/// evidence row, on the screens' isolate): [_displayOf]'s names, and the
+/// `mandate` flag (`Observation.viaMandate`), `rail` (`Observation.rail`)
+/// and card payment mark (`Observation.cardPayment`, T11) as stored.
+final class _EvidenceFacts {
+  const _EvidenceFacts({this.merchant, this.category, this.mandate = false, this.rail, this.cardPayment});
+  final String? merchant;
+  final String? category;
+  final bool mandate;
+  final PayRail? rail;
+  final CardPayment? cardPayment;
 
-/// A stored reading's `rail` (`Observation.rail`); a cheap look before
-/// decoding: only readings marked carry the key.
-PayRail? _railOf(String json) {
-  if (!json.contains('"rail"')) return null;
-  try {
-    final v = (jsonDecode(json) as Map<String, Object?>)['rail'];
-    return PayRail.values.where((r) => r.name == v).firstOrNull;
-  } on FormatException {
-    return null;
+  static _EvidenceFacts of(String json) {
+    final Map<String, Object?> j;
+    try {
+      j = jsonDecode(json) as Map<String, Object?>;
+    } on FormatException {
+      return const _EvidenceFacts();
+    }
+    String? text(Object? v) => v is String && v.trim().isNotEmpty ? v.trim() : null;
+    CardPayment? card;
+    if (j.containsKey('cardPayment')) {
+      try {
+        card = CardPayment.fromJson(j['cardPayment']);
+      } on FormatException {
+        card = null;
+      }
+    }
+    final rail = j['rail'];
+    return _EvidenceFacts(
+      merchant: text(j['merchantSuggestion']),
+      category: text(j['categorySuggestion']),
+      mandate: j['mandate'] == true,
+      rail: PayRail.values.where((r) => r.name == rail).firstOrNull,
+      cardPayment: card,
+    );
   }
 }
 

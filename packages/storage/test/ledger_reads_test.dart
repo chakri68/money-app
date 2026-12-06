@@ -77,6 +77,20 @@ void main() {
       expect([for (final p in all) (p.txn.amountMinor, p.mandate)], [(700, false), (19900, true)]);
     });
 
+    test("a transaction's rail: UPI over another rail, from any live reading (one decode each, PERF-1)", () async {
+      Observation on(Observation o, PayRail? rail) => Observation.fromJson({...o.toJson(), 'rail': ?rail?.name});
+      await rec('sms:1', on(reading(parser: genericParserId, reference: 'R1', at: h(0)), PayRail.other));
+      await rec('sms:2', on(reading(parser: 'ai:g', reference: 'R1', at: h(0)), PayRail.upi));
+      await rec('sms:3', on(reading(amount: 700, at: h(2)), PayRail.other));
+      await rec('sms:4', on(reading(amount: 800, at: h(3)), null));
+      final all = await store.postedBetween();
+      expect([for (final p in all) (p.txn.amountMinor, p.rail, p.mandate, p.cardPayment)], [
+        (800, null, false, null),
+        (700, PayRail.other, false, null),
+        (50000, PayRail.upi, false, null),
+      ]);
+    });
+
     test('a voided transaction is not listed; a removed reader is not either', () async {
       await rec('sms:1', reading(amount: 100, at: h(0)));
       // The same message re-read as a failed payment: its txn has no live evidence.

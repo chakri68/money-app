@@ -16,6 +16,10 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   (`da8e9da`, `914f622`, `92fb0fd`). Next: UI-3 sheets (payment, add, Ask), Spaces, Review,
   Settings, shared `Surface` borders; then phone check with real data (shortcut icons at night,
   themed icon weight).
+- **T21 quick labels for any payment left as "Other"** (owner, 2026-12-06): the quick-label
+  notification (T20) also for card/wallet/any-source spends whose category is still Other after
+  the model and payee memory; buttons: top 2 quick labels + "Other…" opening the category picker
+  for that payment. Next after the UI-3b fix wave.
 - **Performance pass, after the UI redesign** (owner, 2026-12-06): random stutters and lags on
   the phone. Profile on the Pixel 8 in profile mode (frame build/raster times, jank per screen:
   launch, tab switches, Activity scroll, sheets, Overview chart, Ask); make sure nothing heavy runs

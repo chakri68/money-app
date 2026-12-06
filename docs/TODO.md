@@ -11,6 +11,19 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   `git stash` as "T19 receipts WIP (stopped 2026-12-04, unreviewed)" on
   branch `everyday`. Resume with `git stash pop`, finish, then review. The UI
   exploration with the owner comes after.
+- **Queued by the owner (2026-12-06), in this order, after T19:**
+  1. **Activity filters:** stackable chips with Clear: amount range, account/card,
+     several categories, custom date range, split / labelled / needs-review toggles.
+  2. **Split from receipt items** (needs T19): the local model (vision if the on-phone
+     Gemma has it, else on-device text recognition) reads line items; the owner assigns
+     items to people; tax/tip shared pro rata; code checks items + tax/tip equal the
+     payment before splitting, and says so when they don't (never guesses).
+  3. **Notes for the model**, not a raw prompt editor: owner notes ("Zepto is
+     groceries", "this UPI ID is rent") in a fixed slot of the prompt; validation
+     unchanged (ADR-003); "Try on recent messages" preview before saving.
+  4. **Bank statements to fill gaps and dedupe:** CSV/XLS first (column mapping saved
+     per bank), PDF later via the local model with code checks; rows go through the
+     existing reconciliation/dedupe so nothing counts twice. Needs its own plan.
 - **UI redesign in progress** (from `docs/design/philosophy.md`; tabs Overview · Activity ·
   Spaces · Review). Done: UI-1 foundations (`94728e5`, `bad8929`), UI-2 Overview and Activity
   (`da8e9da`, `914f622`, `92fb0fd`), UI-3a surfaces and sheets (`30cdb6e`, `fd3948a`), UI-3b

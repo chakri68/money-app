@@ -25,6 +25,11 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   notification (T20) also for card/wallet/any-source spends whose category is still Other after
   the model and payee memory; buttons: top 2 quick labels + "Other…" opening the category picker
   for that payment. Next after the UI-3b fix wave.
+- **Cash withdrawals and own-account transfers** (from the T21 review, 2026-12-06): ATM
+  withdrawals and IMPS/NEFT transfers to the owner's other bank accounts can sit in "Other" and so
+  get a quick-label question. Give withdrawals a cash notion (a transfer to Cash, decided by code
+  or a validated model category) and recognise own accounts beyond the owner's UPI ID; then
+  exclude both from quick labels. No keyword heuristics.
 - **Performance pass, after the UI redesign** (owner, 2026-12-06): random stutters and lags on
   the phone. Profile on the Pixel 8 in profile mode (frame build/raster times, jank per screen:
   launch, tab switches, Activity scroll, sheets, Overview chart, Ask); make sure nothing heavy runs

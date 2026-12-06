@@ -25,6 +25,7 @@ import '../../capture/session.dart';
 import '../../capture/setup.dart' show requestSmsAndNotifications;
 import '../../capture/track_from.dart';
 import '../budgets/budgets_page.dart' show BudgetsSettingsSection;
+import '../model_notes/model_notes_page.dart';
 import '../splits/remind.dart' show PayToSettingsSection;
 import '../subscriptions/subscriptions_page.dart' show SubscriptionsSettingsSection;
 import 'ai_read_card.dart';
@@ -246,6 +247,16 @@ class _SettingsPageState extends State<SettingsPage> {
         if (s != null && s.supported) ...[
           const SectionHeading('Reading'),
           ModelCard(api: _api, jobs: _jobs, onChanged: _refresh),
+          const SizedBox(height: 16),
+          // F3: the owner's notes for the model (names and categories).
+          GroupedRows(
+            children: [
+              ModelNotesRow(
+                notes: widget.session.modelNotes,
+                onOpen: () => showModelNotes(context, notes: widget.session.modelNotes),
+              ),
+            ],
+          ),
           const SizedBox(height: 16),
           AiReadCard(
             jobs: _jobs,

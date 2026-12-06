@@ -58,6 +58,10 @@ abstract final class BackupScope {
     // Receipts' readings (F2): the model's, like `read:`; read again on a
     // phone that wants them (the owner's edited items travel in itemSplit:).
     'receiptRead:',
+    // Notes for the model (F3): the last try names payees and amounts, and
+    // a re-read request is this phone's queue (the notes themselves are a
+    // setting and go in).
+    'modelNotes:',
   ];
 
   /// Whether [key] goes into a backup (and is replaced by a restore). A key

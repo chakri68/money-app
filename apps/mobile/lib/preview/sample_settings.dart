@@ -8,6 +8,7 @@ import '../app/controls.dart';
 import '../app/jobs/job_kind.dart';
 import '../app/jobs/job_plan.dart';
 import '../app/jobs/job_runner.dart';
+import '../app/model_notes.dart';
 import '../app/nudges/notifications_section.dart';
 import '../app/nudges/nudge_center.dart';
 import '../app/prefs.dart';
@@ -16,6 +17,7 @@ import '../app/security/app_lock.dart';
 import '../app/security/security_section.dart';
 import '../app/settings_frame.dart';
 import '../features/budgets/budgets_page.dart' show BudgetsSettingsSection;
+import '../features/model_notes/model_notes_page.dart';
 import '../features/splits/remind.dart' show PayToSettingsSection;
 import '../features/subscriptions/subscriptions_page.dart' show SubscriptionsSettingsSection;
 
@@ -33,7 +35,11 @@ class SampleSettingsPage extends StatefulWidget {
     this.onSubscriptions,
     this.lock,
     this.backup,
+    this.modelNotes,
   });
+
+  /// The preview's notes for the model (Settings → Reading, F3).
+  final ModelNotes? modelNotes;
 
   /// The preview's backups (Settings → Backup).
   final BackupService? backup;
@@ -134,6 +140,10 @@ class _SampleSettingsPageState extends State<SampleSettingsPage> {
             const Divider(height: 24),
             Text('AI reading', style: t.titleMedium),
             Text('248 of 268 messages read · waiting for the charger', style: t.bodySmall),
+            if (widget.modelNotes case final notes?) ...[
+              const Divider(height: 24),
+              ModelNotesRow(notes: notes, onOpen: () => showModelNotes(context, notes: notes)),
+            ],
           ],
         ),
         SettingsSection(

@@ -18,6 +18,7 @@ import 'capture/app_jobs.dart';
 import 'capture/capture_api.dart';
 import 'capture/capture_kv.dart';
 import 'capture/formats.dart';
+import 'capture/model_notes_job.dart';
 import 'capture/process_queue.dart';
 import 'capture/receipt_read_job.dart';
 
@@ -82,6 +83,8 @@ Future<void> aiJobMain(List<String> args) async {
         await runQuestionJob(api);
       case receiptReadJob:
         await runReceiptReadJob(api);
+      case notesTryJob:
+        await runNotesTryJob(api);
       case final String k:
         if (JobKind.values.asNameMap()[k] case final light?) await runAppJob(api, light);
     }

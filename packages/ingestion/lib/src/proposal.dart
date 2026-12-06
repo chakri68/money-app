@@ -147,6 +147,12 @@ final _leadingPrefix = RegExp('^$amountPrefix\\s*');
 final _amountShape = RegExp('^$amountNumber\$');
 final _merchantShape = RegExp(r"^[A-Za-z0-9][A-Za-z0-9 &.'\-]{0,39}$");
 
+/// Whether [name] may be shown as the payee of [counterparty]: a short
+/// name-like text whose letters and digits appear in it (a display name is
+/// never invented, only shortened).
+bool merchantGrounded(String name, String counterparty) =>
+    _merchantShape.hasMatch(name) && _alnum(name).length >= 2 && _alnum(counterparty).contains(_alnum(name));
+
 /// [text] in minor units, or null when it is not an amount [Money.parse]
 /// accepts (too long, malformed).
 int? _minorOrNull(String text) {
@@ -366,13 +372,7 @@ ValidatedProposal validateProposal(
   // Display name (display only, never matched on): grounded in the accepted
   // counterparty text, letters and digits compared.
   final name = p.merchantName;
-  final merchant = name != null &&
-          counterparty != null &&
-          _merchantShape.hasMatch(name) &&
-          _alnum(name).length >= 2 &&
-          _alnum(counterparty).contains(_alnum(name))
-      ? name
-      : null;
+  final merchant = name != null && counterparty != null && merchantGrounded(name, counterparty) ? name : null;
   if (name != null && merchant == null) dropped.add('merchant_name');
 
   // Category: display only, kept when it is one of the list.

@@ -462,7 +462,14 @@ Future<bool> _apply(CaptureApi api, bool verifiedOnly, LedgerStore? ledger) asyn
 Future<void> runSelfTestJob(CaptureApi api) async {
   final model = await activeModelName(api);
   if (model == null) return;
-  final r = await runSelfTest(api, progress: (d, n) => api.jobProgress(d, n), cancelled: api.jobCancelled);
+  final r = await runSelfTest(
+    api,
+    progress: (d, n) => api.jobProgress(d, n),
+    cancelled: api.jobCancelled,
+    // With the owner's notes on (F3), the cases are read through the notes
+    // pass too, and scored again.
+    notes: (await loadNotes(api)).notes,
+  );
   if (r == null) return;
   await api.aiPut('selftest:$model',
       jsonEncode({'summary': r.summary, 'details': r.details, 'at': DateTime.now().millisecondsSinceEpoch}));
@@ -505,13 +512,27 @@ class SelfTestReport {
 
   /// Ask's median time per question (the model's read only), in ms.
   final int askMedianMs;
+
+  /// With the owner's notes (F3): the cases read through the notes pass
+  /// too, by outcome (null: no notes, not run). The money fields cannot
+  /// change (the pass gives names and categories only), so a drop here is
+  /// a name or category the notes made wrong, or a pass that broke.
+  final Map<EvalOutcome, int>? notesCounts;
+
+  /// With the notes: cases with a field read wrong, and notes answers that
+  /// gave nothing usable (the reading without notes stood).
+  final int notesFieldMisses;
+  final int notesUnusable;
   const SelfTestReport(this.counts, this.medianMs, this.total,
       {this.fieldMisses = 0,
       this.tolerated = 0,
       this.details = const [],
       this.askRight = 0,
       this.askTotal = 0,
-      this.askMedianMs = 0});
+      this.askMedianMs = 0,
+      this.notesCounts,
+      this.notesFieldMisses = 0,
+      this.notesUnusable = 0});
 
   String get summary {
     final c = counts;
@@ -521,7 +542,18 @@ class SelfTestReport {
         '${c[EvalOutcome.invalidJson]} bad JSON${tolerated > 0 ? ' ($tolerated more with slips)' : ''} · '
         '$fieldMisses with a wrong detail · '
         '~${(medianMs / 1000).toStringAsFixed(1)} s each'
-        '${askTotal > 0 ? ' · Ask $askRight/$askTotal right, ~${(askMedianMs / 1000).toStringAsFixed(1)} s each' : ''}';
+        '${askTotal > 0 ? ' · Ask $askRight/$askTotal right, ~${(askMedianMs / 1000).toStringAsFixed(1)} s each' : ''}'
+        '${notesSummary == null ? '' : ' · $notesSummary'}';
+  }
+
+  /// "With your notes: 23/23 right · 1 with a wrong detail", or null when
+  /// the notes were not tried.
+  String? get notesSummary {
+    final n = notesCounts;
+    if (n == null) return null;
+    final right = n[EvalOutcome.correct]! + n[EvalOutcome.correctlyHeld]!;
+    return 'With your notes: $right/$total right · $notesFieldMisses with a wrong detail'
+        '${notesUnusable > 0 ? ' · $notesUnusable notes answers unusable' : ''}';
   }
 }
 
@@ -530,6 +562,7 @@ Future<SelfTestReport?> runSelfTest(
   CaptureApi api, {
   void Function(int done, int total)? progress,
   Future<bool> Function()? cancelled,
+  List<String> notes = const [],
 }) async {
   final lines = (await rootBundle.loadString('assets/llm_selftest.jsonl'))
       .split('\n')
@@ -540,14 +573,19 @@ Future<SelfTestReport?> runSelfTest(
       .where((l) => l.trim().isNotEmpty);
   final asks = [for (final l in askLines) ?AskCase.fromJson(jsonDecode(l))];
   final counts = {for (final o in EvalOutcome.values) o: 0};
+  // The cases read through the notes pass too, with the owner's notes (F3).
+  final withNotes = notes.isNotEmpty;
+  final steps = cases.length * (withNotes ? 2 : 1) + asks.length;
+  final raws = <String>[];
   final ms = <int>[];
   final details = <String>[];
   var misses = 0;
   var tolerated = 0;
   for (var i = 0; i < cases.length; i++) {
     if (cancelled != null && await cancelled()) return null;
-    progress?.call(i, cases.length + asks.length);
+    progress?.call(i, steps);
     final r = await api.llmPropose(smsExtractSystemPrompt, modelInput(cases[i].message));
+    raws.add(r.raw);
     ms.add(r.ms);
     final s = scoreOutput(cases[i], r.raw);
     counts[s.outcome] = counts[s.outcome]! + 1;
@@ -562,12 +600,36 @@ Future<SelfTestReport?> runSelfTest(
     debugPrint('MoneyLlm selftest $d raw=${r.raw.replaceAll('\n', ' ')}');
   }
   ms.sort();
+  // With the owner's notes: each case's reading through the notes pass,
+  // scored again. The notes and the pass's answers are the owner's: never
+  // logged (only the synthetic case's id and outcome).
+  Map<EvalOutcome, int>? notesCounts;
+  var notesMisses = 0;
+  var notesUnusable = 0;
+  if (withNotes) {
+    notesCounts = {for (final o in EvalOutcome.values) o: 0};
+    for (var i = 0; i < cases.length; i++) {
+      if (cancelled != null && await cancelled()) return null;
+      progress?.call(cases.length + i, steps);
+      var raw = raws[i];
+      if (wantsOwnerNotes(raw)) {
+        final r = await api.llmPropose(ownerNotesSystemPrompt, ownerNotesInput(notes, cases[i].message, raw));
+        if (parseModelJson(r.raw) == null) notesUnusable++;
+        raw = withOwnerNotes(raw, r.raw);
+      }
+      final s = scoreOutput(cases[i], raw);
+      notesCounts[s.outcome] = notesCounts[s.outcome]! + 1;
+      if (s.fieldMisses.isNotEmpty) notesMisses++;
+      details.add('${cases[i].id} notes:${s.outcome.name}'
+          '${s.fieldMisses.isEmpty ? '' : ' wrong:${s.fieldMisses.join(',')}'}');
+    }
+  }
   // Ask's cases (T18): each question to the Ask prompt, scored on the query.
   var askRight = 0;
   final askMs = <int>[];
   for (var i = 0; i < asks.length; i++) {
     if (cancelled != null && await cancelled()) return null;
-    progress?.call(cases.length + i, cases.length + asks.length);
+    progress?.call(steps - asks.length + i, steps);
     final r = await api.llmPropose(askSystemPrompt, asks[i].message);
     askMs.add(r.ms);
     final outcome = asks[i].score(r.raw);
@@ -584,5 +646,8 @@ Future<SelfTestReport?> runSelfTest(
       details: details,
       askRight: askRight,
       askTotal: asks.length,
-      askMedianMs: askMs.isEmpty ? 0 : askMs[askMs.length ~/ 2]);
+      askMedianMs: askMs.isEmpty ? 0 : askMs[askMs.length ~/ 2],
+      notesCounts: notesCounts,
+      notesFieldMisses: notesMisses,
+      notesUnusable: notesUnusable);
 }

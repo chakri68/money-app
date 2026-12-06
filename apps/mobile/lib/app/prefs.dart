@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart' hide Category;
 import 'package:money_domain/money_domain.dart' show normaliseVpa;
+import 'package:money_ingestion/money_ingestion.dart' show cleanOwnerNotes;
 
 import 'insights.dart' show MonthlyBudget;
 import 'kv.dart';
@@ -281,6 +282,23 @@ class Prefs extends ChangeNotifier {
   /// the receipts as not on that phone).
   static final backupReceipts = Pref.flag('backup.receipts', true);
 
+  /// The owner's notes for the model (F3): how they like payees named and
+  /// payments categorised ("Payments to Acme Mart are groceries"). Read by
+  /// the model's notes pass for each new money reading (never the money
+  /// fields). Owner content: never logged; carried by backups inside the
+  /// encrypted container like every setting. Stored `{"v": [note, ...]}`,
+  /// read back cleaned (`cleanOwnerNotes`: within the limits, nothing that
+  /// could break the prompt); none: nothing stored.
+  static final modelNotes = Pref<List<String>>(
+    'model.notes',
+    const [],
+    (v) => v.isEmpty ? null : {'v': v},
+    (j) => switch (j) {
+      {'v': final List l} => cleanOwnerNotes(l.whereType<String>()),
+      _ => const [],
+    },
+  );
+
   static final _version = Pref<int>('version', 0, (v) => {'v': v}, (j) => switch (j) {
     {'v': final int v} => v,
     _ => 0,
@@ -343,6 +361,14 @@ class Prefs extends ChangeNotifier {
       throw ArgumentError.value(labels, 'labels', 'two of one name');
     }
     await write(quickLabels, labels);
+  }
+
+  /// Saves the owner's notes for the model ([modelNotes]), cleaned; returns
+  /// what was saved. An empty list removes them.
+  Future<List<String>> setModelNotes(List<String> notes) async {
+    final clean = cleanOwnerNotes(notes);
+    await write(modelNotes, clean);
+    return clean;
   }
 
   /// A setting was written outside this engine's [Prefs] (the privacy tile,

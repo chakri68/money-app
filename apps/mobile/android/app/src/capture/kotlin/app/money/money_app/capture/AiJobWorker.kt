@@ -33,7 +33,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * Long-running local-model job ("formats", "selftest", Ask's "question", a receipt's "receipt") that survives the UI:
+ * Long-running local-model job ("formats", "selftest", Ask's "question", a receipt's "receipt", F3's "notesTry") that survives the UI:
  * scrolling, leaving the app, screen off, and process death (WorkManager
  * re-runs it; the Dart side skips work already saved). Runs as a foreground
  * job with a progress notification; WorkManager holds a wake lock meanwhile.
@@ -107,6 +107,9 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
             // F2: a receipt read into items by the model (or text
             // recognition); started by the "Split by items" sheet.
             "receipt" to "model",
+            // F3: draft notes for the model tried on recent payments (the
+            // notes pass only); started by the "Notes for the model" page.
+            "notesTry" to "model",
             "apply" to "rules",
             "applyVerified" to "rules",
             // Light jobs (F6): one lane each, so a scheduled one never
@@ -527,6 +530,7 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
             "selftest" -> "Testing local model"
             "question" -> "Reading your question"
             "receipt" -> "Reading a receipt"
+            "notesTry" -> "Trying your notes"
             "read" -> "Reading messages with AI"
             "formats" -> "Reading message formats"
             else -> "Applying confirmed formats"

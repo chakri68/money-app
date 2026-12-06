@@ -10,6 +10,7 @@ export 'src/institutions.dart';
 export 'src/llm_eval.dart';
 export 'src/llm_prompt.dart';
 export 'src/observation.dart';
+export 'src/owner_notes.dart';
 export 'src/pay_rail.dart';
 export 'src/proposal.dart';
 export 'src/region.dart';

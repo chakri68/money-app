@@ -1,0 +1,487 @@
+/// Notes for the model (F3): the owner's short lines on how payees are named
+/// and payments categorised, read by the model's *notes pass* for each new
+/// money reading (`packages/ingestion`'s `owner_notes.dart`: a second,
+/// narrow call that can only change the display fields, never amounts,
+/// direction, accounts or kinds; ADR-003's validation is unchanged).
+///
+/// The notes themselves are a setting (`Prefs.modelNotes`, F5: backed up
+/// like every setting, inside the encrypted container). This file holds
+/// what the screens need around them, capture-free (the preview shows it):
+/// - trying a draft before saving it: the `notesTry` job (model lane,
+///   ADR-002) reads the last [notesTryCount] payments again with the draft
+///   and saves, per payment, the shown name and category now and with the
+///   draft ([NotesTryRun], `modelNotes:try`, device-only);
+/// - "Re-read recent payments with these notes": a request
+///   ([NotesReread], `modelNotes:reread`, device-only) that the SMS read job
+///   honours for payments of the last [notesRereadDays] days read with other
+///   notes, then the read job started (it keeps the owner's choices:
+///   categories set for a payment or a payee, labels and payee memory win
+///   over the model, as for any reading).
+///
+/// Notes are owner content: never logged, never in a key; only error types
+/// are logged.
+library;
+
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:money_ingestion/money_ingestion.dart' show ownerNotesSignature;
+
+import 'kv.dart';
+import 'prefs.dart';
+
+/// How many recent payments "Try on recent messages" reads.
+const notesTryCount = 10;
+
+/// How far back "Re-read recent payments with these notes" goes.
+const notesRereadDays = 30;
+
+/// A request to read the payments received since [since] again with the
+/// notes [notes] names (`ownerNotesSignature`): the read job re-reads a
+/// money message of that window whose reading was made with other notes.
+/// A request for notes since changed does nothing (saving notes applies to
+/// new readings only, unless the owner asks again).
+@immutable
+final class NotesReread {
+  const NotesReread({required this.since, required this.notes});
+  final DateTime since;
+  final String notes;
+
+  /// Whether a message received at [receivedAt], read with the notes
+  /// [readWith] names, is read again.
+  bool covers(DateTime receivedAt, String readWith) => !receivedAt.isBefore(since) && readWith != notes;
+
+  Map<String, Object?> toJson() => {'since': since.millisecondsSinceEpoch, 'notes': notes};
+
+  static NotesReread? fromJson(String s) {
+    try {
+      final j = jsonDecode(s);
+      if (j case {'since': final int since, 'notes': final String notes}) {
+        return NotesReread(since: DateTime.fromMillisecondsSinceEpoch(since), notes: notes);
+      }
+    } on FormatException {
+      return null;
+    }
+    return null;
+  }
+
+  @override
+  bool operator ==(Object other) => other is NotesReread && other.since == since && other.notes == notes;
+  @override
+  int get hashCode => Object.hash(since, notes);
+}
+
+/// The re-read request in the shared store (`modelNotes:reread`).
+class NotesRereadLog {
+  NotesRereadLog(this.store);
+  final KeyValueStore store;
+
+  static const key = 'modelNotes:reread';
+
+  /// The request, if it is for the notes [notes] names (the saved ones).
+  Future<NotesReread?> current(String notes) async {
+    final s = (await store.read(key))[key];
+    final r = s == null ? null : NotesReread.fromJson(s);
+    return r != null && r.notes == notes && notes.isNotEmpty ? r : null;
+  }
+
+  Future<void> save(NotesReread r) => store.write(key, jsonEncode(r.toJson()));
+}
+
+enum NotesTryStatus {
+  /// Saved; the job reads it when the model is free.
+  waiting,
+
+  /// The job is reading it.
+  running,
+  done,
+
+  /// Stopped by the owner, or cut before it finished (what it read stays).
+  stopped,
+  failed,
+}
+
+enum NotesTryProblem {
+  /// No local model on this phone.
+  noModel,
+
+  /// No payment read by the model yet.
+  nothingToTry,
+}
+
+/// One payment as a try saw it: what the app shows for it (its payee and
+/// amount) and the model's name and category for it now and with the
+/// draft notes. Never the message text.
+@immutable
+final class NotesTryChange {
+  const NotesTryChange({
+    required this.eventId,
+    required this.amountMinor,
+    required this.credit,
+    required this.nameBefore,
+    required this.nameAfter,
+    required this.categoryBefore,
+    required this.categoryAfter,
+  });
+
+  final int eventId;
+  final int amountMinor;
+  final bool credit;
+
+  /// The payee as shown (`displayPayee`), now and with the draft; null when
+  /// the payment shows no payee.
+  final String? nameBefore;
+  final String? nameAfter;
+
+  /// The model's category key (`readingCategories`), now and with the
+  /// draft; null: the model gave none (the app's own guess shows).
+  final String? categoryBefore;
+  final String? categoryAfter;
+
+  bool get nameChanged => nameBefore != nameAfter;
+  bool get categoryChanged => categoryBefore != categoryAfter;
+  bool get changed => nameChanged || categoryChanged;
+
+  Map<String, Object?> toJson() => {
+    'event': eventId,
+    'amount': amountMinor,
+    if (credit) 'credit': true,
+    'name': ?nameBefore,
+    'nameAfter': ?nameAfter,
+    'category': ?categoryBefore,
+    'categoryAfter': ?categoryAfter,
+  };
+
+  static NotesTryChange? fromJson(Object? j) {
+    if (j is! Map) return null;
+    final (event, amount) = (j['event'], j['amount']);
+    if (event is! int || amount is! int) return null;
+    String? s(String k) => j[k] is String ? j[k] as String : null;
+    return NotesTryChange(
+      eventId: event,
+      amountMinor: amount,
+      credit: j['credit'] == true,
+      nameBefore: s('name'),
+      nameAfter: s('nameAfter'),
+      categoryBefore: s('category'),
+      categoryAfter: s('categoryAfter'),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is NotesTryChange &&
+      other.eventId == eventId &&
+      other.amountMinor == amountMinor &&
+      other.credit == credit &&
+      other.nameBefore == nameBefore &&
+      other.nameAfter == nameAfter &&
+      other.categoryBefore == categoryBefore &&
+      other.categoryAfter == categoryAfter;
+  @override
+  int get hashCode => Object.hash(eventId, amountMinor, credit, nameBefore, nameAfter, categoryBefore, categoryAfter);
+}
+
+/// A try of draft [notes] on recent payments: asked for at [at], its
+/// [status], how many payments it reads ([total], once known) and what it
+/// found so far ([results], saved as it goes).
+@immutable
+final class NotesTryRun {
+  const NotesTryRun({
+    required this.notes,
+    required this.at,
+    required this.status,
+    this.total = 0,
+    this.results = const [],
+    this.problem,
+  });
+
+  factory NotesTryRun.waiting(List<String> notes, DateTime at) =>
+      NotesTryRun(notes: List.unmodifiable(notes), at: at, status: NotesTryStatus.waiting);
+
+  final List<String> notes;
+  final DateTime at;
+  final NotesTryStatus status;
+  final int total;
+  final List<NotesTryChange> results;
+  final NotesTryProblem? problem;
+
+  /// The payments whose name or category the draft changes.
+  List<NotesTryChange> get changes => [
+    for (final r in results)
+      if (r.changed) r,
+  ];
+
+  /// Whether this run tried exactly [draft].
+  bool tried(List<String> draft) => listEquals(notes, draft);
+
+  NotesTryRun _with({NotesTryStatus? status, int? total, List<NotesTryChange>? results, NotesTryProblem? problem}) =>
+      NotesTryRun(
+        notes: notes,
+        at: at,
+        status: status ?? this.status,
+        total: total ?? this.total,
+        results: results ?? this.results,
+        problem: problem ?? this.problem,
+      );
+
+  NotesTryRun running({int? total}) => _with(status: NotesTryStatus.running, total: total);
+  NotesTryRun withResult(NotesTryChange c) => _with(results: List.unmodifiable([...results, c]));
+  NotesTryRun done() => _with(status: NotesTryStatus.done);
+  NotesTryRun stopped() => _with(status: NotesTryStatus.stopped);
+  NotesTryRun failed(NotesTryProblem p) => _with(status: NotesTryStatus.failed, problem: p);
+
+  Map<String, Object?> toJson() => {
+    'notes': notes,
+    'at': at.millisecondsSinceEpoch,
+    'status': status.name,
+    if (total > 0) 'total': total,
+    if (results.isNotEmpty) 'results': [for (final r in results) r.toJson()],
+    'problem': ?problem?.name,
+  };
+
+  static NotesTryRun? fromJson(String s) {
+    try {
+      final j = jsonDecode(s);
+      if (j case {'notes': final List notes, 'at': final int at, 'status': final String status}) {
+        final st = NotesTryStatus.values.asNameMap()[status];
+        if (st == null) return null;
+        final problem = j['problem'];
+        return NotesTryRun(
+          notes: List.unmodifiable(notes.whereType<String>()),
+          at: DateTime.fromMillisecondsSinceEpoch(at),
+          status: st,
+          total: switch (j['total']) {
+            final int n when n >= 0 => n,
+            _ => 0,
+          },
+          results: List.unmodifiable([
+            if (j['results'] case final List rs)
+              for (final r in rs) ?NotesTryChange.fromJson(r),
+          ]),
+          problem: problem is String ? NotesTryProblem.values.asNameMap()[problem] : null,
+        );
+      }
+    } on FormatException {
+      return null;
+    }
+    return null;
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is NotesTryRun &&
+      listEquals(other.notes, notes) &&
+      other.at == at &&
+      other.status == status &&
+      other.total == total &&
+      listEquals(other.results, results) &&
+      other.problem == problem;
+  @override
+  int get hashCode => Object.hash(Object.hashAll(notes), at, status, total, Object.hashAll(results), problem);
+  @override
+  String toString() => 'NotesTryRun(${status.name}, ${results.length}/$total)';
+}
+
+/// The last try in the shared store (`modelNotes:try`, device-only: it
+/// names payees and amounts, and describes one phone's use). Changed by
+/// compare-and-set, so the job never overwrites a newer try or a stop.
+class NotesTryLog {
+  NotesTryLog(this.store);
+  final KeyValueStore store;
+
+  static const key = 'modelNotes:try';
+
+  Future<String?> _raw() async => (await store.read(key))[key];
+
+  Future<NotesTryRun?> current() async {
+    final s = await _raw();
+    return s == null ? null : NotesTryRun.fromJson(s);
+  }
+
+  Future<void> save(NotesTryRun r) => store.write(key, jsonEncode(r.toJson()));
+
+  /// Writes [next] only if [expected] is still the saved try.
+  Future<bool> replace(NotesTryRun expected, NotesTryRun next) async {
+    final s = await _raw();
+    if (s == null || NotesTryRun.fromJson(s) != expected) return false;
+    return store.update(key, s, jsonEncode(next.toJson()));
+  }
+}
+
+/// The model jobs notes use: the `notesTry` job (model lane) and the SMS
+/// read job.
+abstract interface class NotesJobs {
+  /// Starts the try job; false when the model lane is busy.
+  Future<bool> startTry();
+  Future<bool> tryRunning();
+
+  /// Stops the try job, and only it (never an SMS read holding the lane).
+  Future<void> cancelTry();
+
+  /// Starts the SMS read job now; false when the model lane is busy (the
+  /// request stays saved: the next read honours it).
+  Future<bool> startReread();
+}
+
+/// How asking the model for something went.
+enum NotesStart {
+  /// The job reads it now.
+  started,
+
+  /// The model is busy (reading messages): it waits, and starts when the
+  /// model is free while the app is open.
+  busy,
+
+  /// No model jobs here (no capture).
+  unavailable,
+}
+
+/// Notes for the model, for the screens: the saved notes (through
+/// [Prefs]), the last try (saved state only), asking for a try, stopping
+/// it, and asking for recent payments to be read again. Notifies when the
+/// notes or the try may have changed.
+class ModelNotes extends ChangeNotifier {
+  ModelNotes({required this.prefs, required KeyValueStore store, this.jobs, DateTime Function()? clock})
+    : tries = NotesTryLog(store),
+      rereads = NotesRereadLog(store),
+      clock = clock ?? DateTime.now;
+
+  final Prefs prefs;
+  final NotesTryLog tries;
+  final NotesRereadLog rereads;
+  final NotesJobs? jobs;
+  final DateTime Function() clock;
+
+  /// Whether trying and re-reading are offered (a phone with capture).
+  bool get canRun => jobs != null;
+
+  Future<List<String>> saved() => prefs.read(Prefs.modelNotes);
+
+  /// Saves [notes] (cleaned) for new readings; returns what was saved.
+  Future<List<String>> save(List<String> notes) async {
+    final kept = await prefs.setModelNotes(notes);
+    notifyListeners();
+    return kept;
+  }
+
+  /// The last try. One left waiting or reading while no try job runs (the
+  /// app was closed, the job was cut) is started again, or saved as
+  /// stopped once reading had begun.
+  Future<NotesTryRun?> lastTry() async {
+    final run = await tries.current();
+    final j = jobs;
+    if (run == null || j == null) return run;
+    if (run.status != NotesTryStatus.waiting && run.status != NotesTryStatus.running) return run;
+    try {
+      if (await j.tryRunning()) return run;
+    } on Object catch (e) {
+      debugPrint('Notes try: job state not read: ${e.runtimeType}');
+      return run;
+    }
+    if (run.status == NotesTryStatus.running) {
+      final stopped = run.stopped();
+      return await tries.replace(run, stopped) ? stopped : await tries.current();
+    }
+    await _start(j);
+    return tries.current();
+  }
+
+  /// Asks for [draft] to be tried on recent payments: saved as waiting,
+  /// then the job.
+  Future<NotesStart> tryNotes(List<String> draft) async {
+    final j = jobs;
+    if (j == null) return NotesStart.unavailable;
+    await tries.save(NotesTryRun.waiting(draft, clock()));
+    notifyListeners();
+    return _start(j);
+  }
+
+  Future<NotesStart> _start(NotesJobs j) async {
+    try {
+      return await j.startTry() ? NotesStart.started : NotesStart.busy;
+    } on Object catch (e) {
+      debugPrint('Notes try: job not started: ${e.runtimeType}');
+      return NotesStart.unavailable;
+    }
+  }
+
+  /// The owner stopped the try: saved as stopped (what it read stays). The
+  /// job is cancelled only when it is the try job that runs: never an SMS
+  /// read that holds the model while the try waited.
+  Future<void> stopTry() async {
+    final run = await tries.current();
+    if (run != null && (run.status == NotesTryStatus.waiting || run.status == NotesTryStatus.running)) {
+      await tries.replace(run, run.stopped());
+    }
+    try {
+      final j = jobs;
+      if (j != null && await j.tryRunning()) await j.cancelTry();
+    } on Object catch (e) {
+      debugPrint('Notes try: job not stopped: ${e.runtimeType}');
+    }
+    notifyListeners();
+  }
+
+  /// Another model job ended: a try that waited for the model starts.
+  Future<void> resume() async {
+    final j = jobs;
+    final run = await tries.current();
+    if (j == null || run == null || run.status != NotesTryStatus.waiting) return;
+    try {
+      if (await j.tryRunning()) return;
+    } on Object catch (e) {
+      debugPrint('Notes try: job state not read: ${e.runtimeType}');
+      return;
+    }
+    await _start(j);
+    notifyListeners();
+  }
+
+  /// The try job ended (finished, stopped from its notification, or its
+  /// engine failed): a try it was reading is stopped (what it read stays);
+  /// one still waiting (asked for during the run) starts once.
+  Future<void> jobEnded() async {
+    try {
+      final j = jobs;
+      final run = await tries.current();
+      if (j != null && run != null && !await j.tryRunning()) {
+        if (run.status == NotesTryStatus.running) {
+          await tries.replace(run, run.stopped());
+        } else if (run.status == NotesTryStatus.waiting && _restarted.add(run.at)) {
+          await _start(j);
+        } else if (run.status == NotesTryStatus.waiting) {
+          await tries.replace(run, run.stopped());
+        }
+      }
+    } on Object catch (e) {
+      debugPrint('Notes try: job end not saved: ${e.runtimeType}');
+    }
+    notifyListeners();
+  }
+
+  /// Tries started again after a run ended (once each).
+  final _restarted = <DateTime>{};
+
+  /// Asks for the payments of the last [notesRereadDays] days to be read
+  /// again with the saved notes (the read job; the owner's choices still
+  /// win). Nothing to do without saved notes.
+  Future<NotesStart> rereadRecent() async {
+    final j = jobs;
+    if (j == null) return NotesStart.unavailable;
+    final notes = await saved();
+    final sig = ownerNotesSignature(notes);
+    if (sig.isEmpty) return NotesStart.unavailable;
+    final now = clock();
+    await rereads.save(NotesReread(since: DateTime(now.year, now.month, now.day - notesRereadDays), notes: sig));
+    try {
+      return await j.startReread() ? NotesStart.started : NotesStart.busy;
+    } on Object catch (e) {
+      debugPrint('Notes re-read: job not started: ${e.runtimeType}');
+      return NotesStart.unavailable;
+    }
+  }
+
+  /// Something changed outside (a job, the app came back).
+  void changed() => notifyListeners();
+}

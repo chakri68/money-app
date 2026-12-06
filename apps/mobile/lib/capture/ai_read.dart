@@ -4,7 +4,10 @@ import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:money_ingestion/money_ingestion.dart';
 import 'package:money_storage/money_storage.dart';
 
+import '../app/model_notes.dart';
+import '../app/prefs.dart';
 import 'capture_api.dart';
+import 'capture_kv.dart';
 import 'formats.dart';
 import 'ledger.dart';
 import 'ledger_snapshot.dart' show notePostedPayees;
@@ -20,16 +23,47 @@ String readKey(int eventId) => 'read:$eventId';
 final String promptVersion = formatId(smsExtractSystemPrompt);
 
 class AiRead {
-  const AiRead({required this.raw, required this.model, required this.prompt, required this.ms});
+  const AiRead({
+    required this.raw,
+    required this.model,
+    required this.prompt,
+    required this.ms,
+    this.notes = '',
+    this.notesRaw,
+  });
   final String raw;
   final String model;
   final String prompt;
   final int ms;
 
-  FieldProposal get proposal => FieldProposal.fromJson(parseModelJson(raw) ?? const {});
+  /// The owner's notes it was read with (F3, `ownerNotesSignature`): empty
+  /// for none (or a notes pass that failed). Not part of [isCurrent]: new
+  /// notes apply to new readings, and to older ones only when the owner
+  /// asks ([NotesReread]).
+  final String notes;
+
+  /// The notes pass's answer (F3): only its name and category are used
+  /// (`withOwnerNotes`); null when there was none.
+  final String? notesRaw;
+
+  /// The model's fields: [raw]'s, with the notes pass's name and category
+  /// when they pass `withOwnerNotes`'s checks. Validated like any reading.
+  FieldProposal get proposal => FieldProposal.fromJson(parseModelJson(withOwnerNotes(raw, notesRaw)) ?? const {});
   bool isCurrent(String activeModel) => model == activeModel && prompt == promptVersion;
 
-  Map<String, Object?> toJson() => {'raw': raw, 'model': model, 'prompt': prompt, 'ms': ms};
+  /// This reading with the notes pass [answer] made with the notes [notes] names.
+  AiRead withNotes(String? answer, String notes) =>
+      AiRead(raw: raw, model: model, prompt: prompt, ms: ms, notes: notes, notesRaw: answer);
+
+  /// Without notes, exactly the keys readings always had.
+  Map<String, Object?> toJson() => {
+    'raw': raw,
+    'model': model,
+    'prompt': prompt,
+    'ms': ms,
+    if (notes.isNotEmpty) 'notes': notes,
+    'notesRaw': ?notesRaw,
+  };
   static AiRead? fromJson(String s) {
     try {
       final j = jsonDecode(s) as Map<String, Object?>;
@@ -38,6 +72,8 @@ class AiRead {
         model: j['model'] as String,
         prompt: j['prompt'] as String? ?? '',
         ms: (j['ms'] as num?)?.toInt() ?? 0,
+        notes: j['notes'] as String? ?? '',
+        notesRaw: j['notesRaw'] as String?,
       );
     } on Object {
       return null;
@@ -74,20 +110,29 @@ Observation readingFor(String body, RuleBook book, AiRead? read, {DateTime? sent
 /// Messages the model should (re-)read with [model]: those from a known
 /// institution first, then unlabelled senders, each newest first. Formats the
 /// user marked "not a payment" are skipped, and so are messages from before
-/// the track-from date [from] (kept, never read).
+/// the track-from date [from] (kept, never read). With [reread] (F3: the
+/// owner asked for recent payments to be read with their notes), a message
+/// it covers that was read with other notes is read again too.
 List<StoredEvent> toRead(
   List<StoredEvent> events,
   Map<int, AiRead> reads,
   RuleBook book,
   String model, {
   required DateTime from,
+  NotesReread? reread,
 }) {
   final known = <int, bool>{for (final e in events) e.id: e.message.institutionId != null};
+  bool stale(StoredEvent e) {
+    final r = reads[e.id];
+    if (r == null || !r.isCurrent(model)) return true;
+    return reread != null && reread.covers(e.receivedAt, r.notes);
+  }
+
   return [
     for (final e in events)
       if (isTracked(e.message, from) &&
           needsAiReading(e.body) &&
-          !(reads[e.id]?.isCurrent(model) ?? false) &&
+          stale(e) &&
           book.match(e.body)?.$1.kind != RuleKind.ignore)
         e,
   ]..sort((a, b) {
@@ -139,6 +184,43 @@ ReadStats readStats(
   final current = [for (final e in money) if (reads[e.id]?.isCurrent(model) ?? false) (e, reads[e.id]!)];
   return ReadStats(current.length, money.length,
       unusable: countUnusable ? current.where((c) => unusableReading(c.$1.body, c.$2)).length : 0);
+}
+
+/// The owner's saved notes (F3) as a read sees them, and the re-read
+/// request for them, if any.
+typedef ReadNotes = ({List<String> notes, String signature, NotesReread? reread});
+
+/// The owner's notes for [api]'s readings; none when they cannot be read
+/// (a reading is never held up by them).
+Future<ReadNotes> loadNotes(CaptureApi api) async {
+  try {
+    final store = CaptureKeyValueStore(api);
+    final notes = await Prefs(store).read(Prefs.modelNotes);
+    final sig = ownerNotesSignature(notes);
+    return (notes: notes, signature: sig, reread: await NotesRereadLog(store).current(sig));
+  } on Object catch (e) {
+    debugPrint('MoneyLlm notes unreadable: ${e.runtimeType}');
+    return (notes: const <String>[], signature: '', reread: null);
+  }
+}
+
+/// [first] (a reading of [m]) with the notes pass for [notes] (F3): a
+/// second, narrow call, only with notes and only for a money reading, whose
+/// answer can change the name and category alone. Without notes, [first]
+/// as it is (nothing changes for owners without notes). A notes pass that
+/// fails leaves the reading without notes (a later re-read tries again).
+Future<AiRead> withNotesPass(CaptureApi api, AiRead first, SourceMessage m, List<String> notes) async {
+  if (notes.isEmpty) return first.notes.isEmpty && first.notesRaw == null ? first : first.withNotes(null, '');
+  final sig = ownerNotesSignature(notes);
+  if (!wantsOwnerNotes(first.raw)) return first.withNotes(null, sig);
+  try {
+    final r = await api.llmPropose(ownerNotesSystemPrompt, ownerNotesInput(notes, m, first.raw));
+    return first.withNotes(r.raw, sig);
+  } on Object catch (err) {
+    // Never the notes or the message: only the kind of error.
+    debugPrint('MoneyLlm notes pass failed: ${err.runtimeType}');
+    return first.withNotes(null, '');
+  }
 }
 
 /// More messages to read than this is a *backlog*: it reads only while the
@@ -216,7 +298,7 @@ Future<void> _readFresh(
     if (await api.jobCancelled()) return;
     final since = clock().subtract(liveWindow);
     final todo = toRead(await api.events(), await loadReads(api), await loadRuleBook(api), model,
-        from: await loadTrackFrom(api));
+        from: await loadTrackFrom(api), reread: (await loadNotes(api)).reread);
     final next = todo
         .where((e) => !skipped.contains(e.id) && e.source == 'sms-live' && e.receivedAt.isAfter(since))
         .firstOrNull;
@@ -243,7 +325,11 @@ Future<bool> _read(
     final book = await loadRuleBook(api);
     // Re-read each round: the user may move the date while the job runs.
     final from = await loadTrackFrom(api);
-    final todo = toRead(events, reads, book, model, from: from).where((e) => !skipped.contains(e.id)).toList();
+    // And the owner's notes (F3), which may change too.
+    final notes = await loadNotes(api);
+    final todo = toRead(events, reads, book, model, from: from, reread: notes.reread)
+        .where((e) => !skipped.contains(e.id))
+        .toList();
     if (todo.isEmpty) break;
     // A re-read may rename payees: note their raw keys first (once a run).
     if (ledger != null && !payeesNoted && todo.any((e) => reads.containsKey(e.id))) {
@@ -258,12 +344,23 @@ Future<bool> _read(
     Future<bool> readOne(StoredEvent e) async {
       try {
         await api.jobProgress(done, total);
-        final r = await api.llmPropose(smsExtractSystemPrompt, modelInput(e.message));
-        final read = AiRead(raw: r.raw, model: model, prompt: promptVersion, ms: r.ms);
+        // Read with this model and prompt already: only the notes pass is
+        // new (the owner asked for recent payments with their notes).
+        final had = reads[e.id];
+        final first = had != null && had.isCurrent(model)
+            ? had
+            : await () async {
+                final r = await api.llmPropose(smsExtractSystemPrompt, modelInput(e.message));
+                return AiRead(raw: r.raw, model: model, prompt: promptVersion, ms: r.ms);
+              }();
+        final read = await withNotesPass(api, first, e.message, notes.notes);
         await api.aiPut(readKey(e.id), jsonEncode(read.toJson()));
         final o = readingFor(e.body, book, read, sentAt: e.message.sentAt).withMessage(e.message);
         await api.complete(e.id, status: 'processed', resultJson: observationJson(o, e.body));
         await recordInLedger(ledger, e.message, o);
+        // A notes pass that failed is not tried again in this run (a
+        // re-read request would otherwise pick it up each round).
+        if (read.notes != notes.signature) skipped.add(e.id);
         done++;
         failures = 0;
         readAny = true;

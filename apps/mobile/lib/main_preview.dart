@@ -10,6 +10,7 @@ import 'app/budgets.dart';
 import 'app/fonts.dart';
 import 'app/insights.dart' show AskVocabulary;
 import 'app/item_split.dart';
+import 'app/model_notes.dart';
 import 'app/jobs/job_runner.dart';
 import 'app/kv.dart';
 import 'app/links.dart';
@@ -36,6 +37,7 @@ import 'features/budgets/budgets_page.dart';
 import 'features/entry/entry_sheet.dart';
 import 'features/overview/overview_page.dart';
 import 'features/quick_labels/quick_labels_page.dart';
+import 'features/model_notes/model_notes_page.dart';
 import 'features/review/review_page.dart';
 import 'features/setup/first_run_page.dart';
 import 'features/splits/group_sheets.dart';
@@ -46,6 +48,7 @@ import 'features/splits/splits_page.dart';
 import 'preview/sample_ask.dart';
 import 'preview/sample_backup.dart';
 import 'preview/sample_item_split.dart';
+import 'preview/sample_model_notes.dart';
 import 'preview/sample_nudge.dart';
 import 'preview/sample_receipts.dart';
 import 'preview/sample_security.dart';
@@ -121,6 +124,9 @@ class _PreviewAppState extends State<PreviewApp> {
     ...sampleLock(locked: Uri.base.queryParameters['state'] == 'locked' || Uri.base.queryParameters['lock'] == 'on'),
     // ?open=ask|askunknown|askfresh: Ask's saved question (T18).
     ...sampleAskRuns(Uri.base.queryParameters['open'], _sampleNow),
+    // Notes for the model (F3): three sample notes; ?open=modelnotes-try
+    // adds a finished try of them.
+    ...sampleModelNotesEntries(Uri.base.queryParameters['open'], _sampleNow),
     // Quick labels (T20): the defaults and two more, one remembering its UPI ID.
     Prefs.quickLabels.key: Prefs.quickLabels.encode([
       ...QuickLabel.defaults,
@@ -152,6 +158,14 @@ class _PreviewAppState extends State<PreviewApp> {
       never: Uri.base.queryParameters['open'] == 'itemsplit-reading',
       done: () => _items.changed(),
     ),
+  );
+
+  /// Notes for the model (F3) with a faked try job (two seconds).
+  late final ModelNotes _modelNotes = ModelNotes(
+    prefs: _prefs,
+    store: _kv,
+    jobs: SampleNotesJobs(_kv, done: () => _modelNotes.changed()),
+    clock: () => _sampleNow,
   );
 
   // ?link=money://… opens as if the app were started by that link.
@@ -198,6 +212,7 @@ class _PreviewAppState extends State<PreviewApp> {
     // ?open=settings|security|notifications|backup|restore|restoreconfirm|passphrase|txn|unusual|message|split|splitask|person|payback|nudge|remind|add|entry|category|budget|budgetsheet|subscriptions|bill|billpaid
     // |group|groupsettle|groupadd|groupexpense|newgroup|ask|askunknown|askfresh|label|labelled|quicklabels|receipt|receiptadd
     // |itemsplit|itemsplit-summary|itemsplit-mismatch|itemsplit-reading (F2)
+    // |modelnotes|modelnotes-edit|modelnotes-try (F3)
     // |filters|filtered|nomatch (Activity, set up by the page itself)
     // (&scroll=receipts on txn; &receipt=<n> on receipt)
     // opens that page or sheet (screenshots).
@@ -369,6 +384,8 @@ class _PreviewAppState extends State<PreviewApp> {
         );
       case 'quicklabels':
         unawaited(showQuickLabels(context, prefs: _prefs));
+      case 'modelnotes' || 'modelnotes-edit' || 'modelnotes-try':
+        unawaited(showModelNotes(context, notes: _modelNotes, editFirst: what == 'modelnotes-edit'));
       case 'split' when data.txns.isNotEmpty:
         // The split editor on a split payment (screenshots).
         final txn = data.txns.firstWhere((t) => t.split != null, orElse: () => data.txns.first);
@@ -533,6 +550,7 @@ class _PreviewAppState extends State<PreviewApp> {
         section: section,
         onBudgets: () => _opener(context, const BudgetRoute()),
         onSubscriptions: () => _opener(context, const SubscriptionsRoute()),
+        modelNotes: _modelNotes,
       ),
     ),
   );

@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 
 import '../app/ask.dart';
 import '../app/item_split.dart';
+import '../app/model_notes.dart';
 import '../app/jobs/job_plan.dart';
 import '../app/jobs/job_runner.dart';
 import '../app/jobs/job_kind.dart';
@@ -18,6 +19,7 @@ import 'backup_device.dart';
 import 'capture_api.dart';
 import 'capture_kv.dart';
 import 'ledger_snapshot.dart';
+import 'model_notes_job.dart';
 import 'off_ui.dart';
 import 'process_queue.dart';
 import 'receipt_jobs.dart';
@@ -68,6 +70,15 @@ class DeviceSession {
   /// Splitting by a receipt's items (F2): readings saved per receipt by the
   /// model lane's `receipt` job, and the owner's assignments.
   late final ItemSplits items = ItemSplits(store: CaptureKeyValueStore(api), job: DeviceReceiptReadJob(jobs));
+
+  /// Notes for the model (F3): saved in the settings; tried on recent
+  /// payments by the model lane's `notesTry` job; recent payments read again
+  /// with them by the read job.
+  late final ModelNotes modelNotes = ModelNotes(
+    prefs: prefs,
+    store: CaptureKeyValueStore(api),
+    jobs: DeviceNotesJobs(jobs),
+  );
 
   /// A restore finished: every screen and setting reads again.
   void restored() {
@@ -190,7 +201,13 @@ class DeviceSession {
     // saved. Any other model job ending frees the model for a receipt
     // that waited behind it.
     if (kind == receiptReadJob) unawaited(items.jobEnded());
-    if (const {'read', 'formats', 'selftest', questionJob}.contains(kind)) unawaited(items.resume());
+    if (const {'read', 'formats', 'selftest', questionJob, notesTryJob}.contains(kind)) unawaited(items.resume());
+    // Notes being tried (F3): the page shows what the job saved; a try that
+    // waited behind another model job starts now.
+    if (kind == notesTryJob) unawaited(modelNotes.jobEnded());
+    if (const {'read', 'formats', 'selftest', questionJob, receiptReadJob}.contains(kind)) {
+      unawaited(modelNotes.resume());
+    }
     if (!foreground) return;
     // These jobs change stored readings and the ledger; the insights job
     // saves what Upcoming and Subscriptions show.

@@ -30,6 +30,7 @@ import '../app/review_actions.dart';
 import '../app/share.dart';
 import '../app/snapshot.dart';
 import '../app/split_actions.dart';
+import '../app/subscriptions.dart' show SnapshotSubscriptions;
 import '../app/txn_detail.dart';
 import '../app/unusual_charges.dart';
 import 'capture_api.dart';
@@ -768,6 +769,17 @@ SettleKind settleKindOf(UserDecision d) => switch (d) {
   NotPayment() => SettleKind.notPayment,
 };
 
+/// Computes [s]'s derived figures now (spend by category, payee memory and
+/// its facts, subscriptions), kept on the snapshot (`MoneySnapshot.memo`):
+/// on the worker isolate, so the Overview's first build after a load finds
+/// them done (PERF-1). Returns [s].
+MoneySnapshot warmSnapshot(MoneySnapshot s) {
+  s.monthByCategory;
+  s.payees.warm();
+  s.subscriptions;
+  return s;
+}
+
 /// The ledger behind the screens (device only). Each [load] opens the ledger,
 /// reads it and closes it, so the headless jobs' writes are always seen.
 /// [changed] tells the screens to load again.
@@ -794,12 +806,16 @@ class LedgerMoneySource extends ChangeNotifier
     this.contacts = const PlatformContactPicker(),
     this.sharer = const PlatformTextSharer(),
     bool? offUi,
+    @visibleForTesting Future<MoneySnapshot> Function(CaptureApi api, DateTime Function() now)? workerLoad,
   }) : jobs = jobs ?? CaptureJobScheduler(api),
        offUi = offUi ?? offUiAvailable,
+       _workerLoad = workerLoad, // ignore: prefer_initializing_formals
        _inWorker = false;
 
-  /// The source [load] makes on its worker isolate: reads only, with SQLite
-  /// on that isolate.
+  /// The source [load] makes on its worker isolate, with SQLite on that
+  /// isolate: the screens' load (reads, plus the gated upkeep writes and the
+  /// open's migration and clean-up of replaced ledger files, as on the UI
+  /// isolate before).
   LedgerMoneySource._worker(this.api, this.now)
     : jobs = CaptureJobScheduler(api),
       nudges = null,
@@ -808,13 +824,16 @@ class LedgerMoneySource extends ChangeNotifier
       sharer = const PlatformTextSharer(),
       ledger = null,
       offUi = false,
+      _workerLoad = null,
       _inWorker = true;
 
   final CaptureApi api;
   final DateTime Function() now;
 
   /// [load] builds the snapshot on a worker isolate (`runOffUi`; PERF-1):
-  /// on the phone by default, never with a given [ledger] (tests).
+  /// on the phone by default, never with a given [ledger] (tests). A worker
+  /// that fails for any reason but [MoneyUnavailable] turns workers off for
+  /// the session (`offUiFailed`) and the load is tried here once.
   final bool offUi;
   final bool _inWorker;
 
@@ -872,20 +891,45 @@ class LedgerMoneySource extends ChangeNotifier
 
   /// The screens' snapshot (saved state only). On the phone it is read and
   /// built on a worker isolate, so mapping the ledger's rows, decoding
-  /// readings and the insights over every payment never hold up a frame
-  /// (PERF-1); only the finished snapshot comes back. [now] must then be
-  /// sendable (`DateTime.now`, the default).
+  /// readings, the insights over every payment and the Overview's derived
+  /// figures ([warmSnapshot]) never hold up a frame (PERF-1); only the
+  /// finished snapshot comes back. [now] must then be sendable
+  /// (`DateTime.now`, the default). If the worker itself fails (anything but
+  /// [MoneyUnavailable]: the snapshot's own "no ledger" answers), workers
+  /// stay off for the session and this load runs here instead, once.
   @override
   Future<MoneySnapshot> load() async {
     final watch = Stopwatch()..start();
-    final worker = offUi && ledger == null;
-    final s = worker ? await _loadOnWorker(api, now) : await _load();
+    var worker = offUi && !offUiFailed && (ledger == null || _workerLoad != null);
+    MoneySnapshot s;
+    if (worker) {
+      try {
+        s = await (_workerLoad ?? _loadOnWorker)(api, now);
+      } on MoneyUnavailable {
+        rethrow;
+      } on Object catch (e) {
+        // The type only: never content.
+        debugPrint('Snapshot worker failed: ${e.runtimeType}');
+        offUiFailed = true;
+        worker = false;
+        PerfLog.instance.fallback();
+        s = await _load();
+      }
+    } else {
+      s = await _load();
+    }
     PerfLog.instance.snapshot(watch.elapsedMilliseconds, txns: s.txns.length, worker: worker);
     return s;
   }
 
-  static Future<MoneySnapshot> _loadOnWorker(CaptureApi api, DateTime Function() now) =>
-      runOffUi(() => LedgerMoneySource._worker(api, now)._load(), debugName: 'money-snapshot', enabled: true);
+  /// Stands in for the worker's load (tests: a worker that fails).
+  final Future<MoneySnapshot> Function(CaptureApi api, DateTime Function() now)? _workerLoad;
+
+  static Future<MoneySnapshot> _loadOnWorker(CaptureApi api, DateTime Function() now) => runOffUi(
+    () async => warmSnapshot(await LedgerMoneySource._worker(api, now)._load()),
+    debugName: 'money-snapshot',
+    enabled: true,
+  );
 
   Future<MoneySnapshot> _load() async {
     final CaptureStatus status;

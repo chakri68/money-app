@@ -13,7 +13,8 @@ import 'package:material_ui/material_ui.dart' show ModalBottomSheetRoute, Naviga
 ///
 /// Privacy: a line carries only timings, counts and a screen name from a
 /// fixed set ([perfNames]); never an amount, payee, message or any owner
-/// value. Kotlin checks each line's characters again before logging it.
+/// value. Kotlin logs a line only if it matches one of these exact line
+/// formats (`PerfLog.isTimingLine`).
 class PerfLog {
   PerfLog({required this.enabled, PerfSink? sink, this.window = const Duration(seconds: 5)})
     : _sink = sink ?? _channelSink;
@@ -25,7 +26,8 @@ class PerfLog {
   final PerfSink _sink;
 
   /// How often a screen's frames are summarised (a line only when frames
-  /// were drawn: an idle app logs nothing).
+  /// were drawn: an idle app logs nothing, and its timer stops until frames
+  /// come again).
   final Duration window;
 
   final _main = Stopwatch();
@@ -47,7 +49,6 @@ class PerfLog {
     _started = true;
     _main.start();
     SchedulerBinding.instance.addTimingsCallback(_onTimings);
-    _timer = Timer.periodic(window, (_) => _flush());
     unawaited(WidgetsBinding.instance.waitUntilFirstFrameRasterized.then((_) => mark('first_frame')));
   }
 
@@ -70,6 +71,12 @@ class PerfLog {
     _overlays.removeLast();
   }
 
+  void _replace(String kind) {
+    if (_overlays.isEmpty || _overlays.last == kind) return;
+    _flush();
+    _overlays.last = kind;
+  }
+
   /// Counts sheets, dialogs and pages over the tabs for [screen].
   late final NavigatorObserver routes = _PerfRoutes(this);
 
@@ -89,6 +96,12 @@ class PerfLog {
     }());
   }
 
+  /// The worker failed and the load ran on the UI isolate instead (from
+  /// then on, every load does).
+  void fallback() {
+    if (enabled) _sink(fallbackLine);
+  }
+
   /// One snapshot load: how long, how many payments, where it ran.
   void snapshot(int ms, {required int txns, required bool worker}) {
     if (!enabled) return;
@@ -98,8 +111,19 @@ class PerfLog {
 
   void _onTimings(List<FrameTiming> timings) {
     for (final t in timings) {
-      _frames.add(t.buildDuration.inMicroseconds, t.rasterDuration.inMicroseconds);
+      _frames.add(t.buildDuration.inMicroseconds, t.rasterDuration.inMicroseconds, t.totalSpan.inMicroseconds);
     }
+    // The window's timer runs only while frames are drawn.
+    _timer ??= Timer.periodic(window, (_) => _tick());
+  }
+
+  void _tick() {
+    if (_frames.isEmpty) {
+      _timer?.cancel();
+      _timer = null;
+      return;
+    }
+    _flush();
   }
 
   void _flush() {
@@ -151,42 +175,44 @@ String perfScreenName(String name) {
   return perfNames.contains(n) ? n : 'other';
 }
 
-/// Build and raster times of the frames drawn in one window (µs).
+/// Build, raster and total times of the frames drawn in one window (µs;
+/// total: `FrameTiming.totalSpan`, vsync start to raster end).
 class FrameWindow {
   final _build = <int>[];
   final _raster = <int>[];
+  final _total = <int>[];
 
   bool get isEmpty => _build.isEmpty;
   int get length => _build.length;
 
-  void add(int buildUs, int rasterUs) {
+  void add(int buildUs, int rasterUs, int totalUs) {
     _build.add(buildUs);
     _raster.add(rasterUs);
+    _total.add(totalUs);
   }
 
   void clear() {
     _build.clear();
     _raster.clear();
+    _total.clear();
   }
 
   List<int> get build => List.unmodifiable(_build);
   List<int> get raster => List.unmodifiable(_raster);
+  List<int> get total => List.unmodifiable(_total);
 }
 
 /// One window's summary: `screen=activity frames=120 build_p50=2.1
 /// build_p90=4.0 build_max=18.0 raster_p50=… raster_p90=5.2 raster_max=…
-/// jank8=… jank16=3 jank33=1` (ms; jankN: frames whose build or raster took
-/// over N ms: 8 is a 120 Hz frame, 16 a 60 Hz one).
+/// total_p90=… jank8=… jank16=3 jank33=1` (ms; jankN: frames whose total
+/// span, vsync start to raster end, was over N ms: 8 is a 120 Hz frame, 16 a
+/// 60 Hz one. Build and raster overlap with the next frame's, so a span a
+/// little over 8.3 ms is not always a dropped frame).
 String frameLine(String screen, FrameWindow w) {
   final build = [...w.build]..sort();
   final raster = [...w.raster]..sort();
-  int over(double ms) {
-    var n = 0;
-    for (var i = 0; i < w.length; i++) {
-      if (w._build[i] > ms * 1000 || w._raster[i] > ms * 1000) n++;
-    }
-    return n;
-  }
+  final total = [...w.total]..sort();
+  int over(double ms) => w._total.where((t) => t > ms * 1000).length;
 
   final safeScreen = [for (final p in screen.split('/')) perfScreenName(p)].join('/');
   return [
@@ -198,6 +224,7 @@ String frameLine(String screen, FrameWindow w) {
     'raster_p50=${_ms(_pct(raster, 50))}',
     'raster_p90=${_ms(_pct(raster, 90))}',
     'raster_max=${_ms(raster.last)}',
+    'total_p90=${_ms(_pct(total, 90))}',
     'jank8=${over(8.3)}',
     'jank16=${over(16.7)}',
     'jank33=${over(33.4)}',
@@ -208,6 +235,9 @@ String frameLine(String screen, FrameWindow w) {
 /// Kotlin answered, a few ms after the mark; "na" when it could not).
 String startupLine(String mark, {required int sinceMainMs, int? sinceProcessMs}) =>
     'startup mark=${perfScreenName(mark)} main_ms=$sinceMainMs process_ms=${sinceProcessMs ?? 'na'}';
+
+/// The worker failed; this load and the rest run on the UI isolate.
+const fallbackLine = 'snapshot worker=0 fallback=1';
 
 /// `snapshot load_ms=230 txns=2000 worker=1`.
 String snapshotLine(int ms, {required int txns, required bool worker}) =>
@@ -231,6 +261,12 @@ class _PerfRoutes extends NavigatorObserver {
   @override
   void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) {
     if (previousRoute != null) _log._push(_kind(route));
+  }
+
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) {
+    // An overlay replaced by another kind (the tabs are never replaced).
+    if (newRoute != null) _log._replace(_kind(newRoute));
   }
 
   @override

@@ -19,6 +19,7 @@ import '../../capture/ai_read.dart';
 import '../../capture/capture_api.dart';
 import '../../capture/formats.dart';
 import '../../capture/ledger.dart';
+import '../../capture/off_ui.dart';
 import '../../capture/process_queue.dart';
 import '../../capture/session.dart';
 import '../../capture/setup.dart' show requestSmsAndNotifications;
@@ -112,40 +113,23 @@ class _SettingsPageState extends State<SettingsPage> {
 
   Future<void> _refresh() async {
     try {
-      var status = await _api.capabilities();
-      if (!status.supported) {
-        if (mounted) setState(() => _status = status);
+      final data = await _settingsOffUi(_api);
+      if (!mounted) return;
+      if (data.items == null) {
+        setState(() => _status = data.status);
         return;
       }
-      if (status.pending > 0) {
-        // Process here too, so an open app doesn't wait for the worker.
-        await processPendingQueue(_api);
-        status = await _api.capabilities();
-      }
-      final events = await _api.events();
-      final book = await loadRuleBook(_api);
-      final models = await _api.llmModels();
-      final model = models.where((m) => m.active).firstOrNull?.name;
-      final trackFrom = await loadTrackFrom(_api);
-      final reads = readStats(events, await loadReads(_api), book, model, from: trackFrom, countUnusable: true);
-      final summary = await loadLedgerSummary(_api);
-      final items = [
-        for (final e in events)
-          (e, Observation.fromJson(jsonDecode(e.resultJson) as Map<String, Object?>)),
-      ];
-      if (!mounted) return;
-      final formats = formatsToConfirm(events, book, from: trackFrom);
       setState(() {
-        _status = status;
-        _items = items;
-        _formats = formats;
-        _rules = ruleSummaries(items, book);
-        _hasModel = models.isNotEmpty;
-        _reads = reads;
-        _trackFrom = trackFrom;
-        _ledgerLine = summary == null ? null : ledgerSummaryLine(summary);
+        _status = data.status;
+        _items = data.items!;
+        _formats = data.formats;
+        _rules = data.rules;
+        _hasModel = data.hasModel;
+        _reads = data.reads;
+        _trackFrom = data.trackFrom;
+        _ledgerLine = data.ledgerLine;
       });
-      await _jobs.setFormats(formats);
+      await _jobs.setFormats(data.formats);
     } on MissingPluginException {
       if (mounted) setState(() => _status = const CaptureStatus(supported: false));
     } on PlatformException catch (e) {
@@ -337,3 +321,73 @@ class _ObservationTile extends StatelessWidget {
     );
   }
 }
+
+/// What the capture part of Settings shows, read and worked out in one go.
+@visibleForTesting
+final class SettingsData {
+  const SettingsData(
+    this.status, {
+    this.items,
+    this.formats = const [],
+    this.rules = const [],
+    this.hasModel = false,
+    this.reads = const ReadStats(0, 0),
+    this.trackFrom,
+    this.ledgerLine,
+  });
+
+  final CaptureStatus status;
+
+  /// Null: capture is not supported (nothing else read).
+  final List<(StoredEvent, Observation)>? items;
+  final List<FormatCluster> formats;
+  final List<RuleSummary> rules;
+  final bool hasModel;
+  final ReadStats reads;
+  final DateTime? trackFrom;
+  final String? ledgerLine;
+}
+
+/// Settings' capture state: drains the pending queue first (so an open app
+/// doesn't wait for the worker), then the stored readings, the read stats,
+/// formats to confirm, rules and the ledger's counts. [sameIsolate]: SQLite
+/// opened on this isolate (a worker).
+@visibleForTesting
+Future<SettingsData> loadSettingsData(CaptureApi api, {bool sameIsolate = false}) async {
+  var status = await api.capabilities();
+  if (!status.supported) return SettingsData(status);
+  if (status.pending > 0) {
+    await processPendingQueue(api, sameIsolate: sameIsolate);
+    status = await api.capabilities();
+  }
+  final events = await api.events();
+  final book = await loadRuleBook(api);
+  final models = await api.llmModels();
+  final model = models.where((m) => m.active).firstOrNull?.name;
+  final trackFrom = await loadTrackFrom(api);
+  final reads = readStats(events, await loadReads(api), book, model, from: trackFrom, countUnusable: true);
+  final summary = await loadLedgerSummary(api, sameIsolate: sameIsolate);
+  final items = [
+    for (final e in events) (e, Observation.fromJson(jsonDecode(e.resultJson) as Map<String, Object?>)),
+  ];
+  return SettingsData(
+    status,
+    items: items,
+    formats: formatsToConfirm(events, book, from: trackFrom),
+    rules: ruleSummaries(items, book),
+    hasModel: models.isNotEmpty,
+    reads: reads,
+    trackFrom: trackFrom,
+    ledgerLine: summary == null ? null : ledgerSummaryLine(summary),
+  );
+}
+
+/// [loadSettingsData] on a worker isolate on the phone (PERF-1: the queue
+/// pass, up to 5 000 stored readings decoded and the read stats held up
+/// frames when Settings opened); here if the worker fails. Top-level, so the
+/// worker gets only [api].
+Future<SettingsData> _settingsOffUi(CaptureApi api) => runOffUiOrHere(
+  (inWorker) => loadSettingsData(api, sameIsolate: inWorker),
+  isOwnError: isPlatformError,
+  debugName: 'money-settings',
+);

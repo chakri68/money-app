@@ -830,7 +830,7 @@ class SettledItem {
 }
 
 class MoneySnapshot {
-  const MoneySnapshot({
+  MoneySnapshot({
     required this.month,
     required this.spentMinor,
     required this.spentLastMonthMinor,
@@ -856,7 +856,7 @@ class MoneySnapshot {
   }) : _asOf = asOf; // ignore: prefer_initializing_formals
 
   /// Nothing recorded: no transactions, upcoming charges or review items.
-  const MoneySnapshot.empty({required this.month, this.trackedFrom})
+  MoneySnapshot.empty({required this.month, this.trackedFrom})
     : spentMinor = 0,
       spentLastMonthMinor = null,
       incomeMinor = 0,
@@ -956,16 +956,25 @@ class MoneySnapshot {
   final Map<PayeeRef, PayeeChoices> payeeChoices;
 
   /// Payee memory over this snapshot (computed once per snapshot).
-  PayeeMemory get payees => _payees[this] ??= PayeeMemory(payeeChoices, paymentsOf(txns));
+  PayeeMemory get payees => memo(#payees, () => PayeeMemory(payeeChoices, paymentsOf(txns)));
 
   bool get isEmpty => txns.isEmpty && upcoming.isEmpty && review.isEmpty && people.isEmpty && groups.isEmpty;
 
   /// Spend by category in [month] (insights over [txns]; computed once per
   /// snapshot).
-  SpendResult get monthByCategory => _byCategory[this] ??= evaluate(
-    SpendQuery(period: Period.month(month), groupBy: GroupBy.category),
-    paymentsOf(txns),
+  SpendResult get monthByCategory => memo(
+    #monthByCategory,
+    () => evaluate(SpendQuery(period: Period.month(month), groupBy: GroupBy.category), paymentsOf(txns)),
   );
+
+  /// Values derived from this snapshot, computed once and kept on it (not in
+  /// an `Expando`), so what the worker isolate computes before sending the
+  /// snapshot comes back with it (PERF-1, `warmSnapshot`).
+  final _memo = <Symbol, Object?>{};
+
+  /// [compute]'s value for [key], computed at the first call.
+  T memo<T>(Symbol key, T Function() compute) =>
+      _memo.containsKey(key) ? _memo[key] as T : _memo[key] = compute();
 
   /// [monthByCategory] by [Category], largest first (ties by name).
   Map<Category, int> get spendByCategory {
@@ -988,5 +997,3 @@ class MoneySnapshot {
   );
 }
 
-final _byCategory = Expando<SpendResult>('spendByCategory');
-final _payees = Expando<PayeeMemory>('payees');

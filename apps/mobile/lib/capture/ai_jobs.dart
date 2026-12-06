@@ -62,10 +62,12 @@ class AiJobs extends ChangeNotifier {
   /// "Read now", a read that ignores the backlog rules for this run.
   Future<bool> start(String kind, {bool now = false}) async {
     var started = false;
+    _startFailed = false;
     try {
       started = await api.aiJobStart(kind, now: now);
     } on PlatformException catch (e) {
       error = e.message ?? e.code;
+      _startFailed = true;
     }
     if (started) status = AiJobStatus({...status.jobs, kind: JobProgress(kind, 0, 0)});
     _notify();
@@ -74,11 +76,29 @@ class AiJobs extends ChangeNotifier {
   }
 
   bool _applyQueued = false;
+  bool _startFailed = false;
+  Timer? _applyRetry;
 
   /// Re-parses stored messages against the saved rules. If the rules lane is
   /// busy, runs again as soon as the current job ends (so no change is missed).
-  Future<void> requestApply() async {
-    if (!await start('apply')) _applyQueued = true;
+  /// If the start itself failed (the platform refused it), tries once more
+  /// after [retryAfter] rather than waiting for some job to end (PERF-1: the
+  /// activity no longer starts its own apply at launch); after that, as
+  /// before.
+  Future<void> requestApply({Duration retryAfter = const Duration(seconds: 2)}) =>
+      _requestApply(retryAfter, retry: true);
+
+  Future<void> _requestApply(Duration retryAfter, {required bool retry}) async {
+    if (await start('apply')) return;
+    if (_startFailed && retry && !_disposed) {
+      _applyRetry?.cancel();
+      _applyRetry = Timer(retryAfter, () {
+        _applyRetry = null;
+        if (!_disposed) unawaited(_requestApply(retryAfter, retry: false));
+      });
+      return;
+    }
+    _applyQueued = true;
   }
 
   Future<void> cancel(String kind) async {
@@ -130,6 +150,7 @@ class AiJobs extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _timer?.cancel();
+    _applyRetry?.cancel();
     super.dispose();
   }
 }

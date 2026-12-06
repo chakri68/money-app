@@ -100,6 +100,34 @@ class _TransactionsPageState extends State<TransactionsPage> {
   /// fades in (keyed rows), the first screenful does not.
   late final Set<String> _seen;
 
+  /// Payments that arrived while the list showed, and when: each fades in
+  /// once, when its row is first built within [_fadeWithin] of arriving
+  /// (a row built again after scrolling away does not fade again).
+  final _toFade = <String, DateTime>{};
+  static const _fadeWithin = Duration(seconds: 1);
+
+  bool _fades(String? id) {
+    final at = id == null ? null : _toFade.remove(id);
+    return at != null && DateTime.now().difference(at) < _fadeWithin;
+  }
+
+  /// On screen when last built (`Visibility.of`): payments that came while
+  /// the tab was hidden show without fading when it comes back.
+  var _visible = false;
+  var _cameBack = false;
+
+  /// A link asked for "Split": checked against the payments at the next
+  /// build (fresh, even when the link came while the tab was hidden).
+  var _checkSplit = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final visible = Visibility.of(context);
+    if (visible && !_visible) _cameBack = true;
+    _visible = visible;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -140,9 +168,9 @@ class _TransactionsPageState extends State<TransactionsPage> {
       (final from?, final to?) => (from, to),
       _ => null,
     };
-    final filter = ActivityFilter.values.asNameMap()[route.filter];
-    // "Split" shows only when something is split.
-    _filter = filter == ActivityFilter.split && !widget.txns.any((t) => t.splitWith.isNotEmpty) ? null : filter;
+    // "Split" shows only when something is split (checked in build).
+    _filter = ActivityFilter.values.asNameMap()[route.filter];
+    _checkSplit = _filter == ActivityFilter.split;
     _search.clear();
     _query = '';
   }
@@ -237,14 +265,27 @@ class _TransactionsPageState extends State<TransactionsPage> {
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final c = AppColors.of(context);
+    if (_checkSplit) {
+      _checkSplit = false;
+      if (!widget.txns.any((t) => t.splitWith.isNotEmpty)) _filter = null;
+    }
     final byDay = _grouped();
     final pad = pagePadding(context);
-    // Payments new since the last build fade in once.
+    // Payments new since the last build fade in once, if the list showed
+    // when they came.
     final arrived = {
       for (final tx in widget.txns)
         if (tx.id case final id? when !_seen.contains(id)) id,
     };
     _seen.addAll(arrived);
+    final now = DateTime.now();
+    _toFade.removeWhere((_, at) => now.difference(at) >= _fadeWithin);
+    if (_visible && !_cameBack) {
+      for (final id in arrived) {
+        _toFade[id] = now;
+      }
+    }
+    _cameBack = false;
 
     final days = _days;
     return CustomScrollView(
@@ -389,7 +430,7 @@ class _TransactionsPageState extends State<TransactionsPage> {
                     for (final tx in txns)
                       _Arriving(
                         key: tx.id == null ? null : ValueKey('txn-${tx.id}'),
-                        animate: arrived.contains(tx.id),
+                        animate: _fades(tx.id),
                         child: TxnRow(
                           tx,
                           onTap: () => showTxnSheet(

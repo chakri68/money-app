@@ -6,17 +6,32 @@ import android.util.Log
 
 /**
  * The `MoneyPerf` logcat lines (PERF-1, read with `adb logcat -s MoneyPerf`).
- * Dart sends them only in profile builds. A line is logged only if it is
- * made of the characters a timing line uses ([isTimingLine]): lower-case
- * keys, digits and a screen name, so no amount, payee or message text can
- * reach logcat through here.
+ * Dart sends them only in profile builds. A line is logged only if it is one
+ * of the exact line formats Dart writes ([isTimingLine]): fixed keys, numbers,
+ * and screen or mark names from a fixed set, so no amount, payee or message
+ * text can reach logcat through here.
  */
 object PerfLog {
     const val CHANNEL = "money/perf"
     const val TAG = "MoneyPerf"
-    private val timing = Regex("^[a-z0-9_=. /]{1,300}$")
 
-    fun isTimingLine(line: String?): Boolean = line != null && timing.matches(line)
+    private const val NAME = "(?:start|overview|activity|spaces|review|sheet|dialog|page|other)"
+    private const val MS = "\\d{1,6}\\.\\d"
+    private const val N = "\\d{1,9}"
+    private val formats = listOf(
+        Regex(
+            "^screen=$NAME(?:/$NAME){0,6} frames=$N " +
+                "build_p50=$MS build_p90=$MS build_max=$MS " +
+                "raster_p50=$MS raster_p90=$MS raster_max=$MS total_p90=$MS " +
+                "jank8=$N jank16=$N jank33=$N$",
+        ),
+        Regex("^startup mark=(?:first_frame|snapshot|other) main_ms=$N process_ms=(?:$N|na)$"),
+        Regex("^snapshot load_ms=$N txns=$N worker=[01]$"),
+        Regex("^snapshot worker=0 fallback=1$"),
+    )
+
+    fun isTimingLine(line: String?): Boolean =
+        line != null && line.length <= 300 && formats.any { it.matches(line) }
 
     /** Logs [line] if it is a timing line; says whether it did. */
     fun log(line: String?): Boolean {

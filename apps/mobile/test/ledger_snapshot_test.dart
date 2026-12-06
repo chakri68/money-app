@@ -6,14 +6,22 @@ import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:money_app/app/insights.dart' show AnomalyReason, Cadence, MonthlyBudget, MoneyFlow;
+import 'package:money_app/app/jobs/saved_insights.dart';
+import 'package:money_app/app/paybacks.dart';
 import 'package:money_app/app/prefs.dart';
+import 'package:money_app/app/quick_labels.dart' show PaymentLabel;
+import 'package:money_app/app/subscriptions.dart';
+import 'package:money_app/app/unusual_charges.dart';
 import 'package:money_app/app/money_source.dart';
 import 'package:money_app/app/snapshot.dart';
 import 'package:money_app/app/txn_detail.dart';
 import 'package:money_app/capture/capture_api.dart';
 import 'package:money_app/capture/ledger_snapshot.dart';
+import 'package:money_app/capture/off_ui.dart' show offUiFailed;
 import 'package:money_app/preview/sample_snapshot.dart';
 import 'package:money_ingestion/money_ingestion.dart';
+import 'package:money_reconciliation/money_reconciliation.dart' show cashAccountId;
 import 'package:money_storage/money_storage.dart';
 
 final now = DateTime(2026, 12, 15, 12);
@@ -116,6 +124,129 @@ void main() {
     expect(sampleBack.txns.length, sample.txns.length);
     expect(sampleBack.groups.length, sample.groups.length);
     expect(sampleBack.people.length, sample.people.length);
+  });
+
+  test('a snapshot with every optional input filled crosses isolates, its figures warmed (PERF-1 I1, M2)', () async {
+    final base = await snapshotFromLedger(store, trackFrom: DateTime(2026, 10), now: now);
+    final spend = base.txns.firstWhere((t) => !t.credit);
+    final other = base.txns.lastWhere((t) => !t.credit);
+    final credit = base.txns.firstWhere((t) => t.credit);
+    final asha = await store.personNamed('Asha');
+    final ravi = await store.personNamed('Ravi');
+    await store.createGroup('Goa trip', members: [asha.id, ravi.id]);
+    final s = warmSnapshot(
+      await snapshotFromLedger(
+        store,
+        trackFrom: DateTime(2026, 10),
+        now: now,
+        modelInstalled: true,
+        lastEntryAccount: cashAccountId,
+        budgets: const [MonthlyBudget(limitMinor: 100000), MonthlyBudget(category: 'food', limitMinor: 50000)],
+        recurrences: [
+          SavedRecurrence(
+            payeeKey: 'acme music',
+            payee: 'Acme Music',
+            category: 'subscriptions',
+            flow: MoneyFlow.spend,
+            cadence: Cadence.monthly,
+            currentMinor: 19900,
+            lastMinor: 19900,
+            lastAt: DateTime(2026, 11, 20),
+            nextAt: DateTime(2026, 12, 20),
+            priceChanged: false,
+            spreadPercent: 0,
+            mandate: true,
+            lapsed: false,
+            confidence: 90,
+            count: 3,
+            subscription: true,
+          ),
+        ],
+        remindedAt: {asha.id: DateTime(2026, 12, 1)},
+        paybacks: [
+          PaybackRecord(
+            creditId: credit.id!,
+            state: PaybackState.values.first,
+            personId: asha.id,
+            person: 'Asha',
+            amountMinor: 1000,
+            creditAt: credit.at,
+            at: now,
+          ),
+        ],
+        unusual: {
+          other.id!: UnusualRecord(
+            txnId: other.id!,
+            state: UnusualState.sent,
+            at: now,
+            paidAt: other.at,
+            amountMinor: other.amountMinor,
+            reasons: const [AnomalyReason.newPayee],
+            title: 'Acme',
+            payeeKey: 'acme',
+            newPayeeMinMinor: 100,
+          ),
+        },
+        labels: {
+          spend.id!: PaymentLabel(
+            txnId: spend.id!,
+            name: 'Chai stall',
+            category: Category.food,
+            at: now,
+            paidAt: spend.at,
+            amountMinor: spend.amountMinor,
+          ),
+        },
+        quickLabels: [QuickLabel('Rapido', Category.transport), QuickLabel('Chai stall', Category.food)],
+        ownUpiId: 'me@okexample',
+      ),
+    );
+    expect(s.groups, isNotEmpty);
+    expect(s.recurrences, hasLength(1));
+    expect(s.budgets, hasLength(2));
+    final back = await _roundTrip(s);
+    expect([for (final t in back.txns) (t.id, t.title, t.category, t.unusual != null)], [
+      for (final t in s.txns) (t.id, t.title, t.category, t.unusual != null),
+    ]);
+    expect(back.groups.single.name, 'Goa trip');
+    expect(back.subscriptions.live.length, s.subscriptions.live.length);
+    expect(back.monthByCategory.all.totalMinor, s.monthByCategory.all.totalMinor);
+  });
+
+  group('a worker that fails (PERF-1 I1)', () {
+    tearDown(() => offUiFailed = false);
+
+    test('falls back to loading here, once, and keeps workers off for the session', () async {
+      final api = _Api(supported: true)..kv[Prefs.trackFrom.key] = Prefs.trackFrom.encode(DateTime(2026, 12, 4))!;
+      var tried = 0;
+      final source = LedgerMoneySource(
+        api,
+        now: () => now,
+        ledger: store,
+        offUi: true,
+        workerLoad: (_, _) async {
+          tried++;
+          throw ArgumentError('Illegal argument in isolate message');
+        },
+      );
+      final s = await source.load();
+      expect(s.spentMinor, 23400 + 100, reason: 'the same snapshot, built here');
+      expect(offUiFailed, isTrue);
+      await source.load();
+      expect(tried, 1, reason: 'not tried again this session');
+    });
+
+    test("the snapshot's own answer (no ledger) is not a worker failure", () async {
+      final source = LedgerMoneySource(
+        _Api(supported: true),
+        now: () => now,
+        ledger: store,
+        offUi: true,
+        workerLoad: (_, _) async => throw LedgerMoneySource.cannotOpen,
+      );
+      await expectLater(source.load(), throwsA(LedgerMoneySource.cannotOpen));
+      expect(offUiFailed, isFalse);
+    });
   });
 
   test('a source with its own ledger loads on this isolate, even told to go off it (tests)', () async {

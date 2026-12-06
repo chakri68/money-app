@@ -201,5 +201,10 @@ class DeviceSession {
 
 /// The pending queue's pass for an open app, on a worker isolate on the
 /// phone (PERF-1: parsing each message and recording it held up frames at
-/// start and resume). Top-level, so the worker gets only [api].
-Future<int> _processOffUi(CaptureApi api) => runOffUi(() => processPendingQueue(api), debugName: 'money-queue');
+/// start and resume), SQLite opened in that worker; here if the worker
+/// fails. Top-level, so the worker gets only [api].
+Future<int> _processOffUi(CaptureApi api) => runOffUiOrHere(
+  (inWorker) => processPendingQueue(api, sameIsolate: inWorker),
+  isOwnError: isPlatformError,
+  debugName: 'money-queue',
+);

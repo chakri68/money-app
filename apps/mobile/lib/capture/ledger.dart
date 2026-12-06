@@ -196,9 +196,9 @@ Future<void> _dropReplaced(CaptureApi api, String name) async {
 /// core build has no ledger (UNSUPPORTED), or it cannot be opened now. Never
 /// throws; logs no content. Jobs then skip recording, and the apply job's
 /// reconcile-all pass catches up later.
-Future<LedgerStore?> tryOpenLedger(CaptureApi api) async {
+Future<LedgerStore?> tryOpenLedger(CaptureApi api, {bool sameIsolate = false}) async {
   try {
-    return await openLedger(api);
+    return await openLedger(api, sameIsolate: sameIsolate);
   } on PlatformException catch (e) {
     if (e.code != 'UNSUPPORTED') debugPrint('MoneyLedger open failed: ${e.code}');
   } on MissingPluginException {
@@ -210,10 +210,16 @@ Future<LedgerStore?> tryOpenLedger(CaptureApi api) async {
 }
 
 /// Runs [body] with [ledger] if given (the caller keeps it open), else with a
-/// ledger opened for this run and closed after it (null if there is none).
-Future<T> withLedger<T>(CaptureApi api, LedgerStore? ledger, Future<T> Function(LedgerStore?) body) async {
+/// ledger opened for this run and closed after it (null if there is none);
+/// [sameIsolate]: with SQLite on this isolate (a worker, `runOffUi`).
+Future<T> withLedger<T>(
+  CaptureApi api,
+  LedgerStore? ledger,
+  Future<T> Function(LedgerStore?) body, {
+  bool sameIsolate = false,
+}) async {
   if (ledger != null) return body(ledger);
-  final opened = await tryOpenLedger(api);
+  final opened = await tryOpenLedger(api, sameIsolate: sameIsolate);
   try {
     return await body(opened);
   } finally {
@@ -321,8 +327,8 @@ bool _same(Observation? a, Observation b) => a != null && jsonEncode(a.toJson())
 /// The ledger's counts for the Activity screen (saved state only), from the
 /// track-from date on, or null when there is no ledger. [ledger] if given
 /// (tests), else one opened for this call.
-Future<LedgerSummary?> loadLedgerSummary(CaptureApi api, {LedgerStore? ledger}) =>
-    withLedger(api, ledger, (l) async {
+Future<LedgerSummary?> loadLedgerSummary(CaptureApi api, {LedgerStore? ledger, bool sameIsolate = false}) =>
+    withLedger(api, ledger, sameIsolate: sameIsolate, (l) async {
       try {
         return await l?.summary(since: await loadTrackFrom(api));
       } on Object catch (e) {

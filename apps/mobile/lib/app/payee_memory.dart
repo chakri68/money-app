@@ -165,6 +165,10 @@ final class PayeeMemory {
   final List<Payment> _payments;
   late final Map<(MoneyFlow, String), PayeeFacts> _facts = payeeFacts(_payments);
 
+  /// Computes the payee facts now (the worker isolate, before sending the
+  /// snapshot: PERF-1) rather than at the first sheet that asks.
+  void warm() => _facts;
+
   /// [payee]'s profile (empty choices when the user chose nothing).
   PayeeProfile of(PayeeRef payee) => PayeeProfile(
     payee,

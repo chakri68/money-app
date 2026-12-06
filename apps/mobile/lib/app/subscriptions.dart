@@ -106,12 +106,10 @@ Subscriptions subscriptionsOf(List<SavedRecurrence> recurrences, Map<PayeeRef, P
   );
 }
 
-final _subscriptions = Expando<Subscriptions>('subscriptions');
-
 extension SnapshotSubscriptions on MoneySnapshot {
   /// [subscriptionsOf] this snapshot's saved recurrences and payee choices
   /// (computed once per snapshot).
-  Subscriptions get subscriptions => _subscriptions[this] ??= subscriptionsOf(recurrences, payeeChoices);
+  Subscriptions get subscriptions => memo(#subscriptions, () => subscriptionsOf(recurrences, payeeChoices));
 }
 
 /// How far ahead the Overview's Upcoming looks for renewals.

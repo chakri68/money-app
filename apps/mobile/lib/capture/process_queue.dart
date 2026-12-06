@@ -19,14 +19,15 @@ import 'track_from.dart';
 /// [ledger] is used if given (the caller closes it); otherwise one is opened
 /// for this run, or recording is skipped where there is none (core build).
 /// With [nudges] (the queue worker's engine), fresh live payments are posted
-/// as [NudgeKind.newPayment] nudges.
+/// as [NudgeKind.newPayment] nudges. [sameIsolate]: an opened ledger runs
+/// SQLite on this isolate (a worker isolate, `runOffUiOrHere`).
 Future<int> processPendingQueue(
   CaptureApi api, {
   NudgeCenter? nudges,
   DateTime Function() now = DateTime.now,
   LedgerStore? ledger,
-}) =>
-    withLedger(api, ledger, (ledger) => _process(api, nudges, now, ledger));
+  bool sameIsolate = false,
+}) => withLedger(api, ledger, (ledger) => _process(api, nudges, now, ledger), sameIsolate: sameIsolate);
 
 Future<int> _process(CaptureApi api, NudgeCenter? nudges, DateTime Function() now, LedgerStore? ledger) async {
   const notifyWindow = Duration(minutes: 10);

@@ -6,12 +6,20 @@ import 'snapshot.dart';
 import 'surfaces.dart';
 import 'theme.dart';
 
-/// A screen's title row: [title] and its actions (e.g. the Settings gear).
+/// A screen's title row: [title] (Manrope, [PageHeader.style]) and its
+/// actions (e.g. the Settings gear). The one page title: the tabs' and, as
+/// the large title, a pushed page's (`SettingsFrame`).
 class PageHeader extends StatelessWidget {
-  const PageHeader(this.title, {super.key, this.overline, this.actions = const []});
+  const PageHeader(this.title, {super.key, this.overline, this.subtitle, this.actions = const []});
   final String title;
   final String? overline;
+
+  /// A muted line under the title.
+  final String? subtitle;
   final List<Widget> actions;
+
+  /// The title's style (a group's name on its cover uses it too).
+  static TextStyle? style(BuildContext context) => Theme.of(context).textTheme.headlineMedium;
 
   @override
   Widget build(BuildContext context) {
@@ -25,7 +33,12 @@ class PageHeader extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 if (overline != null) Text(overline!, style: labelStyle(context)),
-                Text(title, style: t.headlineMedium),
+                Text(title, style: style(context)),
+                if (subtitle case final s?)
+                  Padding(
+                    padding: const EdgeInsets.only(top: Space.xxs),
+                    child: Text(s, style: t.bodyMedium?.copyWith(color: AppColors.of(context).muted)),
+                  ),
               ],
             ),
           ),
@@ -154,7 +167,7 @@ class MoneyView extends StatelessWidget {
           tone: StateTone.muted,
           title: title,
           detail: detail,
-          mark: const AppMark(),
+          mark: const AppMark(muted: true),
           action: canRetry ? TonalButton(onPressed: model.refresh, label: 'Try again') : null,
         ),
         _ => StateCard(

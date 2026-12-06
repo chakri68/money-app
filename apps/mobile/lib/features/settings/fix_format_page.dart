@@ -4,6 +4,7 @@ import 'package:money_ingestion/money_ingestion.dart';
 
 import '../../app/controls.dart';
 import '../../app/settings_frame.dart';
+import '../../app/surfaces.dart';
 import '../../app/theme.dart';
 import '../../capture/ai_jobs.dart';
 import '../../capture/capture_api.dart';
@@ -212,29 +213,26 @@ class _FixFormatPageState extends State<FixFormatPage> {
       children: [
         const SizedBox(height: Space.lg),
         Text('$n messages in this format. Example:', style: t.labelMedium),
-        const SizedBox(height: 6),
-        Card(
-          margin: EdgeInsets.zero,
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: SelectableText.rich(
-              _highlighted(body, highlights, t.bodyLarge!),
-              key: const ValueKey('message'),
-              contextMenuBuilder: _menu,
-            ),
+        const SizedBox(height: Space.tight),
+        Surface(
+          radius: Radii.tile,
+          child: SelectableText.rich(
+            _highlighted(body, highlights, t.bodyLarge!),
+            key: const ValueKey('message'),
+            contextMenuBuilder: _menu,
           ),
         ),
         if (meaning != _Meaning.notTransaction)
           Padding(
-            padding: const EdgeInsets.only(top: 6),
+            padding: const EdgeInsets.only(top: Space.tight),
             child: Text(
               'Something missing below? Long-press the message, drag to select it, then choose what it is.',
               style: t.bodySmall,
             ),
           ),
-        const SizedBox(height: 20),
+        const SizedBox(height: Space.xl),
         Text('This message is', style: t.titleSmall),
-        const SizedBox(height: 8),
+        const SizedBox(height: Space.sm),
         SegmentedControl<_Meaning>(
           expand: true,
           segments: const [
@@ -247,7 +245,7 @@ class _FixFormatPageState extends State<FixFormatPage> {
         ),
         if (meaning == _Meaning.notTransaction)
           Padding(
-            padding: const EdgeInsets.only(top: 12),
+            padding: const EdgeInsets.only(top: Space.md),
             child: Text(
               'Offers, reminders and notices. All $n messages of this format will be ignored; '
               'you can undo this under Confirmed formats.',
@@ -255,7 +253,7 @@ class _FixFormatPageState extends State<FixFormatPage> {
             ),
           )
         else ...[
-          const SizedBox(height: 16),
+          const SizedBox(height: Space.lg),
           _Picker(
             label: 'Amount',
             choices: c.amounts,
@@ -281,14 +279,14 @@ class _FixFormatPageState extends State<FixFormatPage> {
             value: reference,
             onChanged: (v) => setState(() => reference = v),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: Space.sm),
           if (problem != null)
             Text(problem, style: t.bodySmall?.copyWith(color: scheme.error))
           else if (others.isNotEmpty) ...[
             Text('Other messages will read as:', style: t.labelMedium),
             for (final e in others)
               Padding(
-                padding: const EdgeInsets.only(top: 4),
+                padding: const EdgeInsets.only(top: Space.xs),
                 child: Text(
                   _describe(rule!.apply(e.body)),
                   style: t.bodyMedium?.copyWith(fontFeatures: tabularFigures),
@@ -296,7 +294,7 @@ class _FixFormatPageState extends State<FixFormatPage> {
               ),
           ],
         ],
-        const SizedBox(height: 24),
+        const SizedBox(height: Space.xxl),
         FilledButton(
           onPressed: rule == null || saving ? null : () => _save(rule),
           child: Text(
@@ -371,12 +369,12 @@ class _Picker extends StatelessWidget {
     final t = Theme.of(context).textTheme;
     final colors = AppColors.of(context);
     return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.only(bottom: Space.md),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(label, style: t.labelMedium),
-          const SizedBox(height: 4),
+          const SizedBox(height: Space.xs),
           Row(
             key: ValueKey('field-$label'),
             children: [
@@ -391,7 +389,7 @@ class _Picker extends StatelessWidget {
                     enabledBorder: _box(colors.border),
                     focusedBorder: _box(colors.accent),
                     isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                    contentPadding: const EdgeInsets.all(Space.md),
                   ),
                   hint: Text(items.isEmpty ? 'Nothing found — select it in the message' : 'Choose'),
                   items: [

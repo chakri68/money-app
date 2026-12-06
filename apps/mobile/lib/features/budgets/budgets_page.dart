@@ -314,11 +314,10 @@ class _BudgetSheetState extends State<BudgetSheet> {
             child: const Text('Save'),
           ),
           if (widget.current != null)
-            TextButton(
+            DestructiveButton(
               key: const ValueKey('budget-remove'),
-              style: TextButton.styleFrom(foregroundColor: c.negative),
               onPressed: _busy ? null : () => _set(null),
-              child: const Text('Remove budget'),
+              label: 'Remove budget',
             ),
         ],
       ),

@@ -13,6 +13,13 @@ class PrivacyMode extends InheritedNotifier<ValueNotifier<bool>> {
       context.dependOnInheritedWidgetOfExactType<PrivacyMode>()?.notifier;
 }
 
+/// An amount inside a sentence ("₹200 of ₹660 paid back", "of ₹3,906"):
+/// whole rupees unless there are paise, as reminders write it. In privacy
+/// mode it is masked ("₹•••"): an [Amount] blurs, words around it stay.
+String inlineAmount(BuildContext context, int minor) => (PrivacyMode.of(context)?.value ?? false)
+    ? '₹•••'
+    : formatInr(minor.abs()).replaceFirst(RegExp(r'\.00$'), '');
+
 /// Incoming money: [AppColors.positive], never the accent.
 Color creditColor(BuildContext context) => AppColors.of(context).positive;
 

@@ -1,7 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../app/theme.dart';
+import '../../app/settings_frame.dart' show DestructiveButton;
 import '../../capture/ai_jobs.dart';
 import '../../capture/capture_api.dart';
 
@@ -116,7 +116,7 @@ class _ModelCardState extends State<ModelCard> {
                       secondary: IconButton(
                         tooltip: 'Delete',
                         // Deleting the file can't be undone: said in red.
-                        icon: Icon(Icons.delete_outline, color: locked ? null : AppColors.of(context).negative),
+                        icon: Icon(Icons.delete_outline, color: locked ? null : DestructiveButton.colorOf(context)),
                         onPressed: locked
                             ? null
                             : () => _do('Deleting…', () async {

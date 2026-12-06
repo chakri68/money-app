@@ -63,7 +63,11 @@ class ReviewPage extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(left: Space.xs),
             child: Text(
-              reviewSummary(count, waiting: waiting.length),
+              reviewSummary(
+                count,
+                formats: items.where((i) => i.kind == ReviewKind.format).length,
+                waiting: waiting.length,
+              ),
               style: t.bodyMedium?.copyWith(color: c.muted),
             ),
           ),
@@ -97,7 +101,7 @@ class ReviewPage extends StatelessWidget {
         if (settled.isNotEmpty) ...[
           const SectionHeading('Not payments (settled by you)'),
           GroupedRows(
-            indent: 24 + Space.md,
+            indent: Sizes.icon + Space.md,
             children: [for (final s in settled) _SettledRow(s, key: ValueKey('settled-${s.id}'), actions: actions)],
           ),
         ],
@@ -106,11 +110,13 @@ class ReviewPage extends StatelessWidget {
   }
 }
 
-/// Review's line under its title: how many to check and how long that takes,
-/// or, with none to check, that nothing needs the user now (parser holds
-/// waiting for the model are not counted).
-String reviewSummary(int count, {int waiting = 0}) {
+/// Review's line under its title: how many to check and how long that takes;
+/// with none to check, the formats to confirm (each has a Check button);
+/// else that nothing needs the user now (parser holds waiting for the model
+/// are not counted).
+String reviewSummary(int count, {int formats = 0, int waiting = 0}) {
   if (count > 0) return '$count to check · about ${count * 10} s in all';
+  if (formats > 0) return formats == 1 ? '1 format to confirm' : '$formats formats to confirm';
   if (waiting > 0) return 'Nothing needs you now. $waiting waiting for the model.';
   return 'Nothing needs you now.';
 }
@@ -189,6 +195,7 @@ class _ReviewCardState extends State<_ReviewCard> {
       ReviewKind.waiting => (Icons.hourglass_empty, c.muted),
     };
     final messages = widget.messages;
+    final large = largeText(context);
     // The model's guess is never a fact: "It's a payment" is offered only
     // when it can post (a checked amount and a direction).
     final notPayment = TonalButton(
@@ -215,20 +222,23 @@ class _ReviewCardState extends State<_ReviewCard> {
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              IconDisc(icon, color: color, size: _disc),
+              IconDisc(icon, color: color, size: Sizes.disc),
               const SizedBox(width: Space.md),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(item.title, style: t.titleSmall),
+                    // At large text the amount goes under the title, so the
+                    // words keep the card's width.
+                    if (large && item.amountMinor != null) Amount(item.amountMinor!, style: rowAmountStyle(context)),
                     const SizedBox(height: Space.xxs),
                     // Why it is here: the evidence, in words.
                     Text(item.detail, style: t.bodySmall?.copyWith(color: c.muted, height: 1.35)),
                   ],
                 ),
               ),
-              if (item.amountMinor != null) ...[
+              if (!large && item.amountMinor != null) ...[
                 const SizedBox(width: Space.sm),
                 Amount(item.amountMinor!, style: rowAmountStyle(context)),
               ],
@@ -274,13 +284,26 @@ class _ReviewCardState extends State<_ReviewCard> {
                 child: TextButton(onPressed: _busy ? null : _undo, child: const Text('Undo your decision')),
               ),
             const SizedBox(height: Space.md),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(child: notPayment),
-                if (payment != null) ...[const SizedBox(width: Space.sm), Expanded(child: payment)],
-              ],
-            ),
+            // Side by side at equal heights; at large text one over the
+            // other, the primary first, so no label breaks inside a word.
+            if (large)
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (payment != null) ...[payment, const SizedBox(height: Space.sm)],
+                  notPayment,
+                ],
+              )
+            else
+              IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Expanded(child: notPayment),
+                    if (payment != null) ...[const SizedBox(width: Space.sm), Expanded(child: payment)],
+                  ],
+                ),
+              ),
           ] else if (item.kind != ReviewKind.held && widget.onCheck != null) ...[
             const SizedBox(height: Space.md),
             SizedBox(
@@ -294,11 +317,8 @@ class _ReviewCardState extends State<_ReviewCard> {
   }
 }
 
-/// A review card's icon disc.
-const _disc = 40.0;
-
 /// Where a review card's text starts: past its icon disc and the gap.
-const _indent = _disc + Space.md;
+const _indent = Sizes.disc + Space.md;
 
 /// A candidate payment: payee, time and account, amount, and "Same".
 class _CandidateRow extends StatelessWidget {
@@ -363,7 +383,7 @@ class _SettledRowState extends State<_SettledRow> {
     final t = Theme.of(context).textTheme;
     final muted = AppColors.of(context).muted;
     return ListRow(
-      leading: Icon(Icons.block, color: muted),
+      leading: Icon(Icons.block, size: Sizes.icon, color: muted),
       title: s.title,
       subtitle: s.detail,
       trailing: Row(

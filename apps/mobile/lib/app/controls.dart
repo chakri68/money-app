@@ -37,7 +37,7 @@ class TonalButton extends StatelessWidget {
       foregroundColor: c.text,
       disabledBackgroundColor: fillOn(context),
       disabledForegroundColor: c.faint,
-      minimumSize: Size(expand ? double.infinity : 64, Sizes.target),
+      minimumSize: Size(expand ? double.infinity : Sizes.minButtonWidth, Sizes.target),
     );
     final text = Text(label, maxLines: 2, textAlign: TextAlign.center);
     return icon == null
@@ -49,7 +49,7 @@ class TonalButton extends StatelessWidget {
               mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min,
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(icon, size: 18),
+                Icon(icon, size: Sizes.iconSmall),
                 const SizedBox(width: Space.sm),
                 Flexible(child: text),
               ],
@@ -348,8 +348,19 @@ class PersonAvatar extends StatelessWidget {
 /// members on its card). Each disc is ringed in [ring] (what it sits on) so
 /// they read apart. Read as "[names] and N more".
 class AvatarStack extends StatelessWidget {
-  const AvatarStack({super.key, required this.names, this.max = 4, this.size = Sizes.avatarSmall, this.ring});
+  const AvatarStack({
+    super.key,
+    required this.names,
+    this.max = 4,
+    this.size = Sizes.avatarSmall,
+    this.ring,
+    this.ownerFirst = false,
+  });
   final List<String> names;
+
+  /// The first name is the owner ("You"): drawn in the accent, as in a
+  /// group's member chips and balances.
+  final bool ownerFirst;
   final int max;
   final double size;
 
@@ -381,7 +392,7 @@ class AvatarStack extends StatelessWidget {
               for (final (i, n) in shown.indexed)
                 Positioned(
                   left: step * i,
-                  child: ringed(PersonAvatar(n, size: size)),
+                  child: ringed(PersonAvatar(n, size: size, color: ownerFirst && i == 0 ? c.accent : null)),
                 ),
               if (more > 0)
                 Positioned(
@@ -435,9 +446,13 @@ class CoverBadge extends StatelessWidget {
 /// pear ([AppColors.brand]) rounded square, as the launcher icon draws it.
 /// Decorative: read by its [semanticLabel] only when given.
 class AppMark extends StatelessWidget {
-  const AppMark({super.key, this.size = 56, this.semanticLabel});
+  const AppMark({super.key, this.size = 56, this.semanticLabel, this.muted = false});
   final double size;
   final String? semanticLabel;
+
+  /// Quiet, for bad news (unavailable, an error): a muted `m` on the raised
+  /// fill, never the pear of a brand moment.
+  final bool muted;
 
   @override
   Widget build(BuildContext context) {
@@ -445,8 +460,8 @@ class AppMark extends StatelessWidget {
     final mark = Container(
       width: size,
       height: size,
-      decoration: BoxDecoration(color: c.brand, borderRadius: BorderRadius.circular(size * 0.3)),
-      child: CustomPaint(painter: _MonogramPainter(c.onBrand)),
+      decoration: BoxDecoration(color: muted ? c.raised : c.brand, borderRadius: BorderRadius.circular(size * 0.3)),
+      child: CustomPaint(painter: _MonogramPainter(muted ? c.muted : c.onBrand)),
     );
     return semanticLabel == null
         ? ExcludeSemantics(child: mark)

@@ -105,11 +105,12 @@ class _BalanceCardState extends State<BalanceCard> {
             ),
           ),
           if (owes && widget.reminders != null)
-            TonalButton(
+            // The card's next step: primary (row actions elsewhere stay tonal).
+            FilledButton.icon(
               key: const ValueKey('remind'),
               onPressed: _remind,
-              icon: Icons.notifications_active_outlined,
-              label: 'Remind',
+              icon: const Icon(Icons.notifications_active_outlined, size: Sizes.iconSmall),
+              label: const Text('Remind'),
             ),
         ],
       ),
@@ -523,11 +524,10 @@ class _PayToFormState extends State<PayToForm> {
           mainAxisAlignment: MainAxisAlignment.end,
           children: [
             if (widget.onRemove != null)
-              TextButton(
+              DestructiveButton(
                 key: const ValueKey('payto-remove'),
                 onPressed: _busy ? null : _remove,
-                style: TextButton.styleFrom(foregroundColor: c.negative),
-                child: const Text('Remove'),
+                label: 'Remove',
               ),
             const Spacer(),
             if (widget.onCancel case final cancel?)

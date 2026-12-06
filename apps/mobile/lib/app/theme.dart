@@ -344,6 +344,24 @@ abstract final class Sizes {
   /// A small avatar in a row of people (a space's members).
   static const avatarSmall = 26.0;
 
+  /// An avatar in a chip (a group's members).
+  static const avatarTiny = 24.0;
+
+  /// An avatar beside a two-line row (a group's balances).
+  static const avatarMedium = 32.0;
+
+  /// A round icon disc leading a card's row (a review item) and a smaller
+  /// one (a payback row).
+  static const disc = 40.0;
+  static const discSmall = 36.0;
+
+  /// Icons: beside a heading or in a row, and small (in a button, a meta row).
+  static const icon = 20.0;
+  static const iconSmall = 18.0;
+
+  /// The least width of a pill button.
+  static const minButtonWidth = 64.0;
+
   /// A small mark beside text (Ask's lavender disc) and the icon in it.
   static const mark = 26.0;
   static const markIcon = 14.0;

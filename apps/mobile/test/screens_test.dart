@@ -71,6 +71,15 @@ void main() {
       expect(find.text('Nothing needs you now.'), findsOneWidget);
     });
 
+    testWidgets('Review with only formats to confirm says so, not "nothing needs you"', (t) async {
+      const format = ReviewItem(kind: ReviewKind.format, title: 'New message format', detail: 'Check it.');
+      await show(t, ReviewPage(items: const [format, format], onCheck: (_) {}));
+      expect(find.text('2 formats to confirm'), findsOneWidget);
+      expect(find.textContaining('Nothing needs you'), findsNothing);
+      expect(reviewSummary(0, formats: 1), '1 format to confirm');
+      expect(reviewSummary(2, formats: 1), '2 to check · about 20 s in all');
+    });
+
     testWidgets('Splits shows its empty state', (t) async {
       await show(t, SplitsPage(people: empty.people));
       expect(find.text('No splits yet'), findsOneWidget);
@@ -432,9 +441,16 @@ void main() {
       expect(find.text('No ledger in this build'), findsOneWidget);
       expect(find.text('Try again'), findsNothing);
       expect(find.byTooltip('Settings'), findsOneWidget);
-      // Not good news: the app's mark (UI-3b), not an accent "all clear" icon.
-      expect(find.byType(AppMark), findsOneWidget);
-      expect(find.byIcon(Icons.cloud_off_outlined), findsNothing);
+      // Not good news: the app's mark, muted (UI-3b fix wave): neither the
+      // accent nor the brand pear of a good-news or brand moment.
+      final mark = find.byType(AppMark);
+      expect(t.widget<AppMark>(mark).muted, isTrue);
+      final c = AppColors.of(t.element(mark));
+      final fill = (t.widget<Container>(find.descendant(of: mark, matching: find.byType(Container))).decoration!
+              as BoxDecoration)
+          .color;
+      expect(fill, c.raised);
+      expect(fill, isNot(anyOf(c.accent, c.brand)));
     });
 
     testWidgets('loading', (t) async {

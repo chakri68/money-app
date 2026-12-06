@@ -249,18 +249,19 @@ class _BackupSectionState extends State<BackupSection> {
           onChanged: _busy ? null : (on) => _act(() => _s.setIncludeMessages(on)),
         ),
         const Divider(height: Space.xxl),
-        ListTile(
-          key: const ValueKey('backup-restore'),
-          contentPadding: EdgeInsets.zero,
-          // It replaces what is here: said in red (its page confirms).
-          leading: Icon(Icons.settings_backup_restore, color: c.negative),
-          title: Text('Restore from a backup', style: TextStyle(color: c.negative)),
-          subtitle: Text(
-            s.restoring ? 'Restoring… tap to see how far it got.' : 'Replaces what is in Money on this phone.',
-            style: t.bodySmall?.copyWith(color: c.muted),
+        // It replaces what is here: the destructive style (its page confirms).
+        Align(
+          alignment: Alignment.centerLeft,
+          child: DestructiveButton(
+            key: const ValueKey('backup-restore'),
+            icon: Icons.settings_backup_restore,
+            label: 'Restore from a backup',
+            onPressed: _busy || s.running ? null : _restore,
           ),
-          trailing: Icon(Icons.chevron_right, color: c.muted),
-          onTap: _busy || s.running ? null : _restore,
+        ),
+        Text(
+          s.restoring ? 'Restoring… tap to see how far it got.' : 'Replaces what is in Money on this phone.',
+          style: t.bodySmall?.copyWith(color: c.muted),
         ),
       ],
     );

@@ -5,7 +5,7 @@ import '../../app/amount.dart';
 import '../../app/controls.dart';
 import '../../app/groups.dart';
 import '../../app/money_source.dart';
-import '../../app/money_view.dart' show StateCard, StateTone;
+import '../../app/money_view.dart' show PageHeader, StateCard, StateTone;
 import '../../app/people.dart';
 import '../../app/reminders.dart';
 import '../../app/settings_frame.dart';
@@ -406,7 +406,7 @@ class _Header extends StatelessWidget {
           children: [
             Row(
               children: [
-                Icon(Icons.groups_2_outlined, size: 20, color: hue),
+                Icon(Icons.groups_2_outlined, size: Sizes.icon, color: hue),
                 const SizedBox(width: Space.sm),
                 Expanded(
                   child: Text(
@@ -417,25 +417,23 @@ class _Header extends StatelessWidget {
               ],
             ),
             const SizedBox(height: Space.sm),
-            Text(group.name, style: PageTitle.style(context)),
+            Text(group.name, style: PageHeader.style(context)),
             const SizedBox(height: Space.md),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.baseline,
-              textBaseline: TextBaseline.alphabetic,
+            // The total keeps its size; "spent together" wraps under it at
+            // large text instead of shrinking it.
+            Wrap(
+              spacing: Space.xs,
+              crossAxisAlignment: WrapCrossAlignment.end,
               children: [
-                Flexible(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
-                    child: Amount(
-                      figures.totalMinor,
-                      paiseIfAny: true,
-                      style: t.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
-                    ),
-                  ),
+                Amount(
+                  figures.totalMinor,
+                  paiseIfAny: true,
+                  style: t.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
                 ),
-                const SizedBox(width: Space.xs),
-                Text('spent together', style: t.titleSmall?.copyWith(color: c.muted)),
+                Padding(
+                  padding: const EdgeInsets.only(bottom: Space.xxs),
+                  child: Text('spent together', style: t.titleSmall?.copyWith(color: c.muted)),
+                ),
               ],
             ),
             const SizedBox(height: Space.md),
@@ -450,12 +448,22 @@ class _Header extends StatelessWidget {
                 color: net > 0 ? c.positive : c.muted,
                 child: net == 0
                     ? Text('You are settled up', style: t.labelLarge)
-                    : Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(net > 0 ? "You're owed " : 'You owe ', style: t.labelLarge),
-                          Amount(net.abs(), paiseIfAny: true, style: t.labelLarge),
-                        ],
+                    // One paragraph, so it wraps at large text; the amount
+                    // is an Amount (privacy mode blurs it), scaled once.
+                    : Text.rich(
+                        TextSpan(
+                          children: [
+                            TextSpan(text: net > 0 ? "You're owed " : 'You owe '),
+                            WidgetSpan(
+                              alignment: PlaceholderAlignment.baseline,
+                              baseline: TextBaseline.alphabetic,
+                              child: MediaQuery.withNoTextScaling(
+                                child: Amount(net.abs(), paiseIfAny: true, style: t.labelLarge),
+                              ),
+                            ),
+                          ],
+                        ),
+                        style: t.labelLarge,
                       ),
               ),
             ),
@@ -511,13 +519,13 @@ class _Members extends StatelessWidget {
       runSpacing: Space.sm,
       children: [
         Chip(
-          avatar: PersonAvatar('You', color: c.accent, size: 24),
+          avatar: PersonAvatar('You', color: c.accent, size: Sizes.avatarTiny),
           label: const Text('You'),
         ),
         for (final m in group.members)
           Chip(
             key: ValueKey('group-member-${m.personId}'),
-            avatar: PersonAvatar(m.name, size: 24),
+            avatar: PersonAvatar(m.name, size: Sizes.avatarTiny),
             label: Text(m.name),
             // Only someone with nothing in the group can go.
             onDeleted: onRemove == null || busy || _inEntries(m) ? null : () => onRemove!(m),
@@ -746,7 +754,11 @@ class _Balances extends StatelessWidget {
               padding: const EdgeInsets.symmetric(vertical: Space.md),
               child: Row(
                 children: [
-                  PersonAvatar(p.member?.name ?? 'You', color: p.member == null ? c.accent : c.muted, size: 32),
+                  PersonAvatar(
+                    p.member?.name ?? 'You',
+                    color: p.member == null ? c.accent : c.muted,
+                    size: Sizes.avatarMedium,
+                  ),
                   const SizedBox(width: Space.md),
                   Expanded(
                     child: Column(

@@ -1,5 +1,7 @@
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:material_ui/material_ui.dart';
 
+import 'money_view.dart' show PageHeader;
 import 'motion.dart';
 import 'surfaces.dart';
 import 'theme.dart';
@@ -68,12 +70,12 @@ class _SettingsFrameState extends State<SettingsFrame> {
     for (var step = 0; step < 40 && mounted && _scroll.hasClients; step++) {
       final c = widget.focus?.currentContext;
       if (c != null && c.mounted) {
-        await Scrollable.ensureVisible(c, duration: scroll, curve: Motion.move, alignment: 0.02);
+        await _bringToTop(c, scroll);
         // Once more, in case a section above it grew meanwhile (a late read).
         await Future<void>.delayed(const Duration(milliseconds: 300));
         final again = widget.focus?.currentContext;
         if (again != null && again.mounted) {
-          await Scrollable.ensureVisible(again, duration: settle, curve: Motion.move, alignment: 0.02);
+          await _bringToTop(again, settle);
         }
         return;
       }
@@ -81,6 +83,23 @@ class _SettingsFrameState extends State<SettingsFrame> {
       if (p.pixels >= p.maxScrollExtent) return;
       _scroll.jumpTo((p.pixels + p.viewportDimension / 2).clamp(0, p.maxScrollExtent));
       await WidgetsBinding.instance.endOfFrame;
+    }
+  }
+
+  /// Scrolls [target]'s top to just under the top bar (the list runs
+  /// behind the bar, so plain `ensureVisible` would tuck its heading under
+  /// it).
+  Future<void> _bringToTop(BuildContext target, Duration duration) async {
+    final box = target.findRenderObject();
+    if (box == null || !_scroll.hasClients) return;
+    final reveal = RenderAbstractViewport.of(box).getOffsetToReveal(box, 0).offset;
+    final p = _scroll.position;
+    final bar = MediaQuery.paddingOf(context).top + kToolbarHeight;
+    final to = (reveal - bar).clamp(p.minScrollExtent, p.maxScrollExtent);
+    if (duration == Duration.zero) {
+      _scroll.jumpTo(to);
+    } else {
+      await _scroll.animateTo(to, duration: duration, curve: Motion.move);
     }
   }
 
@@ -117,7 +136,7 @@ class _SettingsFrameState extends State<SettingsFrame> {
             controller: _scroll,
             padding: pagePadding(context, top: 0),
             children: [
-              if (widget.largeTitle) widget.header ?? PageTitle(widget.title),
+              if (widget.largeTitle) widget.header ?? PageHeader(widget.title),
               ...widget.children,
             ],
           );
@@ -133,33 +152,6 @@ class _SettingsFrameState extends State<SettingsFrame> {
       ),
     );
   }
-}
-
-/// A pushed page's large title (Settings, Budgets, a group without its
-/// cover): Manrope, as the tabs' titles ([PageTitle.style]), under the back
-/// button.
-class PageTitle extends StatelessWidget {
-  const PageTitle(this.title, {super.key, this.subtitle});
-  final String title;
-  final String? subtitle;
-
-  static TextStyle? style(BuildContext context) => Theme.of(context).textTheme.headlineMedium;
-
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(Space.xs, Space.xs, Space.xs, 0),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(title, style: style(context)),
-        if (subtitle case final s?)
-          Padding(
-            padding: const EdgeInsets.only(top: Space.xxs),
-            child: Text(s, style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: AppColors.of(context).muted)),
-          ),
-      ],
-    ),
-  );
 }
 
 /// A titled group of settings on one card (UI-3b): a Manrope section
@@ -194,15 +186,18 @@ class DestructiveButton extends StatelessWidget {
   final VoidCallback? onPressed;
   final IconData? icon;
 
+  /// The destructive colour, for an icon-only action (delete a model).
+  static Color colorOf(BuildContext context) => AppColors.of(context).negative;
+
   @override
   Widget build(BuildContext context) {
     final style = TextButton.styleFrom(
-      foregroundColor: AppColors.of(context).negative,
-      minimumSize: const Size(64, Sizes.target),
+      foregroundColor: colorOf(context),
+      minimumSize: const Size(Sizes.minButtonWidth, Sizes.target),
     );
     return icon == null
         ? TextButton(onPressed: onPressed, style: style, child: Text(label))
-        : TextButton.icon(onPressed: onPressed, style: style, icon: Icon(icon, size: 18), label: Text(label));
+        : TextButton.icon(onPressed: onPressed, style: style, icon: Icon(icon, size: Sizes.iconSmall), label: Text(label));
   }
 }
 

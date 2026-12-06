@@ -3,7 +3,6 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/amount.dart';
 import '../../app/controls.dart';
 import '../../app/paybacks.dart';
-import '../../app/reminders.dart' show SplitReminder;
 import '../../app/snapshot.dart';
 import '../../app/surfaces.dart';
 import '../../app/theme.dart';
@@ -77,9 +76,14 @@ class _PaybacksCardState extends State<PaybacksCard> {
       _answer(x.creditId, () async => paybackApplied(await widget.paybacks.settleInGroup(x.creditId, line: line)));
 
   Future<void> _choose(PaybackSuggestion x) async {
+    // The dialog's route sits above the shell's privacy mode: carry it over.
+    final privacy = PrivacyMode.of(context);
     final chosen = await showDialog<Object>(
       context: context,
-      builder: (context) => _PartDialog(suggestion: x, open: _open, lines: _lines),
+      builder: (context) {
+        final dialog = _PartDialog(suggestion: x, open: _open, lines: _lines);
+        return privacy == null ? dialog : PrivacyMode(notifier: privacy, child: dialog);
+      },
     );
     if (!mounted) return;
     switch (chosen) {
@@ -172,7 +176,7 @@ class _PaybacksCardState extends State<PaybacksCard> {
       key: ValueKey('payback-${x.creditId}'),
       icon: Icons.payments_outlined,
       color: c.attention,
-      title: '${SplitReminder.rupees(x.amountMinor)} from $first on ${shortDate(x.at)}',
+      title: '${inlineAmount(context, x.amountMinor)} from $first on ${shortDate(x.at)}',
       detail: done ?? (exact ? 'Matches ${x.about} exactly.' : 'Not an exact match for any split.'),
       actions: [
         if (done == null) ...[
@@ -233,7 +237,7 @@ class _PaybackRow extends StatelessWidget {
         children: [
           Row(
             children: [
-              IconDisc(icon, color: color, size: 36),
+              IconDisc(icon, color: color, size: Sizes.discSmall),
               const SizedBox(width: Space.md),
               Expanded(
                 child: Column(
@@ -259,7 +263,7 @@ class _PaybackRow extends StatelessWidget {
           ),
           if (actions.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.only(top: Space.sm, left: 36 + Space.md),
+              padding: const EdgeInsets.only(top: Space.sm, left: Sizes.discSmall + Space.md),
               child: Wrap(alignment: WrapAlignment.end, spacing: Space.sm, runSpacing: Space.sm, children: actions),
             ),
         ],
@@ -286,9 +290,9 @@ class _PartDialog extends StatelessWidget {
     final money = suggestion.amountMinor;
     final all = open.fold(0, (a, s) => a + s.openMinor);
     String pays(int openMinor) => money < openMinor
-        ? 'Pays ${SplitReminder.rupees(money)} of ${SplitReminder.rupees(openMinor)}'
+        ? 'Pays ${inlineAmount(context, money)} of ${inlineAmount(context, openMinor)}'
         : money > openMinor
-        ? '${SplitReminder.rupees(money - openMinor)} more than owed'
+        ? '${inlineAmount(context, money - openMinor)} more than owed'
         : 'Pays it exactly';
     Widget option(String key, String title, String detail, int amount, Object pick) => SimpleDialogOption(
       key: ValueKey('payback-part-$key'),
@@ -311,12 +315,12 @@ class _PartDialog extends StatelessWidget {
       ),
     );
     return SimpleDialog(
-      title: Text('What did ${SplitReminder.rupees(money)} pay for?'),
+      title: Text('What did ${inlineAmount(context, money)} pay for?'),
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(Space.xl, 0, Space.xl, Space.sm),
           child: Text(
-            'It pays what is still owed, never more than ${SplitReminder.rupees(money)}. Undo takes it back.',
+            'It pays what is still owed, never more than ${inlineAmount(context, money)}. Undo takes it back.',
             style: t.bodySmall?.copyWith(color: c.muted),
           ),
         ),

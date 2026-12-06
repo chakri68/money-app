@@ -260,7 +260,7 @@ class _Groups extends StatelessWidget {
         if (archived.isNotEmpty) ...[
           if (open.isNotEmpty) const SizedBox(height: Space.md),
           GroupedRows(
-            indent: 18 + Space.md,
+            indent: Sizes.iconSmall + Space.md,
             children: [
               for (final g in archived) _GroupRow(group: g, onTap: onOpen == null ? null : () => onOpen!(g.id)),
             ],
@@ -301,7 +301,7 @@ class _GroupCard extends StatelessWidget {
               ? "you're owed"
               : net < 0
               ? 'you owe'
-              : 'of ${SplitReminder.rupees(f.totalMinor)}',
+              : 'of ${inlineAmount(context, f.totalMinor)}',
           style: t.bodySmall?.copyWith(color: net > 0 ? c.positive : c.muted),
         ),
       ],
@@ -331,7 +331,7 @@ class _GroupCard extends StatelessWidget {
                     ),
                     if (group.members.isNotEmpty) ...[
                       const SizedBox(height: Space.tight),
-                      AvatarStack(names: ['You', for (final m in group.members) m.name]),
+                      AvatarStack(names: ['You', for (final m in group.members) m.name], ownerFirst: true),
                     ],
                     if (large) ...[const SizedBox(height: Space.sm), netLine],
                   ],
@@ -366,7 +366,7 @@ class _GroupRow extends StatelessWidget {
           padding: const EdgeInsets.symmetric(vertical: Space.md),
           child: Row(
             children: [
-              Icon(Icons.inventory_2_outlined, size: 18, color: c.muted),
+              Icon(Icons.inventory_2_outlined, size: Sizes.iconSmall, color: c.muted),
               const SizedBox(width: Space.md),
               Expanded(
                 child: Text(
@@ -437,7 +437,7 @@ class _PersonCard extends StatelessWidget {
                                 : 'settled up',
                             // Money they sent that waits on their sheet (T13).
                             if (p.suggestions.isNotEmpty)
-                              '${SplitReminder.rupees(p.suggestions.fold(0, (a, x) => a + x.amountMinor))} to match',
+                              '${inlineAmount(context, p.suggestions.fold(0, (a, x) => a + x.amountMinor))} to match',
                             if (owes && p.remindedAt != null)
                               remindedLabel(p.remindedAt!, reminders?.now() ?? DateTime.now()),
                           ].join(' · '),
@@ -629,7 +629,7 @@ class _ShareRowState extends State<_ShareRow> {
     final meta = [
       if (at != null) shortDate(at),
       if (s.partPaid)
-        '${SplitReminder.rupees(s.paidMinor)} of ${SplitReminder.rupees(s.amountMinor)} paid back'
+        '${inlineAmount(context, s.paidMinor)} of ${inlineAmount(context, s.amountMinor)} paid back'
       else if (s.settledBy case final by? when s.settledByPayment)
         'Paid back ${shortDate(by.at)}'
       else if (s.settled)

@@ -527,12 +527,12 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.byKey(const ValueKey('payto-remove-confirm')));
     await t.pump();
-    expect(t.widget<TextButton>(find.byKey(const ValueKey('payto-remove'))).onPressed, isNull, reason: 'busy');
+    expect(t.widget<TextButton>(find.descendant(of: find.byKey(const ValueKey('payto-remove')), matching: find.byType(TextButton))).onPressed, isNull, reason: 'busy');
     removing.completeError(StateError('store'));
     await t.pumpAndSettle();
     expect(calls, 1);
     expect(find.text("Couldn't remove it. Try again."), findsOneWidget);
-    expect(t.widget<TextButton>(find.byKey(const ValueKey('payto-remove'))).onPressed, isNotNull);
+    expect(t.widget<TextButton>(find.descendant(of: find.byKey(const ValueKey('payto-remove')), matching: find.byType(TextButton))).onPressed, isNotNull);
   });
 
   testWidgets('money://splits/<id> opens that person\'s sheet with their balance and Remind', (t) async {

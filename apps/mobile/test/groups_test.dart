@@ -367,7 +367,10 @@ void main() {
     testWidgets('the trip: total, people, the plan with your lines, and its payments', (t) async {
       await host(t);
       // The name on its cover (the top bar's title shows once it scrolls away).
-      expect(find.descendant(of: find.byKey(const ValueKey('group-header')), matching: find.text('Goa trip')), findsOneWidget);
+      expect(
+        find.descendant(of: find.byKey(const ValueKey('group-header')), matching: find.text('Goa trip')),
+        findsOneWidget,
+      );
       expect(find.text('20–24 Nov · 4 people'), findsOneWidget);
       expect(find.text('Zoya pays you'), findsOneWidget);
       expect(find.text('Arjun pays you'), findsOneWidget);
@@ -409,7 +412,11 @@ void main() {
     testWidgets('someone else paid: equal parts, saved as theirs', (t) async {
       final (source, money) = await host(t);
       final g = money.snapshot!.groups.first;
-      await t.ensureVisible(find.byKey(const ValueKey('group-add-expense')));
+      await t.scrollUntilVisible(
+        find.byKey(const ValueKey('group-add-expense')),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
       await t.pumpAndSettle();
       await t.tap(find.byKey(const ValueKey('group-add-expense')));
       await t.pumpAndSettle();
@@ -458,7 +465,11 @@ void main() {
 
     testWidgets('add payments: the days\' payments with checkboxes', (t) async {
       final (_, money) = await host(t);
-      await t.ensureVisible(find.byKey(const ValueKey('group-add-payments')));
+      await t.scrollUntilVisible(
+        find.byKey(const ValueKey('group-add-payments')),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
       await t.pumpAndSettle();
       await t.tap(find.byKey(const ValueKey('group-add-payments')));
       await t.pumpAndSettle();

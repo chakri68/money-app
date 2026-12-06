@@ -2,8 +2,15 @@
 // frame. Sample data only (preview sources); no real names or amounts.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:money_app/app/amount.dart';
+import 'package:money_app/app/kv.dart';
+import 'package:money_app/app/nudges/nudge_center.dart';
+import 'package:money_app/app/prefs.dart';
+import 'package:money_app/app/routes.dart';
+import 'package:money_app/preview/sample_settings.dart';
 import 'package:money_app/app/controls.dart';
 import 'package:money_app/app/money_source.dart';
+import 'package:money_app/app/money_view.dart';
 import 'package:money_app/app/settings_frame.dart';
 import 'package:money_app/app/surfaces.dart';
 import 'package:money_app/app/theme.dart';
@@ -174,7 +181,7 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
-    final title = find.widgetWithText(PageTitle, 'Budgets');
+    final title = find.widgetWithText(PageHeader, 'Budgets');
     expect(
       t.widget<Text>(find.descendant(of: title, matching: find.text('Budgets'))).style?.fontFamily,
       AppFonts.display,
@@ -225,5 +232,55 @@ void main() {
     expect(t.getTopLeft(owed).dy, greaterThan(t.getBottomLeft(name).dy));
     expect(t.getTopLeft(find.text('You owe')).dy, greaterThan(t.getBottomLeft(find.text('Owed to you')).dy));
     expect(t.takeException(), isNull);
+  });
+
+  testWidgets('privacy mode masks the rupees in Spaces\' sentences ("to match", "paid back", "of")', (t) async {
+    phone(t, height: 2400);
+    final money = MoneyModel(SampleMoneySource());
+    await money.refresh();
+    final data = money.snapshot!;
+    Future<void> showWith(bool hidden) async {
+      await t.pumpWidget(
+        MaterialApp(
+          theme: buildTheme(Brightness.dark),
+          home: PrivacyMode(
+            notifier: ValueNotifier(hidden),
+            child: Scaffold(
+              body: SplitsPage(people: data.people, groups: data.groups),
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+    }
+
+    await showWith(false);
+    expect(find.textContaining(RegExp(r'₹[\d,]+ to match')), findsWidgets);
+    expect(find.textContaining(RegExp(r'₹[\d,]+ of ₹[\d,]+ paid back')), findsWidgets);
+    await showWith(true);
+    expect(find.textContaining(RegExp(r'₹[\d,]+ to match')), findsNothing);
+    expect(find.textContaining('₹••• to match'), findsWidgets);
+    expect(find.textContaining('₹••• of ₹••• paid back'), findsWidgets);
+  });
+
+  testWidgets('money://settings/<section> lands the section\'s heading just under the top bar', (t) async {
+    phone(t, height: 800);
+    final kv = MemoryKeyValueStore();
+    final prefs = Prefs(kv);
+    final nudges = NudgeCenter(prefs: prefs, store: kv, notifier: MemoryNudgeNotifier(), interactive: true);
+    await t.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: SampleSettingsPage(prefs: prefs, nudges: nudges, section: SettingsRoute.notifications),
+      ),
+    );
+    for (var i = 0; i < 20; i++) {
+      await t.pump(const Duration(milliseconds: 200));
+    }
+    final heading = find.descendant(of: find.byType(SectionHeading), matching: find.text('Notifications'));
+    final top = t.getTopLeft(heading).dy;
+    // Below the bar (no status bar in tests: the bar is 56 tall), and near it.
+    expect(top, greaterThanOrEqualTo(kToolbarHeight));
+    expect(top, lessThan(kToolbarHeight + 2 * Sizes.target));
   });
 }

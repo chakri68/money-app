@@ -200,69 +200,76 @@ class _FirstRunPageState extends State<FirstRunPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                // The brand moment (guide §6): the mark and the wordmark,
-                // with the tagline on the first step.
-                Row(
-                  children: [
-                    const AppMark(size: Sizes.control),
-                    const SizedBox(width: Space.md),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Wordmark(),
-                          if (_step == _Step.sms)
-                            Text('Money, minus the noise.', style: t.bodyMedium?.copyWith(color: c.muted)),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: Space.xxl),
-                _Dots(count: _steps.length, at: _steps.indexOf(_step)),
-                const SizedBox(height: Space.md),
-                Text(
-                  'Set up Money · step ${_steps.indexOf(_step) + 1} of ${_steps.length}',
-                  style: labelStyle(context),
-                ),
-                const SizedBox(height: Space.xs),
-                Text(title, style: t.headlineMedium),
-                const SizedBox(height: Space.lg),
+                // Everything but the buttons scrolls, so the step's main
+                // button and its skip stay reachable at any text size.
                 Expanded(
                   child: SingleChildScrollView(
-                    child: Surface(
-                      padding: const EdgeInsets.all(Space.xl),
-                      child: DefaultTextStyle.merge(
-                        style: const TextStyle(height: 1.45),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        // The brand moment (guide §6): the mark and the wordmark,
+                        // with the tagline on the first step.
+                        Row(
                           children: [
-                            ...body,
-                            if (_step == _Step.sms && widget.backup != null && !_restored) ...[
-                              const SizedBox(height: Space.lg),
-                              const Divider(height: 1),
-                              const SizedBox(height: Space.sm),
-                              Align(
-                                alignment: Alignment.centerLeft,
-                                child: TextButton.icon(
-                                  key: const ValueKey('setup-restore'),
-                                  style: TextButton.styleFrom(
-                                    padding: EdgeInsets.zero,
-                                    minimumSize: const Size(0, Sizes.target),
-                                  ),
-                                  onPressed: _busy ? null : () => _restore(widget.backup!),
-                                  icon: const Icon(Icons.settings_backup_restore, size: 18),
-                                  label: const Text('Restore from a backup'),
-                                ),
+                            const AppMark(size: Sizes.control),
+                            const SizedBox(width: Space.md),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Wordmark(),
+                                  if (_step == _Step.sms && !largeText(context))
+                                    Text('Money, minus the noise.', style: t.bodyMedium?.copyWith(color: c.muted)),
+                                ],
                               ),
-                            ],
-                            if (_note != null) ...[
-                              const SizedBox(height: Space.md),
-                              Text(_note!, style: t.bodySmall?.copyWith(color: c.negative)),
-                            ],
+                            ),
                           ],
                         ),
-                      ),
+                        const SizedBox(height: Space.xxl),
+                        _Dots(count: _steps.length, at: _steps.indexOf(_step)),
+                        const SizedBox(height: Space.md),
+                        Text(
+                          'Set up Money · step ${_steps.indexOf(_step) + 1} of ${_steps.length}',
+                          style: labelStyle(context),
+                        ),
+                        const SizedBox(height: Space.xs),
+                        Text(title, style: t.headlineMedium),
+                        const SizedBox(height: Space.lg),
+                        Surface(
+                          padding: const EdgeInsets.all(Space.xl),
+                          child: DefaultTextStyle.merge(
+                            style: const TextStyle(height: 1.45),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                ...body,
+                                if (_step == _Step.sms && widget.backup != null && !_restored) ...[
+                                  const SizedBox(height: Space.lg),
+                                  const Divider(height: 1),
+                                  const SizedBox(height: Space.sm),
+                                  Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: TextButton.icon(
+                                      key: const ValueKey('setup-restore'),
+                                      style: TextButton.styleFrom(
+                                        padding: EdgeInsets.zero,
+                                        minimumSize: const Size(0, Sizes.target),
+                                      ),
+                                      onPressed: _busy ? null : () => _restore(widget.backup!),
+                                      icon: const Icon(Icons.settings_backup_restore, size: 18),
+                                      label: const Text('Restore from a backup'),
+                                    ),
+                                  ),
+                                ],
+                                if (_note != null) ...[
+                                  const SizedBox(height: Space.md),
+                                  Text(_note!, style: t.bodySmall?.copyWith(color: c.negative)),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ),
@@ -283,7 +290,7 @@ class _FirstRunPageState extends State<FirstRunPage> {
                         TextButton(
                           style: TextButton.styleFrom(
                             foregroundColor: c.text,
-                            minimumSize: const Size(64, Sizes.target),
+                            minimumSize: const Size(Sizes.minButtonWidth, Sizes.target),
                           ),
                           onPressed: _busy ? null : _back,
                           child: const Text('Back'),
@@ -294,7 +301,7 @@ class _FirstRunPageState extends State<FirstRunPage> {
                         TextButton(
                           style: TextButton.styleFrom(
                             foregroundColor: c.text,
-                            minimumSize: const Size(64, Sizes.target),
+                            minimumSize: const Size(Sizes.minButtonWidth, Sizes.target),
                           ),
                           onPressed: _busy ? null : skip.$2,
                           child: Text(skip.$1),
@@ -472,7 +479,7 @@ class _FirstRunPageState extends State<FirstRunPage> {
   );
 }
 
-/// A plain fact about what setup asks for: a muted icon on a tint, the
+/// A plain fact about what setup asks for: an accent icon on its tint, the
 /// sentence beside it.
 class _Fact extends StatelessWidget {
   const _Fact(this.icon, this.text);
@@ -485,7 +492,7 @@ class _Fact extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        IconDisc(icon, color: c.accent, size: 36),
+        IconDisc(icon, color: c.accent, size: Sizes.discSmall),
         const SizedBox(width: Space.md),
         Expanded(
           child: Padding(

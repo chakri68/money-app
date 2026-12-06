@@ -41,8 +41,12 @@ object NudgeChannels {
     fun forKind(kind: String): NudgeChannel? = byKind[kind]
 }
 
-/** A button on a notification (Dart `NudgeAction`): what it does, its text. */
-data class NudgeButton(val id: String, val label: String)
+/**
+ * A button on a notification (Dart `NudgeAction`): what it does, its text,
+ * and the `money://` link it opens instead, if any (T21: a quick label's
+ * "Other…" opens the payment's category picker; no tap is stored).
+ */
+data class NudgeButton(val id: String, val label: String, val route: String? = null)
 
 /**
  * One notification as `NudgeCenter` decided it (Dart `ShownNudge.toMap`),
@@ -73,7 +77,13 @@ data class NudgeRequest(
                 val id = (a["id"] as? String)?.takeIf(NudgeActions::validAction) ?: return@mapNotNull null
                 val label = (a["label"] as? String)?.take(NudgeActions.MAX_LABEL)?.takeIf { l -> l.isNotBlank() }
                     ?: return@mapNotNull null
-                NudgeButton(id, label)
+                // A link that is not ours drops the button (it would act on nothing).
+                val route = when (val l = a["route"]) {
+                    null -> null
+                    is String -> l.takeIf(Links::isAppLink) ?: return@mapNotNull null
+                    else -> return@mapNotNull null
+                }
+                NudgeButton(id, label, route)
             }.take(NudgeActions.MAX)
             val title = (args["title"] as? String)?.take(80) ?: throw IllegalArgumentException("title")
             val body = (args["body"] as? String)?.take(200) ?: throw IllegalArgumentException("body")
@@ -166,9 +176,14 @@ object Notifier {
             .setContentIntent(tap)
             .setAutoCancel(true)
         r.actions.forEachIndexed { i, a ->
-            // "Open" opens the nudge's own link, as a tap on it does (no tap
-            // stored); every other button reaches the receiver.
-            val intent = if (NudgeActions.opensLink(a.id)) tap else NudgeActions.pendingIntent(context, r, i, a)
+            // A button with a link opens it; "Open" opens the nudge's own
+            // link, as a tap on it does (no tap stored either way); every
+            // other button reaches the receiver.
+            val intent = when {
+                a.route != null -> NudgeActions.linkIntent(context, r, i, a.route)
+                NudgeActions.opensLink(a.id) -> tap
+                else -> NudgeActions.pendingIntent(context, r, i, a)
+            }
             if (intent != null) b.addAction(0, a.label, intent)
         }
         val n = b.build()

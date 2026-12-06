@@ -77,7 +77,8 @@ class ShownNudge {
   /// the handler knows which nudge it answers.
   final String? tag;
 
-  /// Its buttons (each a broadcast to the app's own receiver, never a link).
+  /// Its buttons (each a broadcast to the app's own receiver; one with a
+  /// route opens that `money://` link, as a tap does).
   final List<NudgeAction> actions;
 
   Map<String, Object?> toMap() => {

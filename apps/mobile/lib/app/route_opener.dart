@@ -19,6 +19,7 @@ import 'nudges/nudge.dart';
 import 'nudges/nudge_center.dart';
 import 'insights.dart' show personKey;
 import 'payee_memory.dart';
+import 'quick_labels.dart' show quickLabelTagOf;
 import 'people.dart';
 import 'reminders.dart';
 import 'review_actions.dart';
@@ -142,7 +143,18 @@ class RouteOpener {
           }
           if (!context.mounted) return;
         }
-        // A question about its category (ask once) opens the picker.
+        // A quick label's "Other…" (T21) opens the picker from a button,
+        // which leaves its notification up: it goes now, as after a tap.
+        if (nudges case final center? when section == TxnSection.category) {
+          try {
+            await center.cancel(NudgeKind.quickLabel, quickLabelTagOf(id));
+          } on Object catch (e) {
+            debugPrint('Quick label not taken back: ${e.runtimeType}');
+          }
+          if (!context.mounted) return;
+        }
+        // A question about its category (ask once, a quick label's
+        // "Other…") opens the picker.
         await _sheet(context, data, txn, openCategory: section == TxnSection.category);
       case SplitRoute(:final txnId):
         final data = await _data();

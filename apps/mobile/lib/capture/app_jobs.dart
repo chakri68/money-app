@@ -20,6 +20,7 @@ import '../app/jobs/saved_insights.dart';
 import '../app/nudges/nudge.dart';
 import '../app/nudges/nudge_actions.dart';
 import '../app/nudges/nudge_center.dart';
+import '../app/payee_memory.dart' show PayeeRef;
 import '../app/paybacks.dart';
 import '../app/prefs.dart';
 import '../app/quick_labels.dart';
@@ -371,9 +372,11 @@ Future<void> _unusual(
   }
 }
 
-/// Quick labels (T20) over [s]: a settled, live payment to a person gets
-/// its question, in place of its new-payment notification. Never fails
-/// the job that runs it; logs no payee.
+/// Quick labels (T20, T21) over [s]: a settled, live payment to a person,
+/// or a spend left as Other, gets its question, in place of its
+/// new-payment notification; never one ask once has (a new business in
+/// Other: its question sorts every payment to them; `askCovers`). Never
+/// fails the job that runs it; logs no payee.
 Future<void> _quickLabels(
   CaptureApi api,
   LedgerStore store,
@@ -382,9 +385,13 @@ Future<void> _quickLabels(
   required DateTime now,
 }) async {
   try {
+    final asks = await center.prefs.read(Prefs.nudgeOn(NudgeKind.askCategory))
+        ? {for (final c in askCandidates(s.txns, s.payeeChoices, now: now)) c.payee}
+        : const <PayeeRef>{};
     await QuickLabelAsk(
       center: center,
       liveEvents: (txnId) => liveEventsOf(api, store, txnId, now: now),
+      skip: (t) => askCovers(t, asks, s.payeeChoices),
     ).run(s.txns, now: now, modelInstalled: await modelInstalled(api));
   } on Object catch (e) {
     debugPrint('Quick labels not asked: ${e.runtimeType}');

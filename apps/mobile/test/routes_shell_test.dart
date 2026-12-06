@@ -5,10 +5,13 @@ import 'package:money_app/app/controls.dart';
 import 'package:money_app/app/kv.dart';
 import 'package:money_app/app/links.dart';
 import 'package:money_app/app/money_source.dart';
+import 'package:money_app/app/nudges/nudge.dart';
+import 'package:money_app/app/nudges/nudge_center.dart';
+import 'package:money_app/app/quick_labels.dart';
 import 'package:money_app/app/route_opener.dart';
 import 'package:money_app/app/routes.dart';
 import 'package:money_app/app/shell.dart';
-import 'package:money_app/app/snapshot.dart' show AccountChoice;
+import 'package:money_app/app/snapshot.dart' show AccountChoice, Category, Txn;
 import 'package:money_app/app/theme.dart';
 import 'package:money_app/app/prefs.dart';
 import 'package:money_app/features/budgets/budgets_page.dart';
@@ -147,6 +150,56 @@ void main() {
     links.open(const TxnRoute('sample-1', section: TxnSection.category));
     await t.pumpAndSettle();
     expect(find.text('For every payment to Swiggy.'), findsOneWidget);
+  });
+
+  testWidgets('a quick label\'s "Other…" opens the payment\'s category picker and takes its notification back', (
+    t,
+  ) async {
+    phone(t);
+    final source = SampleMoneySource();
+    final money = MoneyModel(source);
+    addTearDown(() {
+      money.dispose();
+      source.dispose();
+    });
+    final kv = MemoryKeyValueStore();
+    final notifier = MemoryNudgeNotifier();
+    final opener = RouteOpener(
+      money: money,
+      details: source,
+      decisions: source,
+      splits: source,
+      entries: source,
+      payees: source,
+      nudges: NudgeCenter(prefs: Prefs(kv), store: kv, notifier: notifier),
+      openSettings: (_, {section}) {},
+      now: () => DateTime(2026, 11, 24, 21),
+    );
+    final links = StaticLinks();
+    addTearDown(links.dispose);
+    await t.pumpWidget(
+      MaterialApp(
+        theme: buildTheme(Brightness.dark),
+        home: AppShell(pages: tabs, links: links, onRoute: opener.call),
+      ),
+    );
+    await t.pumpAndSettle();
+    // The button's own link (T21), as the nudge carries it.
+    final other = quickLabelNudge(
+      Txn(
+        id: 'sample-1',
+        at: DateTime(2026, 11, 24, 20),
+        title: 'Swiggy',
+        amountMinor: 46000,
+        category: Category.other,
+      ),
+      now: DateTime(2026, 11, 24, 21),
+    ).actions.last;
+    expect(other.label, 'Other…');
+    links.open(other.route!);
+    await t.pumpAndSettle();
+    expect(find.text('For every payment to Swiggy.'), findsOneWidget, reason: 'the picker, over the payment');
+    expect(notifier.cancelled, [NudgeCenter.notificationId(NudgeKind.quickLabel, quickLabelTagOf('sample-1'))]);
   });
 
   testWidgets('money://add?dir=out&cash opens the add sheet spent, on Cash, at the amount with the keypad up', (t) async {

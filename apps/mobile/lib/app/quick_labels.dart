@@ -2,10 +2,13 @@
 /// often paid to a driver's or owner's *personal* UPI id, so the payment
 /// shows a person's name (or "UPI ••1234") and ask once (T7) never asks
 /// about it. One tap on the payment's notification, or on its sheet, says
-/// what it was: "Rapido" (Transport). A thin layer over the foundations
+/// what it was: "Rapido" (Transport). Since T21 (owner, 2026-12-06) also
+/// any spend, from any source, still "Other" after the model and payee
+/// memory ([leftAsOther]); the notification's last button, "Other…", opens
+/// the payment's category picker. A thin layer over the foundations
 /// (ADR-005):
 ///
-/// - which payments: [quickLabelable] (pure, beside `askCandidates`), over
+/// - which payments: [labelOffered] (pure, beside `askCandidates`), over
 ///   the payments the screens list, payee memory's choices (F2) and the
 ///   people the owner knows (F7);
 /// - the labels: Prefs (F5, `Prefs.quickLabels`), ordered by use
@@ -49,8 +52,13 @@ const quickLabelWindow = Duration(hours: 3);
 /// Labels are ordered by how often they were used over this long.
 const quickLabelUseWindow = Duration(days: 30);
 
-/// The notification shows this many labels (Android's buttons).
-const quickLabelButtons = NudgeAction.maxActions;
+/// The notification shows this many labels: Android's buttons, less the
+/// last one, "Other…" (T21).
+const quickLabelButtons = NudgeAction.maxActions - 1;
+
+/// The notification's last button: opens the payment's category picker
+/// (`TxnRoute` at `TxnSection.category`), never reaches a handler.
+const quickLabelOtherAction = 'other';
 
 final _upiWord = RegExp(r'\bupi\b', caseSensitive: false);
 final _upiRef = RegExp(r'^\d{12}$');
@@ -127,13 +135,52 @@ bool quickLabelable(
   if (t.categoryChosen || t.category == Category.investments || !isUpiPayment(t)) return false;
   if (looksLikeBusiness(t.payee, merchant: t.merchant)) return false;
   if (stored?.category != null) return false;
+  return !_toOwnOrKnown(t, people, names, ownUpiId);
+}
+
+/// Whether [t] was paid to the owner's own UPI id ([ownUpiId]: a self
+/// transfer) or to someone they know ([people] by UPI id, F7; with no UPI
+/// id, by name: [names]).
+bool _toOwnOrKnown(Txn t, Iterable<PersonHandles> people, Iterable<String> names, String? ownUpiId) {
   final vpas = vpasIn(t.payee ?? '');
   final own = ownUpiId == null ? null : normaliseVpa(ownUpiId);
-  if (own != null && vpas.contains(own)) return false;
+  if (own != null && vpas.contains(own)) return true;
   final all = people.toList();
-  if (vpas.isEmpty) return !namesKnownPerson(t.title, names) && !namesKnownPerson(t.payee, names);
-  return !vpas.any((v) => personForVpa(v, all) != null);
+  if (vpas.isEmpty) return namesKnownPerson(t.title, names) || namesKnownPerson(t.payee, names);
+  return vpas.any((v) => personForVpa(v, all) != null);
 }
+
+/// Whether [t] is a spend left as "Other" (T21, owner's decision
+/// 2026-12-06): from any source (card, UPI, wallet, account), money out,
+/// not a transfer (an own card's bill, `paysCard`), read from a message
+/// (never by hand) by a **validated** reading (`Txn.verified`: a confirmed
+/// format or a model reading that passed the checks; never the basic
+/// parser's provisional one, ADR-003), not labelled yet, with no category
+/// chosen (for it, or its payee in payee memory) and Other as the category
+/// after the model and the keyword table; not paid to the owner's own UPI
+/// id nor to someone they know (as [quickLabelable]). Credits never.
+bool leftAsOther(Txn t, Iterable<PersonHandles> people, {Iterable<String> names = const [], String? ownUpiId}) {
+  if (t.id == null || t.credit || t.transfer || t.paysCard != null || t.entry != null || t.label != null) {
+    return false;
+  }
+  if (t.categoryChosen || t.category != Category.other) return false;
+  if (!t.verified || t.source == TxnSource.parser || t.source == TxnSource.manual) return false;
+  return !_toOwnOrKnown(t, people, names, ownUpiId);
+}
+
+/// Whether [t] is offered quick labels (its sheet, and once settled and
+/// live its notification): a person-like UPI payment ([quickLabelable],
+/// T20) or a spend left as Other ([leftAsOther], T21). One rule, so a
+/// payment that is both gets one notification.
+bool labelOffered(
+  Txn t,
+  PayeeChoices? stored,
+  Iterable<PersonHandles> people, {
+  Iterable<String> names = const [],
+  String? ownUpiId,
+}) =>
+    quickLabelable(t, stored, people, names: names, ownUpiId: ownUpiId) ||
+    leftAsOther(t, people, names: names, ownUpiId: ownUpiId);
 
 /// Whether [t]'s reading may still change its payee's name: a model is
 /// installed ([modelInstalled]) and has not read it yet (`Txn.modelRead`;
@@ -162,7 +209,7 @@ List<QuickLabel> orderLabels(List<QuickLabel> labels, Iterable<Txn> txns, {requi
 }
 
 /// [txns] with the quick labels each one's sheet offers
-/// (`Txn.labelOptions`, most used first) when [quickLabelable] by
+/// (`Txn.labelOptions`, most used first) when [labelOffered] by
 /// [stored] (payee memory's choices, by each payment's derived payee),
 /// [people] and their [names], and the owner's [ownUpiId]; the others
 /// offer none.
@@ -181,7 +228,7 @@ List<Txn> withLabelOptions(
   final allNames = names.toList();
   return [
     for (final t in txns)
-      quickLabelable(t, t.payeeRef == null ? null : stored[t.payeeRef], all, names: allNames, ownUpiId: ownUpiId)
+      labelOffered(t, t.payeeRef == null ? null : stored[t.payeeRef], all, names: allNames, ownUpiId: ownUpiId)
           ? t.copyWith(labelOptions: ordered)
           : t,
   ];
@@ -466,20 +513,39 @@ String quickLabelAction(QuickLabel l) {
 QuickLabel? labelOfAction(String actionId, List<QuickLabel> labels) =>
     labels.where((l) => quickLabelAction(l) == actionId).firstOrNull;
 
-/// "₹120 to Ramesh K" and "What was it?": the payment in the title (the
-/// lock screen shows the kind's line instead), a tap opening its sheet (all
-/// labels there), and a button for each of the first [quickLabelButtons]
-/// of its labels (most used first).
-Nudge quickLabelNudge(Txn t, {required DateTime now}) => Nudge(
-  kind: NudgeKind.quickLabel,
-  title: '${amountText(t.amountMinor)} to ${t.title}',
-  body: 'What was it? Tap a label, or open the payment for more.',
-  dedupeKey: '${quickLabelTagOf(t.id!)}:${t.at.millisecondsSinceEpoch}',
-  tag: quickLabelTagOf(t.id!),
-  route: TxnRoute(t.id!),
-  createdAt: now,
-  actions: [for (final l in t.labelOptions.take(quickLabelButtons)) NudgeAction(quickLabelAction(l), l.name)],
-);
+/// "₹120 to Ramesh K" (a person-like UPI payment) or "₹460 at Acme: what
+/// was it?" (a spend left as Other; "₹460 by card" with no payee's name):
+/// the payment in the title (the lock screen shows the kind's line
+/// instead), a tap opening its sheet (all labels there), a button for each
+/// of the first [quickLabelButtons] of its labels (most used first), and
+/// "Other…" last, opening its category picker (T21).
+Nudge quickLabelNudge(Txn t, {required DateTime now}) {
+  final id = t.id!;
+  final amount = amountText(t.amountMinor);
+  final toPerson = isUpiPayment(t) && !looksLikeBusiness(t.payee, merchant: t.merchant);
+  final title = toPerson && t.named
+      ? '$amount to ${t.title}'
+      : t.named
+      ? '$amount at ${t.title}: what was it?'
+      : (t.account?.startsWith('Card') ?? false)
+      ? '$amount by card: what was it?'
+      : '$amount paid: what was it?';
+  return Nudge(
+    kind: NudgeKind.quickLabel,
+    title: title,
+    body: toPerson && t.named
+        ? 'What was it? Tap a label, or Other… for any category.'
+        : 'Tap a label, or Other… for any category.',
+    dedupeKey: '${quickLabelTagOf(id)}:${t.at.millisecondsSinceEpoch}',
+    tag: quickLabelTagOf(id),
+    route: TxnRoute(id),
+    createdAt: now,
+    actions: [
+      for (final l in t.labelOptions.take(quickLabelButtons)) NudgeAction(quickLabelAction(l), l.name),
+      NudgeAction(quickLabelOtherAction, 'Other…', route: TxnRoute(id, section: TxnSection.category)),
+    ],
+  );
+}
 
 /// The new-payment notification's tag for capture queue event [eventId]
 /// (`process_queue.dart` posts it so): a quick label takes its place.
@@ -498,8 +564,12 @@ String newPaymentTag(int eventId) => 'sms:$eventId';
 /// that no longer applies (the model named a business, a person was added
 /// with that UPI id) is taken back.
 class QuickLabelAsk {
-  QuickLabelAsk({required this.center, required this.liveEvents});
+  QuickLabelAsk({required this.center, required this.liveEvents, this.skip});
   final NudgeCenter center;
+
+  /// Payments another question has (T21: ask once's about a new business
+  /// in Other), so one payment never gets two; null: none.
+  final bool Function(Txn t)? skip;
 
   /// The capture queue events (ids) of payment [txnId] that came live
   /// within [quickLabelWindow]; empty when none did.
@@ -516,6 +586,7 @@ class QuickLabelAsk {
     final onScreen = await center.prefs.read(Prefs.nudgeOn(NudgeKind.newPayment)) ? await center.activeIds() : null;
     var shown = 0;
     for (final t in quickLabelCandidates(txns, now: now, modelInstalled: modelInstalled)) {
+      if (skip?.call(t) ?? false) continue;
       final events = await liveEvents(t.id!);
       if (events.isEmpty) continue;
       if (onScreen != null &&

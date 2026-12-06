@@ -163,7 +163,8 @@ class Txn {
   final bool upi;
 
   /// The quick labels its sheet offers, most used first (T20): a person-like
-  /// UPI payment not labelled yet (`quickLabelable`); empty: none offered.
+  /// UPI payment, or a spend left as Other (T21), not labelled yet
+  /// (`labelOffered`); empty: none offered.
   final List<QuickLabel> labelOptions;
 
   /// This transaction as the owner labelled it [l]: titled and keyed (for

@@ -102,7 +102,8 @@ class _QuickLabelsPageState extends State<QuickLabelsPage> {
           padding: const EdgeInsets.fromLTRB(Space.xs, Space.sm, Space.xs, Space.lg),
           child: Text(
             'A UPI payment to a person, such as a ride paid to the driver, can be labelled in one tap: '
-            'from its notification (the first three, most used first) or its sheet. '
+            'from its notification (the first two, most used first) or its sheet. '
+            'The notification also comes for any payment left as Other, card or UPI, with Other… for any category. '
             'A label names that payment only, unless it remembers the UPI ID.',
             style: t.bodyMedium?.copyWith(color: c.muted),
           ),

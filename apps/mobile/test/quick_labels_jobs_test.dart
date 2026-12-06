@@ -12,6 +12,7 @@ import 'package:money_app/app/nudges/nudge_actions.dart';
 import 'package:money_app/app/nudges/nudge_center.dart';
 import 'package:money_app/app/prefs.dart';
 import 'package:money_app/app/quick_labels.dart';
+import 'package:money_app/app/routes.dart';
 import 'package:money_app/app/snapshot.dart';
 import 'package:money_app/capture/app_jobs.dart';
 import 'package:money_app/capture/capture_api.dart';
@@ -73,7 +74,7 @@ void main() {
   late DateTime now;
 
   setUp(() {
-    store = LedgerStore.open(NativeDatabase.memory());
+    store = LedgerStore.open(NativeDatabase.memory(), clock: () => now);
     api = _Api();
     jobs = MemoryJobScheduler();
     notifier = MemoryNudgeNotifier();
@@ -113,8 +114,10 @@ void main() {
     expect((shown.kind, shown.title), (NudgeKind.quickLabel, '₹140 to Ramesh Kumar'));
     expect(shown.tag, startsWith('label:'));
     expect(shown.lockScreen, 'A payment to label');
-    expect([for (final a in shown.actions) a.label], ['Rapido', 'Uber', 'Ola']);
+    // The two most used labels and "Other…", which opens its category picker (T21).
+    expect([for (final a in shown.actions) a.label], ['Rapido', 'Uber', 'Other…']);
     expect(shown.route, startsWith('money://txn/'));
+    expect(shown.actions.last.route, isA<TxnRoute>().having((r) => r.section, 'section', TxnSection.category));
     expect(notifier.cancelled, [NudgeCenter.notificationId(NudgeKind.newPayment, 'sms:1')]);
     // A later run (another payment elsewhere) never asks again.
     await run(JobKind.insights);
@@ -133,6 +136,94 @@ void main() {
     expect(notifier.shown.where((n) => n.kind == NudgeKind.quickLabel), isEmpty);
     // The sheet still offers them.
     expect((await snapshot()).txns.firstWhere((t) => t.amountMinor == 9000).labelOptions, isNotEmpty);
+  });
+
+  // T21: any spend left as Other, here a card payment (synthetic shop).
+  Future<void> cardSpend(String id, int amount, DateTime at) => rec(
+    id,
+    spend(amount, at, 'QWERTY 2391', merchant: 'Qwerty').withContext(
+      occurredAt: at,
+      institutionId: 'hdfc',
+      source: MessageSource.sms,
+      rail: railIn('Rs.${amount ~/ 100} spent on Card x2391 at QWERTY'),
+    ),
+  );
+
+  test(
+    'a new shop in Other is ask once\'s question, never two for one payment; its next payment is a quick label',
+    () async {
+      await cardSpend('sms:1', 46000, DateTime(2026, 12, 15, 11, 30));
+      await run(JobKind.insights);
+      expect([for (final n in notifier.shown) n.kind], [NudgeKind.askCategory]);
+      await run(JobKind.insights);
+      expect([for (final n in notifier.shown) n.kind], [NudgeKind.askCategory], reason: 'asked: still one');
+      // Unanswered, and paid there again: that payment gets a quick label.
+      now = DateTime(2026, 12, 15, 13);
+      await cardSpend('sms:2', 12000, DateTime(2026, 12, 15, 12, 50));
+      await run(JobKind.insights);
+      expect(
+        [for (final n in notifier.shown) (n.kind, n.title)],
+        [(NudgeKind.askCategory, 'Qwerty: which category?'), (NudgeKind.quickLabel, '₹120 at Qwerty: what was it?')],
+      );
+    },
+  );
+
+  test('a card payment left as Other: asked with two labels and "Other…"; a tapped label applies to it', () async {
+    // Ask once off: quick labels have every payment left as Other.
+    await prefsOf(api).write(Prefs.nudgeOn(NudgeKind.askCategory), false);
+    await cardSpend('sms:1', 46000, DateTime(2026, 12, 15, 11, 30));
+    final before = (await snapshot()).txns.single;
+    expect((before.category, before.categoryChosen, before.upi), (Category.other, false, false));
+    await run(JobKind.insights);
+    final shown = notifier.shown.single;
+    expect((shown.kind, shown.title), (NudgeKind.quickLabel, '₹460 at Qwerty: what was it?'));
+    expect([for (final a in shown.actions) a.label], ['Rapido', 'Uber', 'Other…']);
+    expect(shown.actions.last.route, TxnRoute(before.id!, section: TxnSection.category));
+    expect(notifier.cancelled, [NudgeCenter.notificationId(NudgeKind.newPayment, 'sms:1')], reason: 'one per payment');
+    await run(JobKind.insights);
+    expect(notifier.shown, hasLength(1));
+
+    await NudgeActionInbox(api.kv).add(NudgeKind.quickLabel, shown.tag!, quickLabelAction(rapido), now);
+    await run(JobKind.nudgeAction);
+    final after = (await snapshot()).txns.single;
+    expect((after.title, after.category, after.label?.remembered), ('Rapido', Category.transport, false));
+    expect(after.labelOptions, isEmpty);
+  });
+
+  test('a known category is never asked; one the owner picks later takes the question back', () async {
+    await prefsOf(api).write(Prefs.nudgeOn(NudgeKind.askCategory), false);
+    await rec('sms:1', spend(30000, DateTime(2026, 12, 15, 11), 'SWIGGY', merchant: 'Swiggy'));
+    await rec(
+      'sms:2',
+      spend(
+        30000,
+        DateTime(2026, 12, 15, 11, 5),
+        'QWERTY',
+        merchant: 'Qwerty',
+      ).withContext(occurredAt: DateTime(2026, 12, 15, 11, 5), institutionId: 'hdfc', source: MessageSource.sms),
+    );
+    final s0 = await snapshot();
+    expect(s0.txns.firstWhere((t) => t.title == 'Swiggy').labelOptions, isEmpty, reason: 'Food, by the table');
+    await cardSpend('sms:3', 46000, DateTime(2026, 12, 15, 11, 30));
+    await cardSpend('sms:4', 12000, DateTime(2026, 12, 15, 11, 40));
+    await run(JobKind.insights);
+    final asked = {for (final n in notifier.shown) n.title};
+    expect(asked, containsAll(['₹460 at Qwerty: what was it?', '₹120 at Qwerty: what was it?']));
+    expect(asked.any((t) => t.contains('Swiggy')), isFalse);
+
+    final s = await snapshot();
+    final first = s.txns.firstWhere((t) => t.amountMinor == 46000);
+    final second = s.txns.firstWhere((t) => t.amountMinor == 12000);
+    // Picked for this payment in the app: its question goes at once.
+    await source().choosePaymentCategory(first.id!, Category.shopping);
+    expect(notifier.cancelled.last, NudgeCenter.notificationId(NudgeKind.quickLabel, quickLabelTagOf(first.id!)));
+    // Payee memory learns the shop's category (picked on another payment):
+    // the next run takes the other question back.
+    final viaPayee = s.txns.firstWhere((t) => t.amountMinor == 30000 && t.title == 'Qwerty');
+    await source().chooseCategory(viaPayee.payeeRef!, Category.shopping, on: viaPayee);
+    await run(JobKind.insights);
+    expect(notifier.cancelled, contains(NudgeCenter.notificationId(NudgeKind.quickLabel, quickLabelTagOf(second.id!))));
+    expect((await snapshot()).txns.where((t) => t.labelOptions.isNotEmpty), isEmpty);
   });
 
   test(
@@ -298,12 +389,18 @@ void main() {
       ),
     );
     final s = await snapshot();
-    List<QuickLabel> offered(int amount) => s.txns.firstWhere((t) => t.amountMinor == amount).labelOptions;
-    expect(offered(14000), isNotEmpty);
-    expect(offered(9000), isEmpty, reason: 'not a UPI reference');
-    expect(offered(200000), isEmpty, reason: 'an ATM');
-    expect(offered(64800), isEmpty, reason: 'a card');
-    expect(offered(90000), isEmpty, reason: 'IMPS');
+    Txn txn(int amount) => s.txns.firstWhere((t) => t.amountMinor == amount);
+    // As a UPI payment to a person (T20): only the one by its reference.
+    bool toPerson(int amount) => quickLabelable(txn(amount), null, const []);
+    expect(toPerson(14000), isTrue);
+    expect(toPerson(9000), isFalse, reason: 'not a UPI reference');
+    expect(toPerson(200000), isFalse, reason: 'an ATM');
+    expect(toPerson(64800), isFalse, reason: 'a card');
+    expect(toPerson(90000), isFalse, reason: 'IMPS');
+    // Since T21 every one of them left as Other is offered labels too.
+    for (final a in [14000, 9000, 200000, 64800, 90000]) {
+      expect(txn(a).labelOptions, isNotEmpty, reason: 'left as Other');
+    }
     // Someone the owner knows by that name: not offered.
     await store.personNamed('Rekha Sharma');
     expect((await snapshot()).txns.firstWhere((t) => t.amountMinor == 14000).labelOptions, isEmpty);

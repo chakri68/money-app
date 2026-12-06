@@ -10,6 +10,7 @@ import 'package:money_app/app/nudges/nudge.dart';
 import 'package:money_app/app/nudges/nudge_actions.dart';
 import 'package:money_app/app/nudges/nudge_center.dart';
 import 'package:money_app/app/prefs.dart';
+import 'package:money_app/app/quick_labels.dart' show quickLabelTagOf;
 import 'package:money_app/app/snapshot.dart';
 import 'package:money_app/capture/app_jobs.dart';
 import 'package:money_app/capture/capture_api.dart';
@@ -78,7 +79,7 @@ void main() {
   late DateTime now;
 
   setUp(() {
-    store = LedgerStore.open(NativeDatabase.memory());
+    store = LedgerStore.open(NativeDatabase.memory(), clock: () => now);
     api = _Api();
     jobs = MemoryJobScheduler();
     notifier = MemoryNudgeNotifier();
@@ -112,7 +113,9 @@ void main() {
     now = now.add(const Duration(hours: 3));
     await rec('sms:2', spend(18000, DateTime(2026, 12, 15, 14), 'ACMECAFE.40912345@okicici', merchant: 'Acme Cafe'));
     await run(JobKind.insights);
-    expect(notifier.shown, hasLength(1));
+    expect(notifier.shown.where((n) => n.kind == NudgeKind.askCategory), hasLength(1));
+    // Still in Other: that later payment gets a quick label (T21), never the first one.
+    expect([for (final n in notifier.shown) n.kind], [NudgeKind.askCategory, NudgeKind.quickLabel]);
   });
 
   test('a renamed payee with a stored profile is not new (found by its raw counterparty)', () async {
@@ -124,7 +127,8 @@ void main() {
     now = now.add(const Duration(minutes: 1));
     await rec('sms:2', spend(42000, DateTime(2026, 12, 15, 10), 'acme.cafe@okicici', merchant: 'Acme Coffee'));
     await run(JobKind.insights);
-    expect(notifier.shown, isEmpty);
+    // Not asked once (a quick label may still ask about the payment, T21).
+    expect(notifier.shown.where((n) => n.kind == NudgeKind.askCategory), isEmpty);
   });
 
   test('a hand entry to a person (payee typed, category left as shown) is never asked', () async {
@@ -201,7 +205,8 @@ void main() {
     final source = LedgerMoneySource(api, now: () => now, ledger: store, jobs: jobs, nudges: nudges);
     final txn = (await snapshotFromLedger(store, trackFrom: DateTime(2026, 8), now: now)).txns.single;
     await source.chooseCategory(txn.payeeRef!, Category.food, on: txn);
-    expect(notifier.cancelled, [askId]);
+    // Its quick label too, had there been one (T21).
+    expect(notifier.cancelled, [askId, NudgeCenter.notificationId(NudgeKind.quickLabel, quickLabelTagOf(txn.id!))]);
     expect((await store.payeeProfile(cafe))?.category, 'food');
 
     notifier.cancelled.clear();

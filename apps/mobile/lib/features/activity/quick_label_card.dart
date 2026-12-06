@@ -6,7 +6,7 @@ import '../../app/snapshot.dart';
 import '../../app/surfaces.dart';
 import '../../app/theme.dart';
 
-/// A payment's quick labels on its sheet (T20). Not labelled: "What was
+/// A payment's quick labels on its sheet (T20, T21). Not labelled: "What was
 /// it?" and a chip per label in [options] (most used first; each with its
 /// category's icon); [onPick] labels the payment. Labelled ([label]): what
 /// the label means, and Undo ([onUndo]; null: not offered).
@@ -45,7 +45,7 @@ class QuickLabelCard extends StatelessWidget {
                     Text(l == null ? 'What was it?' : 'Labelled ${l.name}', style: t.titleSmall),
                     const SizedBox(height: Space.xxs),
                     Text(
-                      l == null ? 'A UPI payment to a person. A label names this payment only.' : labelNote(l),
+                      l == null ? 'A label names this payment and sets its category.' : labelNote(l),
                       style: t.bodySmall?.copyWith(color: c.muted),
                     ),
                   ],

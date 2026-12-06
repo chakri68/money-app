@@ -1517,6 +1517,8 @@ class LedgerMoneySource extends ChangeNotifier
   @override
   Future<void> choosePaymentCategory(String txnId, Category? category) async {
     await _read((store) => store.chooseCategory(txnCategoryKey(txnId), category?.name));
+    // Its category is known now: no quick-label question about it (T21).
+    if (nudges case final center? when category != null) await quickLabelAnswered(center, txnId, taps: taps);
     // Category budgets (T8) and saved insights follow.
     await _paymentsChanged();
   }
@@ -1550,7 +1552,12 @@ class LedgerMoneySource extends ChangeNotifier
     final change = await _read(
       (store) => store.setPayeeCategory(payeeKeyOf(payee), category?.name, payments: payments),
     );
-    if (nudges case final center?) await askAnswered(center, payee, taps: taps);
+    if (nudges case final center?) {
+      await askAnswered(center, payee, taps: taps);
+      // Its category is known now: no quick-label question about it (T21);
+      // the payee's other payments' questions go at the next insights run.
+      if (on?.id case final id? when category != null) await quickLabelAnswered(center, id, taps: taps);
+    }
     await _paymentsChanged();
     return () => _payeeWrite((store) => store.undoPayeeCategory(change), chain: true);
   }

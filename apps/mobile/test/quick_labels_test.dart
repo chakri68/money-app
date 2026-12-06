@@ -233,17 +233,148 @@ void main() {
       expect(orderLabels(labels, const [], now: now), labels);
     });
 
-    test('the notification has the first three; its tag, route and lock-screen kind', () {
+    test('the notification has the first two and "Other…"; its tag, route and lock-screen kind', () {
       final t = pay('sms-7').copyWith(labelOptions: [ola, uber, rapido, chai]);
       final n = quickLabelNudge(t, now: now);
       expect(n.kind, NudgeKind.quickLabel);
       expect(n.title, '₹140 to Ramesh Kumar');
       expect(n.tag, 'label:sms-7');
       expect(n.route?.toUri().toString(), 'money://txn/sms-7');
-      expect([for (final a in n.actions) a.label], ['Ola', 'Uber', 'Rapido']);
+      expect([for (final a in n.actions) a.label], ['Ola', 'Uber', 'Other…']);
+      expect(n.actions.last.route?.toUri().toString(), 'money://txn/sms-7?section=category');
       expect(labelOfAction(n.actions.first.id, [rapido, uber, ola]), ola, reason: 'reordered since: still Ola');
       expect(labelOfAction(n.actions.first.id, [rapido, uber]), isNull, reason: 'deleted since');
       expect(quickLabelAction(QuickLabel('OLA', Category.food)), quickLabelAction(ola), reason: 'case aside');
+    });
+  });
+
+  group('any spend left as Other (T21)', () {
+    /// A synthetic card payment read from a message, [minutes] before [now].
+    Txn card(
+      String id, {
+      String title = 'Acme Store',
+      Category category = Category.other,
+      bool chosen = false,
+      bool credit = false,
+      bool transfer = false,
+      String? paysCard,
+      TxnSource source = TxnSource.ai,
+      bool verified = true,
+      bool named = true,
+      TxnEntry? entry,
+      int minutes = 30,
+    }) => Txn(
+      id: id,
+      at: now.subtract(Duration(minutes: minutes)),
+      title: named ? title : 'Payment',
+      named: named,
+      payee: named ? 'ACME STORE' : null,
+      merchant: named ? title : null,
+      amountMinor: 46000,
+      category: category,
+      categoryChosen: chosen,
+      credit: credit,
+      transfer: transfer,
+      paysCard: paysCard,
+      source: source,
+      verified: verified,
+      entry: entry,
+      account: 'Card ••2391',
+    );
+
+    test('eligible: a validated card spend still Other; never a known category, a transfer, income or provisional', () {
+      bool ok(Txn t, {List<PersonHandles> people = const [], List<String> names = const []}) =>
+          leftAsOther(t, people, names: names);
+      expect(ok(card('c1')), isTrue);
+      expect(ok(card('c1', source: TxnSource.rule)), isTrue, reason: 'a confirmed format');
+      expect(ok(card('c2', category: Category.food)), isFalse, reason: 'the model knew it');
+      expect(ok(card('c3', chosen: true)), isFalse, reason: 'chosen for it or its payee (payee memory)');
+      expect(ok(card('c3', category: Category.other, chosen: true)), isFalse, reason: 'the owner chose Other');
+      expect(ok(card('c4', transfer: true, paysCard: '2391')), isFalse, reason: 'a card bill');
+      expect(ok(card('c5', credit: true)), isFalse, reason: 'income');
+      expect(ok(card('c6', source: TxnSource.parser, verified: false)), isFalse, reason: 'provisional');
+      expect(ok(card('c7', verified: false)), isFalse, reason: 'the reading did not pass validation');
+      expect(
+        ok(
+          card(
+            'c8',
+            source: TxnSource.manual,
+            entry: const TxnEntry(id: 'e1', payee: 'Acme Store'),
+          ),
+        ),
+        isFalse,
+        reason: 'by hand',
+      );
+      expect(ok(card('c9').labelledAs(const TxnLabel('Rapido'))), isFalse, reason: 'labelled');
+      expect(
+        ok(card('c10', title: 'Asha'), names: ['Asha Rao']),
+        isFalse,
+        reason: 'someone the owner knows',
+      );
+      // A self transfer: paid to the owner's own UPI id.
+      expect(leftAsOther(pay('u1'), const [], ownUpiId: 'ramesh.kumar@okexample'), isFalse);
+    });
+
+    test('offered labels and asked once settled; a UPI payment to a person is one candidate, not two', () {
+      final txns = withLabelOptions(
+        [card('c1'), card('food', category: Category.food), pay('u1')],
+        [rapido, uber, ola],
+        stored: const {},
+        people: const [],
+        now: now,
+      );
+      expect([for (final t in txns) t.labelOptions.isNotEmpty], [true, false, true]);
+      expect(quickLabelable(txns.last, null, const []) && leftAsOther(txns.last, const []), isTrue, reason: 'both');
+      final asked = quickLabelCandidates(txns, now: now, modelInstalled: true);
+      expect([for (final t in asked) t.id], ['c1', 'u1']);
+      // Not read by the model yet: wait (it may still find a category).
+      final waiting = withLabelOptions(
+        [card('c1', source: TxnSource.rule)],
+        [rapido],
+        stored: const {},
+        people: const [],
+        now: now,
+      ).single;
+      expect(waiting.modelRead, isFalse);
+      expect(quickLabelCandidates([waiting], now: now, modelInstalled: true), isEmpty);
+    });
+
+    test('the notification: at most three buttons, "Other…" last opening the category picker', () {
+      for (final labels in [
+        <QuickLabel>[],
+        [rapido],
+        [ola, uber, rapido, chai],
+      ]) {
+        final n = quickLabelNudge(card('c1').copyWith(labelOptions: labels), now: now);
+        expect(n.actions.length, lessThanOrEqualTo(NudgeAction.maxActions));
+        expect(n.actions.length, labels.take(2).length + 1);
+        expect((n.actions.last.id, n.actions.last.label), (quickLabelOtherAction, 'Other…'));
+        expect(n.actions.last.route?.toUri().toString(), 'money://txn/c1?section=category');
+        expect(n.actions.take(n.actions.length - 1).every((a) => a.route == null), isTrue);
+      }
+      final n = quickLabelNudge(card('c1').copyWith(labelOptions: [ola, uber, rapido]), now: now);
+      expect(n.title, '₹460 at Acme Store: what was it?');
+      expect(n.body, 'Tap a label, or Other… for any category.');
+      expect(n.route?.toUri().toString(), 'money://txn/c1', reason: 'a tap opens the sheet, all labels there');
+      expect(n.kind.lockScreen, 'A payment to label', reason: 'the lock screen never shows the amount');
+      expect(quickLabelNudge(card('c2', named: false), now: now).title, '₹460 by card: what was it?');
+      // The action's route survives a wait for quiet hours (stored as JSON).
+      final back = Nudge.fromJson(n.toJson())!;
+      expect(back.actions, n.actions);
+      // A button "Other…" never reaches the handler; if one did, it names no label.
+      expect(labelOfAction(quickLabelOtherAction, [rapido, uber, ola]), isNull);
+    });
+
+    test('a label tapped on a card payment: that payment only (no UPI id to remember)', () async {
+      final w = _Writes();
+      final log = PaymentLabels(MemoryKeyValueStore());
+      final t = card('c1');
+      await applyLabel(w, log, t, chai, now: now);
+      expect(w.payment, {'c1': Category.food});
+      expect(w.payees, isEmpty, reason: '"Remember" keys a UPI id only');
+      final r = (await log.of('c1'))!;
+      expect((r.name, r.category, r.remembered), ('Chai stall', Category.food, null));
+      expect(labelFor(record: r, amountMinor: t.amountMinor, paidAt: t.at)?.name, 'Chai stall');
     });
   });
 

@@ -124,6 +124,36 @@ class NudgeActionsTest {
     }
 
     @Test
+    fun aButtonMayOpenItsOwnAppLink() {
+        // T21: a quick label's "Other…" opens the payment's category picker.
+        val r = NudgeRequest.from(
+            args(
+                "kind" to "quickLabel",
+                "route" to "money://txn/t1",
+                "tag" to "label:t1",
+                "actions" to listOf(
+                    mapOf("id" to "ql:0a1b2c3d", "label" to "Synthetic A"),
+                    mapOf("id" to "ql:4e5f6a7b", "label" to "Synthetic B"),
+                    mapOf("id" to "other", "label" to "Other…", "route" to "money://txn/t1?section=category"),
+                ),
+            ),
+        )
+        assertEquals(listOf(null, null, "money://txn/t1?section=category"), r.actions.map { it.route })
+        assertEquals("Other…", r.actions.last().label)
+        // A link that is not ours (or not a string) drops that button only.
+        val bad = NudgeRequest.from(
+            args(
+                "actions" to listOf(
+                    mapOf("id" to "a", "label" to "A", "route" to "https://example.com"),
+                    mapOf("id" to "b", "label" to "B", "route" to 7),
+                    mapOf("id" to "c", "label" to "C"),
+                ),
+            ),
+        )
+        assertEquals(listOf(NudgeButton("c", "C")), bad.actions)
+    }
+
+    @Test
     fun keysAreDartsInboxKeysAndHoldNoPayee() {
         val k = NudgeActions.key(1_765_432_100_000, 2)
         assertEquals("nudgeAction:1765432100000-2", k)

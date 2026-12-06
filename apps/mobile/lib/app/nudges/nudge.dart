@@ -34,14 +34,15 @@ enum NudgeKind {
     live: true,
   ),
 
-  /// "₹120 to Ramesh K: what was it?" with up to three quick labels (T20,
-  /// `quick_labels.dart`): a live UPI payment to a person, once its reading
-  /// settled. Takes the place of that payment's new-payment notification
-  /// (one per payment); its channel is quiet (no second sound) and, as new
-  /// payments, it shows in quiet hours.
+  /// "₹120 to Ramesh K: what was it?" with the two most used quick labels
+  /// and "Other…" (T20, T21, `quick_labels.dart`): a live UPI payment to a
+  /// person, or any live spend left as Other, once its reading settled.
+  /// Takes the place of that payment's new-payment notification (one per
+  /// payment); its channel is quiet (no second sound) and, as new payments,
+  /// it shows in quiet hours.
   quickLabel(
     label: 'Quick labels',
-    detail: 'A UPI payment to a person: say what it was (Rapido, Uber…) in one tap.',
+    detail: 'A payment left as Other or to a person: say what it was in one tap.',
     lockScreen: 'A payment to label',
     dedupeFor: Duration(days: 3),
     rateLimit: 10,
@@ -197,10 +198,12 @@ enum NudgePriority { low, normal, high }
 /// `nudgeAction` job, which hands it to the kind's `NudgeActionHandler` and
 /// cancels the nudge. [id] says what to do (`cat:food`, later `paid`,
 /// `undo`): letters, digits and `:._-`, at most [maxId]; the handler reads
-/// it with the nudge's tag. [label] is the button's text.
+/// it with the nudge's tag. [label] is the button's text. A button with a
+/// [route] opens that screen instead (Kotlin gives it its own link intent,
+/// like the nudge's tap: no action is stored, no handler runs).
 @immutable
 class NudgeAction {
-  NudgeAction(this.id, String label) : label = Nudge._cut(label, maxLabel) {
+  NudgeAction(this.id, String label, {this.route}) : label = Nudge._cut(label, maxLabel) {
     if (!_id.hasMatch(id)) throw ArgumentError.value(id, 'id');
   }
 
@@ -223,18 +226,32 @@ class NudgeAction {
   final String id;
   final String label;
 
-  Map<String, Object?> toJson() => {'id': id, 'label': label};
+  /// The screen this button opens (T21: a quick label's "Other…" opens the
+  /// payment's category picker); null: it reaches the kind's handler, or
+  /// ([opens]) the nudge's own route.
+  final AppRoute? route;
 
-  /// Null when [j] is not an action this build reads.
+  Map<String, Object?> toJson() => {'id': id, 'label': label, 'route': ?route?.toUri().toString()};
+
+  /// Null when [j] is not an action this build reads (a route it cannot
+  /// read drops the button: it would reach no handler).
   static NudgeAction? fromJson(Object? j) => switch (j) {
-    {'id': final String id, 'label': final String label} when _id.hasMatch(id) => NudgeAction(id, label),
+    {'id': final String id, 'label': final String label} when _id.hasMatch(id) => switch ((j as Map)['route']) {
+      null => NudgeAction(id, label),
+      final String link => switch (AppRoute.parseString(link)) {
+        final route? => NudgeAction(id, label, route: route),
+        null => null,
+      },
+      _ => null,
+    },
     _ => null,
   };
 
   @override
-  bool operator ==(Object other) => other is NudgeAction && other.id == id && other.label == label;
+  bool operator ==(Object other) =>
+      other is NudgeAction && other.id == id && other.label == label && other.route == route;
   @override
-  int get hashCode => Object.hash(id, label);
+  int get hashCode => Object.hash(id, label, route);
 }
 
 /// One notification a feature wants to show. Built by a feature (or a job)

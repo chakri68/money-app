@@ -178,6 +178,20 @@ List<AskCandidate> askCandidates(List<Txn> txns, Map<PayeeRef, PayeeChoices> sto
   return out;
 }
 
+/// Whether ask once has payment [t] (T21: one notification per payment):
+/// its payee is a candidate waiting to be asked ([waiting]: the payees of
+/// `askCandidates`, while the kind is on) or was asked about at or after
+/// [t] was made (payee memory's `askedCategoryAt` in [stored]: the question
+/// covered it). Quick labels then leave it to ask once's question, which
+/// sorts every payment to that business.
+bool askCovers(Txn t, Set<PayeeRef> waiting, Map<PayeeRef, PayeeChoices> stored) {
+  final p = t.payeeRef;
+  if (p == null) return false;
+  if (waiting.contains(p)) return true;
+  final asked = stored[p]?.askedCategoryAt;
+  return asked != null && !asked.isBefore(t.at);
+}
+
 const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 /// The question about [c]: "Acme Cafe → Food?" (or "Acme Cafe: which

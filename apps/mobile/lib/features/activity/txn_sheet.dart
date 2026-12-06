@@ -555,8 +555,8 @@ class _TxnSheetState extends State<TxnSheet> {
                 onUndo: () => _undoFine(context),
               ),
             ],
-            // Quick labels (T20): offered on a person-like UPI payment; a
-            // labelled one says so, with Undo.
+            // Quick labels (T20, T21): offered on a person-like UPI payment or
+            // a spend left as Other; a labelled one says so, with Undo.
             if (widget.entries != null && txn.id != null && (_label != null || txn.labelOptions.isNotEmpty)) ...[
               const SizedBox(height: Space.lg),
               QuickLabelCard(

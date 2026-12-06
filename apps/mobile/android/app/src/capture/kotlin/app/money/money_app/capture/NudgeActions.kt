@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.util.Log
+import app.money.money_app.Links
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -96,6 +97,15 @@ object NudgeActions {
             .putExtra(EXTRA_ACTION, b.id)
         return PendingIntent.getBroadcast(context, requestCode(r.id, index), intent, FLAGS)
     }
+
+    /**
+     * Button [index] of [r] that opens [link] (Dart `NudgeAction.route`): the
+     * one link intent ([Links.viewIntent], so app lock and the shell's route
+     * handler apply as for a tap), immutable, with the button's own request
+     * code. Its link keeps it apart from the notification's tap.
+     */
+    fun linkIntent(context: Context, r: NudgeRequest, index: Int, link: String): PendingIntent =
+        PendingIntent.getActivity(context, requestCode(r.id, index), Links.viewIntent(context, link), FLAGS)
 
     private val seq = AtomicInteger()
 

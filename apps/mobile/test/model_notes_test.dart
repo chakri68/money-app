@@ -3,17 +3,24 @@
 // owner's note or a real SMS.
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart';
+import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:drift/native.dart';
+import 'package:flutter/foundation.dart' hide Category;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:money_app/app/backup/backup_state.dart';
 import 'package:money_app/app/kv.dart';
 import 'package:money_app/app/model_notes.dart';
+import 'package:money_app/app/payee.dart';
+import 'package:money_app/app/payee_memory.dart';
 import 'package:money_app/app/prefs.dart';
+import 'package:money_app/app/snapshot.dart' show Category;
 import 'package:money_app/capture/ai_read.dart';
 import 'package:money_app/capture/capture_api.dart';
 import 'package:money_app/capture/formats.dart';
+import 'package:money_app/capture/ledger_snapshot.dart' show snapshotFromLedger;
 import 'package:money_app/capture/model_notes_job.dart';
 import 'package:money_ingestion/money_ingestion.dart';
+import 'package:money_storage/money_storage.dart';
 
 import 'formats_test.dart' show JobApi;
 
@@ -171,8 +178,9 @@ void main() {
       final api = NotesApi([event(1, acmeMart), event(2, northwind), event(3, offer)]);
       await api.saveNotes(notes);
       final logs = await printed(() => runReadJob(api));
-      // The offer has no money: no notes pass for it.
-      expect((api.firstCalls, api.notesCalls), (3, 2));
+      // No pass where it can change nothing shown: the offer (no money) and
+      // the salary (money received always shows as income).
+      expect((api.firstCalls, api.notesCalls), (3, 1));
       for (final (system, message) in api.calls.where((c) => c.$1 == smsExtractSystemPrompt)) {
         expect(message, isNot(contains('Acme Mart are')));
         expect(system, isNot(contains('<notes>\n-')));
@@ -182,7 +190,7 @@ void main() {
       final o1 = await observationOf(api, 1);
       final o2 = await observationOf(api, 2);
       expect((o1.categorySuggestion, o1.amountMinor, o1.direction), ('groceries', 64000, Direction.debit));
-      expect((o2.categorySuggestion, o2.merchantSuggestion), ('income', 'Northwind Labs'));
+      expect((o2.categorySuggestion, o2.merchantSuggestion), ('transfers', 'Northwind Labs'));
       final stored = AiRead.fromJson(api.store[readKey(1)]!)!;
       expect(stored.notes, ownerNotesSignature(notes));
       expect(stored.notesRaw, contains('groceries'));
@@ -230,7 +238,7 @@ void main() {
       final api = NotesApi([event(1, acmeMart), event(2, northwind)])..notesError = StateError('engine');
       await api.saveNotes(notes);
       await runReadJob(api);
-      expect((api.firstCalls, api.notesCalls), (2, 2));
+      expect((api.firstCalls, api.notesCalls), (2, 1));
       final o = await observationOf(api, 1);
       expect((o.amountMinor, o.categorySuggestion), (64000, 'shopping'));
       expect(AiRead.fromJson(api.store[readKey(1)]!)!.notes, '');
@@ -305,7 +313,7 @@ void main() {
       final log = NotesTryLog(KvOf(api));
       await log.save(NotesTryRun.waiting(notes, DateTime(2026, 12, 5)));
       final logs = await printed(() => runNotesTryJob(api));
-      expect((api.firstCalls, api.notesCalls), (0, 2));
+      expect((api.firstCalls, api.notesCalls), (0, 1), reason: 'none for money received');
       final run = (await log.current())!;
       expect(run.status, NotesTryStatus.done);
       expect(run.total, 2, reason: 'the offer is no payment');
@@ -323,7 +331,8 @@ void main() {
         ),
       );
       expect(run.results.last.credit, isTrue);
-      expect(run.changes, hasLength(2));
+      // The salary shows Income now and with the draft: no change listed.
+      expect(run.changes.map((c) => c.eventId), [1]);
       // Nothing posted or saved changed; the saved notes too.
       expect(Map.of(api.store)..removeWhere((k, _) => !k.startsWith('read:')), readsBefore);
       expect([for (final e in await api.events()) e.resultJson], eventsBefore);
@@ -450,10 +459,12 @@ void main() {
     });
 
     test('re-reading recent payments: a request for the saved notes, then the read job', () async {
-      expect(await model.rereadRecent(), NotesStart.unavailable, reason: 'no notes');
+      // With no notes: a request to undo what earlier notes did.
+      expect(await model.rereadRecent(), NotesStart.started);
+      expect((await model.rereads.current(''))!.notes, '');
       await model.save(notes);
       expect(await model.rereadRecent(), NotesStart.started);
-      expect(jobs.rereads, 1);
+      expect(jobs.rereads, 2);
       final r = (await model.rereads.current(ownerNotesSignature(notes)))!;
       expect(r.since, DateTime(2026, 11, 7));
       expect(await model.rereads.current(ownerNotesSignature(const ['other'])), isNull);
@@ -463,6 +474,179 @@ void main() {
       final none = ModelNotes(prefs: Prefs(kv), store: kv);
       expect(none.canRun, isFalse);
       expect(await none.tryNotes(notes), NotesStart.unavailable);
+    });
+  });
+
+  group('fix wave', () {
+    NotesReread since1Nov(List<String> n) => NotesReread(since: DateTime(2026, 11, 1), notes: ownerNotesSignature(n));
+
+    test('I1: removing the notes and re-reading undoes what they did, with no model call', () async {
+      final api = NotesApi([event(1, acmeMart, at: DateTime(2026, 12, 5))]);
+      await api.saveNotes(notes);
+      await runReadJob(api);
+      expect((await observationOf(api, 1)).categorySuggestion, 'groceries');
+      api.calls.clear();
+      await api.saveNotes(const []);
+      await runReadJob(api);
+      expect((await observationOf(api, 1)).categorySuggestion, 'groceries', reason: 'removing alone undoes nothing');
+      await NotesRereadLog(KvOf(api)).save(since1Nov(const []));
+      await runReadJob(api);
+      expect(api.calls, isEmpty);
+      expect((await observationOf(api, 1)).categorySuggestion, 'shopping');
+      expect(AiRead.fromJson(api.store[readKey(1)]!)!.notesRaw, isNull);
+    });
+
+    test('I1: Try with an empty draft shows the same undo the re-read makes', () async {
+      final api = NotesApi([event(1, acmeMart, at: DateTime(2026, 12, 5))]);
+      await api.saveNotes(notes);
+      await runReadJob(api);
+      final log = NotesTryLog(KvOf(api));
+      await log.save(NotesTryRun.waiting(const [], DateTime(2026, 12, 6)));
+      await runNotesTryJob(api);
+      final c = (await log.current())!.changes.single;
+      expect((c.categoryBefore, c.categoryAfter), ('groceries', 'shopping'));
+      await api.saveNotes(const []);
+      await NotesRereadLog(KvOf(api)).save(since1Nov(const []));
+      await runReadJob(api);
+      expect((await observationOf(api, 1)).categorySuggestion, c.categoryAfter);
+    });
+
+    test('I2: Try compares what the screens show, not the model\'s pick', () {
+      final e = event(1, acmeMart);
+      Observation o({String? category, Direction dir = Direction.debit, String? cp = 'acmemart.40961234@okicici'}) =>
+          Observation(
+            status: ObservationStatus.parsed,
+            parser: 'ai:m',
+            kind: ObservationKind.transaction,
+            amountChecked: true,
+            amountMinor: 100,
+            direction: dir,
+            counterparty: cp,
+            categorySuggestion: category,
+          );
+      // Money received shows Income whatever the model says.
+      final credit = tryChange(
+        e,
+        o(category: 'transfers', dir: Direction.credit),
+        o(category: 'shopping', dir: Direction.credit),
+      );
+      expect((credit.categoryBefore, credit.changed), ('income', false));
+      // "other" and no pick both fall back to the keyword table: no change.
+      final other = tryChange(e, o(category: 'other', cp: 'GREEN GROCERS'), o(category: null, cp: 'GREEN GROCERS'));
+      expect(other.changed, isFalse);
+      expect(other.categoryBefore, shownCategoryOf(o(category: null, cp: 'GREEN GROCERS')).name);
+      // A real change is a shown one.
+      final real = tryChange(e, o(category: 'shopping'), o(category: 'groceries'));
+      expect((real.categoryBefore, real.categoryAfter, real.changed), ('shopping', 'groceries', true));
+    });
+
+    test('M4: a model failure in Try is "could not check", never a change', () async {
+      final api = NotesApi([event(1, acmeMart, at: DateTime(2026, 12, 5))]);
+      await api.saveNotes(notes);
+      await runReadJob(api);
+      api.notesError = StateError('engine');
+      final log = NotesTryLog(KvOf(api));
+      await log.save(NotesTryRun.waiting(const ['Payments to Acme Mart are food'], DateTime(2026, 12, 6)));
+      await runNotesTryJob(api);
+      final run = (await log.current())!;
+      expect(run.changes, isEmpty);
+      expect(run.unchecked, 1);
+      expect(run.results.single.failed, isTrue);
+    });
+
+    test(
+      'M2: a re-read request ends with its first complete run; a failing pass is not retried on later runs',
+      () async {
+        final api = NotesApi([event(1, acmeMart, at: DateTime(2026, 12, 5))]);
+        await runReadJob(api);
+        api.calls.clear();
+        api.notesError = StateError('engine');
+        await api.saveNotes(notes);
+        await NotesRereadLog(KvOf(api)).save(since1Nov(notes));
+        await runReadJob(api);
+        expect(api.notesCalls, 1);
+        expect(api.store.containsKey(NotesRereadLog.key), isFalse);
+        await runReadJob(api);
+        expect(api.notesCalls, 1, reason: 'the request is done');
+      },
+    );
+
+    test('M2: a request saved for other notes stays (only the one honoured ends)', () async {
+      final kv = MemoryKeyValueStore();
+      final log = NotesRereadLog(kv);
+      await log.save(since1Nov(notes));
+      await log.done(since1Nov(const ['other']));
+      expect(await log.current(ownerNotesSignature(notes)), isNotNull);
+    });
+
+    test('M3: a re-read the owner asked for never waits for charging, however the read was started', () async {
+      final api = NotesApi([for (var i = 1; i <= 8; i++) event(i, acmeMart, at: DateTime(2026, 12, i))]);
+      await runReadJob(api, now: true);
+      api.calls.clear();
+      await api.saveNotes(notes);
+      await NotesRereadLog(KvOf(api)).save(since1Nov(notes));
+      // An auto read (chained after another model job), phone in use.
+      await runReadJob(api);
+      expect(api.notesCalls, 8);
+      expect(api.defers, 0);
+    });
+
+    test('M7: a read stopped after its first call skips the notes pass; the next run makes only the pass', () async {
+      final stopping = NotesApi([event(1, acmeMart)], cancelAfter: 1);
+      await stopping.saveNotes(notes);
+      await runReadJob(stopping);
+      expect((stopping.firstCalls, stopping.notesCalls), (1, 0));
+      final pending = AiRead.fromJson(stopping.store[readKey(1)]!)!;
+      expect(pending.notesPending, isTrue);
+      expect((await observationOf(stopping, 1)).amountMinor, 64000, reason: 'the reading is saved');
+      final next = NotesApi([event(1, acmeMart)])..store.addAll(stopping.store);
+      await runReadJob(next);
+      expect((next.firstCalls, next.notesCalls), (0, 1));
+      expect((await observationOf(next, 1)).categorySuggestion, 'groceries');
+    });
+
+    test('M9: payments waiting for a re-read count as still to read', () async {
+      final api = NotesApi([
+        event(1, acmeMart, at: DateTime(2026, 12, 5)),
+        event(2, acmeMart, at: DateTime(2026, 10, 5)),
+      ]);
+      await runReadJob(api);
+      final r = since1Nov(notes);
+      final args = (await api.events(), await loadReads(api), await loadRuleBook(api));
+      final s = readStats(args.$1, args.$2, args.$3, 'm.litertlm', from: DateTime(2026), reread: r);
+      expect((s.read, s.total), (1, 2));
+    });
+
+    test('M6: the reading prompt version is pinned (nothing changed for owners without notes)', () {
+      expect(promptVersion, 'fda4763a8');
+    });
+
+    group('with the ledger', () {
+      late LedgerStore store;
+      setUp(() {
+        driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+        store = LedgerStore.open(NativeDatabase.memory());
+      });
+      tearDown(() => store.close());
+
+      Future<Category> shown() async =>
+          (await snapshotFromLedger(store, trackFrom: DateTime(2026), now: DateTime(2026, 12, 7))).txns.single.category;
+
+      test('M6: a category the owner chose for the payee survives a notes re-read', () async {
+        final api = NotesApi([event(1, acmeMart, at: DateTime(2026, 12, 5))]);
+        await runReadJob(api, ledger: store);
+        expect(await shown(), Category.shopping);
+        const cp = 'acmemart.40961234@okicici';
+        final ref = PayeeRef.named(displayPayee(cp, merchant: 'Acme Mart'), credit: false, raw: cp)!;
+        await store.setPayeeCategory(PayeeKey(Direction.debit, ref.key), 'food');
+        expect(await shown(), Category.food);
+        await api.saveNotes(notes);
+        await NotesRereadLog(KvOf(api)).save(since1Nov(notes));
+        await runReadJob(api, ledger: store);
+        expect(api.notesCalls, 1);
+        expect((await observationOf(api, 1)).categorySuggestion, 'groceries', reason: 'the model changed its pick');
+        expect(await shown(), Category.food, reason: "the owner's choice wins");
+      });
     });
   });
 

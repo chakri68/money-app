@@ -78,14 +78,23 @@ class NotesRereadLog {
 
   static const key = 'modelNotes:reread';
 
-  /// The request, if it is for the notes [notes] names (the saved ones).
+  /// The request, if it is for the notes [notes] names (the saved ones;
+  /// empty: no notes, a request to undo what earlier notes did).
   Future<NotesReread?> current(String notes) async {
     final s = (await store.read(key))[key];
     final r = s == null ? null : NotesReread.fromJson(s);
-    return r != null && r.notes == notes && notes.isNotEmpty ? r : null;
+    return r != null && r.notes == notes ? r : null;
   }
 
   Future<void> save(NotesReread r) => store.write(key, jsonEncode(r.toJson()));
+
+  /// A read run went through every message [r] covers: the request is
+  /// done (a pass that keeps failing is not tried on every later run).
+  /// A newer request saved meanwhile stays.
+  Future<void> done(NotesReread r) async {
+    final s = (await store.read(key))[key];
+    if (s != null && NotesReread.fromJson(s) == r) await store.delete(key);
+  }
 }
 
 enum NotesTryStatus {
@@ -109,9 +118,12 @@ enum NotesTryProblem {
   nothingToTry,
 }
 
-/// One payment as a try saw it: what the app shows for it (its payee and
-/// amount) and the model's name and category for it now and with the
-/// draft notes. Never the message text.
+/// One payment as a try saw it: its amount, and the payee name and
+/// category the app shows for it now and would show with the draft notes
+/// (as the screens compute them: money received is always income, a
+/// spend the model calls "other" gets the keyword table's guess). Never
+/// the message text. [failed]: the model could not be asked for it, so
+/// nothing is known about the draft.
 @immutable
 final class NotesTryChange {
   const NotesTryChange({
@@ -122,7 +134,26 @@ final class NotesTryChange {
     required this.nameAfter,
     required this.categoryBefore,
     required this.categoryAfter,
+    this.failed = false,
   });
+
+  /// A payment the model could not be asked about (its call failed).
+  factory NotesTryChange.unchecked(
+    int eventId,
+    int amountMinor, {
+    required bool credit,
+    String? name,
+    String? category,
+  }) => NotesTryChange(
+    eventId: eventId,
+    amountMinor: amountMinor,
+    credit: credit,
+    nameBefore: name,
+    nameAfter: name,
+    categoryBefore: category,
+    categoryAfter: category,
+    failed: true,
+  );
 
   final int eventId;
   final int amountMinor;
@@ -133,13 +164,13 @@ final class NotesTryChange {
   final String? nameBefore;
   final String? nameAfter;
 
-  /// The model's category key (`readingCategories`), now and with the
-  /// draft; null: the model gave none (the app's own guess shows).
+  /// The category shown (a `Category` name), now and with the draft.
   final String? categoryBefore;
   final String? categoryAfter;
+  final bool failed;
 
-  bool get nameChanged => nameBefore != nameAfter;
-  bool get categoryChanged => categoryBefore != categoryAfter;
+  bool get nameChanged => !failed && nameBefore != nameAfter;
+  bool get categoryChanged => !failed && categoryBefore != categoryAfter;
   bool get changed => nameChanged || categoryChanged;
 
   Map<String, Object?> toJson() => {
@@ -150,6 +181,7 @@ final class NotesTryChange {
     'nameAfter': ?nameAfter,
     'category': ?categoryBefore,
     'categoryAfter': ?categoryAfter,
+    if (failed) 'failed': true,
   };
 
   static NotesTryChange? fromJson(Object? j) {
@@ -165,6 +197,7 @@ final class NotesTryChange {
       nameAfter: s('nameAfter'),
       categoryBefore: s('category'),
       categoryAfter: s('categoryAfter'),
+      failed: j['failed'] == true,
     );
   }
 
@@ -177,9 +210,11 @@ final class NotesTryChange {
       other.nameBefore == nameBefore &&
       other.nameAfter == nameAfter &&
       other.categoryBefore == categoryBefore &&
-      other.categoryAfter == categoryAfter;
+      other.categoryAfter == categoryAfter &&
+      other.failed == failed;
   @override
-  int get hashCode => Object.hash(eventId, amountMinor, credit, nameBefore, nameAfter, categoryBefore, categoryAfter);
+  int get hashCode =>
+      Object.hash(eventId, amountMinor, credit, nameBefore, nameAfter, categoryBefore, categoryAfter, failed);
 }
 
 /// A try of draft [notes] on recent payments: asked for at [at], its
@@ -211,6 +246,9 @@ final class NotesTryRun {
     for (final r in results)
       if (r.changed) r,
   ];
+
+  /// The payments the model could not be asked about.
+  int get unchecked => results.where((r) => r.failed).length;
 
   /// Whether this run tried exactly [draft].
   bool tried(List<String> draft) => listEquals(notes, draft);
@@ -465,13 +503,14 @@ class ModelNotes extends ChangeNotifier {
 
   /// Asks for the payments of the last [notesRereadDays] days to be read
   /// again with the saved notes (the read job; the owner's choices still
-  /// win). Nothing to do without saved notes.
+  /// win). With no notes saved, without them: what earlier notes changed
+  /// goes back, with no model call.
   Future<NotesStart> rereadRecent() async {
     final j = jobs;
     if (j == null) return NotesStart.unavailable;
-    final notes = await saved();
-    final sig = ownerNotesSignature(notes);
-    if (sig.isEmpty) return NotesStart.unavailable;
+    // With no notes saved this undoes what earlier notes did, with no
+    // model call (the stored first readings stand again).
+    final sig = ownerNotesSignature(await saved());
     final now = clock();
     await rereads.save(NotesReread(since: DateTime(now.year, now.month, now.day - notesRereadDays), notes: sig));
     try {

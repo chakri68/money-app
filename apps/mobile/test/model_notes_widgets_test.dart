@@ -85,17 +85,31 @@ void main() {
     }
   }
 
-  testWidgets('no notes: examples, what notes can and cannot do, nothing to try or re-read', (t) async {
+  testWidgets('no notes: examples, what notes can and cannot do and cost, nothing to try; re-read undoes', (t) async {
     await open(t);
     expect(find.byKey(const ValueKey('model-notes-empty')), findsOneWidget);
     expect(find.text('“Payments to Zepto are groceries”'), findsOneWidget);
     expect(find.text('0 of 20 notes · 0 of 2,000 characters'), findsOneWidget);
     await scrollTo(t, find.byKey(const ValueKey('model-notes-try')));
     expect(t.widget<TonalButton>(find.byKey(const ValueKey('model-notes-try'))).onPressed, isNull);
+    // With no notes, Re-read undoes what earlier notes did (no model call).
     await scrollTo(t, find.byKey(const ValueKey('model-notes-reread')));
-    expect(t.widget<TonalButton>(find.byKey(const ValueKey('model-notes-reread'))).onPressed, isNull);
+    expect(t.widget<TonalButton>(find.byKey(const ValueKey('model-notes-reread'))).onPressed, isNotNull);
+    expect(find.text('Re-read the last 30 days without notes'), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('model-notes-reread')));
+    await t.pumpAndSettle();
+    expect(jobs.rereads, 1);
+    expect((await model.rereads.current(''))!.notes, '');
     await scrollTo(t, find.byKey(const ValueKey('model-notes-rules')));
     expect(find.textContaining("They can't change amounts"), findsOneWidget);
+    expect(
+      find.text(
+        'With notes, Money asks the model one more short question per payment message, so reading takes a '
+        'little longer.',
+      ),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Money you receive always shows as Income'), findsOneWidget);
     expect(find.textContaining('Your own choices win'), findsOneWidget);
   });
 
@@ -188,7 +202,7 @@ void main() {
     await t.tap(find.byKey(const ValueKey('model-notes-try-stop')));
     await t.pumpAndSettle();
     expect(jobs.cancels, 1);
-    expect(find.text('Stopped after 0 of 4 payments.'), findsOneWidget);
+    expect(find.text('Stopped before it read any payment.'), findsOneWidget);
     await scrollTo(t, find.text(_notes.first), up: true);
     await t.tap(find.text(_notes.first));
     await t.pumpAndSettle();
@@ -296,14 +310,63 @@ void main() {
     expect(opened, 1);
   });
 
-  testWidgets('the preview: Settings → Reading → Notes for the model, with the sample notes; Try reads them', (t) async {
+  testWidgets('M5: at 2x text the note sheet keeps Done in reach, pinned under the text', (t) async {
+    await model.save(_notes);
+    await open(t, text: 2);
+    await scrollTo(t, find.byKey(const ValueKey('model-note-add')));
+    await t.tap(find.byKey(const ValueKey('model-note-add')));
+    await t.pumpAndSettle();
+    await t.enterText(
+      find.byKey(const ValueKey('model-note-text')),
+      'Payments to Acme Mart are food and nothing else ' * 3,
+    );
+    await t.pumpAndSettle();
+    final done = find.byKey(const ValueKey('model-note-done'));
+    final view = t.view.physicalSize / t.view.devicePixelRatio;
+    final rect = t.getRect(done);
+    expect(rect.bottom, lessThanOrEqualTo(view.height), reason: 'on screen without scrolling');
+    expect(rect.height, greaterThanOrEqualTo(48));
+    expect(t.takeException(), isNull);
+    await t.tap(done);
+    await t.pumpAndSettle();
+    expect(find.textContaining('Payments to Acme Mart are food and nothing else'), findsOneWidget);
+  });
+
+  testWidgets('M4: payments the model could not answer for are counted, never listed as changes', (t) async {
+    await model.save(_notes);
+    await model.tries.save(
+      NotesTryRun(
+        notes: _notes,
+        at: DateTime(2026, 12, 7),
+        status: NotesTryStatus.done,
+        total: 2,
+        results: [
+          _change,
+          NotesTryChange.unchecked(3, 5000, credit: false, name: 'Gamma Store', category: 'shopping'),
+        ],
+      ),
+    );
+    await open(t);
+    await scrollTo(t, find.byKey(const ValueKey('model-notes-try-results')));
+    expect(find.text('1 of your last 2 payments would change.'), findsOneWidget);
+    expect(find.text("1 payment couldn't be checked: the model didn't answer."), findsOneWidget);
+    expect(find.text('Gamma Store'), findsNothing);
+  });
+
+  testWidgets('the preview: Settings → Reading → Notes for the model, with the sample notes; Try reads them', (
+    t,
+  ) async {
     t.view.physicalSize = const Size(412 * 2, 915 * 2);
     t.view.devicePixelRatio = 2;
     addTearDown(t.view.reset);
     final store = MemoryKeyValueStore(sampleModelNotesEntries(null, DateTime(2026, 12, 7)));
     final prefs = Prefs(store);
     late final ModelNotes notes;
-    notes = ModelNotes(prefs: prefs, store: store, jobs: SampleNotesJobs(store, done: () => notes.changed()));
+    notes = ModelNotes(
+      prefs: prefs,
+      store: store,
+      jobs: SampleNotesJobs(store, done: () => notes.changed()),
+    );
     await t.pumpWidget(
       MaterialApp(
         theme: buildTheme(Brightness.dark),
@@ -333,5 +396,6 @@ void main() {
     await t.pumpAndSettle();
     await t.scrollUntilVisible(find.byKey(const ValueKey('model-notes-try-results')), 200, scrollable: page);
     expect(find.text('3 of your last 4 payments would change.'), findsOneWidget);
+    expect(find.textContaining('salary'), findsNothing);
   });
 }

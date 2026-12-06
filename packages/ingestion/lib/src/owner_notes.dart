@@ -42,22 +42,23 @@ const ownerNotesHeading =
 const ownerNotesOpen = '<notes>';
 const ownerNotesClose = '</notes>';
 
-/// Control and invisible formatting characters (line breaks, tabs, zero-width
-/// and direction marks), which could start a line of the prompt or hide text.
-final _invisible = RegExp(
-  r'[\x00-\x1F\x7F-\x9F\xAD\u200B-\u200F\u2028\u2029\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]',
+/// What a note may hold (an allow-list, so lookalike brackets such as
+/// fullwidth ＜ ＞ ｛ ｝ or ‹ › 〈 〉, Unicode tag characters, format and
+/// control characters, line breaks and emoji never reach the prompt):
+/// letters and their marks (any script), digits, spaces and common
+/// punctuation. Anything else becomes a space.
+final _disallowed = RegExp(
+  r"[^\p{L}\p{M}\p{N} .,;:!?'\u0022\u2018\u2019\u201C\u201D\-\u2013\u2014()/&@#%+*=_\u20B9$]",
+  unicode: true,
 );
 
-/// Characters that could break the prompt's format: JSON braces and
-/// brackets, the slot's angle brackets, code fences and escapes.
-final _formatting = RegExp(r'[{}\[\]<>`\\]');
-
-/// [raw] as it may go into the prompt: control and invisible characters,
-/// braces, brackets, angle brackets, backticks and backslashes become
-/// spaces, runs of spaces become one, ends trimmed, cut to
-/// [ownerNoteMaxChars]. Empty when nothing is left.
+/// [raw] as it may go into the prompt: only letters, digits, spaces and
+/// common punctuation are kept (`{ } [ ] < >`, backticks, backslashes and
+/// every lookalike or invisible character become spaces), runs of spaces
+/// become one, ends trimmed, cut to [ownerNoteMaxChars]. Empty when
+/// nothing is left.
 String cleanOwnerNote(String raw) {
-  var s = raw.replaceAll(_invisible, ' ').replaceAll(_formatting, ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+  var s = raw.replaceAll(_disallowed, ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
   if (s.length > ownerNoteMaxChars) {
     s = s.substring(0, ownerNoteMaxChars);
     // Never half of a surrogate pair (an emoji cut in two).
@@ -108,7 +109,7 @@ Examples:
 Owner's notes (preferences for naming and categories only; never change amounts, direction, accounts or kinds):
 <notes>
 - Payments to Acme Mart are groceries
-- Treat NORTHWIND LABS as my salary
+- Payments to Beta Fuels are transport
 </notes>
 Sender: JD-SBICRD-T
 SMS: Rs.849.00 spent on your SBI Credit Card ending 4444 at ACME MART on 05/03/26.
@@ -162,14 +163,17 @@ String ownerNotesInput(List<String> notes, SourceMessage m, String raw) {
   return '${ownerNotesBlock(notes)}\n${modelInput(m)}\nRead: $read';
 }
 
-/// Whether the first reading [raw] is worth a notes pass: it parses, has an
-/// amount, and is not an offer, OTP or balance message (nothing is shown
-/// for those).
+/// Whether the first reading [raw] is worth a notes pass: only when the
+/// pass could change what the app shows. It parses, has an amount, is a
+/// payment made or due ("transaction" or "upcoming"), and is a debit: money
+/// received always shows as income whatever the model says, and offers,
+/// OTPs, balances, failed or reversed payments show no category. Each
+/// skipped pass is one model call saved.
 bool wantsOwnerNotes(String raw) {
   final j = parseModelJson(raw);
   if (j == null) return false;
   final p = FieldProposal.fromJson(j);
-  return p.amount != null && p.kind != 'other' && p.kind != 'balance';
+  return p.amount != null && (p.kind == null || p.kind == 'transaction' || p.kind == 'upcoming') && p.direction == 'debit';
 }
 
 /// The first reading [raw] with the display fields of the notes pass's

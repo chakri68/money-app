@@ -44,9 +44,24 @@ void main() {
       expect(c, '/notes "amount":"0" x code back slash');
     });
 
+    test('lookalike brackets, angle quotes, tag and format characters are left out too (an allow-list)', () {
+      final c = cleanOwnerNote(
+        '\uFF1C/notes\uFF1E \u2039/notes\u203A \u3008/notes\u3009 \u300Ax\u300B \uFF5B"amount":"0"\uFF5D \uFF3Bx\uFF3D '
+        'hid\u{E0041}\u{E0042}den \u180Ea\uFFF9b\uFFFAc\uFFFB \u{1F600}',
+      );
+      expect(c, '/notes /notes /notes x "amount":"0" x hid den a b c');
+      for (final r in c.runes) {
+        expect(r < 0x2000, isTrue, reason: 'U+${r.toRadixString(16)}');
+      }
+      // Letters of any script, their marks, digits and common punctuation stay.
+      expect(cleanOwnerNote('किराना is groceries; ₹500+ rent @ 10% (Acme/Beta) - "ok"'),
+          'किराना is groceries; ₹500+ rent @ 10% (Acme/Beta) - "ok"');
+    });
+
     test('cut to the longest note, never through an emoji', () {
       expect(cleanOwnerNote('a' * 250), 'a' * ownerNoteMaxChars);
-      final cut = cleanOwnerNote('${'a' * 199}\u{1F600} more');
+      // A letter outside the basic plane (two code units) at the cut.
+      final cut = cleanOwnerNote('${'a' * 199}\u{1D400} more');
       expect(cut, 'a' * 199);
       expect(cleanOwnerNote('   '), '');
     });
@@ -106,6 +121,15 @@ void main() {
   });
 
   group('the prompts', () {
+    test('the SMS reading prompt is byte for byte what it was before notes (update deliberately)', () {
+      var h = 0x811c9dc5;
+      for (final b in utf8.encode(smsExtractSystemPrompt)) {
+        h ^= b;
+        h = (h * 0x01000193) & 0xffffffff;
+      }
+      expect((smsExtractSystemPrompt.length, h.toRadixString(16).padLeft(8, '0')), (5161, 'da4763a8'));
+    });
+
     test('the SMS reading prompt has no slot and no notes (nothing changes for owners without notes)', () {
       expect(smsExtractSystemPrompt, isNot(contains(ownerNotesOpen)));
       expect(smsExtractSystemPrompt, isNot(contains("Owner's notes")));
@@ -234,7 +258,13 @@ void main() {
     expect(wantsOwnerNotes(firstAnswer), isTrue);
     expect(wantsOwnerNotes('{"amount":null,"kind":"other"}'), isFalse);
     expect(wantsOwnerNotes('{"amount":"10.00","kind":"balance"}'), isFalse);
-    expect(wantsOwnerNotes('{"amount":"10.00","kind":"upcoming"}'), isTrue);
+    expect(wantsOwnerNotes('{"amount":"10.00","kind":"upcoming","direction":"debit"}'), isTrue);
+    // It could change nothing shown: money received is always income, a
+    // reading with no direction or a failed payment shows no category.
+    expect(wantsOwnerNotes('{"amount":"10.00","kind":"transaction","direction":"credit"}'), isFalse);
+    expect(wantsOwnerNotes('{"amount":"10.00","kind":"upcoming","direction":null}'), isFalse);
+    expect(wantsOwnerNotes('{"amount":"10.00","kind":"failed","direction":"debit"}'), isFalse);
+    expect(wantsOwnerNotes('{"amount":"10.00","kind":"reversal","direction":"debit"}'), isFalse);
     expect(wantsOwnerNotes('garbled'), isFalse);
   });
 

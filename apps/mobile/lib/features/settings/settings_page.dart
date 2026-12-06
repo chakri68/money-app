@@ -376,7 +376,18 @@ Future<SettingsData> loadSettingsData(CaptureApi api, {bool sameIsolate = false}
   final models = await api.llmModels();
   final model = models.where((m) => m.active).firstOrNull?.name;
   final trackFrom = await loadTrackFrom(api);
-  final reads = readStats(events, await loadReads(api), book, model, from: trackFrom, countUnusable: true);
+  // A re-read with the owner's notes (F3) shows as messages still to read.
+  final notes = await loadNotes(api);
+  final reads = readStats(
+    events,
+    await loadReads(api),
+    book,
+    model,
+    from: trackFrom,
+    countUnusable: true,
+    reread: notes.reread,
+    notes: notes.signature,
+  );
   final summary = await loadLedgerSummary(api, sameIsolate: sameIsolate);
   final items = [
     for (final e in events) (e, Observation.fromJson(jsonDecode(e.resultJson) as Map<String, Object?>)),

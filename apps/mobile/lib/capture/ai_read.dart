@@ -30,6 +30,7 @@ class AiRead {
     required this.ms,
     this.notes = '',
     this.notesRaw,
+    this.notesPending = false,
   });
   final String raw;
   final String model;
@@ -45,6 +46,10 @@ class AiRead {
   /// The notes pass's answer (F3): only its name and category are used
   /// (`withOwnerNotes`); null when there was none.
   final String? notesRaw;
+
+  /// The read was stopped between its first call and its notes pass: the
+  /// next read with notes saved makes the pass (the first call is kept).
+  final bool notesPending;
 
   /// The model's fields: [raw]'s, with the notes pass's name and category
   /// when they pass `withOwnerNotes`'s checks. Validated like any reading.
@@ -63,6 +68,7 @@ class AiRead {
     'ms': ms,
     if (notes.isNotEmpty) 'notes': notes,
     'notesRaw': ?notesRaw,
+    if (notesPending) 'notesPending': true,
   };
   static AiRead? fromJson(String s) {
     try {
@@ -74,6 +80,7 @@ class AiRead {
         ms: (j['ms'] as num?)?.toInt() ?? 0,
         notes: j['notes'] as String? ?? '',
         notesRaw: j['notesRaw'] as String?,
+        notesPending: j['notesPending'] == true,
       );
     } on Object {
       return null;
@@ -107,6 +114,12 @@ Observation readingFor(String body, RuleBook book, AiRead? read, {DateTime? sent
   }
 }
 
+/// Whether [r], a current reading of [e], still needs its notes pass: a
+/// re-read request covers it, or its read was stopped before the pass
+/// while notes ([notes], their signature) are saved.
+bool notesStale(StoredEvent e, AiRead r, {NotesReread? reread, String notes = ''}) =>
+    (reread != null && reread.covers(e.receivedAt, r.notes)) || (r.notesPending && notes.isNotEmpty);
+
 /// Messages the model should (re-)read with [model]: those from a known
 /// institution first, then unlabelled senders, each newest first. Formats the
 /// user marked "not a payment" are skipped, and so are messages from before
@@ -120,12 +133,13 @@ List<StoredEvent> toRead(
   String model, {
   required DateTime from,
   NotesReread? reread,
+  String notes = '',
 }) {
   final known = <int, bool>{for (final e in events) e.id: e.message.institutionId != null};
   bool stale(StoredEvent e) {
     final r = reads[e.id];
     if (r == null || !r.isCurrent(model)) return true;
-    return reread != null && reread.covers(e.receivedAt, r.notes);
+    return notesStale(e, r, reread: reread, notes: notes);
   }
 
   return [
@@ -177,11 +191,19 @@ ReadStats readStats(
   String? model, {
   required DateTime from,
   bool countUnusable = false,
+  NotesReread? reread,
+  String notes = '',
 }) {
   final money = events.where((e) =>
       isTracked(e.message, from) && needsAiReading(e.body) && book.match(e.body)?.$1.kind != RuleKind.ignore);
   if (model == null) return ReadStats(0, money.length);
-  final current = [for (final e in money) if (reads[e.id]?.isCurrent(model) ?? false) (e, reads[e.id]!)];
+  // A reading waiting for a re-read with the owner's notes is still to read.
+  final current = [
+    for (final e in money)
+      if ((reads[e.id]?.isCurrent(model) ?? false) &&
+          !notesStale(e, reads[e.id]!, reread: reread, notes: notes))
+        (e, reads[e.id]!),
+  ];
   return ReadStats(current.length, money.length,
       unusable: countUnusable ? current.where((c) => unusableReading(c.$1.body, c.$2)).length : 0);
 }
@@ -298,7 +320,7 @@ Future<void> _readFresh(
     if (await api.jobCancelled()) return;
     final since = clock().subtract(liveWindow);
     final todo = toRead(await api.events(), await loadReads(api), await loadRuleBook(api), model,
-        from: await loadTrackFrom(api), reread: (await loadNotes(api)).reread);
+        from: await loadTrackFrom(api), reread: (await loadNotes(api)).reread, notes: (await loadNotes(api)).signature);
     final next = todo
         .where((e) => !skipped.contains(e.id) && e.source == 'sms-live' && e.receivedAt.isAfter(since))
         .firstOrNull;
@@ -319,6 +341,8 @@ Future<bool> _read(
   var failures = 0;
   var readAny = false;
   var payeesNoted = false;
+  // The re-read request this run honoured (F3): done once the run is.
+  NotesReread? reread;
   while (true) {
     final events = await api.events();
     final reads = await loadReads(api);
@@ -327,7 +351,8 @@ Future<bool> _read(
     final from = await loadTrackFrom(api);
     // And the owner's notes (F3), which may change too.
     final notes = await loadNotes(api);
-    final todo = toRead(events, reads, book, model, from: from, reread: notes.reread)
+    reread = notes.reread;
+    final todo = toRead(events, reads, book, model, from: from, reread: notes.reread, notes: notes.signature)
         .where((e) => !skipped.contains(e.id))
         .toList();
     if (todo.isEmpty) break;
@@ -338,7 +363,9 @@ Future<bool> _read(
     }
     final total = readStats(events, reads, book, model, from: from).total;
     var done = total - todo.length;
-    final backlog = readPace(todo.length, now: now) == ReadPace.backlog;
+    // A re-read the owner asked for is "Read now" too, however it was
+    // started (a read chained after another model job is an auto read).
+    final backlog = readPace(todo.length, now: now || notes.reread != null) == ReadPace.backlog;
 
     /// Reads [e]; false when [maxReadFailures] in a row failed.
     Future<bool> readOne(StoredEvent e) async {
@@ -353,14 +380,19 @@ Future<bool> _read(
                 final r = await api.llmPropose(smsExtractSystemPrompt, modelInput(e.message));
                 return AiRead(raw: r.raw, model: model, prompt: promptVersion, ms: r.ms);
               }();
-        final read = await withNotesPass(api, first, e.message, notes.notes);
+        // Stopped after the first call: the notes pass waits for the next
+        // run (no second call now).
+        final stop = notes.notes.isNotEmpty && wantsOwnerNotes(first.raw) && await api.jobCancelled();
+        final read = stop
+            ? AiRead(raw: first.raw, model: first.model, prompt: first.prompt, ms: first.ms, notesPending: true)
+            : await withNotesPass(api, first, e.message, notes.notes);
         await api.aiPut(readKey(e.id), jsonEncode(read.toJson()));
         final o = readingFor(e.body, book, read, sentAt: e.message.sentAt).withMessage(e.message);
         await api.complete(e.id, status: 'processed', resultJson: observationJson(o, e.body));
         await recordInLedger(ledger, e.message, o);
         // A notes pass that failed is not tried again in this run (a
         // re-read request would otherwise pick it up each round).
-        if (read.notes != notes.signature) skipped.add(e.id);
+        if (read.notes != notes.signature || read.notesPending) skipped.add(e.id);
         done++;
         failures = 0;
         readAny = true;
@@ -393,6 +425,9 @@ Future<bool> _read(
       if (backlog) await pause(backlogPause);
     }
   }
+  // Every message the request covers was read (or failed this run): it is
+  // done, so a pass that keeps failing is not made on every later run.
+  if (reread != null) await NotesRereadLog(CaptureKeyValueStore(api)).done(reread);
   final events = await api.events();
   final s = readStats(events, await loadReads(api), await loadRuleBook(api), model, from: await loadTrackFrom(api));
   await api.jobProgress(s.total, s.total);

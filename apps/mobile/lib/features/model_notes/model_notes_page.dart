@@ -217,10 +217,11 @@ class _ModelNotesPageState extends State<ModelNotesPage> {
     if (!mounted) return;
     setState(() {
       _busy = false;
+      final how = (_saved ?? const []).isEmpty ? 'without notes' : 'with your notes';
       _message = switch (r) {
         NotesStart.started =>
-          'Reading the last $notesRereadDays days again with your notes. Settings → AI reading shows how far it got.',
-        NotesStart.busy => 'The model is busy. Your payments are read again with your notes when it is free.',
+          'Reading the last $notesRereadDays days again $how. Settings → AI reading shows how far it got.',
+        NotesStart.busy => 'The model is busy. Your payments are read again $how as soon as it is free.',
         NotesStart.unavailable => "The model can't run here.",
       };
     });
@@ -267,7 +268,7 @@ class _ModelNotesPageState extends State<ModelNotesPage> {
                 Expanded(
                   child: Text(
                     'Tell the model how you like payees named and payments sorted. '
-                    'It reads your notes with each new payment message.',
+                    'It reads your notes with each new payment you make.',
                     style: muted,
                   ),
                 ),
@@ -364,8 +365,11 @@ class _ModelNotesPageState extends State<ModelNotesPage> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Text(
-                      'Saved notes apply to new payments. Payments of the last $notesRereadDays days can be read '
-                      'again with them; names and categories you chose yourself stay.',
+                      saved.isEmpty
+                          ? 'Removed notes stop applying to new payments. To undo what they changed on the last '
+                                '$notesRereadDays days, read those payments again without notes (no model needed).'
+                          : 'Saved notes apply to new payments. Payments of the last $notesRereadDays days can be read '
+                                'again with them; names and categories you chose yourself stay.',
                       style: muted,
                     ),
                     const SizedBox(height: Space.md),
@@ -373,9 +377,11 @@ class _ModelNotesPageState extends State<ModelNotesPage> {
                       alignment: Alignment.centerLeft,
                       child: TonalButton(
                         key: const ValueKey('model-notes-reread'),
-                        onPressed: _busy || _dirty || saved.isEmpty ? null : _reread,
+                        onPressed: _busy || _dirty ? null : _reread,
                         icon: Icons.refresh,
-                        label: 'Re-read the last $notesRereadDays days',
+                        label: saved.isEmpty
+                            ? 'Re-read the last $notesRereadDays days without notes'
+                            : 'Re-read the last $notesRereadDays days',
                       ),
                     ),
                   ],
@@ -416,11 +422,17 @@ class _ModelNotesPageState extends State<ModelNotesPage> {
   static const _examples = [
     'Payments to Zepto are groceries',
     'ravi@okaxis is my rent',
-    'Treat ACME TECHNOLOGIES as my salary',
+    'Swiggy Instamart is groceries, not food',
   ];
 
   static const _rules = [
-    (Icons.check, "Notes can choose a payee's name and a payment's category."),
+    (Icons.check, "Notes can choose the name and category of money you spend."),
+    (Icons.south_west, 'Money you receive always shows as Income, so notes are not used for it.'),
+    (
+      Icons.timer_outlined,
+      'With notes, Money asks the model one more short question per payment message, so reading takes a '
+          'little longer.',
+    ),
     (
       Icons.block,
       "They can't change amounts, whether money went out or came in, accounts, or which messages are payments. "
@@ -445,8 +457,7 @@ String _grouped(int n) {
   return s.length <= 3 ? s : '${s.substring(0, s.length - 3)},${s.substring(s.length - 3)}';
 }
 
-String _categoryLabel(String? key) =>
-    key == null ? 'None from the model' : Category.values.asNameMap()[key]?.label ?? 'None from the model';
+String _categoryLabel(String? key) => Category.values.asNameMap()[key]?.label ?? Category.other.label;
 
 /// The try's card: start it, its progress and Stop, and what it found.
 class _TryCard extends StatelessWidget {
@@ -537,6 +548,7 @@ class _TryResults extends StatelessWidget {
         NotesTryProblem.noModel => 'There is no local model on this phone to try your notes with.',
         _ => 'No payments read by the model yet to try your notes on.',
       },
+      NotesTryStatus.stopped when run.results.isEmpty => 'Stopped before it read any payment.',
       NotesTryStatus.stopped => 'Stopped after ${run.results.length} of ${run.total} payments.',
       _ =>
         changes.isEmpty
@@ -551,6 +563,17 @@ class _TryResults extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: Space.xs),
           child: Text(head, style: t.titleSmall),
         ),
+        if (run.unchecked > 0)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(Space.xs, Space.xxs, Space.xs, 0),
+            child: Text(
+              run.unchecked == 1
+                  ? "1 payment couldn't be checked: the model didn't answer."
+                  : "${run.unchecked} payments couldn't be checked: the model didn't answer.",
+              key: const ValueKey('model-notes-try-unchecked'),
+              style: muted,
+            ),
+          ),
         if (stale)
           Padding(
             padding: const EdgeInsets.fromLTRB(Space.xs, Space.xxs, Space.xs, 0),
@@ -686,53 +709,67 @@ class _ModelNoteSheetState extends State<ModelNoteSheet> {
     final t = Theme.of(context).textTheme;
     final c = AppColors.of(context);
     final editing = widget.note != null;
+    // The actions stay pinned under the text, so Done is always in reach
+    // (large text, the keyboard up); the rest scrolls.
     return SheetFrame(
-      child: ListView(
-        shrinkWrap: true,
-        padding: const EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.lg),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SheetHeader(
-            leading: const IntelligenceMark(),
-            title: editing ? 'Edit note' : 'New note',
-            subtitle: const Text('One preference for names or categories.'),
-          ),
-          TextField(
-            key: const ValueKey('model-note-text'),
-            controller: _text,
-            autofocus: !editing,
-            maxLength: ownerNoteMaxChars,
-            minLines: 2,
-            maxLines: 5,
-            textCapitalization: TextCapitalization.sentences,
-            decoration: InputDecoration(
-              labelText: 'Note',
-              hintText: 'Payments to Zepto are groceries',
-              errorText: _problem,
-              errorMaxLines: 3,
-            ),
-            onChanged: (_) => setState(() {}),
-          ),
-          const SizedBox(height: Space.xs),
-          Text(
-            'Name a payee, a UPI ID or a card, and what it is. Line breaks and { } [ ] < > are left out.',
-            style: t.bodySmall?.copyWith(color: c.muted),
-          ),
-          const SizedBox(height: Space.lg),
-          Row(
-            children: [
-              if (editing)
-                DestructiveButton(
-                  key: const ValueKey('model-note-delete'),
-                  onPressed: () => Navigator.of(context).pop((null,)),
-                  label: 'Delete',
+          Flexible(
+            child: ListView(
+              shrinkWrap: true,
+              padding: const EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.sm),
+              children: [
+                SheetHeader(
+                  leading: const IntelligenceMark(),
+                  title: editing ? 'Edit note' : 'New note',
+                  subtitle: const Text('One preference for names or categories.'),
                 ),
-              const Spacer(),
-              FilledButton(
-                key: const ValueKey('model-note-done'),
-                onPressed: _ready ? () => Navigator.of(context).pop((_clean,)) : null,
-                child: const Text('Done'),
-              ),
-            ],
+                TextField(
+                  key: const ValueKey('model-note-text'),
+                  controller: _text,
+                  autofocus: !editing,
+                  maxLength: ownerNoteMaxChars,
+                  minLines: 2,
+                  maxLines: 5,
+                  textCapitalization: TextCapitalization.sentences,
+                  decoration: InputDecoration(
+                    labelText: 'Note',
+                    hintText: 'Payments to Zepto are groceries',
+                    errorText: _problem,
+                    errorMaxLines: 3,
+                  ),
+                  onChanged: (_) => setState(() {}),
+                ),
+                const SizedBox(height: Space.xs),
+                Text(
+                  'Name a payee, a UPI ID or a card, and what it is. Only letters, digits and common punctuation '
+                  'are kept: line breaks, { } [ ] < >, backticks, backslashes and emoji are left out.',
+                  style: t.bodySmall?.copyWith(color: c.muted),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            key: const ValueKey('model-note-actions'),
+            padding: const EdgeInsets.fromLTRB(Space.xl, Space.sm, Space.xl, Space.lg),
+            child: Row(
+              children: [
+                if (editing)
+                  DestructiveButton(
+                    key: const ValueKey('model-note-delete'),
+                    onPressed: () => Navigator.of(context).pop((null,)),
+                    label: 'Delete',
+                  ),
+                const Spacer(),
+                FilledButton(
+                  key: const ValueKey('model-note-done'),
+                  onPressed: _ready ? () => Navigator.of(context).pop((_clean,)) : null,
+                  child: const Text('Done'),
+                ),
+              ],
+            ),
           ),
         ],
       ),

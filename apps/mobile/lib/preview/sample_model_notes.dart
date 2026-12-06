@@ -9,10 +9,11 @@ import '../app/prefs.dart';
 const sampleModelNotes = [
   'Payments to Zepto are groceries',
   'ravi@okaxis is my rent',
-  'Treat ACME TECHNOLOGIES as my salary',
+  'Swiggy Instamart is groceries, not food',
 ];
 
-/// What the sample try finds on the sample payments: two of them change.
+/// What the sample try finds on the sample payments (the categories as
+/// shown): three of four change.
 List<NotesTryChange> sampleTryResults() => const [
   NotesTryChange(
     eventId: 1,
@@ -43,12 +44,12 @@ List<NotesTryChange> sampleTryResults() => const [
   ),
   NotesTryChange(
     eventId: 4,
-    amountMinor: 8500000,
-    credit: true,
-    nameBefore: 'ACME TECHNOLOGIES PVT LTD',
-    nameAfter: 'Acme Technologies',
-    categoryBefore: 'transfers',
-    categoryAfter: 'income',
+    amountMinor: 112000,
+    credit: false,
+    nameBefore: 'Swiggy Instamart',
+    nameAfter: 'Swiggy Instamart',
+    categoryBefore: 'food',
+    categoryAfter: 'groceries',
   ),
 ];
 

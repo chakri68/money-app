@@ -8,11 +8,13 @@
 /// name or amount: error types only.
 library;
 
-import 'package:flutter/foundation.dart';
+import 'package:flutter/foundation.dart' hide Category;
 import 'package:money_ingestion/money_ingestion.dart';
 
 import '../app/model_notes.dart';
+import '../app/categories.dart' show categoryOf;
 import '../app/payee.dart' show displayPayee;
+import '../app/snapshot.dart' show Category;
 import 'ai_jobs.dart';
 import 'ai_read.dart';
 import 'capture_api.dart';
@@ -77,15 +79,25 @@ List<StoredEvent> recentReadPayments(
   return out;
 }
 
-/// What a payment shows now ([before]) and with the draft ([after]).
+/// The category the screens show for reading [o] when the owner chose none
+/// (`shownCategory` without a choice: `categoryOf` over the model's pick,
+/// the name and the payee). Money received is always income.
+Category shownCategoryOf(Observation o) => categoryOf(
+  [?o.merchantSuggestion, ?o.counterparty].join(' '),
+  credit: o.direction == Direction.credit,
+  suggested: o.categorySuggestion,
+);
+
+/// What a payment shows now ([before]) and would show with the draft
+/// ([after]): its payee name and category as the screens compute them.
 NotesTryChange tryChange(StoredEvent e, Observation before, Observation after) => NotesTryChange(
   eventId: e.id,
   amountMinor: before.amountMinor ?? 0,
   credit: before.direction == Direction.credit,
   nameBefore: displayPayee(before.counterparty, merchant: before.merchantSuggestion),
   nameAfter: displayPayee(after.counterparty, merchant: after.merchantSuggestion),
-  categoryBefore: before.categorySuggestion,
-  categoryAfter: after.categorySuggestion,
+  categoryBefore: shownCategoryOf(before).name,
+  categoryAfter: shownCategoryOf(after).name,
 );
 
 /// The job's body: the saved try, while it waits, read and saved as it
@@ -124,17 +136,32 @@ Future<void> runNotesTryJob(CaptureApi api, {Future<String> Function(String syst
       final read = reads[e.id]!;
       final before = readingFor(e.body, book, read, sentAt: e.message.sentAt);
       String? answer;
+      var failed = false;
       if (sig.isNotEmpty && wantsOwnerNotes(read.raw)) {
         try {
           answer = await ask(ownerNotesSystemPrompt, ownerNotesInput(run.notes, e.message, read.raw));
         } on Object catch (err) {
           debugPrint('Notes try: model failed: ${err.runtimeType}');
+          failed = true;
         }
       }
       // Stopped while the model read: nothing saved.
       if (await _stopped(api)) return;
-      final after = readingFor(e.body, book, read.withNotes(answer, sig), sentAt: e.message.sentAt);
-      final next = cur.withResult(tryChange(e, before, after));
+      final NotesTryChange change;
+      if (failed) {
+        // Never shown as a change: the draft's effect is unknown.
+        change = NotesTryChange.unchecked(
+          e.id,
+          before.amountMinor ?? 0,
+          credit: before.direction == Direction.credit,
+          name: displayPayee(before.counterparty, merchant: before.merchantSuggestion),
+          category: shownCategoryOf(before).name,
+        );
+      } else {
+        final after = readingFor(e.body, book, read.withNotes(answer, sig), sentAt: e.message.sentAt);
+        change = tryChange(e, before, after);
+      }
+      final next = cur.withResult(change);
       if (!await log.replace(cur, next)) {
         replaced = true;
         break;

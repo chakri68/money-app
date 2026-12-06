@@ -59,7 +59,7 @@ object Receipts {
     private var pendingCamera: File? = null
 
     /** How long a shared copy is kept for the app it went to (then deleted). */
-    const val SHARE_KEEP_MS = 10 * 60 * 1000L
+    const val SHARE_KEEP_MS = ReceiptImage.SHARE_KEEP_MS
 
     /** A viewer or prepare temp file younger than this is in use: the start-up sweep leaves it. */
     private const val TEMP_IN_USE_MS = 60 * 1000L
@@ -235,7 +235,9 @@ object Receipts {
             require(bytes.size <= ReceiptImage.MAX_PDF_BYTES) { "too large" }
             require(ReceiptImage.isPdf(bytes)) { "unsupported" }
             val pages = try {
-                openPdf(context, bytes).use { it.pageCount }
+                // The viewer's lock: PDFium one call at a time across engines
+                // (older Android has no lock of its own).
+                synchronized(this) { openPdf(context, bytes).use { it.pageCount } }
             } catch (e: Exception) {
                 // Password-protected or damaged: not one the viewer can show.
                 throw IllegalArgumentException("unsupported")
@@ -290,25 +292,27 @@ object Receipts {
     }
 
     /**
-     * At start: cache files no import waits for ([keep]: their uris), every
-     * shared copy, and viewer temp files no longer in use (one a running
+     * At start: cache files no import waits for ([keep]: their uris), shared
+     * copies older than [SHARE_KEEP_MS], and viewer temp files no longer in use (one a running
      * import's PDF check made a moment ago is left) go.
      */
     fun sweep(context: Context, keep: List<String>) {
         val kept = keep.filter { it.startsWith(CAMERA) }.map { it.removePrefix(CAMERA) }.toSet()
         File(context.cacheDir, IN_DIR).listFiles()?.forEach { if (it.name !in kept) it.delete() }
-        File(context.cacheDir, SHARE_DIR).listFiles()?.forEach { it.delete() }
+        // A shared copy is kept as long as at start as anywhere else: an
+        // app it went to a moment ago may still be reading it.
+        shareCleanUp(context)
         val now = System.currentTimeMillis()
         File(context.cacheDir, VIEW_DIR).listFiles()?.forEach {
             if (now - it.lastModified() > TEMP_IN_USE_MS) it.delete()
         }
     }
 
-    /** Shared copies older than [SHARE_KEEP_MS] (or all, with [all]) are deleted. */
-    fun shareCleanUp(context: Context, all: Boolean = false) {
+    /** Shared copies older than [SHARE_KEEP_MS] are deleted (the timer, the next share, the start). */
+    fun shareCleanUp(context: Context) {
         val now = System.currentTimeMillis()
         File(context.cacheDir, SHARE_DIR).listFiles()?.forEach {
-            if (all || now - it.lastModified() >= SHARE_KEEP_MS) it.delete()
+            if (ReceiptImage.shareExpired(it.lastModified(), now)) it.delete()
         }
     }
 
@@ -403,8 +407,8 @@ object Receipts {
      * another app through the share sheet, from a cache file served by the
      * FileProvider with a read grant for that one share. Not deleted when
      * the chooser returns (the target may read it later): deleted after
-     * [SHARE_KEEP_MS], at the next share once that old, and at the next
-     * start ([sweep]). Called on the receipts task queue.
+     * [SHARE_KEEP_MS], by the timer, the next share or a later start
+     * ([sweep]), whichever comes first. Called on the receipts task queue.
      */
     fun share(activity: Activity, bytes: ByteArray, mime: String, result: MethodChannel.Result) {
         val ext = when (mime) {

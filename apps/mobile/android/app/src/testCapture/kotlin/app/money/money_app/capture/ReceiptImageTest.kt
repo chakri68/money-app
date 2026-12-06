@@ -176,6 +176,15 @@ class ReceiptImageTest {
     }
 
     @Test
+    fun aSharedCopyIsKeptTenMinutesEverywhere() {
+        val t = 1_000_000_000L
+        assertFalse("a copy shared a moment ago survives a restart", ReceiptImage.shareExpired(t, t + 5_000))
+        assertFalse(ReceiptImage.shareExpired(t, t + ReceiptImage.SHARE_KEEP_MS - 1))
+        assertTrue(ReceiptImage.shareExpired(t, t + ReceiptImage.SHARE_KEEP_MS))
+        assertFalse("a clock set back keeps it", ReceiptImage.shareExpired(t, t - 60_000))
+    }
+
+    @Test
     fun pdfsAreKnownByTheirHeader() {
         assertTrue(ReceiptImage.isPdf("%PDF-1.7\n".toByteArray()))
         assertFalse(ReceiptImage.isPdf("%PDF".toByteArray()))

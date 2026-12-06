@@ -288,6 +288,61 @@ void main() {
       expect([for (final x in await ledger.attachmentsOf(paid)) x.hash], [a.hash]);
     });
 
+    test('a message that left a payment long before does not take its receipts; the last to leave does', () async {
+      final both = reading(amount: 2500, reference: 'R7', at: t0.add(const Duration(days: 3)));
+      final first = await post(ledger, 'sms:5', both);
+      await ledger.record(message('sms:6', both), both);
+      expect((await ledger.observation('sms:6'))!.txnId, first);
+      // sms:6 is re-read with another amount: it moves to a payment of its own.
+      now = now.add(const Duration(minutes: 1));
+      final changed = reading(amount: 2700, parser: 'ai:model', reference: 'R8', at: t0.add(const Duration(days: 3)));
+      await ledger.record(message('sms:6', changed), changed);
+      final second = (await ledger.observation('sms:6'))!.txnId!;
+      expect(second, isNot(first));
+      // A receipt is added to the first payment (sms:5's).
+      now = now.add(const Duration(minutes: 1));
+      final a = await store.put(receiptBytes(20), mime: 'image/jpeg');
+      await ledger.attach(first, a.hash);
+      // sms:5 is "Not a payment": the first payment is void.
+      now = now.add(const Duration(minutes: 1));
+      await ledger.settle('sms:5', const NotPayment());
+      expect((await ledger.txn(first))!.state, TxnState.void_);
+      // Another decision about sms:6 must not take the receipt to its payment.
+      now = now.add(const Duration(minutes: 1));
+      await ledger.record(message('sms:6', changed), changed);
+      expect(await ledger.attachmentsOf(second), isEmpty);
+      expect(await ledger.attachmentCounts(), {first: 1});
+      // Undo on sms:5: the receipt follows it to its new payment.
+      now = now.add(const Duration(minutes: 1));
+      await ledger.settle('sms:5', null);
+      final third = (await ledger.observation('sms:5'))!.txnId!;
+      expect(third, isNot(first));
+      expect(third, isNot(second));
+      expect([for (final x in await ledger.attachmentsOf(third)) x.hash], [a.hash]);
+      expect(await ledger.attachmentCounts(), {third: 1});
+    });
+
+    test('a receipt from before both messages left goes with the last to leave only', () async {
+      final both = reading(amount: 2500, reference: 'R9', at: t0.add(const Duration(days: 4)));
+      final first = await post(ledger, 'sms:7', both);
+      await ledger.record(message('sms:8', both), both);
+      final a = await store.put(receiptBytes(21), mime: 'image/jpeg');
+      await ledger.attach(first, a.hash);
+      now = now.add(const Duration(minutes: 1));
+      final changed = reading(amount: 2900, parser: 'ai:model', reference: 'R10', at: t0.add(const Duration(days: 4)));
+      await ledger.record(message('sms:8', changed), changed);
+      final second = (await ledger.observation('sms:8'))!.txnId!;
+      now = now.add(const Duration(minutes: 1));
+      await ledger.settle('sms:7', const NotPayment());
+      now = now.add(const Duration(minutes: 1));
+      await ledger.record(message('sms:8', changed), changed);
+      expect(await ledger.attachmentsOf(second), isEmpty, reason: 'sms:8 was not the last to leave');
+      now = now.add(const Duration(minutes: 1));
+      await ledger.settle('sms:7', null);
+      final third = (await ledger.observation('sms:7'))!.txnId!;
+      expect([for (final x in await ledger.attachmentsOf(third)) x.hash], [a.hash]);
+    });
+
     test('attaching to a void or unknown payment is refused (PaymentGone)', () async {
       final a = await store.put(receiptBytes(19), mime: 'image/jpeg');
       await ledger.settle('sms:1', const NotPayment());

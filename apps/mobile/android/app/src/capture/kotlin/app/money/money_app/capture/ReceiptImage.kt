@@ -37,6 +37,16 @@ object ReceiptImage {
         return w.toInt() to h.toInt()
     }
 
+    /** How long a shared copy is kept for the app it went to (then deleted). */
+    const val SHARE_KEEP_MS = 10 * 60 * 1000L
+
+    /**
+     * Whether a shared copy written at [modified] may be deleted at [now]:
+     * once [SHARE_KEEP_MS] old (the same rule for the timer, the next share
+     * and the start-up sweep). A time in the future (a clock change) keeps it.
+     */
+    fun shareExpired(modified: Long, now: Long): Boolean = now - modified >= SHARE_KEEP_MS
+
     /** The largest image read in before it is downscaled. */
     const val MAX_IMAGE_BYTES = 40 * 1024 * 1024
 

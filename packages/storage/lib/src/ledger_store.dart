@@ -1000,30 +1000,45 @@ final class LedgerStore {
 
   /// Attachments (receipts) of [from] move to [to], after [to]'s own,
   /// taken-off ones too (their grace runs on); one already on [to] stays as
-  /// it is.
-  Future<void> _moveAttachments(String from, String to) async {
+  /// it is. With [addedBy], only those added by then (milliseconds).
+  Future<void> _moveAttachments(String from, String to, {int? addedBy}) async {
+    final when = addedBy == null ? '' : ' AND added_at <= ?';
     await _db.customStatement(
       'INSERT OR IGNORE INTO attachments (txn_id, blob_hash, position, added_at, removed_at) '
       'SELECT ?, blob_hash, position + (SELECT coalesce(max(position) + 1, 0) FROM attachments WHERE txn_id = ?), '
-      'added_at, removed_at FROM attachments WHERE txn_id = ?',
-      [to, to, from],
+      'added_at, removed_at FROM attachments WHERE txn_id = ?$when',
+      [to, to, from, ?addedBy],
     );
-    await (_db.delete(_db.attachments)..where((a) => a.txnId.equals(from))).go();
+    await _db.customStatement('DELETE FROM attachments WHERE txn_id = ?$when', [from, ?addedBy]);
   }
 
-  /// Message [messageId] is now on payment [live]: the receipts of a void
-  /// payment it was on before (its evidence there removed) move to [live].
-  /// A payment still posted (other messages back it) keeps its own.
+  /// Message [messageId] is now on payment [live]: a void payment it was
+  /// the **last** to leave (its evidence there has the latest removal of
+  /// all that payment's evidence) gives [live] the receipts added to it
+  /// before it left. A payment still posted keeps its own; one a message
+  /// left long before another (which then voided it) is that other's.
   Future<void> _followMessage(String messageId, String live) async {
     final rows = await _db.customSelect(
-      'SELECT DISTINCT e.txn_id AS txn_id FROM evidence e WHERE e.message_id = ? AND e.txn_id != ? '
-      'AND EXISTS (SELECT 1 FROM attachments a WHERE a.txn_id = e.txn_id)',
+      'SELECT e.txn_id AS txn_id, max(e.removed_at) AS left_at, '
+      '(SELECT max(o.removed_at) FROM evidence o WHERE o.txn_id = e.txn_id) AS last_left '
+      'FROM evidence e WHERE e.message_id = ? AND e.txn_id != ? AND e.removed_at IS NOT NULL '
+      'AND EXISTS (SELECT 1 FROM attachments a WHERE a.txn_id = e.txn_id) GROUP BY e.txn_id',
       variables: [Variable.withString(messageId), Variable.withString(live)],
       readsFrom: {_db.evidenceRows, _db.attachments},
     ).get();
     for (final r in rows) {
       final old = r.read<String>('txn_id');
-      if ((await txn(old))?.state == TxnState.void_) await _moveAttachments(old, live);
+      final leftAt = r.read<int>('left_at');
+      if (leftAt != r.read<int?>('last_left')) continue;
+      // Still backed by another message: not left at all.
+      final backed = await _db.customSelect(
+        'SELECT 1 FROM evidence WHERE txn_id = ? AND removed_at IS NULL LIMIT 1',
+        variables: [Variable.withString(old)],
+        readsFrom: {_db.evidenceRows},
+      ).getSingleOrNull();
+      if (backed != null) continue;
+      if ((await txn(old))?.state != TxnState.void_) continue;
+      await _moveAttachments(old, live, addedBy: leftAt);
     }
   }
 

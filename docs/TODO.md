@@ -30,6 +30,10 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   get a quick-label question. Give withdrawals a cash notion (a transfer to Cash, decided by code
   or a validated model category) and recognise own accounts beyond the owner's UPI ID; then
   exclude both from quick labels. No keyword heuristics.
+- **T21 follow-up R1** (2026-12-06): ask once covers a payee's payments up to 15 minutes after it
+  asked (`askClockSkew`), so a second payment to that shop within 15 minutes never gets a quick
+  label. Exact fix: store which payment ask once asked about and cover only payments up to it
+  (storage change).
 - **Performance pass, after the UI redesign** (owner, 2026-12-06): random stutters and lags on
   the phone. Profile on the Pixel 8 in profile mode (frame build/raster times, jank per screen:
   launch, tab switches, Activity scroll, sheets, Overview chart, Ask); make sure nothing heavy runs

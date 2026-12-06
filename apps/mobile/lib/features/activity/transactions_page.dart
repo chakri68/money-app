@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
@@ -33,6 +35,7 @@ class TransactionsPage extends StatefulWidget {
     super.key,
     required this.txns,
     this.now,
+    this.clock,
     this.details,
     this.decisions,
     this.splits,
@@ -62,6 +65,10 @@ class TransactionsPage extends StatefulWidget {
   /// Groups (T14), archived ones too: a payment's sheet names its group.
   final List<GroupView> groups;
   final DateTime? now;
+
+  /// The time now when [now] is not given (tests that cross midnight);
+  /// else the wall clock.
+  final DateTime Function()? clock;
 
   /// Loads a tapped transaction's linked messages for its detail sheet.
   final TxnDetailSource? details;
@@ -169,6 +176,7 @@ class _TransactionsPageState extends State<TransactionsPage> {
 
   @override
   void dispose() {
+    _midnight?.cancel();
     widget.focus?.removeListener(_linked);
     _search.dispose();
     _scroll.dispose();
@@ -199,7 +207,24 @@ class _TransactionsPageState extends State<TransactionsPage> {
   /// does not overwrite the view that link set.
   var _linkCount = 0;
 
-  DateTime get _now => widget.now ?? DateTime.now();
+  DateTime get _now => widget.now ?? (widget.clock ?? DateTime.now)();
+
+  /// Rebuilds the page at the next local midnight, so a date preset ("Last
+  /// 7 days") and the "Today"/"Yesterday" headers move on a screen left
+  /// open with nothing else happening. One-shot, set again by that build;
+  /// cancelled on dispose.
+  Timer? _midnight;
+
+  void _wakeAtMidnight() {
+    if (_midnight != null) return;
+    final now = _now;
+    final next = DateTime(now.year, now.month, now.day + 1);
+    // A second past midnight, so the build sees the new day.
+    _midnight = Timer(next.difference(now) + const Duration(seconds: 1), () {
+      _midnight = null;
+      if (mounted) setState(() {});
+    });
+  }
 
   /// The date filter's chip: a preset's name, else "Today", "Yesterday",
   /// "3 Dec" (as the day headers), "16–22 Nov", or "30 Nov – 6 Dec".
@@ -370,6 +395,7 @@ class _TransactionsPageState extends State<TransactionsPage> {
     // A date preset ("Last 7 days") is resolved against today here, so a
     // filter left on across midnight moves with the clock (one regroup).
     final byDay = _grouping.of(widget.txns, _query, _filters, _now);
+    _wakeAtMidnight();
     if (_grouping.fresh) _dayTotals.clear();
     final pad = pagePadding(context);
     // Payments new since the last build fade in once, if the list showed

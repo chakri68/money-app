@@ -2,6 +2,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:money_app/app/amount.dart';
+import 'package:money_app/app/amount_input.dart';
 import 'package:money_app/app/route_focus.dart';
 import 'package:money_app/app/routes.dart';
 import 'package:money_app/app/snapshot.dart';
@@ -63,6 +64,51 @@ Txn txn(
 );
 
 void main() {
+  group('RupeesInputFormatter and paiseOf (typed or pasted amounts)', () {
+    TextEditingValue edit(String from, String to) => const RupeesInputFormatter().formatEditUpdate(
+      TextEditingValue(text: from, selection: TextSelection.collapsed(offset: from.length)),
+      TextEditingValue(text: to, selection: TextSelection.collapsed(offset: to.length)),
+    );
+
+    test('pasting "₹1,000" gives 1000; grouping commas, spaces, Rs and INR go', () {
+      expect(edit('', '₹1,000').text, '1000');
+      expect(edit('', '₹ 1,00,000.50').text, '100000.50');
+      expect(edit('', 'Rs. 2,499').text, '2499');
+      expect(edit('', 'INR 75').text, '75');
+      expect(edit('', '1,000').text, '1000');
+      expect(edit('', '₹1,000').selection.baseOffset, 4, reason: 'caret at the end of what was kept');
+    });
+
+    test('"." stays the decimal; typing key by key works', () {
+      var v = '';
+      for (final ch in '1,234.5'.split('')) {
+        v = edit(v, v + ch).text;
+      }
+      expect(v, '1234.5');
+    });
+
+    test('an edit that is not an amount is refused whole, not truncated', () {
+      expect(edit('1000', '.1000').text, '1000', reason: 'a "." before four digits is refused, not cut to ".10"');
+      expect(edit('10.5', '10.5.').text, '10.5', reason: 'a second "."');
+      expect(edit('10.55', '10.555').text, '10.55', reason: 'three paise digits');
+      expect(edit('12', '12a').text, '12');
+      expect(edit('', '1234567890').text, '', reason: 'ten rupee digits');
+    });
+
+    test('paiseOf reads the same forms', () {
+      expect(paiseOf('199'), 19900);
+      expect(paiseOf('199.5'), 19950);
+      expect(paiseOf('.5'), 50);
+      expect(paiseOf('₹1,000.25'), 100025);
+      expect(paiseOf(''), isNull);
+      expect(paiseOf('.'), isNull);
+      expect(paiseOf('₹'), isNull);
+      expect(paiseOf('1.2.3'), isNull);
+      expect(rupeesText(19999), '199.99');
+      expect(rupeesText(20000), '200');
+    });
+  });
+
   group('ActivityFilters (the predicate)', () {
     final spent = txn('spent');
     final received = txn('received', credit: true, category: Category.income);
@@ -499,6 +545,37 @@ void main() {
       expect(shows('later'), isTrue, reason: '3–9 Dec');
       expect(shows('bill'), isFalse, reason: '2 Dec dropped out');
       expect(find.widgetWithText(ActiveFilterChip, 'Last 7 days'), findsOneWidget);
+    });
+
+    testWidgets('a screen left open past midnight moves its preset on its own (one-shot timer)', (t) async {
+      t.view.physicalSize = const Size(412 * 2, 915 * 2);
+      t.view.devicePixelRatio = 2;
+      addTearDown(t.view.reset);
+      var clock = DateTime(2026, 12, 8, 23, 59, 50);
+      final later = txn('later', at: DateTime(2026, 12, 9, 0, 0, 30), amount: 4200);
+      await t.pumpWidget(
+        MaterialApp(
+          theme: buildTheme(Brightness.light),
+          home: Scaffold(
+            body: TransactionsPage(
+              txns: [later, ...txns],
+              clock: () => clock,
+              initialFilters: const ActivityFilters(dates: DateRangeFilter.preset(DatePreset.last7)),
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(shows('bill'), isTrue, reason: '2–8 Dec');
+      expect(shows('later'), isFalse);
+      // Midnight passes with nothing else happening: no new payment, no tap.
+      clock = DateTime(2026, 12, 9, 0, 1);
+      await t.pump(const Duration(seconds: 11));
+      await t.pumpAndSettle();
+      expect(shows('later'), isTrue, reason: '3–9 Dec');
+      expect(shows('bill'), isFalse, reason: '2 Dec dropped out');
+      // Disposing cancels the next day's timer (a pending timer fails the test).
+      await t.pumpWidget(const SizedBox());
     });
 
     testWidgets('empty-state wording: presets, days, search and filters', (t) async {

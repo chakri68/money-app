@@ -1,7 +1,8 @@
-import 'package:flutter/services.dart' show FilteringTextInputFormatter, LengthLimitingTextInputFormatter;
+import 'package:flutter/services.dart' show LengthLimitingTextInputFormatter;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
+import '../../app/amount_input.dart';
 import '../../app/controls.dart';
 import '../../app/snapshot.dart';
 import '../../app/surfaces.dart';
@@ -50,23 +51,6 @@ String rangeLabel(DateTime from, DateTime to) {
   if (from == to) return shortDate(from);
   if (from.year == to.year && from.month == to.month) return '${from.day}–${shortDate(to)}';
   return '${shortDate(from)} – ${shortDate(to)}';
-}
-
-/// [minor] paise as typed rupees: "200", or "199.99" when there are paise;
-/// empty for null.
-String rupeesText(int? minor) {
-  if (minor == null) return '';
-  final paise = minor % 100;
-  return paise == 0 ? '${minor ~/ 100}' : '${minor ~/ 100}.${paise.toString().padLeft(2, '0')}';
-}
-
-/// Typed rupees ("199", "199.5", "199.99") in paise; null when empty.
-int? paiseOf(String text) {
-  final m = RegExp(r'^(\d+)?(?:\.(\d{0,2}))?$').firstMatch(text.trim());
-  if (m == null || (m.group(1) == null && (m.group(2) ?? '').isEmpty)) return null;
-  final rupees = int.parse(m.group(1) ?? '0');
-  final paise = int.parse((m.group(2) ?? '').padRight(2, '0'));
-  return rupees * 100 + paise;
 }
 
 class FilterSheet extends StatefulWidget {
@@ -427,7 +411,7 @@ class _FilterSheetState extends State<FilterSheet> {
     keyboardType: const TextInputType.numberWithOptions(decimal: true),
     obscureText: hidden,
     inputFormatters: [
-      FilteringTextInputFormatter.allow(RegExp(r'^\d{0,9}(\.\d{0,2})?')),
+      const RupeesInputFormatter(),
       LengthLimitingTextInputFormatter(12),
     ],
     decoration: InputDecoration(labelText: label, prefixText: '₹ '),

@@ -9,6 +9,7 @@ import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import android.view.WindowManager
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
@@ -144,6 +145,7 @@ class AppLock(private val activity: Activity, private val onLockedChanged: () ->
 
     private fun authenticate(result: MethodChannel.Result) {
         if (pending != null) {
+            Log.w("MoneyLock", "prompt already pending")
             // One prompt at a time: the second asker is told it did not unlock.
             result.success(AppLockPolicy.FAILED)
             return
@@ -153,6 +155,7 @@ class AppLock(private val activity: Activity, private val onLockedChanged: () ->
             return
         }
         pending = result
+        Log.i("MoneyLock", "prompt asked resumed=$resumed")
         if (resumed) show() else deferredPrompt = ::show
     }
 
@@ -176,6 +179,8 @@ class AppLock(private val activity: Activity, private val onLockedChanged: () ->
                 }
             }
         } catch (e: Exception) {
+            // Only the error's type: never anything the owner typed or read.
+            Log.w("MoneyLock", "prompt not shown: ${e.javaClass.simpleName}")
             reply(AppLockPolicy.FAILED)
         }
     }
@@ -204,6 +209,7 @@ class AppLock(private val activity: Activity, private val onLockedChanged: () ->
                 }
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+                    Log.w("MoneyLock", "prompt error code=$errorCode")
                     cancel = null
                     reply(AppLockPolicy.outcomeOf(errorCode))
                 }

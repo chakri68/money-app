@@ -54,6 +54,14 @@ void main() {
     jobs.dispose();
   });
 
+  testWidgets('a receipt being read (F2) holds the model like any model job', (tester) async {
+    final jobs = await pump(tester, CardApi([
+      {'kind': 'receipt', 'done': 0, 'total': 1, 'waiting': false},
+    ]), const ReadStats(10, 50));
+    expect(jobs.modelBusy, isTrue);
+    jobs.dispose();
+  });
+
   testWidgets('unusable readings are counted on the card, only when there are some', (tester) async {
     final jobs = await pump(tester, CardApi([]), const ReadStats(50, 50, unusable: 7));
     expect(find.textContaining('50 of 50 money messages read · 7 readings unusable'), findsOneWidget);

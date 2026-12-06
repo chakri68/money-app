@@ -25,14 +25,15 @@ class AiJobs extends ChangeNotifier {
   Timer? _timer;
   bool _disposed = false;
 
-  /// A model job (read, formats, selftest, Ask's question) is running: model files must not
-  /// change. A read waiting for charging and screen off is not busy: other
+  /// A model job (read, formats, selftest, Ask's question, a receipt being
+  /// read) is running: model files must not change. A read waiting for charging and screen off is not busy: other
   /// model jobs go first and the read is queued again after them (Kotlin).
   bool get modelBusy =>
       (status.running('read') && !status.waiting('read')) ||
       status.running('formats') ||
       status.running('selftest') ||
-      status.running('question');
+      status.running('question') ||
+      status.running('receipt');
   bool runningKind(String kind) => status.running(kind);
   bool waitingKind(String kind) => status.waiting(kind);
   JobProgress? progress(String kind) => status[kind];

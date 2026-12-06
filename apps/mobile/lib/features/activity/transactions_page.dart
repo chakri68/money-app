@@ -187,6 +187,7 @@ class _TransactionsPageState extends State<TransactionsPage> {
   /// search; filters picked by hand go.
   void _apply(ActivityRoute? route) {
     if (route == null) return;
+    _linkCount++;
     _filters = ActivityFilters.fromRoute(route);
     // "Split" shows only when something is split (checked in build).
     _checkSplit = _filters.split;
@@ -194,15 +195,38 @@ class _TransactionsPageState extends State<TransactionsPage> {
     _query = '';
   }
 
+  /// Links applied so far: a filter sheet opened before the latest link
+  /// does not overwrite the view that link set.
+  var _linkCount = 0;
+
   DateTime get _now => widget.now ?? DateTime.now();
 
   /// The date filter's chip: a preset's name, else "Today", "Yesterday",
   /// "3 Dec" (as the day headers), "16–22 Nov", or "30 Nov – 6 Dec".
-  String _datesLabel(DateRangeFilter d) => switch (d.preset) {
-    DatePreset.custom when d.from == d.to => _dayLabel(d.from),
-    DatePreset.custom => rangeLabel(d.from, d.to),
-    final p => p.label,
-  };
+  String _datesLabel(DateRangeFilter d) {
+    final (from, to) = d.daysOn(_now);
+    return switch (d.preset) {
+      DatePreset.custom when from == to => _dayLabel(from),
+      DatePreset.custom => rangeLabel(from, to),
+      final p => p.label,
+    };
+  }
+
+  /// "Nothing today.", "Nothing on 3 Dec.", "Nothing in the last 7 days."
+  String _nothingIn(DateRangeFilter d) {
+    final (from, to) = d.daysOn(_now);
+    return switch (d.preset) {
+      DatePreset.last7 => 'Nothing in the last 7 days.',
+      DatePreset.thisMonth => 'Nothing this month.',
+      DatePreset.lastMonth => 'Nothing last month.',
+      DatePreset.custom when from == to => switch (_dayLabel(from)) {
+        'Today' => 'Nothing today.',
+        'Yesterday' => 'Nothing yesterday.',
+        final day => 'Nothing on $day.',
+      },
+      DatePreset.custom => 'Nothing on ${rangeLabel(from, to)}.',
+    };
+  }
 
   void _setFilters(ActivityFilters next) {
     if (next == _filters) return;
@@ -211,33 +235,33 @@ class _TransactionsPageState extends State<TransactionsPage> {
   }
 
   Future<void> _openFilters(BuildContext context) async {
+    final links = _linkCount;
     final picked = await showActivityFilters(context, current: _filters, txns: widget.txns, query: _query, today: _now);
-    if (picked != null && mounted) _setFilters(picked);
+    // A link that came while the sheet was open set the view: it wins.
+    if (picked != null && mounted && links == _linkCount) _setFilters(picked);
   }
 
   /// The chips for the filters that are on, each with its own ×.
   List<Widget> _activeChips(BuildContext context) {
     final f = _filters;
-    final c = AppColors.of(context);
     Widget chip(String key, String label, ActivityFilters without, {IconData? icon, String? tooltip}) => Padding(
-      padding: const EdgeInsets.only(right: Space.sm),
-      child: InputChip(
+      padding: const EdgeInsets.only(right: Space.xs),
+      child: ActiveFilterChip(
         key: ValueKey(key),
-        // An inverted pill like a selected chip: it is on.
-        avatar: icon == null ? null : Icon(icon, size: Sizes.iconSmall, color: c.onAccent),
-        deleteIconColor: c.onAccent,
-        label: Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
-        selected: true,
-        showCheckmark: false,
+        label: label,
+        icon: icon,
         onPressed: () => _openFilters(context),
-        deleteButtonTooltipMessage: tooltip ?? 'Remove $label',
-        onDeleted: () => _setFilters(without),
+        removeTooltip: tooltip ?? 'Remove $label',
+        onRemove: () => _setFilters(without),
       ),
     );
-    String some<T>(Set<T> set, String Function(T) name) {
-      final names = [for (final x in set) name(x)]..sort();
-      return names.length == 1 ? names.first : '${names.first} +${names.length - 1}';
-    }
+    // "Food +1" on the chip, "Remove Food and 1 more" on its ×.
+    List<String> sorted<T>(Set<T> set, String Function(T) name) => [for (final x in set) name(x)]..sort();
+    String some(List<String> names) => names.length == 1 ? names.first : '${names.first} +${names.length - 1}';
+    String removeSome(List<String> names) =>
+        names.length == 1 ? 'Remove ${names.first}' : 'Remove ${names.first} and ${names.length - 1} more';
+    final cats = sorted(f.categories, (x) => x.label);
+    final accts = sorted(f.accounts, (x) => x);
 
     return [
       if (f.dates case final d?)
@@ -254,13 +278,21 @@ class _TransactionsPageState extends State<TransactionsPage> {
           f.direction == Direction.spent ? 'Spent' : 'Received',
           f.copyWith(direction: Direction.any),
         ),
-      if (f.categories.isNotEmpty)
-        chip('activity-categories', some(f.categories, (x) => x.label), f.copyWith(categories: const {})),
-      if (f.accounts.isNotEmpty) chip('activity-accounts', some(f.accounts, (x) => x), f.copyWith(accounts: const {})),
-      if (f.amount case final a?) chip('activity-amount', amountLabel(context, a), f.copyWith(amount: () => null)),
+      if (cats.isNotEmpty)
+        chip('activity-categories', some(cats), f.copyWith(categories: const {}), tooltip: removeSome(cats)),
+      if (accts.isNotEmpty)
+        chip('activity-accounts', some(accts), f.copyWith(accounts: const {}), tooltip: removeSome(accts)),
+      if (f.amount case final a?)
+        chip(
+          'activity-amount',
+          amountLabel(context, a),
+          f.copyWith(amount: () => null),
+          tooltip: 'Remove the amount filter',
+        ),
       if (f.split) chip('activity-split', 'Split', f.copyWith(split: false)),
       if (f.labelled) chip('activity-labelled', 'Labelled', f.copyWith(labelled: false)),
-      if (f.needsLook) chip('activity-look', 'Needs a look', f.copyWith(needsLook: false)),
+      if (f.unusual) chip('activity-unusual', 'Unusual', f.copyWith(unusual: false)),
+      if (f.unverified) chip('activity-unverified', 'Not verified yet', f.copyWith(unverified: false)),
       if (f.readByAi) chip('activity-ai', 'Read by AI', f.copyWith(readByAi: false)),
     ];
   }
@@ -316,14 +348,15 @@ class _TransactionsPageState extends State<TransactionsPage> {
   final _dayTotals = <DateTime, int>{};
 
   /// The total each day header shows, among the rows shown that day
-  /// (insights): what was received when only received money shows, else
+  /// (insights): what came in when every row shown is money received
+  /// (Received on, or a search or category that finds only income), else
   /// what was spent. Once per grouping.
   int _dayTotal(DateTime day, List<Txn> txns) => _dayTotals[day] ??= evaluate(
     SpendQuery(period: Period.day(day), flow: _received ? MoneyFlow.income : MoneyFlow.spend),
     paymentsOf(txns),
   ).all.totalMinor;
 
-  bool get _received => _filters.direction == Direction.received;
+  bool get _received => _grouping.allReceived;
 
   @override
   Widget build(BuildContext context) {
@@ -334,7 +367,9 @@ class _TransactionsPageState extends State<TransactionsPage> {
       _checkSplit = false;
       if (!anySplit) _filters = _filters.copyWith(split: false);
     }
-    final byDay = _grouping.of(widget.txns, _query, _filters);
+    // A date preset ("Last 7 days") is resolved against today here, so a
+    // filter left on across midnight moves with the clock (one regroup).
+    final byDay = _grouping.of(widget.txns, _query, _filters, _now);
     if (_grouping.fresh) _dayTotals.clear();
     final pad = pagePadding(context);
     // Payments new since the last build fade in once, if the list showed
@@ -452,9 +487,9 @@ class _TransactionsPageState extends State<TransactionsPage> {
                       children: [
                         Text(
                           switch (_filters.dates) {
-                            final d? when _query.isEmpty && _filters == ActivityFilters(dates: d) =>
-                              'Nothing on ${d.preset == DatePreset.custom ? rangeLabel(d.from, d.to) : d.preset.label.toLowerCase()}.',
+                            final d? when _query.isEmpty && _filters == ActivityFilters(dates: d) => _nothingIn(d),
                             _ when _filters.isEmpty => 'Nothing matches.',
+                            _ when _query.trim().isNotEmpty => 'No payments match this search and these filters.',
                             _ => 'No payments match these filters.',
                           },
                           textAlign: TextAlign.center,
@@ -538,6 +573,92 @@ class _TransactionsPageState extends State<TransactionsPage> {
           ),
         ),
         SliverToBoxAdapter(child: SizedBox(height: pad.bottom)),
+      ],
+    );
+  }
+}
+
+/// A filter that is on, in Activity's chip row: an accent pill (like a
+/// selected chip) with its label (a tap opens the filters) and a × that
+/// takes it off. Both parts are at least [Sizes.target] square to the
+/// touch; the pill is drawn inset inside them, so it looks like the chips
+/// beside it (a chip's own delete area is only about 33 px wide).
+class ActiveFilterChip extends StatelessWidget {
+  const ActiveFilterChip({
+    super.key,
+    required this.label,
+    required this.removeTooltip,
+    required this.onRemove,
+    this.onPressed,
+    this.icon,
+  });
+  final String label;
+  final IconData? icon;
+  final VoidCallback? onPressed;
+  final String removeTooltip;
+  final VoidCallback onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = AppColors.of(context);
+    final style = Theme.of(context).textTheme.labelLarge?.copyWith(color: c.onAccent, fontWeight: FontWeight.w600);
+    return Stack(
+      alignment: AlignmentDirectional.centerStart,
+      children: [
+        // The pill, inset in the 48 px band; it ends under the ×.
+        PositionedDirectional(
+          start: 0,
+          end: Space.sm,
+          top: Space.sm,
+          bottom: Space.sm,
+          child: Material(color: c.accent, shape: const StadiumBorder()),
+        ),
+        Material(
+          type: MaterialType.transparency,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Semantics(
+                button: onPressed != null,
+                child: InkWell(
+                  customBorder: const StadiumBorder(),
+                  onTap: onPressed,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: Sizes.target),
+                    child: Padding(
+                      padding: const EdgeInsetsDirectional.fromSTEB(Space.md, Space.md, Space.xxs, Space.md),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (icon != null) ...[
+                            Icon(icon, size: Sizes.iconSmall, color: c.onAccent),
+                            const SizedBox(width: Space.xs),
+                          ],
+                          Text(label, style: style),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Semantics(
+                button: true,
+                child: Tooltip(
+                  message: removeTooltip,
+                  child: InkResponse(
+                    key: const ValueKey('remove'),
+                    onTap: onRemove,
+                    radius: Sizes.target / 2,
+                    child: SizedBox.square(
+                      dimension: Sizes.target,
+                      child: Icon(Icons.close, size: Sizes.iconSmall, color: c.onAccent),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ],
     );
   }

@@ -52,6 +52,23 @@ String rangeLabel(DateTime from, DateTime to) {
   return '${shortDate(from)} – ${shortDate(to)}';
 }
 
+/// [minor] paise as typed rupees: "200", or "199.99" when there are paise;
+/// empty for null.
+String rupeesText(int? minor) {
+  if (minor == null) return '';
+  final paise = minor % 100;
+  return paise == 0 ? '${minor ~/ 100}' : '${minor ~/ 100}.${paise.toString().padLeft(2, '0')}';
+}
+
+/// Typed rupees ("199", "199.5", "199.99") in paise; null when empty.
+int? paiseOf(String text) {
+  final m = RegExp(r'^(\d+)?(?:\.(\d{0,2}))?$').firstMatch(text.trim());
+  if (m == null || (m.group(1) == null && (m.group(2) ?? '').isEmpty)) return null;
+  final rupees = int.parse(m.group(1) ?? '0');
+  final paise = int.parse((m.group(2) ?? '').padRight(2, '0'));
+  return rupees * 100 + paise;
+}
+
 class FilterSheet extends StatefulWidget {
   const FilterSheet({super.key, required this.current, required this.txns, this.query = '', required this.today});
   final ActivityFilters current;
@@ -68,8 +85,15 @@ class _FilterSheetState extends State<FilterSheet> {
 
   /// The custom amount fields are showing (a range that is not a preset).
   late var _customAmount = widget.current.amount != null && !widget.current.amount!.isPreset;
-  late final _min = TextEditingController(text: _rupeesText(widget.current.amount?.minMinor));
-  late final _max = TextEditingController(text: _rupeesText(widget.current.amount?.maxMinor));
+
+  /// The custom bounds in rupees, paise when there are any ("199.99"): a
+  /// preset taken over by "Custom" keeps its exact bounds.
+  late final _min = TextEditingController(text: rupeesText(widget.current.amount?.minMinor));
+  late final _max = TextEditingController(text: rupeesText(widget.current.amount?.maxMinor));
+
+  /// The payments the search keeps (fixed while the sheet is open): the
+  /// live count runs only the filters over them.
+  late final List<Txn> _searched;
 
   /// What the payments offer (once, when the sheet opens): their
   /// categories in the app's order, their accounts by how often they are
@@ -98,10 +122,20 @@ class _FilterSheetState extends State<FilterSheet> {
       for (final c in Category.values)
         if (cats.contains(c)) c,
     ];
-    _accounts = uses.keys.toList()..sort((a, b) => uses[b]!.compareTo(uses[a]!));
+    // Most used first, then by name (the same order every time).
+    _accounts = uses.keys.toList()
+      ..sort((a, b) {
+        final byUse = uses[b]!.compareTo(uses[a]!);
+        return byUse != 0 ? byUse : a.compareTo(b);
+      });
     _anySplit = anySplit || widget.current.split;
     _earliest = DateTime(earliest.year, earliest.month, earliest.day);
-    _count = _draft.count(widget.txns, query: widget.query);
+    final q = widget.query.trim().toLowerCase();
+    _searched = [
+      for (final t in widget.txns)
+        if (ActivityFilters.searchMatches(t, q)) t,
+    ];
+    _count = _draft.count(_searched, today: widget.today);
   }
 
   @override
@@ -111,19 +145,21 @@ class _FilterSheetState extends State<FilterSheet> {
     super.dispose();
   }
 
-  static String _rupeesText(int? minor) => minor == null ? '' : '${minor ~/ 100}';
-  static int? _paise(String text) {
-    final r = int.tryParse(text.trim());
-    return r == null ? null : r * 100;
-  }
-
   void _set(ActivityFilters next) => setState(() {
     _draft = next;
-    _count = _draft.count(widget.txns, query: widget.query);
+    _count = _draft.count(_searched, today: widget.today);
   });
 
+  /// "Custom": the fields start from the range chosen now (exact paise).
+  void _custom() {
+    _customAmount = true;
+    _min.text = rupeesText(_draft.amount?.minMinor);
+    _max.text = rupeesText(_draft.amount?.maxMinor);
+    _typed();
+  }
+
   void _typed() {
-    final range = AmountRange(minMinor: _paise(_min.text), maxMinor: _paise(_max.text));
+    final range = AmountRange(minMinor: paiseOf(_min.text), maxMinor: paiseOf(_max.text));
     _set(_draft.copyWith(amount: () => range.isEmpty ? null : range));
   }
 
@@ -138,15 +174,15 @@ class _FilterSheetState extends State<FilterSheet> {
 
   Future<void> _pickDates() async {
     final now = _today;
-    final current = _draft.dates;
-    final last = current != null && current.to.isAfter(now) ? current.to : now;
-    final first = current != null && current.from.isBefore(_earliest) ? current.from : _earliest;
+    final current = _draft.dates?.daysOn(now);
+    final last = current != null && current.$2.isAfter(now) ? current.$2 : now;
+    final first = current != null && current.$1.isBefore(_earliest) ? current.$1 : _earliest;
     final picked = await showDateRangePicker(
       context: context,
       firstDate: first.isAfter(last) ? last : first,
       lastDate: last,
       currentDate: now,
-      initialDateRange: current == null ? null : DateTimeRange(start: current.from, end: current.to),
+      initialDateRange: current == null ? null : DateTimeRange(start: current.$1, end: current.$2),
       helpText: 'Show payments from',
     );
     if (picked == null || !mounted) return;
@@ -208,7 +244,7 @@ class _FilterSheetState extends State<FilterSheet> {
             key: ValueKey('filter-date-${p.name}'),
             label: Text(p.label),
             selected: dates?.preset == p,
-            onSelected: (_) => _set(d.copyWith(dates: () => DateRangeFilter.preset(p, _today))),
+            onSelected: (_) => _set(d.copyWith(dates: () => DateRangeFilter.preset(p))),
           ),
         ChoiceChip(
           key: const ValueKey('filter-date-custom'),
@@ -217,7 +253,10 @@ class _FilterSheetState extends State<FilterSheet> {
             size: Sizes.iconSmall,
             color: dates?.preset == DatePreset.custom ? c.onAccent : c.muted,
           ),
-          label: Text(dates?.preset == DatePreset.custom ? rangeLabel(dates!.from, dates.to) : 'Pick dates…'),
+          label: Text(switch (dates) {
+            final d? when d.preset == DatePreset.custom => rangeLabel(d.daysOn(_today).$1, d.daysOn(_today).$2),
+            _ => 'Pick dates…',
+          }),
           selected: dates?.preset == DatePreset.custom,
           onSelected: (_) => _pickDates(),
         ),
@@ -247,10 +286,7 @@ class _FilterSheetState extends State<FilterSheet> {
           key: const ValueKey('filter-amount-custom'),
           label: const Text('Custom'),
           selected: _customAmount,
-          onSelected: (_) => setState(() {
-            _customAmount = true;
-            _typed();
-          }),
+          onSelected: (_) => _custom(),
         ),
       ]),
       if (_customAmount)
@@ -270,7 +306,11 @@ class _FilterSheetState extends State<FilterSheet> {
           for (final cat in _categories)
             FilterChip(
               key: ValueKey('filter-category-${cat.name}'),
-              avatar: CategoryBadge(cat, size: Sizes.avatarTiny),
+              // Selected: the icon in onAccent on the accent fill (a tinted
+              // badge all but vanished on pear in dark).
+              avatar: d.categories.contains(cat)
+                  ? Icon(cat.icon, size: Sizes.iconSmall, color: c.onAccent)
+                  : CategoryBadge(cat, size: Sizes.avatarTiny),
               label: Text(cat.label),
               selected: d.categories.contains(cat),
               onSelected: (on) => _set(d.copyWith(categories: _toggled(d.categories, cat, on))),
@@ -294,12 +334,13 @@ class _FilterSheetState extends State<FilterSheet> {
         children: [
           if (_anySplit) _toggle('split', 'Split', 'Shared with people', d.split, (v) => _set(d.copyWith(split: v))),
           _toggle('labelled', 'Labelled', 'Named with a quick label', d.labelled, (v) => _set(d.copyWith(labelled: v))),
+          _toggle('unusual', 'Unusual', 'Flagged when it came in', d.unusual, (v) => _set(d.copyWith(unusual: v))),
           _toggle(
-            'look',
-            'Needs a look',
-            'Not verified yet, or looked unusual',
-            d.needsLook,
-            (v) => _set(d.copyWith(needsLook: v)),
+            'unverified',
+            'Not verified yet',
+            "Read from a message, not checked yet. Payments you added aren't included.",
+            d.unverified,
+            (v) => _set(d.copyWith(unverified: v)),
           ),
           _toggle('ai', 'Read by AI', 'The on-device model read it', d.readByAi, (v) => _set(d.copyWith(readByAi: v))),
         ],
@@ -367,7 +408,8 @@ class _FilterSheetState extends State<FilterSheet> {
 
   static const _directions = [(Direction.any, 'All'), (Direction.spent, 'Spent'), (Direction.received, 'Received')];
 
-  static Set<T> _toggled<T>(Set<T> set, T value, bool on) => on ? {...set, value} : ({...set}..remove(value));
+  static Set<T> _toggled<T>(Set<T> set, T value, bool on) =>
+      Set.unmodifiable(on ? {...set, value} : ({...set}..remove(value)));
 
   Widget _toggle(String key, String title, String subtitle, bool value, ValueChanged<bool> onChanged) => MergeSemantics(
     child: ListRow(
@@ -382,9 +424,12 @@ class _FilterSheetState extends State<FilterSheet> {
   Widget _rupeesField(Key key, TextEditingController controller, String label, bool hidden) => TextField(
     key: key,
     controller: controller,
-    keyboardType: TextInputType.number,
+    keyboardType: const TextInputType.numberWithOptions(decimal: true),
     obscureText: hidden,
-    inputFormatters: [FilteringTextInputFormatter.digitsOnly, LengthLimitingTextInputFormatter(9)],
+    inputFormatters: [
+      FilteringTextInputFormatter.allow(RegExp(r'^\d{0,9}(\.\d{0,2})?')),
+      LengthLimitingTextInputFormatter(12),
+    ],
     decoration: InputDecoration(labelText: label, prefixText: '₹ '),
     onChanged: (_) => _typed(),
   );

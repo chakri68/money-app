@@ -58,11 +58,11 @@ void main() {
 
     focus.open(ActivityRoute(day: DateTime(2026, 12, 3), filter: ActivityFilter.spent.name));
     await t.pumpAndSettle();
-    expect(find.widgetWithText(InputChip, '3 Dec'), findsOneWidget);
+    expect(find.widgetWithText(ActiveFilterChip, '3 Dec'), findsOneWidget);
     expect(shows('Thursday Tea'), isTrue);
     expect(shows('Refund Co'), isFalse, reason: 'received: not under Spent');
     expect(shows('Sunday Cafe') || shows('Last Week Mart') || shows('Monday Shop'), isFalse);
-    expect(find.widgetWithText(InputChip, 'Spent'), findsOneWidget, reason: 'Spent is on, removable');
+    expect(find.widgetWithText(ActiveFilterChip, 'Spent'), findsOneWidget, reason: 'Spent is on, removable');
 
     await t.tap(find.byTooltip('Show all days'));
     await t.pumpAndSettle();
@@ -75,7 +75,7 @@ void main() {
     final focus = await show(t);
     focus.open(ActivityRoute.range(DateTime(2026, 11, 30), DateTime(2026, 12, 6)));
     await t.pumpAndSettle();
-    expect(find.widgetWithText(InputChip, '30 Nov – 6 Dec'), findsOneWidget);
+    expect(find.widgetWithText(ActiveFilterChip, '30 Nov – 6 Dec'), findsOneWidget);
     expect(shows('Thursday Tea') && shows('Refund Co') && shows('Sunday Cafe'), isTrue);
     expect(shows('Last Week Mart') || shows('Monday Shop'), isFalse);
     expect(find.byKey(const ValueKey('activity-direction')), findsNothing, reason: 'no direction: all');
@@ -95,10 +95,10 @@ void main() {
     final focus = await show(t);
     focus.open(ActivityRoute(day: DateTime(2026, 12, 7)));
     await t.pumpAndSettle();
-    expect(find.widgetWithText(InputChip, 'Today'), findsOneWidget);
+    expect(find.widgetWithText(ActiveFilterChip, 'Today'), findsOneWidget);
     focus.open(ActivityRoute(day: DateTime(2026, 12, 6)));
     await t.pumpAndSettle();
-    expect(find.widgetWithText(InputChip, 'Yesterday'), findsOneWidget);
+    expect(find.widgetWithText(ActiveFilterChip, 'Yesterday'), findsOneWidget);
   });
 
   testWidgets('a day with nothing says so', (t) async {
@@ -162,7 +162,7 @@ void main() {
     links.open(AppRoute.parseString('money://activity?day=2026-12-03&filter=spent')!);
     await t.pumpAndSettle();
     expect(find.byKey(const ValueKey('activity-filters')).hitTestable(), findsOneWidget, reason: 'on the Activity tab');
-    expect(find.widgetWithText(InputChip, '3 Dec'), findsOneWidget);
+    expect(find.widgetWithText(ActiveFilterChip, '3 Dec'), findsOneWidget);
     expect(find.text('Thursday Tea').hitTestable(), findsOneWidget);
     expect(find.text('Sunday Cafe'), findsNothing);
   });

@@ -26,6 +26,7 @@ Txn txn(
   bool labelled = false,
   bool verified = true,
   bool unusual = false,
+  bool byHand = false,
 }) => Txn(
   id: id,
   at: at ?? DateTime(2026, 12, 5, 12),
@@ -37,6 +38,7 @@ Txn txn(
   account: account,
   source: source,
   verified: verified,
+  entry: byHand ? TxnEntry(id: 'manual:$id') : null,
   split: split
       ? TxnSplit(
           totalMinor: amount,
@@ -67,7 +69,10 @@ void main() {
     final billOut = txn('bill-out', transfer: true, category: Category.bills);
     final billIn = txn('bill-in', transfer: true, credit: true, category: Category.transfers);
 
-    bool keeps(ActivityFilters f, Txn t) => f.matches(t);
+    final today = DateTime(2026, 12, 7, 21);
+    bool keeps(ActivityFilters f, Txn t) => f.matches(t, today);
+    bool Function(Txn) on(ActivityFilters f) =>
+        (t) => f.matches(t, today);
 
     test('nothing on keeps everything', () {
       expect(ActivityFilters.none.isEmpty, isTrue);
@@ -79,8 +84,8 @@ void main() {
     test('direction: card bills (transfers) are neither spent nor received', () {
       const s = ActivityFilters(direction: Direction.spent);
       const r = ActivityFilters(direction: Direction.received);
-      expect([spent, received, billOut, billIn].where(s.matches), [spent]);
-      expect([spent, received, billOut, billIn].where(r.matches), [received]);
+      expect([spent, received, billOut, billIn].where(on(s)), [spent]);
+      expect([spent, received, billOut, billIn].where(on(r)), [received]);
     });
 
     test('categories and accounts: OR within, empty means any; no account never matches a chosen one', () {
@@ -88,11 +93,11 @@ void main() {
       final shop = txn('b', category: Category.shopping, account: 'UPI ••2222');
       final cash = txn('c', category: Category.transport);
       const cats = ActivityFilters(categories: {Category.food, Category.shopping});
-      expect([food, shop, cash].where(cats.matches), [food, shop]);
+      expect([food, shop, cash].where(on(cats)), [food, shop]);
       const accts = ActivityFilters(accounts: {'UPI ••2222', 'Card ••1111'});
-      expect([food, shop, cash].where(accts.matches), [food, shop]);
+      expect([food, shop, cash].where(on(accts)), [food, shop]);
       const one = ActivityFilters(accounts: {'UPI ••2222'});
-      expect([food, shop, cash].where(one.matches), [shop]);
+      expect([food, shop, cash].where(on(one)), [shop]);
     });
 
     test('amount ranges include both ends; presets are whole-rupee bounds', () {
@@ -108,36 +113,50 @@ void main() {
       expect(AmountRange(minMinor: 500, maxMinor: 100), AmountRange(minMinor: 100, maxMinor: 500));
       expect(AmountRange(minMinor: 5000).contains(1 << 40), isTrue, reason: 'open above');
       final f = ActivityFilters(amount: AmountRange(maxMinor: 10000));
-      expect(f.matches(txn('x', amount: 10000)), isTrue);
-      expect(f.matches(txn('y', amount: 10001)), isFalse);
+      expect(keeps(f, txn('x', amount: 10000)), isTrue);
+      expect(keeps(f, txn('y', amount: 10001)), isFalse);
     });
 
-    test('date ranges include both days; presets resolve to their days', () {
+    test('date ranges include both days; presets are kept as their kind and resolve against today', () {
       final d = DateRangeFilter(DateTime(2026, 12, 3, 15), DateTime(2026, 12, 1));
-      expect(d.from, DateTime(2026, 12, 1), reason: 'swapped, at midnight');
-      expect(d.contains(DateTime(2026, 12, 1, 0, 1)), isTrue);
-      expect(d.contains(DateTime(2026, 12, 3, 23, 59)), isTrue);
-      expect(d.contains(DateTime(2026, 12, 4)), isFalse);
-      final today = DateTime(2026, 12, 7, 21);
-      final week = DateRangeFilter.preset(DatePreset.last7, today);
-      expect((week.from, week.to), (DateTime(2026, 12, 1), DateTime(2026, 12, 7)));
-      final month = DateRangeFilter.preset(DatePreset.thisMonth, today);
-      expect((month.from, month.to), (DateTime(2026, 12, 1), DateTime(2026, 12, 31)));
-      final last = DateRangeFilter.preset(DatePreset.lastMonth, DateTime(2026, 1, 10));
-      expect((last.from, last.to), (DateTime(2025, 12, 1), DateTime(2025, 12, 31)));
+      expect(d.daysOn(today), (DateTime(2026, 12, 1), DateTime(2026, 12, 3)), reason: 'swapped, at midnight');
+      final f = ActivityFilters(dates: d);
+      expect(keeps(f, txn('a', at: DateTime(2026, 12, 1, 0, 1))), isTrue);
+      expect(keeps(f, txn('b', at: DateTime(2026, 12, 3, 23, 59))), isTrue);
+      expect(keeps(f, txn('c', at: DateTime(2026, 12, 4))), isFalse);
+      const week = DateRangeFilter.preset(DatePreset.last7);
+      expect(week.daysOn(today), (DateTime(2026, 12, 1), DateTime(2026, 12, 7)));
+      expect(week.daysOn(DateTime(2026, 12, 9, 0, 5)), (DateTime(2026, 12, 3), DateTime(2026, 12, 9)), reason: 'moves');
+      const month = DateRangeFilter.preset(DatePreset.thisMonth);
+      expect(month.daysOn(today), (DateTime(2026, 12, 1), DateTime(2026, 12, 31)));
+      expect(month.daysOn(DateTime(2027, 1, 1)), (DateTime(2027, 1, 1), DateTime(2027, 1, 31)));
+      const last = DateRangeFilter.preset(DatePreset.lastMonth);
+      expect(last.daysOn(DateTime(2026, 1, 10)), (DateTime(2025, 12, 1), DateTime(2025, 12, 31)));
+      // A preset picked on one day equals the same preset on another: the
+      // value is its kind, not frozen days.
+      expect(
+        const ActivityFilters(dates: week),
+        ActivityFilters(dates: const DateRangeFilter.preset(DatePreset.last7)),
+      );
+      final late = txn('late', at: DateTime(2026, 12, 9, 8));
+      expect(const ActivityFilters(dates: week).matches(late, today), isFalse);
+      expect(const ActivityFilters(dates: week).matches(late, DateTime(2026, 12, 9, 9)), isTrue);
     });
 
-    test('toggles: split, labelled, needs a look, read by AI', () {
+    test('toggles: split, labelled, unusual, not verified yet, read by AI', () {
       final s = txn('s', split: true);
       final l = txn('l', labelled: true);
       final u = txn('u', unusual: true);
-      final v = txn('v', verified: false);
+      final v = txn('v', verified: false, source: TxnSource.parser);
       final ai = txn('ai', source: TxnSource.ai);
-      final all = [spent, s, l, u, v, ai];
-      expect(all.where(const ActivityFilters(split: true).matches), [s]);
-      expect(all.where(const ActivityFilters(labelled: true).matches), [l]);
-      expect(all.where(const ActivityFilters(needsLook: true).matches), [u, v]);
-      expect(all.where(const ActivityFilters(readByAi: true).matches), [ai]);
+      // Entered by hand: never verified (no message), never "not verified yet".
+      final hand = txn('hand', verified: false, source: TxnSource.manual, byHand: true);
+      final all = [spent, s, l, u, v, ai, hand];
+      expect(all.where(on(const ActivityFilters(split: true))), [s]);
+      expect(all.where(on(const ActivityFilters(labelled: true))), [l]);
+      expect(all.where(on(const ActivityFilters(unusual: true))), [u]);
+      expect(all.where(on(const ActivityFilters(unverified: true))), [v]);
+      expect(all.where(on(const ActivityFilters(readByAi: true))), [ai]);
     });
 
     test('kinds stack with AND', () {
@@ -150,19 +169,17 @@ void main() {
         dates: DateRangeFilter(DateTime(2026, 12, 1), DateTime(2026, 12, 3)),
         split: true,
       );
-      expect(f.matches(hit), isTrue);
+      expect(keeps(f, hit), isTrue);
       expect(f.activeCount, 6);
       // Each one failing kind drops it.
-      expect(f.matches(txn('a', amount: 50000, account: 'Card ••1111', at: DateTime(2026, 12, 2))), isFalse);
+      expect(keeps(f, txn('a', amount: 50000, account: 'Card ••1111', at: DateTime(2026, 12, 2))), isFalse);
       expect(
-        f.matches(txn('b', amount: 150000, account: 'Card ••1111', split: true, at: DateTime(2026, 12, 2))),
+        keeps(f, txn('b', amount: 150000, account: 'Card ••1111', split: true, at: DateTime(2026, 12, 2))),
         isFalse,
       );
-      expect(f.matches(txn('c', amount: 50000, account: 'Card ••1111', split: true)), isFalse, reason: '5 Dec');
+      expect(keeps(f, txn('c', amount: 50000, account: 'Card ••1111', split: true)), isFalse, reason: '5 Dec');
       expect(
-        f.matches(
-          txn('d', amount: 50000, account: 'Card ••1111', split: true, at: DateTime(2026, 12, 2), credit: true),
-        ),
+        keeps(f, txn('d', amount: 50000, account: 'Card ••1111', split: true, at: DateTime(2026, 12, 2), credit: true)),
         isFalse,
       );
     });
@@ -174,6 +191,11 @@ void main() {
       expect(a.hashCode, b.hashCode);
       expect(a == a.copyWith(split: true), isFalse);
       expect(a.copyWith(amount: () => AmountRange.under200).copyWith(amount: () => null), a);
+      // Sets given to copyWith are kept unmodifiable: a later change in
+      // place cannot slip past the memo.
+      final picked = a.copyWith(categories: {Category.food});
+      expect(() => picked.categories.add(Category.bills), throwsUnsupportedError);
+      expect(() => a.copyWith(accounts: {'y'}).accounts.add('z'), throwsUnsupportedError);
     });
 
     test('a link sets days and its one filter', () {
@@ -190,25 +212,31 @@ void main() {
     test('apply and count: the search and the filters in one pass', () {
       final txns = [spent, received, billOut];
       const f = ActivityFilters(direction: Direction.spent);
-      expect(f.apply(txns), [spent]);
-      expect(f.count(txns, query: 'shop'), 1);
-      expect(f.count(txns, query: 'nothing'), 0);
-      expect(ActivityFilters.none.count(txns, query: ' SHOP '), 3);
+      expect(f.apply(txns, today: today), [spent]);
+      expect(f.count(txns, query: 'shop', today: today), 1);
+      expect(f.count(txns, query: 'nothing', today: today), 0);
+      expect(ActivityFilters.none.count(txns, query: ' SHOP ', today: today), 3);
     });
 
-    test('grouping is memoised on the inputs: once per change', () {
+    test('grouping is memoised on the inputs: once per change; a preset moves once a day', () {
       final g = ActivityGrouping();
       final txns = [spent, received, txn('older', at: DateTime(2026, 12, 1))];
       final before = ActivityGrouping.debugComputed;
-      final first = g.of(txns, '', ActivityFilters.none);
+      final first = g.of(txns, '', ActivityFilters.none, today);
       expect(first.length, 2);
-      g.of(txns, '', const ActivityFilters());
-      g.of(txns, '', ActivityFilters.none);
-      expect(ActivityGrouping.debugComputed - before, 1, reason: 'equal filters: no regroup');
-      g.of(txns, '', const ActivityFilters(direction: Direction.spent));
+      g.of(txns, '', const ActivityFilters(), today);
+      g.of(txns, '', ActivityFilters.none, today.add(const Duration(days: 3)));
+      expect(ActivityGrouping.debugComputed - before, 1, reason: 'equal filters, no preset: no regroup');
+      g.of(txns, '', const ActivityFilters(direction: Direction.spent), today);
       expect(ActivityGrouping.debugComputed - before, 2);
-      g.of([...txns], '', const ActivityFilters(direction: Direction.spent));
+      g.of([...txns], '', const ActivityFilters(direction: Direction.spent), today);
       expect(ActivityGrouping.debugComputed - before, 3, reason: 'a new snapshot list');
+      const week = ActivityFilters(dates: DateRangeFilter.preset(DatePreset.last7));
+      g.of(txns, '', week, today);
+      g.of(txns, '', week, today.add(const Duration(hours: 2)));
+      expect(ActivityGrouping.debugComputed - before, 4, reason: 'same day');
+      g.of(txns, '', week, today.add(const Duration(days: 1)));
+      expect(ActivityGrouping.debugComputed - before, 5, reason: 'the next day');
     });
   });
 
@@ -222,35 +250,47 @@ void main() {
       txn('bill', at: DateTime(2026, 12, 2, 9), amount: 500000, transfer: true, category: Category.bills),
     ];
 
+    late RouteFocus<ActivityRoute> focus;
+    late ValueNotifier<bool> hidden;
+
+    Widget app({
+      List<Txn>? list,
+      DateTime? at,
+      ActivityFilters filters = ActivityFilters.none,
+      double text = 1,
+      Brightness theme = Brightness.light,
+    }) => MaterialApp(
+      theme: buildTheme(theme),
+      // Large text reaches the sheets too (above the navigator).
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(text)),
+        child: child!,
+      ),
+      home: PrivacyMode(
+        notifier: hidden,
+        child: Scaffold(
+          body: TransactionsPage(txns: list ?? txns, now: at ?? now, focus: focus, initialFilters: filters),
+        ),
+      ),
+    );
+
     Future<RouteFocus<ActivityRoute>> show(
       WidgetTester t, {
+      List<Txn>? list,
+      DateTime? at,
       ActivityFilters filters = ActivityFilters.none,
       double text = 1,
       bool privacy = false,
+      Brightness theme = Brightness.light,
     }) async {
       t.view.physicalSize = const Size(412 * 2, 915 * 2);
       t.view.devicePixelRatio = 2;
       addTearDown(t.view.reset);
-      final focus = RouteFocus<ActivityRoute>();
-      final hidden = ValueNotifier(privacy);
+      focus = RouteFocus<ActivityRoute>();
+      hidden = ValueNotifier(privacy);
       addTearDown(focus.dispose);
       addTearDown(hidden.dispose);
-      await t.pumpWidget(
-        MaterialApp(
-          theme: buildTheme(Brightness.light),
-          // Large text reaches the sheets too (above the navigator).
-          builder: (context, child) => MediaQuery(
-            data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(text)),
-            child: child!,
-          ),
-          home: PrivacyMode(
-            notifier: hidden,
-            child: Scaffold(
-              body: TransactionsPage(txns: txns, now: now, focus: focus, initialFilters: filters),
-            ),
-          ),
-        ),
-      );
+      await t.pumpWidget(app(list: list, at: at, filters: filters, text: text, theme: theme));
       await t.pumpAndSettle();
       return focus;
     }
@@ -297,7 +337,7 @@ void main() {
       expect(find.byType(FilterSheet), findsNothing);
       expect(shows('grocer'), isTrue);
       expect(shows('coffee') || shows('refund') || shows('dinner'), isFalse);
-      expect(find.widgetWithText(InputChip, 'UPI ••2222'), findsOneWidget);
+      expect(find.widgetWithText(ActiveFilterChip, 'UPI ••2222'), findsOneWidget);
       expect(find.text('Filters · 1'), findsOneWidget);
     });
 
@@ -317,8 +357,8 @@ void main() {
       );
       expect(shows('coffee') && shows('dinner'), isTrue);
       expect(shows('grocer') || shows('refund') || shows('bill'), isFalse);
-      expect(find.widgetWithText(InputChip, 'Spent'), findsOneWidget);
-      expect(find.widgetWithText(InputChip, 'Food'), findsOneWidget);
+      expect(find.widgetWithText(ActiveFilterChip, 'Spent'), findsOneWidget);
+      expect(find.widgetWithText(ActiveFilterChip, 'Food'), findsOneWidget);
 
       await tap(t, find.byTooltip('Remove Food'));
       expect(shows('grocer'), isTrue, reason: 'any category again');
@@ -326,7 +366,7 @@ void main() {
 
       await tap(t, find.byKey(const ValueKey('activity-clear')));
       expect(shows('refund') && shows('bill'), isTrue);
-      expect(find.byType(InputChip), findsNothing);
+      expect(find.byType(ActiveFilterChip), findsNothing);
       expect(find.byKey(const ValueKey('activity-clear')), findsNothing);
     });
 
@@ -335,8 +375,8 @@ void main() {
       await tap(t, find.widgetWithText(ActionChip, 'Split'));
       expect(shows('dinner'), isTrue);
       expect(shows('coffee'), isFalse);
-      expect(find.widgetWithText(InputChip, 'Food'), findsOneWidget, reason: 'stacked');
-      expect(find.widgetWithText(InputChip, 'Split'), findsOneWidget);
+      expect(find.widgetWithText(ActiveFilterChip, 'Food'), findsOneWidget, reason: 'stacked');
+      expect(find.widgetWithText(ActiveFilterChip, 'Split'), findsOneWidget);
     });
 
     testWidgets('nothing matching says so, with a way to clear', (t) async {
@@ -356,8 +396,8 @@ void main() {
       final focus = await show(t, filters: const ActivityFilters(categories: {Category.groceries}));
       focus.open(ActivityRoute(day: DateTime(2026, 12, 3), filter: ActivityFilter.spent.name));
       await t.pumpAndSettle();
-      expect(find.widgetWithText(InputChip, 'Groceries'), findsNothing, reason: 'the link sets the view');
-      expect(find.widgetWithText(InputChip, '3 Dec'), findsOneWidget);
+      expect(find.widgetWithText(ActiveFilterChip, 'Groceries'), findsNothing, reason: 'the link sets the view');
+      expect(find.widgetWithText(ActiveFilterChip, '3 Dec'), findsOneWidget);
       expect(shows('dinner'), isTrue);
       expect(shows('coffee'), isFalse);
 
@@ -373,7 +413,7 @@ void main() {
       await tap(t, find.byKey(const ValueKey('filter-apply')));
       expect(find.byKey(const ValueKey('activity-days')), findsNothing);
       expect(shows('coffee') && shows('dinner'), isTrue);
-      expect(find.widgetWithText(InputChip, 'Spent'), findsOneWidget);
+      expect(find.widgetWithText(ActiveFilterChip, 'Spent'), findsOneWidget);
     });
 
     testWidgets('a date preset reads as its name', (t) async {
@@ -382,7 +422,7 @@ void main() {
       await tap(t, find.byKey(const ValueKey('filter-date-last7')));
       expect(applyLabel(t), 'Show 5 payments');
       await tap(t, find.byKey(const ValueKey('filter-apply')));
-      expect(find.widgetWithText(InputChip, 'Last 7 days'), findsOneWidget);
+      expect(find.widgetWithText(ActiveFilterChip, 'Last 7 days'), findsOneWidget);
     });
 
     testWidgets('a custom amount: typed rupees, masked on the chip in privacy mode', (t) async {
@@ -396,27 +436,159 @@ void main() {
       await tap(t, find.byKey(const ValueKey('filter-apply')));
       expect(shows('grocer') && shows('refund'), isTrue);
       expect(shows('coffee') || shows('dinner'), isFalse);
-      expect(find.widgetWithText(InputChip, '₹•••–₹•••'), findsOneWidget);
+      expect(find.widgetWithText(ActiveFilterChip, '₹•••–₹•••'), findsOneWidget);
     });
 
-    testWidgets('day totals are for the rows shown; received shows money in', (t) async {
-      await show(t, filters: const ActivityFilters(accounts: {'UPI ••2222'}));
-      // 6 Dec: only the grocer's ₹800 (not the refund, not counted anyway).
-      expect(find.text('₹800'), findsWidgets);
-      await tap(t, find.byKey(const ValueKey('activity-clear')));
+    testWidgets('day totals are for the rows shown, not the whole day', (t) async {
+      // 6 Dec: groceries ₹800 and food ₹100 (₹900 spent that day).
+      final list = [...txns, txn('snack', at: DateTime(2026, 12, 6, 16), amount: 10000)];
+      await show(t, list: list);
+      expect(find.text('₹900'), findsOneWidget, reason: 'unfiltered: the whole day');
+      await tap(t, find.byKey(const ValueKey('activity-filters')));
+      await tap(t, find.byKey(const ValueKey('filter-category-groceries')));
+      await tap(t, find.byKey(const ValueKey('filter-apply')));
+      expect(find.text('₹800'), findsOneWidget, reason: "the header (the row reads ₹800.00)");
+      expect(find.text('₹900'), findsNothing);
+    });
+
+    testWidgets('received only: headers total what came in, under Received or All', (t) async {
+      await show(t);
       await tap(t, find.widgetWithText(ActionChip, 'Received'));
       expect(find.text('+₹300'), findsOneWidget, reason: "6 Dec's header: what came in");
+      // Under All, a category that finds only income: not "₹0".
+      await tap(t, find.byKey(const ValueKey('activity-clear')));
+      await tap(t, find.byKey(const ValueKey('activity-filters')));
+      await tap(t, find.byKey(const ValueKey('filter-category-income')));
+      await tap(t, find.byKey(const ValueKey('filter-apply')));
+      expect(find.text('+₹300'), findsOneWidget);
+      expect(find.text('₹0'), findsNothing);
     });
 
-    testWidgets('one regroup per filter change, none on rebuilds', (t) async {
+    testWidgets('one regroup per filter change or keystroke, none on a rebuild with the same inputs', (t) async {
       await show(t);
       final before = ActivityGrouping.debugComputed;
       await tap(t, find.widgetWithText(ActionChip, 'Spent'));
       expect(ActivityGrouping.debugComputed - before, 1);
-      // A rebuild with the same inputs (the sheet opening and closing).
-      await openSheet(t);
-      await tap(t, find.byKey(const ValueKey('sheet-close')));
+      // A real rebuild of the page (the theme changes), same payments list,
+      // same search, same filters: no regroup.
+      await t.pumpWidget(app(theme: Brightness.dark));
+      await t.pumpAndSettle();
+      final page = t.element(find.byType(TransactionsPage));
+      expect(Theme.of(page).brightness, Brightness.dark, reason: 'the page did rebuild');
       expect(ActivityGrouping.debugComputed - before, 1);
+      // One search keystroke: one regroup.
+      await t.enterText(find.byType(TextField), 's');
+      await t.pump();
+      expect(ActivityGrouping.debugComputed - before, 2);
+    });
+
+    testWidgets('a "Last 7 days" filter moves with the clock: a payment two days later shows', (t) async {
+      final day = DateTime(2026, 12, 7, 21);
+      final later = txn('later', at: DateTime(2026, 12, 9, 8), amount: 4200);
+      final list = [later, ...txns];
+      await show(
+        t,
+        list: list,
+        at: day,
+        filters: const ActivityFilters(dates: DateRangeFilter.preset(DatePreset.last7)),
+      );
+      expect(shows('later'), isFalse, reason: 'not yet');
+      expect(shows('dinner'), isTrue, reason: '3 Dec is in 1–7 Dec');
+      await t.pumpWidget(app(list: list, at: DateTime(2026, 12, 9, 21)));
+      await t.pumpAndSettle();
+      expect(shows('later'), isTrue, reason: '3–9 Dec');
+      expect(shows('bill'), isFalse, reason: '2 Dec dropped out');
+      expect(find.widgetWithText(ActiveFilterChip, 'Last 7 days'), findsOneWidget);
+    });
+
+    testWidgets('empty-state wording: presets, days, search and filters', (t) async {
+      await show(
+        t,
+        at: DateTime(2027, 2, 20),
+        filters: const ActivityFilters(dates: DateRangeFilter.preset(DatePreset.last7)),
+      );
+      expect(find.text('Nothing in the last 7 days.'), findsOneWidget);
+      await tap(t, find.byKey(const ValueKey('activity-filters')));
+      await tap(t, find.byKey(const ValueKey('filter-date-thisMonth')));
+      await tap(t, find.byKey(const ValueKey('filter-apply')));
+      expect(find.text('Nothing this month.'), findsOneWidget);
+      focus.open(ActivityRoute(day: DateTime(2027, 2, 20)));
+      await t.pumpAndSettle();
+      expect(find.text('Nothing today.'), findsOneWidget);
+      focus.open(ActivityRoute(filter: ActivityFilter.received.name));
+      await t.pumpAndSettle();
+      await t.enterText(find.byType(TextField), 'coffee');
+      await t.pumpAndSettle();
+      expect(find.text('No payments match this search and these filters.'), findsOneWidget);
+    });
+
+    testWidgets('Custom after a preset keeps its exact bounds', (t) async {
+      final list = [...txns, txn('almost', at: DateTime(2026, 12, 5, 9), amount: 19950)];
+      await show(
+        t,
+        list: list,
+        filters: const ActivityFilters(amount: AmountRange.under200),
+      );
+      await tap(t, find.byKey(const ValueKey('activity-filters')));
+      expect(applyLabel(t), 'Show 2 payments', reason: '₹150 and ₹199.50');
+      await tap(t, find.byKey(const ValueKey('filter-amount-custom')));
+      expect(t.widget<TextField>(find.byKey(const ValueKey('filter-amount-max'))).controller!.text, '199.99');
+      expect(applyLabel(t), 'Show 2 payments', reason: 'nothing touched, nothing changed');
+      await t.enterText(find.byKey(const ValueKey('filter-amount-max')), '199.5');
+      await t.pumpAndSettle();
+      expect(applyLabel(t), 'Show 2 payments', reason: '₹199.50 is included');
+      await t.enterText(find.byKey(const ValueKey('filter-amount-max')), '199.49');
+      await t.pumpAndSettle();
+      expect(applyLabel(t), 'Show 1 payment');
+    });
+
+    testWidgets('a link that arrives while the sheet is open wins over "Show"', (t) async {
+      await show(t);
+      await tap(t, find.byKey(const ValueKey('activity-filters')));
+      await tap(t, find.byKey(const ValueKey('filter-category-groceries')));
+      focus.open(ActivityRoute(day: DateTime(2026, 12, 3)));
+      await t.pumpAndSettle();
+      await tap(t, find.byKey(const ValueKey('filter-apply')));
+      expect(find.widgetWithText(ActiveFilterChip, '3 Dec'), findsOneWidget, reason: "the link's view");
+      expect(find.byKey(const ValueKey('activity-categories')), findsNothing);
+      expect(shows('dinner'), isTrue);
+    });
+
+    testWidgets("each chip's × is a 48 px target with a plain tooltip", (t) async {
+      await show(t, filters: const ActivityFilters(categories: {Category.food, Category.groceries}));
+      final remove = find.descendant(
+        of: find.byKey(const ValueKey('activity-categories')),
+        matching: find.byKey(const ValueKey('remove')),
+      );
+      final size = t.getSize(remove);
+      expect(size.width, greaterThanOrEqualTo(48));
+      expect(size.height, greaterThanOrEqualTo(48));
+      expect(find.widgetWithText(ActiveFilterChip, 'Food +1'), findsOneWidget);
+      expect(find.byTooltip('Remove Food and 1 more'), findsOneWidget);
+      await tap(t, remove);
+      expect(shows('refund'), isTrue);
+    });
+
+    testWidgets('a selected category chip draws its icon in onAccent on the accent fill (dark)', (t) async {
+      await show(
+        t,
+        theme: Brightness.dark,
+        filters: const ActivityFilters(categories: {Category.food}),
+      );
+      await tap(t, find.byKey(const ValueKey('activity-filters')));
+      final c = AppColors.of(t.element(find.byType(FilterSheet)));
+      final chip = find.byKey(const ValueKey('filter-category-food'));
+      final icon = t.widget<Icon>(find.descendant(of: chip, matching: find.byIcon(Category.food.icon)));
+      expect(icon.color, c.onAccent);
+      expect(find.descendant(of: chip, matching: find.byType(CategoryBadge)), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('filter-category-groceries')),
+          matching: find.byType(CategoryBadge),
+        ),
+        findsOneWidget,
+        reason: 'unselected: the badge',
+      );
     });
 
     testWidgets('large text: the row and the sheet fit, targets stay 48 px', (t) async {

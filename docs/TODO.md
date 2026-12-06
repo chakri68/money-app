@@ -16,9 +16,14 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   payment in the same millisecond tie (unreachable by hand; tie-break by evidence id if
   ever needed). The old WIP stash can be dropped once the phone checks pass.
 - **Queued by the owner (2026-12-06), in this order, after T19:**
-  1. **Activity filters:** stackable chips with Clear: amount range, account/card,
-     several categories, custom date range, split / labelled / needs-review toggles.
-  2. **Split from receipt items** (needs T19): the local model (vision if the on-phone
+  1. **Activity filters: done and reviewed** (`b112936`, `a7c17c6`, follow-up `0364461`).
+     Phone: chip row at the phone's font size, date picker in dark mode.
+  2. **Split from receipt items: done and reviewed** (`20218d3`, `b0410d2`, `562c6ab`,
+     `b07e0a8`). Phone: does the owner's model read photos (logcat MoneyLlm vision=true),
+     speed per receipt, ML Kit offline, Stop while waiting leaves the SMS read running, an SMS
+     mid-receipt is read right after, no logging jobs in dumpsys jobscheduler, 30-item receipt,
+     memory with 4 tiles. Known: renaming a person flags the item split as changed by hand.
+     Original plan: the local model (vision if the on-phone
      Gemma has it, else on-device text recognition) reads line items; the owner assigns
      items to people; tax/tip shared pro rata; code checks items + tax/tip equal the
      payment before splitting, and says so when they don't (never guesses).

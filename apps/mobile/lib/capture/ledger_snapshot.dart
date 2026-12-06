@@ -832,8 +832,8 @@ class LedgerMoneySource extends ChangeNotifier
 
   /// [load] builds the snapshot on a worker isolate (`runOffUi`; PERF-1):
   /// on the phone by default, never with a given [ledger] (tests). A worker
-  /// that fails for any reason but [MoneyUnavailable] turns workers off for
-  /// the session (`offUiFailed`) and the load is tried here once.
+  /// that itself fails ([WorkerFailed]) turns workers off for the session
+  /// (`offUiFailed`) and the load is tried here once.
   final bool offUi;
   final bool _inWorker;
 
@@ -894,9 +894,10 @@ class LedgerMoneySource extends ChangeNotifier
   /// readings, the insights over every payment and the Overview's derived
   /// figures ([warmSnapshot]) never hold up a frame (PERF-1); only the
   /// finished snapshot comes back. [now] must then be sendable
-  /// (`DateTime.now`, the default). If the worker itself fails (anything but
-  /// [MoneyUnavailable]: the snapshot's own "no ledger" answers), workers
-  /// stay off for the session and this load runs here instead, once.
+  /// (`DateTime.now`, the default). The load's own errors ([MoneyUnavailable],
+  /// a platform error, ...) come back as they are. If the worker itself fails
+  /// ([WorkerFailed]), workers stay off for the session and this load runs
+  /// here instead, once.
   @override
   Future<MoneySnapshot> load() async {
     final watch = Stopwatch()..start();
@@ -905,11 +906,9 @@ class LedgerMoneySource extends ChangeNotifier
     if (worker) {
       try {
         s = await (_workerLoad ?? _loadOnWorker)(api, now);
-      } on MoneyUnavailable {
-        rethrow;
-      } on Object catch (e) {
+      } on WorkerFailed catch (e) {
         // The type only: never content.
-        debugPrint('Snapshot worker failed: ${e.runtimeType}');
+        debugPrint('Snapshot worker failed: ${e.cause}');
         offUiFailed = true;
         worker = false;
         PerfLog.instance.fallback();

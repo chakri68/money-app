@@ -18,7 +18,7 @@ import 'package:money_app/app/snapshot.dart';
 import 'package:money_app/app/txn_detail.dart';
 import 'package:money_app/capture/capture_api.dart';
 import 'package:money_app/capture/ledger_snapshot.dart';
-import 'package:money_app/capture/off_ui.dart' show offUiFailed;
+import 'package:money_app/capture/off_ui.dart' show WorkerFailed, offUiFailed;
 import 'package:money_app/preview/sample_snapshot.dart';
 import 'package:money_ingestion/money_ingestion.dart';
 import 'package:money_reconciliation/money_reconciliation.dart' show cashAccountId;
@@ -226,7 +226,8 @@ void main() {
         offUi: true,
         workerLoad: (_, _) async {
           tried++;
-          throw ArgumentError('Illegal argument in isolate message');
+          // Isolate.run itself failed (an unsendable result, say).
+          throw const WorkerFailed(ArgumentError);
         },
       );
       final s = await source.load();
@@ -234,6 +235,25 @@ void main() {
       expect(offUiFailed, isTrue);
       await source.load();
       expect(tried, 1, reason: 'not tried again this session');
+    });
+
+    test("the load's own errors come back as they are: no fallback, workers stay on", () async {
+      for (final own in <Object>[const FormatException('bad reading'), PlatformException(code: 'FAILED')]) {
+        var here = false;
+        final source = LedgerMoneySource(
+          _Api(supported: true),
+          now: () {
+            here = true;
+            return now;
+          },
+          ledger: store,
+          offUi: true,
+          workerLoad: (_, _) async => throw own,
+        );
+        await expectLater(source.load(), throwsA(same(own)));
+        expect(offUiFailed, isFalse);
+        expect(here, isFalse, reason: 'not tried again here');
+      }
     });
 
     test("the snapshot's own answer (no ledger) is not a worker failure", () async {

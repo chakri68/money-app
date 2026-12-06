@@ -58,25 +58,26 @@ class AiJobs extends ChangeNotifier {
     _watch();
   }
 
-  /// Returns false when a job of the same lane is already running. [now]:
-  /// "Read now", a read that ignores the backlog rules for this run.
-  Future<bool> start(String kind, {bool now = false}) async {
-    var started = false;
-    _startFailed = false;
+  /// Returns false when a job of the same lane is already running (or the
+  /// platform refused the start). [now]: "Read now", a read that ignores the
+  /// backlog rules for this run.
+  Future<bool> start(String kind, {bool now = false}) async => await _start(kind, now: now) == _Start.started;
+
+  Future<_Start> _start(String kind, {bool now = false}) async {
+    var result = _Start.busy;
     try {
-      started = await api.aiJobStart(kind, now: now);
+      if (await api.aiJobStart(kind, now: now)) result = _Start.started;
     } on PlatformException catch (e) {
       error = e.message ?? e.code;
-      _startFailed = true;
+      result = _Start.failed;
     }
-    if (started) status = AiJobStatus({...status.jobs, kind: JobProgress(kind, 0, 0)});
+    if (result == _Start.started) status = AiJobStatus({...status.jobs, kind: JobProgress(kind, 0, 0)});
     _notify();
     _watch();
-    return started;
+    return result;
   }
 
   bool _applyQueued = false;
-  bool _startFailed = false;
   Timer? _applyRetry;
 
   /// Re-parses stored messages against the saved rules. If the rules lane is
@@ -89,8 +90,9 @@ class AiJobs extends ChangeNotifier {
       _requestApply(retryAfter, retry: true);
 
   Future<void> _requestApply(Duration retryAfter, {required bool retry}) async {
-    if (await start('apply')) return;
-    if (_startFailed && retry && !_disposed) {
+    final result = await _start('apply');
+    if (result == _Start.started) return;
+    if (result == _Start.failed && retry && !_disposed) {
       _applyRetry?.cancel();
       _applyRetry = Timer(retryAfter, () {
         _applyRetry = null;
@@ -154,3 +156,6 @@ class AiJobs extends ChangeNotifier {
     super.dispose();
   }
 }
+
+/// How a job start went: started, its lane busy, or refused by the platform.
+enum _Start { started, busy, failed }

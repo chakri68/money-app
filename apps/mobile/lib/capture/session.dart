@@ -205,6 +205,5 @@ class DeviceSession {
 /// fails. Top-level, so the worker gets only [api].
 Future<int> _processOffUi(CaptureApi api) => runOffUiOrHere(
   (inWorker) => processPendingQueue(api, sameIsolate: inWorker),
-  isOwnError: isPlatformError,
   debugName: 'money-queue',
 );

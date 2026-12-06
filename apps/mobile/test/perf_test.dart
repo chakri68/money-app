@@ -1,5 +1,6 @@
 // PERF-1: the work moved off the UI isolate or done less often, and the
 // frame telemetry's privacy. All data here is synthetic.
+import 'dart:convert';
 import 'dart:isolate';
 
 import 'package:flutter/services.dart' show PlatformException, RootIsolateToken;
@@ -106,14 +107,17 @@ Future<String?> _whereRun({bool? enabled}) => runOffUi(() => Isolate.current.deb
 /// not the work. Top-level, so the worker gets nothing else.
 Future<Object> _unsendable(bool inWorker) async => inWorker ? ReceivePort() : 'here';
 
-Future<Object> _runUnsendable() =>
-    runOffUiOrHere(_unsendable, isOwnError: isPlatformError, enabled: true, debugName: 'money-test');
+Future<Object> _runUnsendable() => runOffUiOrHere(_unsendable, enabled: true, debugName: 'money-test');
 
 /// The work's own platform error, on the worker.
 Future<Object> _platformFails(bool inWorker) async => throw PlatformException(code: 'FAILED');
 
-Future<Object> _runPlatformFails() =>
-    runOffUiOrHere(_platformFails, isOwnError: isPlatformError, enabled: true, debugName: 'money-test');
+Future<Object> _runPlatformFails() => runOffUiOrHere(_platformFails, enabled: true, debugName: 'money-test');
+
+/// The work's own error of any kind (a bad stored reading), on the worker.
+Future<Object> _badJson(bool inWorker) async => jsonDecode('{"amount":') as Object;
+
+Future<Object> _runBadJson() => runOffUiOrHere(_badJson, enabled: true, debugName: 'money-test');
 
 /// [days] days of [perDay] synthetic payments each, newest first.
 List<Txn> _history(int days, int perDay) => [
@@ -155,6 +159,15 @@ void main() {
       expect(await _runUnsendable(), 'here');
       expect(offUiFailed, isTrue);
       expect(offUiAvailable, isFalse);
+    });
+
+    test("the work's own error (a bad stored reading) comes back as it is, workers stay on", () async {
+      if (RootIsolateToken.instance == null) {
+        markTestSkipped('no root isolate token in this test runner');
+        return;
+      }
+      await expectLater(_runBadJson(), throwsA(isA<FormatException>()));
+      expect(offUiFailed, isFalse);
     });
 
     test("the work's own platform error comes back as it is", () async {

@@ -388,6 +388,5 @@ Future<SettingsData> loadSettingsData(CaptureApi api, {bool sameIsolate = false}
 /// worker gets only [api].
 Future<SettingsData> _settingsOffUi(CaptureApi api) => runOffUiOrHere(
   (inWorker) => loadSettingsData(api, sameIsolate: inWorker),
-  isOwnError: isPlatformError,
   debugName: 'money-settings',
 );

@@ -37,6 +37,15 @@ class MainActivity : FlutterActivity() {
             .apply { attach(flutterEngine.dartExecutor.binaryMessenger) }
         // People from contacts, both flavors (no contacts permission).
         ContactPicker.attach(this, flutterEngine.dartExecutor.binaryMessenger)
+        // Frame telemetry (PERF-1): Dart sends timings only; logged under
+        // MoneyPerf when the line has nothing but timing characters.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, PerfLog.CHANNEL).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "log" -> result.success(PerfLog.log(call.arguments as? String))
+                "processMs" -> result.success(PerfLog.processMs())
+                else -> result.notImplemented()
+            }
+        }
         // money:// links, both flavors: Dart parses them (AppRoute).
         links = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, Links.CHANNEL).apply {
             setMethodCallHandler { call, result ->

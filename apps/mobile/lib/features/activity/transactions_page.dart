@@ -207,14 +207,37 @@ class _TransactionsPageState extends State<TransactionsPage> {
     };
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final t = Theme.of(context).textTheme;
-    final c = AppColors.of(context);
+  /// The shown payments by day, newest first, for the inputs they were
+  /// grouped for (the payments, search, filter and days): grouped again only
+  /// when one changes, not on every build.
+  List<(DateTime, List<Txn>)> _byDay = const [];
+  Object? _groupedFor;
+  var _dayIndex = <DateTime, int>{};
+  final _dayTotals = <DateTime, int>{};
+
+  List<(DateTime, List<Txn>)> _grouped() {
+    final inputs = (widget.txns, _query, _filter, _days);
+    if (_groupedFor == inputs) return _byDay;
     final byDay = <DateTime, List<Txn>>{};
     for (final tx in widget.txns.where(_keep)) {
       byDay.putIfAbsent(DateTime(tx.at.year, tx.at.month, tx.at.day), () => []).add(tx);
     }
+    _groupedFor = inputs;
+    _byDay = [for (final e in byDay.entries) (e.key, e.value)];
+    _dayIndex = {for (final (i, (day, _)) in _byDay.indexed) day: i};
+    _dayTotals.clear();
+    return _byDay;
+  }
+
+  /// What [day] spent among [txns] (insights), once per grouping.
+  int _dayTotal(DateTime day, List<Txn> txns) =>
+      _dayTotals[day] ??= evaluate(SpendQuery(period: Period.day(day)), paymentsOf(txns)).all.totalMinor;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = AppColors.of(context);
+    final byDay = _grouped();
     final pad = pagePadding(context);
     // Payments new since the last build fade in once.
     final arrived = {
@@ -335,55 +358,63 @@ class _TransactionsPageState extends State<TransactionsPage> {
                     ),
             ),
           ),
-        for (final MapEntry(key: day, value: txns) in byDay.entries)
-          SliverPadding(
-            padding: EdgeInsets.fromLTRB(pad.left, Space.lg, pad.right, 0),
-            sliver: SliverToBoxAdapter(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  // The day, and what it spent (insights), muted 13 px.
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: Space.xxs),
-                    child: Row(
-                      children: [
-                        Expanded(child: Text(_dayLabel(day), style: t.bodySmall?.copyWith(color: c.muted))),
-                        Amount(
-                          evaluate(SpendQuery(period: Period.day(day)), paymentsOf(txns)).all.totalMinor,
-                          compact: true,
-                          style: t.bodySmall?.copyWith(color: c.muted),
-                        ),
-                      ],
-                    ),
-                  ),
-                  // Rows straight on the page (the mockup): no card per day.
-                  for (final tx in txns)
-                    _Arriving(
-                      key: tx.id == null ? null : ValueKey('txn-${tx.id}'),
-                      animate: arrived.contains(tx.id),
-                      child: TxnRow(
-                        tx,
-                        onTap: () => showTxnSheet(
-                          context,
-                          tx,
-                          details: widget.details,
-                          decisions: widget.decisions,
-                          splits: widget.splits,
-                          knownPeople: widget.knownPeople,
-                          entries: widget.entries,
-                          payees: widget.payees,
-                          payeeMemory: widget.payeeMemory,
-                          accounts: widget.accounts,
-                          trackedFrom: widget.trackedFrom,
-                          groups: widget.groups,
-                        ),
-                        onLongPress: widget.splits == null || tx.id == null ? null : () => _split(context, tx),
+        // One lazy list of day groups (PERF-1): only the days on screen are
+        // built (a sliver per day built every row of the whole history).
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(pad.left, 0, pad.right, 0),
+          sliver: SliverList.builder(
+            itemCount: byDay.length,
+            findChildIndexCallback: (key) => key is ValueKey<DateTime> ? _dayIndex[key.value] : null,
+            itemBuilder: (context, i) {
+              final (day, txns) = byDay[i];
+              return Padding(
+                key: ValueKey<DateTime>(day),
+                padding: const EdgeInsets.only(top: Space.lg),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // The day, and what it spent (insights), muted 13 px.
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: Space.xxs),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(_dayLabel(day), style: t.bodySmall?.copyWith(color: c.muted)),
+                          ),
+                          Amount(_dayTotal(day, txns), compact: true, style: t.bodySmall?.copyWith(color: c.muted)),
+                        ],
                       ),
                     ),
-                ],
-              ),
-            ),
+                    // Rows straight on the page (the mockup): no card per day.
+                    for (final tx in txns)
+                      _Arriving(
+                        key: tx.id == null ? null : ValueKey('txn-${tx.id}'),
+                        animate: arrived.contains(tx.id),
+                        child: TxnRow(
+                          tx,
+                          onTap: () => showTxnSheet(
+                            context,
+                            tx,
+                            details: widget.details,
+                            decisions: widget.decisions,
+                            splits: widget.splits,
+                            knownPeople: widget.knownPeople,
+                            entries: widget.entries,
+                            payees: widget.payees,
+                            payeeMemory: widget.payeeMemory,
+                            accounts: widget.accounts,
+                            trackedFrom: widget.trackedFrom,
+                            groups: widget.groups,
+                          ),
+                          onLongPress: widget.splits == null || tx.id == null ? null : () => _split(context, tx),
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            },
           ),
+        ),
         SliverToBoxAdapter(child: SizedBox(height: pad.bottom)),
       ],
     );

@@ -1,4 +1,6 @@
 // All messages and observations in this file are synthetic test data, not real messages.
+import 'dart:isolate';
+
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
@@ -10,6 +12,7 @@ import 'package:money_app/app/snapshot.dart';
 import 'package:money_app/app/txn_detail.dart';
 import 'package:money_app/capture/capture_api.dart';
 import 'package:money_app/capture/ledger_snapshot.dart';
+import 'package:money_app/preview/sample_snapshot.dart';
 import 'package:money_ingestion/money_ingestion.dart';
 import 'package:money_storage/money_storage.dart';
 
@@ -85,11 +88,45 @@ Future<LedgerStore> seeded() async {
   return store;
 }
 
+/// [v] sent to another isolate and back. Top-level: a closure in a test
+/// would also carry the test's open ledger.
+Future<T> _roundTrip<T>(T v) => Isolate.run(() => v);
+
 void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
   late LedgerStore store;
   setUp(() async => store = await seeded());
   tearDown(() => store.close());
+
+  test('the snapshot crosses isolates whole (PERF-1: it is built on a worker on the phone)', () async {
+    final s = await snapshotFromLedger(store, trackFrom: DateTime(2026, 10), now: now);
+    // Sent there and back (Isolate.run copies it in and moves it out), as
+    // the worker's load returns it: anything not sendable throws here.
+    final back = await _roundTrip(s);
+    expect(back.txns.length, s.txns.length);
+    expect(back.spentMinor, s.spentMinor);
+    expect([for (final t in back.txns) (t.id, t.amountMinor, t.category)], [
+      for (final t in s.txns) (t.id, t.amountMinor, t.category),
+    ]);
+    expect(back.payeeChoices.length, s.payeeChoices.length);
+    // The preview's sample uses every part of a snapshot (groups, people,
+    // bills, review, labels).
+    final sample = sampleSnapshot();
+    final sampleBack = await _roundTrip(sample);
+    expect(sampleBack.txns.length, sample.txns.length);
+    expect(sampleBack.groups.length, sample.groups.length);
+    expect(sampleBack.people.length, sample.people.length);
+  });
+
+  test('a source with its own ledger loads on this isolate, even told to go off it (tests)', () async {
+    // The fake platform side lives on this isolate: a worker could not reach it.
+    final api = _Api(supported: true)..kv[Prefs.trackFrom.key] = Prefs.trackFrom.encode(DateTime(2026, 12, 4))!;
+    final source = LedgerMoneySource(api, now: () => now, ledger: store, offUi: true);
+    expect(source.offUi, isTrue);
+    final s = await source.load();
+    expect(s.spentMinor, 23400 + 100);
+    expect(LedgerMoneySource(api).offUi, isFalse, reason: 'off the phone, nothing moves to a worker');
+  });
 
   test('this month: debits are spend, credits income, each payment once, paise exact', () async {
     final s = await snapshotFromLedger(store, trackFrom: DateTime(2026, 10), now: now);

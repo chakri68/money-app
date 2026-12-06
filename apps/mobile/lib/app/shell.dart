@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'amount.dart';
 import 'links.dart';
 import 'motion.dart';
+import 'perf/perf_log.dart';
 import 'prefs.dart';
 import 'routes.dart';
 import 'security/privacy.dart';
@@ -88,6 +89,7 @@ class _AppShellState extends State<AppShell> with SingleTickerProviderStateMixin
   void _select(int i) {
     if (i == _index) return;
     setState(() => _index = i);
+    PerfLog.instance.tab = _tabs[i].$3;
     _fade
       ..duration = Motion.of(context, Motion.standard)
       ..forward(from: 0);
@@ -103,6 +105,7 @@ class _AppShellState extends State<AppShell> with SingleTickerProviderStateMixin
   @override
   void initState() {
     super.initState();
+    PerfLog.instance.tab = _tabs[_index].$3;
     final links = widget.links;
     if (links != null) {
       _links = links.routes.listen(open);
@@ -162,10 +165,16 @@ class _AppShellState extends State<AppShell> with SingleTickerProviderStateMixin
           children: [
             NotificationListener<ScrollNotification>(
               onNotification: _onScroll,
-              // IndexedStack keeps each tab's state and scroll position.
+              // IndexedStack keeps each tab's state and scroll position; a
+              // hidden tab's animations stop (it no longer mutes them).
               child: FadeTransition(
                 opacity: _fadeIn,
-                child: IndexedStack(index: _index, children: _pages),
+                child: IndexedStack(
+                  index: _index,
+                  children: [
+                    for (final (i, page) in _pages.indexed) TickerMode(enabled: i == _index, child: page),
+                  ],
+                ),
               ),
             ),
             Positioned(

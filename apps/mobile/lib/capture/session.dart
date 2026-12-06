@@ -17,6 +17,7 @@ import 'backup_device.dart';
 import 'capture_api.dart';
 import 'capture_kv.dart';
 import 'ledger_snapshot.dart';
+import 'off_ui.dart';
 import 'process_queue.dart';
 
 /// The device app's link to capture and the jobs, for as long as the app is
@@ -76,7 +77,7 @@ class DeviceSession {
     try {
       final status = await api.capabilities();
       if (status.supported) {
-        if (status.pending > 0) await processPendingQueue(api);
+        if (status.pending > 0) await _processOffUi(api);
         await jobs.reload();
         // Once per app start, the background apply job (ADR-002) recomputes
         // readings stored before kinds and reconciles the ledger with every
@@ -197,3 +198,8 @@ class DeviceSession {
     source.dispose();
   }
 }
+
+/// The pending queue's pass for an open app, on a worker isolate on the
+/// phone (PERF-1: parsing each message and recording it held up frames at
+/// start and resume). Top-level, so the worker gets only [api].
+Future<int> _processOffUi(CaptureApi api) => runOffUi(() => processPendingQueue(api), debugName: 'money-queue');

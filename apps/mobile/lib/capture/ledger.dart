@@ -30,8 +30,10 @@ final _ledgerName = RegExp(r'^ledger(-[0-9]{1,20})?\.db$');
 /// to that one ([CaptureApi.ledgerRevert]), else the open fails. Only a
 /// fresh install creates `ledger.db`. [directory] overrides the documents
 /// directory (tests). Every write goes through a [LedgerWriteGate]: none
-/// while a restore runs, none to a file a restore replaced.
-Future<LedgerStore> openLedger(CaptureApi api, {Directory? directory}) async {
+/// while a restore runs, none to a file a restore replaced. [sameIsolate]:
+/// SQLite runs on this isolate (a worker isolate already off the UI,
+/// `runOffUi`), else on a background isolate of its own.
+Future<LedgerStore> openLedger(CaptureApi api, {Directory? directory, bool sameIsolate = false}) async {
   var target = await api.ledgerTarget();
   if (!_ledgerName.hasMatch(target.name)) throw StateError('bad ledger name');
   final dir = directory?.path ?? await api.ledgerDirectory();
@@ -44,7 +46,9 @@ Future<LedgerStore> openLedger(CaptureApi api, {Directory? directory}) async {
   }
   final file = File('$dir/${target.name}');
   final gate = LedgerWriteGate(api, target.name);
-  final store = await LedgerStore.openReady(() => ledgerConnection(file.path, target.key).interceptWith(gate));
+  final store = await LedgerStore.openReady(
+    () => ledgerConnection(file.path, target.key, sameIsolate: sameIsolate).interceptWith(gate),
+  );
   // Opening (creating, migrating) is not gated: a screen still reads while
   // a restore runs.
   gate.armed = true;
@@ -55,9 +59,11 @@ Future<LedgerStore> openLedger(CaptureApi api, {Directory? directory}) async {
 
 /// An encrypted ledger connection on a background isolate. Top-level, so
 /// the isolate is sent only the path and key (a closure would carry its
-/// whole scope).
-QueryExecutor ledgerConnection(String path, String hexKey) =>
-    NativeDatabase.createInBackground(File(path), setup: (db) => prepareLedgerConnection(db, hexKey: hexKey));
+/// whole scope). [sameIsolate]: on the calling isolate instead (a worker
+/// isolate, where a second hop would only add latency).
+QueryExecutor ledgerConnection(String path, String hexKey, {bool sameIsolate = false}) => sameIsolate
+    ? NativeDatabase(File(path), setup: (db) => prepareLedgerConnection(db, hexKey: hexKey))
+    : NativeDatabase.createInBackground(File(path), setup: (db) => prepareLedgerConnection(db, hexKey: hexKey));
 
 /// How long a [LedgerWriteGate] trusts its last look: the restore waits
 /// this long between closing the gate and switching, so no write checked

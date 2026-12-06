@@ -19,6 +19,7 @@ import '../app/money_source.dart';
 import '../app/nudges/nudge_actions.dart';
 import '../app/nudges/nudge_center.dart';
 import '../app/paybacks.dart';
+import '../app/perf/perf_log.dart';
 import '../app/payee.dart';
 import '../app/payee_memory.dart';
 import '../app/people.dart';
@@ -34,6 +35,7 @@ import '../app/unusual_charges.dart';
 import 'capture_api.dart';
 import 'capture_kv.dart' show CaptureJobScheduler, CaptureKeyValueStore, prefsOf;
 import 'ledger.dart';
+import 'off_ui.dart';
 import 'track_from.dart';
 
 /// How far back an upcoming item's message may be and still show under
@@ -791,9 +793,30 @@ class LedgerMoneySource extends ChangeNotifier
     this.taps,
     this.contacts = const PlatformContactPicker(),
     this.sharer = const PlatformTextSharer(),
-  }) : jobs = jobs ?? CaptureJobScheduler(api);
+    bool? offUi,
+  }) : jobs = jobs ?? CaptureJobScheduler(api),
+       offUi = offUi ?? offUiAvailable,
+       _inWorker = false;
+
+  /// The source [load] makes on its worker isolate: reads only, with SQLite
+  /// on that isolate.
+  LedgerMoneySource._worker(this.api, this.now)
+    : jobs = CaptureJobScheduler(api),
+      nudges = null,
+      taps = null,
+      contacts = const PlatformContactPicker(),
+      sharer = const PlatformTextSharer(),
+      ledger = null,
+      offUi = false,
+      _inWorker = true;
+
   final CaptureApi api;
   final DateTime Function() now;
+
+  /// [load] builds the snapshot on a worker isolate (`runOffUi`; PERF-1):
+  /// on the phone by default, never with a given [ledger] (tests).
+  final bool offUi;
+  final bool _inWorker;
 
   /// The phone's contact picker (people from contacts, F7).
   final ContactPicker contacts;
@@ -847,8 +870,24 @@ class LedgerMoneySource extends ChangeNotifier
     }
   }
 
+  /// The screens' snapshot (saved state only). On the phone it is read and
+  /// built on a worker isolate, so mapping the ledger's rows, decoding
+  /// readings and the insights over every payment never hold up a frame
+  /// (PERF-1); only the finished snapshot comes back. [now] must then be
+  /// sendable (`DateTime.now`, the default).
   @override
   Future<MoneySnapshot> load() async {
+    final watch = Stopwatch()..start();
+    final worker = offUi && ledger == null;
+    final s = worker ? await _loadOnWorker(api, now) : await _load();
+    PerfLog.instance.snapshot(watch.elapsedMilliseconds, txns: s.txns.length, worker: worker);
+    return s;
+  }
+
+  static Future<MoneySnapshot> _loadOnWorker(CaptureApi api, DateTime Function() now) =>
+      runOffUi(() => LedgerMoneySource._worker(api, now)._load(), debugName: 'money-snapshot', enabled: true);
+
+  Future<MoneySnapshot> _load() async {
     final CaptureStatus status;
     try {
       status = await api.capabilities();
@@ -1659,7 +1698,7 @@ class LedgerMoneySource extends ChangeNotifier
     if (given != null) return body(given);
     final LedgerStore store;
     try {
-      store = await openLedger(api);
+      store = await openLedger(api, sameIsolate: _inWorker);
     } on PlatformException catch (e) {
       if (e.code == 'UNSUPPORTED') throw coreBuild;
       debugPrint('MoneyLedger open failed: ${e.code}');

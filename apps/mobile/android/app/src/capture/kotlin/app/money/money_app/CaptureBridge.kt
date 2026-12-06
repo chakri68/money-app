@@ -21,11 +21,13 @@ object CaptureBridge {
         CaptureMethodHandler(activity.applicationContext, activity).attach(messenger)
         // Cheap no-op once everything is migrated.
         CryptoMigrationWorker.schedule(activity.applicationContext)
-        // Bring stored readings in line with the current parser and rules
-        // (e.g. after an update). Cheap when nothing changed.
+        // The model's read (it waits for charging and screen off unless
+        // asked). The apply job that brings stored readings in line with the
+        // parser and rules starts from Dart once per app start
+        // (DeviceSession.catchUp): started here too, Dart found its lane busy
+        // and queued a second full pass after it (PERF-1).
         val ctx = activity.applicationContext
         Thread {
-            runCatching { AiJobWorker.start(ctx, "apply") }
             runCatching { AiJobWorker.start(ctx, "read") }
         }.start()
     }

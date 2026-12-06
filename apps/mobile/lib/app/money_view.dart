@@ -134,7 +134,11 @@ class StateCard extends StatelessWidget {
 /// refresh; until then a loading card, or the error ("ledger unavailable" on
 /// the core build) with Retry. The header ([title], [actions]) stays, so the
 /// Settings gear is reachable in every state.
-class MoneyView extends StatelessWidget {
+///
+/// A tab out of sight (`Visibility.of`: an `IndexedStack` tab not selected)
+/// does not rebuild when the snapshot changes; it rebuilds with the latest
+/// one when it shows again (PERF-1: a load rebuilt all four tabs).
+class MoneyView extends StatefulWidget {
   const MoneyView({
     super.key,
     required this.model,
@@ -148,44 +152,92 @@ class MoneyView extends StatelessWidget {
   final Widget Function(BuildContext context, MoneySnapshot data) builder;
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: model,
-    builder: (context, _) {
-      final data = model.snapshot;
-      if (data != null) {
-        return RefreshIndicator(
-          onRefresh: model.refresh,
-          edgeOffset: MediaQuery.paddingOf(context).top,
-          child: builder(context, data),
-        );
-      }
-      final error = model.error;
-      final Widget card = switch (error) {
-        null => const StateCard(icon: Icons.hourglass_empty, title: 'Reading your payments…', busy: true),
-        MoneyUnavailable(:final title, :final detail, :final canRetry) => StateCard(
-          icon: Icons.cloud_off_outlined,
-          tone: StateTone.muted,
-          title: title,
-          detail: detail,
-          mark: const AppMark(muted: true),
-          action: canRetry ? TonalButton(onPressed: model.refresh, label: 'Try again') : null,
-        ),
-        _ => StateCard(
-          icon: Icons.error_outline,
-          tone: StateTone.negative,
-          title: "Couldn't read your payments",
-          detail: 'Nothing is lost; try again in a moment.',
-          action: TonalButton(onPressed: model.refresh, label: 'Try again'),
-        ),
-      };
-      return ListView(
-        padding: pagePadding(context),
-        children: [
-          PageHeader(title, actions: actions),
-          const SizedBox(height: Space.lg),
-          card,
-        ],
+  State<MoneyView> createState() => _MoneyViewState();
+}
+
+class _MoneyViewState extends State<MoneyView> {
+  /// In sight when last built (`Visibility.of`, a dependency: showing again
+  /// rebuilds).
+  var _visible = true;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.model.addListener(_changed);
+  }
+
+  @override
+  void didUpdateWidget(MoneyView old) {
+    super.didUpdateWidget(old);
+    if (old.model != widget.model) {
+      old.model.removeListener(_changed);
+      widget.model.addListener(_changed);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.model.removeListener(_changed);
+    super.dispose();
+  }
+
+  void _changed() {
+    if (!mounted) return;
+    // Out of sight: nothing now; showing again rebuilds with the latest.
+    if (_visible) setState(() {});
+  }
+
+  /// What this tab last showed: out of sight it keeps showing it.
+  Widget? _shown;
+
+  @override
+  Widget build(BuildContext context) {
+    _visible = Visibility.of(context);
+    // Out of sight, nothing is rebuilt (the tab leaving, a theme change);
+    // showing again changes this dependency, so it builds then.
+    if (!_visible && _shown != null) return _shown!;
+    return _shown = _content(context);
+  }
+
+  Widget _content(BuildContext context) {
+    final model = widget.model;
+    final title = widget.title;
+    final actions = widget.actions;
+    final builder = widget.builder;
+    final data = model.snapshot;
+    if (data != null) {
+      return RefreshIndicator(
+        onRefresh: model.refresh,
+        edgeOffset: MediaQuery.paddingOf(context).top,
+        child: builder(context, data),
       );
-    },
-  );
+    }
+    final error = model.error;
+    final Widget card = switch (error) {
+      null => const StateCard(icon: Icons.hourglass_empty, title: 'Reading your payments…', busy: true),
+      MoneyUnavailable(:final title, :final detail, :final canRetry) => StateCard(
+        icon: Icons.cloud_off_outlined,
+        tone: StateTone.muted,
+        title: title,
+        detail: detail,
+        mark: const AppMark(muted: true),
+        action: canRetry ? TonalButton(onPressed: model.refresh, label: 'Try again') : null,
+      ),
+      _ => StateCard(
+        icon: Icons.error_outline,
+        tone: StateTone.negative,
+        title: "Couldn't read your payments",
+        detail: 'Nothing is lost; try again in a moment.',
+        action: TonalButton(onPressed: model.refresh, label: 'Try again'),
+      ),
+    };
+    return ListView(
+      padding: pagePadding(context),
+      children: [
+        PageHeader(title, actions: actions),
+        const SizedBox(height: Space.lg),
+        card,
+      ],
+    );
+  }
 }

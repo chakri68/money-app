@@ -35,6 +35,12 @@ class CaptureMethodHandler(
         const val PERMISSION_REQUEST = 4201
         private val io = Executors.newSingleThreadExecutor()
         private val llmIo = Executors.newSingleThreadExecutor()
+        /**
+         * Notifications and the widget (binder calls): off the main thread,
+         * where touch events wait (PERF-1), and not behind a long [io] call.
+         * One thread, so a post and its cancel keep their order.
+         */
+        private val quick = Executors.newSingleThreadExecutor()
         const val PICK_MODEL_REQUEST = 4202
         const val NOTIFY_REQUEST = 4203
         private const val MAX_LIMIT = 5000
@@ -154,14 +160,16 @@ class CaptureMethodHandler(
                     result.error("BAD_ARGS", e.message, null)
                     return
                 }
-                Notifier.post(context, request)
-                result.success(null)
+                background(result, quick) {
+                    Notifier.post(context, request)
+                    null
+                }
             }
 
             // The home-screen widget redraws from its saved figure (T5).
-            "widgetRefresh" -> {
+            "widgetRefresh" -> background(result, quick) {
                 app.money.money_app.quick.MoneyWidget.refresh(context)
-                result.success(null)
+                null
             }
 
             "nudgeCancel" -> {
@@ -169,11 +177,13 @@ class CaptureMethodHandler(
                     result.error("BAD_ARGS", "id", null)
                     return
                 }).toInt()
-                Notifier.cancel(context, id)
-                result.success(null)
+                background(result, quick) {
+                    Notifier.cancel(context, id)
+                    null
+                }
             }
 
-            "nudgeActive" -> result.success(Notifier.active(context))
+            "nudgeActive" -> background(result, quick) { Notifier.active(context) }
 
             // Asked in context (a Settings toggle, a nudge from a screen), never at start.
             "requestNotifications" -> {

@@ -599,23 +599,26 @@ class _DailyChartState extends State<DailyChart> with SingleTickerProviderStateM
       child: ExcludeSemantics(
         child: SizedBox(
           height: widget.height + Space.sm + labelHeight,
-          child: AnimatedBuilder(
-            animation: _move,
-            builder: (context, _) => CustomPaint(
-              size: Size.infinite,
-              painter: DailyBarsPainter(
-                _current(),
-                days: DateUtils.getDaysInMonth(widget.month.year, widget.month.month),
-                chartHeight: widget.height,
-                color: c.accent,
-                muted: c.chart,
-                labels: [
-                  if (n >= 1) (0, '1 $short'),
-                  if (n >= 3) ((n - 1) ~/ 2, '${(n + 1) ~/ 2}'),
-                  if (n >= 2) (n - 1, '$n'),
-                ],
-                labelStyle: label,
-                scaler: scaler,
+          // Its own layer: the bars' animation repaints only the chart.
+          child: RepaintBoundary(
+            child: AnimatedBuilder(
+              animation: _move,
+              builder: (context, _) => CustomPaint(
+                size: Size.infinite,
+                painter: DailyBarsPainter(
+                  _current(),
+                  days: DateUtils.getDaysInMonth(widget.month.year, widget.month.month),
+                  chartHeight: widget.height,
+                  color: c.accent,
+                  muted: c.chart,
+                  labels: [
+                    if (n >= 1) (0, '1 $short'),
+                    if (n >= 3) ((n - 1) ~/ 2, '${(n + 1) ~/ 2}'),
+                    if (n >= 2) (n - 1, '$n'),
+                  ],
+                  labelStyle: label,
+                  scaler: scaler,
+                ),
               ),
             ),
           ),

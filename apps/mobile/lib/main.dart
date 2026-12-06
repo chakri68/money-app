@@ -7,6 +7,7 @@ import 'app/device_pages.dart';
 import 'app/fonts.dart';
 import 'app/jobs/job_kind.dart';
 import 'app/links.dart';
+import 'app/perf/perf_log.dart';
 import 'app/security/app_lock.dart';
 import 'app/security/lock_screen.dart';
 import 'app/security/platform_security.dart';
@@ -21,6 +22,8 @@ import 'capture/process_queue.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  // Frame telemetry and startup marks, profile builds only (PERF-1).
+  PerfLog.instance.start();
   registerFontLicences();
   // The app lock (T15) over the UI engine's settings; a setting the privacy
   // tile writes in Kotlin reaches the screens through the same Prefs.
@@ -108,6 +111,8 @@ class MoneyApp extends StatelessWidget {
       theme: buildTheme(Brightness.light),
       darkTheme: buildTheme(Brightness.dark),
       themeMode: ThemeMode.system,
+      // Which screen frames are counted for (profile builds only).
+      navigatorObservers: [if (PerfLog.instance.enabled) PerfLog.instance.routes],
       // Status and navigation bar icons readable on the page (no app bar on
       // the main screens sets them).
       builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(

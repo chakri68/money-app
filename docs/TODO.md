@@ -16,6 +16,14 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   (`da8e9da`, `914f622`, `92fb0fd`). Next: UI-3 sheets (payment, add, Ask), Spaces, Review,
   Settings, shared `Surface` borders; then phone check with real data (shortcut icons at night,
   themed icon weight).
+- **Performance pass, after the UI redesign** (owner, 2026-12-06): random stutters and lags on
+  the phone. Profile on the Pixel 8 in profile mode (frame build/raster times, jank per screen:
+  launch, tab switches, Activity scroll, sheets, Overview chart, Ask); make sure nothing heavy runs
+  on the UI isolate (DB reads/decoding, snapshot building, JSON, regex/format parsing, model
+  calls, file I/O, large sorts) — move it to isolates/background or cache it; cut needless
+  rebuilds (whole-screen setState, snapshot rebuilds on every change), expensive blurs/shadows/
+  saveLayer, unbounded lists, image/font loading at first frame; startup time. Measure before and
+  after with numbers on the device.
 - **UI exploration: start from `docs/design/philosophy.md`** (owner, 2026-12-05):
   its palette (pear/forest/paper/charcoal), Manrope + Geist and the `m`
   monogram icon are the agreed starting point. First settle the open

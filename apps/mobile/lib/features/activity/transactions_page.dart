@@ -1,10 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
+import '../../app/controls.dart' show TonalButton;
 import '../../app/entry_actions.dart';
 import '../../app/receipts.dart';
 import '../../app/payee_memory.dart';
-import '../../app/insights.dart' show Period, SpendQuery, evaluate, paymentsOf;
+import '../../app/insights.dart' show MoneyFlow, Period, SpendQuery, evaluate, paymentsOf;
 import '../../app/money_view.dart' show PageHeader, StateCard, StateTone;
 import '../../app/motion.dart';
 import '../../app/review_actions.dart';
@@ -17,13 +18,16 @@ import '../../app/txn_detail.dart';
 import '../entry/entry_sheet.dart';
 import '../overview/overview_page.dart' show shortDate;
 import '../splits/split_editor.dart';
+import 'activity_filters.dart';
+import 'filter_sheet.dart';
 import 'txn_row.dart';
 import 'txn_sheet.dart';
 
-/// Activity (spec §7): search, filter chips, transactions grouped by day.
+/// Activity (spec §7): search, filters that stack (F1, [ActivityFilters]:
+/// a sheet, active ones as removable chips), transactions grouped by day.
 /// A link (`money://activity?day=…`, `from=…&to=…`, `filter=…`, through
-/// [focus]) shows one day or week, with a chip that clears it, and picks a
-/// filter.
+/// [focus]) sets the view: its days become the date filter (one source of
+/// truth, its chip clears it) and its filter the only one on.
 class TransactionsPage extends StatefulWidget {
   const TransactionsPage({
     super.key,
@@ -42,8 +46,18 @@ class TransactionsPage extends StatefulWidget {
     this.trackedFrom,
     this.focus,
     this.groups = const [],
+    this.initialFilters = ActivityFilters.none,
+    this.openFilters = false,
   });
   final List<Txn> txns;
+
+  /// The filters at the start (the preview's screenshots; a link still
+  /// replaces them).
+  final ActivityFilters initialFilters;
+
+  /// Open the filter sheet after the first frame (the preview's
+  /// `?open=filters`).
+  final bool openFilters;
 
   /// Groups (T14), archived ones too: a payment's sheet names its group.
   final List<GroupView> groups;
@@ -92,14 +106,12 @@ class TransactionsPage extends StatefulWidget {
 }
 
 class _TransactionsPageState extends State<TransactionsPage> {
-  /// Null: all.
-  ActivityFilter? _filter;
+  /// What the list keeps besides the search: in this page's state only (a
+  /// restart shows everything; a link sets them).
+  late ActivityFilters _filters = widget.initialFilters;
   var _query = '';
   final _search = TextEditingController();
   final _scroll = ScrollController();
-
-  /// The days shown (both included), from a link; null: all.
-  (DateTime, DateTime)? _days;
 
   /// Payment ids on screen at the first build: a payment that arrives later
   /// fades in (keyed rows), the first screenful does not.
@@ -139,6 +151,11 @@ class _TransactionsPageState extends State<TransactionsPage> {
     _seen = {for (final t in widget.txns) ?t.id};
     widget.focus?.addListener(_linked);
     _apply(widget.focus?.take());
+    if (widget.openFilters) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _openFilters(context);
+      });
+    }
   }
 
   @override
@@ -166,48 +183,101 @@ class _TransactionsPageState extends State<TransactionsPage> {
     if (_scroll.hasClients) _scroll.jumpTo(0);
   }
 
-  /// A link sets the view: its days (or all), its filter (or All), no search.
+  /// A link sets the view: its days (or all) and its filter (or none), no
+  /// search; filters picked by hand go.
   void _apply(ActivityRoute? route) {
     if (route == null) return;
-    _days = switch ((route.from, route.to)) {
-      (final from?, final to?) => (from, to),
-      _ => null,
-    };
+    _filters = ActivityFilters.fromRoute(route);
     // "Split" shows only when something is split (checked in build).
-    _filter = ActivityFilter.values.asNameMap()[route.filter];
-    _checkSplit = _filter == ActivityFilter.split;
+    _checkSplit = _filters.split;
     _search.clear();
     _query = '';
   }
 
-  /// "Today", "Yesterday", "3 Dec" (as the day headers), "16–22 Nov", or
-  /// "30 Nov – 6 Dec".
-  String _daysLabel((DateTime, DateTime) days) {
-    final (from, to) = days;
-    if (from == to) return _dayLabel(from);
-    if (from.year == to.year && from.month == to.month) return '${from.day}–${shortDate(to)}';
-    return '${shortDate(from)} – ${shortDate(to)}';
+  DateTime get _now => widget.now ?? DateTime.now();
+
+  /// The date filter's chip: a preset's name, else "Today", "Yesterday",
+  /// "3 Dec" (as the day headers), "16–22 Nov", or "30 Nov – 6 Dec".
+  String _datesLabel(DateRangeFilter d) => switch (d.preset) {
+    DatePreset.custom when d.from == d.to => _dayLabel(d.from),
+    DatePreset.custom => rangeLabel(d.from, d.to),
+    final p => p.label,
+  };
+
+  void _setFilters(ActivityFilters next) {
+    if (next == _filters) return;
+    setState(() => _filters = next);
+    if (_scroll.hasClients) _scroll.jumpTo(0);
   }
 
-  bool _keep(Txn t) {
-    final q = _query.trim().toLowerCase();
-    // The name shown, its category, and the payee as the message wrote it
-    // (a UPI id or bank name) and the suggested name.
-    if (q.isNotEmpty && ![t.title, t.category.label, ?t.payee, ?t.merchant].any((s) => s.toLowerCase().contains(q))) {
-      return false;
+  Future<void> _openFilters(BuildContext context) async {
+    final picked = await showActivityFilters(context, current: _filters, txns: widget.txns, query: _query, today: _now);
+    if (picked != null && mounted) _setFilters(picked);
+  }
+
+  /// The chips for the filters that are on, each with its own ×.
+  List<Widget> _activeChips(BuildContext context) {
+    final f = _filters;
+    final c = AppColors.of(context);
+    Widget chip(String key, String label, ActivityFilters without, {IconData? icon, String? tooltip}) => Padding(
+      padding: const EdgeInsets.only(right: Space.sm),
+      child: InputChip(
+        key: ValueKey(key),
+        // An inverted pill like a selected chip: it is on.
+        avatar: icon == null ? null : Icon(icon, size: Sizes.iconSmall, color: c.onAccent),
+        deleteIconColor: c.onAccent,
+        label: Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
+        selected: true,
+        showCheckmark: false,
+        onPressed: () => _openFilters(context),
+        deleteButtonTooltipMessage: tooltip ?? 'Remove $label',
+        onDeleted: () => _setFilters(without),
+      ),
+    );
+    String some<T>(Set<T> set, String Function(T) name) {
+      final names = [for (final x in set) name(x)]..sort();
+      return names.length == 1 ? names.first : '${names.first} +${names.length - 1}';
     }
-    if (_days case (final from, final to)) {
-      final day = DateTime(t.at.year, t.at.month, t.at.day);
-      if (day.isBefore(from) || day.isAfter(to)) return false;
-    }
-    return switch (_filter) {
-      null => true,
-      // A card bill payment is neither (T11 review M6).
-      ActivityFilter.spent => !t.credit && !t.transfer,
-      ActivityFilter.received => t.credit && !t.transfer,
-      ActivityFilter.split => t.splitWith.isNotEmpty,
-      ActivityFilter.ai => t.source == TxnSource.ai,
-    };
+
+    return [
+      if (f.dates case final d?)
+        chip(
+          'activity-days',
+          _datesLabel(d),
+          f.copyWith(dates: () => null),
+          icon: Icons.event_outlined,
+          tooltip: 'Show all days',
+        ),
+      if (f.direction != Direction.any)
+        chip(
+          'activity-direction',
+          f.direction == Direction.spent ? 'Spent' : 'Received',
+          f.copyWith(direction: Direction.any),
+        ),
+      if (f.categories.isNotEmpty)
+        chip('activity-categories', some(f.categories, (x) => x.label), f.copyWith(categories: const {})),
+      if (f.accounts.isNotEmpty) chip('activity-accounts', some(f.accounts, (x) => x), f.copyWith(accounts: const {})),
+      if (f.amount case final a?) chip('activity-amount', amountLabel(context, a), f.copyWith(amount: () => null)),
+      if (f.split) chip('activity-split', 'Split', f.copyWith(split: false)),
+      if (f.labelled) chip('activity-labelled', 'Labelled', f.copyWith(labelled: false)),
+      if (f.needsLook) chip('activity-look', 'Needs a look', f.copyWith(needsLook: false)),
+      if (f.readByAi) chip('activity-ai', 'Read by AI', f.copyWith(readByAi: false)),
+    ];
+  }
+
+  /// Quick filters not on yet: a tap turns one on (it joins the others).
+  List<Widget> _suggestions(bool anySplit) {
+    final f = _filters;
+    Widget chip(String label, ActivityFilters next) => Padding(
+      padding: const EdgeInsets.only(right: Space.sm),
+      child: ActionChip(key: ValueKey('activity-add-$label'), label: Text(label), onPressed: () => _setFilters(next)),
+    );
+    return [
+      if (f.direction != Direction.spent) chip('Spent', f.copyWith(direction: Direction.spent)),
+      if (f.direction != Direction.received) chip('Received', f.copyWith(direction: Direction.received)),
+      if (anySplit && !f.split) chip('Split', f.copyWith(split: true)),
+      if (!f.readByAi) chip('Read by AI', f.copyWith(readByAi: true)),
+    ];
   }
 
   void _add(BuildContext context) => showEntrySheet(
@@ -240,41 +310,32 @@ class _TransactionsPageState extends State<TransactionsPage> {
     };
   }
 
-  /// The shown payments by day, newest first, for the inputs they were
-  /// grouped for (the payments, search, filter and days): grouped again only
-  /// when one changes, not on every build.
-  List<(DateTime, List<Txn>)> _byDay = const [];
-  Object? _groupedFor;
-  var _dayIndex = <DateTime, int>{};
+  /// The shown payments by day, newest first, grouped again only when the
+  /// payments, the search or the filters change, not on every build.
+  final _grouping = ActivityGrouping();
   final _dayTotals = <DateTime, int>{};
 
-  List<(DateTime, List<Txn>)> _grouped() {
-    final inputs = (widget.txns, _query, _filter, _days);
-    if (_groupedFor == inputs) return _byDay;
-    final byDay = <DateTime, List<Txn>>{};
-    for (final tx in widget.txns.where(_keep)) {
-      byDay.putIfAbsent(DateTime(tx.at.year, tx.at.month, tx.at.day), () => []).add(tx);
-    }
-    _groupedFor = inputs;
-    _byDay = [for (final e in byDay.entries) (e.key, e.value)];
-    _dayIndex = {for (final (i, (day, _)) in _byDay.indexed) day: i};
-    _dayTotals.clear();
-    return _byDay;
-  }
+  /// The total each day header shows, among the rows shown that day
+  /// (insights): what was received when only received money shows, else
+  /// what was spent. Once per grouping.
+  int _dayTotal(DateTime day, List<Txn> txns) => _dayTotals[day] ??= evaluate(
+    SpendQuery(period: Period.day(day), flow: _received ? MoneyFlow.income : MoneyFlow.spend),
+    paymentsOf(txns),
+  ).all.totalMinor;
 
-  /// What [day] spent among [txns] (insights), once per grouping.
-  int _dayTotal(DateTime day, List<Txn> txns) =>
-      _dayTotals[day] ??= evaluate(SpendQuery(period: Period.day(day)), paymentsOf(txns)).all.totalMinor;
+  bool get _received => _filters.direction == Direction.received;
 
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final c = AppColors.of(context);
+    final anySplit = widget.txns.any((t) => t.splitWith.isNotEmpty);
     if (_checkSplit) {
       _checkSplit = false;
-      if (!widget.txns.any((t) => t.splitWith.isNotEmpty)) _filter = null;
+      if (!anySplit) _filters = _filters.copyWith(split: false);
     }
-    final byDay = _grouped();
+    final byDay = _grouping.of(widget.txns, _query, _filters);
+    if (_grouping.fresh) _dayTotals.clear();
     final pad = pagePadding(context);
     // Payments new since the last build fade in once, if the list showed
     // when they came.
@@ -292,7 +353,6 @@ class _TransactionsPageState extends State<TransactionsPage> {
     }
     _cameBack = false;
 
-    final days = _days;
     return CustomScrollView(
       controller: _scroll,
       slivers: [
@@ -334,47 +394,39 @@ class _TransactionsPageState extends State<TransactionsPage> {
                 ),
               ),
               const SizedBox(height: Space.md),
-              SizedBox(
-                height: 40,
-                child: ListView(
-                  scrollDirection: Axis.horizontal,
-                  clipBehavior: Clip.none,
+              // One row of chips: Filters, the filters that are on (each
+              // with its ×), Clear, then quick ones to add. It grows with
+              // large text.
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                clipBehavior: Clip.none,
+                child: Row(
                   children: [
-                    if (days != null)
+                    Padding(
+                      padding: const EdgeInsets.only(right: Space.sm),
+                      child: ActionChip(
+                        key: const ValueKey('activity-filters'),
+                        avatar: Icon(Icons.tune, size: Sizes.iconSmall, color: c.text),
+                        label: Text(
+                          _filters.isEmpty ? 'Filters' : 'Filters · ${_filters.activeCount}',
+                          style: const TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                        onPressed: () => _openFilters(context),
+                      ),
+                    ),
+                    ..._activeChips(context),
+                    if (!_filters.isEmpty)
                       Padding(
                         padding: const EdgeInsets.only(right: Space.sm),
-                        child: InputChip(
-                          key: const ValueKey('activity-days'),
-                          // An inverted pill like a selected chip: it is on.
-                          avatar: Icon(Icons.event_outlined, size: 18, color: c.background),
-                          deleteIconColor: c.background,
-                          label: Text(_daysLabel(days), style: const TextStyle(fontWeight: FontWeight.w600)),
-                          selected: true,
-                          showCheckmark: false,
-                          deleteButtonTooltipMessage: 'Show all days',
-                          onDeleted: () => setState(() => _days = null),
+                        child: ActionChip(
+                          key: const ValueKey('activity-clear'),
+                          avatar: Icon(Icons.close, size: Sizes.iconSmall, color: c.text),
+                          label: const Text('Clear'),
+                          tooltip: 'Clear all filters',
+                          onPressed: () => _setFilters(ActivityFilters.none),
                         ),
                       ),
-                    for (final (f, label) in [
-                      (null, 'All'),
-                      (ActivityFilter.spent, 'Spent'),
-                      (ActivityFilter.received, 'Received'),
-                      // Only when something is split.
-                      if (widget.txns.any((t) => t.splitWith.isNotEmpty)) (ActivityFilter.split, 'Split'),
-                      (ActivityFilter.ai, 'Read by AI'),
-                    ])
-                      Padding(
-                        padding: const EdgeInsets.only(right: Space.sm),
-                        child: ChoiceChip(
-                          // Colour comes from the chip theme (by state); weight here.
-                          label: Text(
-                            label,
-                            style: TextStyle(fontWeight: _filter == f ? FontWeight.w600 : FontWeight.w500),
-                          ),
-                          selected: _filter == f,
-                          onSelected: (_) => setState(() => _filter = f),
-                        ),
-                      ),
+                    ..._suggestions(anySplit),
                   ],
                 ),
               ),
@@ -395,12 +447,28 @@ class _TransactionsPageState extends State<TransactionsPage> {
                           ? null
                           : OutlinedButton(onPressed: () => _add(context), child: const Text('Add a payment')),
                     )
-                  : Text(
-                      days != null && _query.isEmpty && _filter == null
-                          ? 'Nothing on ${days.$1 == days.$2 ? shortDate(days.$1) : _daysLabel(days)}.'
-                          : 'Nothing matches.',
-                      textAlign: TextAlign.center,
-                      style: t.bodyMedium?.copyWith(color: c.muted),
+                  : Column(
+                      key: const ValueKey('activity-none'),
+                      children: [
+                        Text(
+                          switch (_filters.dates) {
+                            final d? when _query.isEmpty && _filters == ActivityFilters(dates: d) =>
+                              'Nothing on ${d.preset == DatePreset.custom ? rangeLabel(d.from, d.to) : d.preset.label.toLowerCase()}.',
+                            _ when _filters.isEmpty => 'Nothing matches.',
+                            _ => 'No payments match these filters.',
+                          },
+                          textAlign: TextAlign.center,
+                          style: t.bodyMedium?.copyWith(color: c.muted),
+                        ),
+                        if (!_filters.isEmpty) ...[
+                          const SizedBox(height: Space.md),
+                          TonalButton(
+                            key: const ValueKey('activity-none-clear'),
+                            label: 'Clear filters',
+                            onPressed: () => _setFilters(ActivityFilters.none),
+                          ),
+                        ],
+                      ],
                     ),
             ),
           ),
@@ -410,7 +478,7 @@ class _TransactionsPageState extends State<TransactionsPage> {
           padding: EdgeInsets.fromLTRB(pad.left, 0, pad.right, 0),
           sliver: SliverList.builder(
             itemCount: byDay.length,
-            findChildIndexCallback: (key) => key is ValueKey<DateTime> ? _dayIndex[key.value] : null,
+            findChildIndexCallback: (key) => key is ValueKey<DateTime> ? _grouping.indexOf(key.value) : null,
             itemBuilder: (context, i) {
               final (day, txns) = byDay[i];
               return Padding(
@@ -427,7 +495,14 @@ class _TransactionsPageState extends State<TransactionsPage> {
                           Expanded(
                             child: Text(_dayLabel(day), style: t.bodySmall?.copyWith(color: c.muted)),
                           ),
-                          Amount(_dayTotal(day, txns), compact: true, style: t.bodySmall?.copyWith(color: c.muted)),
+                          Amount(
+                            _dayTotal(day, txns),
+                            compact: true,
+                            // Received money reads as it does on its rows.
+                            credit: _received,
+                            signed: _received,
+                            style: t.bodySmall?.copyWith(color: c.muted),
+                          ),
                         ],
                       ),
                     ),

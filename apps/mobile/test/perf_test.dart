@@ -416,7 +416,7 @@ void main() {
       await t.pumpAndSettle();
       expect(find.text('Dinner'), findsOneWidget);
       expect(find.text('Shop 0-0'), findsNothing, reason: 'Split is on');
-      expect(t.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Split')).selected, isTrue);
+      expect(find.widgetWithText(InputChip, 'Split'), findsOneWidget, reason: 'Split is on');
     });
 
     testWidgets('search still finds a payment from any day', (t) async {

@@ -32,7 +32,7 @@ void main() {
     await t.tap(find.byKey(const ValueKey('overview-see-all')));
     await t.pumpAndSettle();
     expect(t.widget<FrostedNavBar>(find.byType(FrostedNavBar)).index, 1);
-    expect(find.widgetWithText(ChoiceChip, 'Spent'), findsOneWidget);
+    expect(find.widgetWithText(ActionChip, 'Spent'), findsOneWidget);
   });
 
   testWidgets('"See all" opens Activity; filters narrow the list', (t) async {
@@ -47,7 +47,7 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('Today'), findsOneWidget);
 
-    await t.tap(find.widgetWithText(ChoiceChip, 'Received'));
+    await t.tap(find.widgetWithText(ActionChip, 'Received'));
     await t.pumpAndSettle();
     // Asha sent money twice (one paid back her Zomato part, T13).
     expect(find.text('Asha'), findsNWidgets(2));

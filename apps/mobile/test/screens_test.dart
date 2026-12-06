@@ -282,10 +282,10 @@ void main() {
     testWidgets('Activity hides the Split chip when nothing is split', (t) async {
       final s = sampleSnapshot();
       await show(t, TransactionsPage(txns: s.txns, now: DateTime(2026, 11, 24, 21)));
-      expect(find.widgetWithText(ChoiceChip, 'Split'), findsOneWidget);
+      expect(find.widgetWithText(ActionChip, 'Split'), findsOneWidget);
       await show(t, TransactionsPage(txns: [for (final x in s.txns) if (x.splitWith.isEmpty) x]));
-      expect(find.widgetWithText(ChoiceChip, 'Split'), findsNothing);
-      expect(find.widgetWithText(ChoiceChip, 'Spent'), findsOneWidget);
+      expect(find.widgetWithText(ActionChip, 'Split'), findsNothing);
+      expect(find.widgetWithText(ActionChip, 'Spent'), findsOneWidget);
     });
 
     testWidgets('Activity search matches the raw payee and the suggested name too', (t) async {

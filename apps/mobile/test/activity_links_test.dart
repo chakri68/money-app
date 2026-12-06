@@ -62,7 +62,7 @@ void main() {
     expect(shows('Thursday Tea'), isTrue);
     expect(shows('Refund Co'), isFalse, reason: 'received: not under Spent');
     expect(shows('Sunday Cafe') || shows('Last Week Mart') || shows('Monday Shop'), isFalse);
-    expect(t.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Spent')).selected, isTrue);
+    expect(find.widgetWithText(InputChip, 'Spent'), findsOneWidget, reason: 'Spent is on, removable');
 
     await t.tap(find.byTooltip('Show all days'));
     await t.pumpAndSettle();
@@ -78,7 +78,7 @@ void main() {
     expect(find.widgetWithText(InputChip, '30 Nov – 6 Dec'), findsOneWidget);
     expect(shows('Thursday Tea') && shows('Refund Co') && shows('Sunday Cafe'), isTrue);
     expect(shows('Last Week Mart') || shows('Monday Shop'), isFalse);
-    expect(t.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'All')).selected, isTrue);
+    expect(find.byKey(const ValueKey('activity-direction')), findsNothing, reason: 'no direction: all');
 
     // A search typed by hand is cleared by the next link; a plain link shows everything.
     await t.enterText(find.byType(TextField), 'tea');
@@ -161,7 +161,8 @@ void main() {
     await t.pumpAndSettle();
     links.open(AppRoute.parseString('money://activity?day=2026-12-03&filter=spent')!);
     await t.pumpAndSettle();
-    expect(find.widgetWithText(InputChip, '3 Dec').hitTestable(), findsOneWidget, reason: 'on the Activity tab');
+    expect(find.byKey(const ValueKey('activity-filters')).hitTestable(), findsOneWidget, reason: 'on the Activity tab');
+    expect(find.widgetWithText(InputChip, '3 Dec'), findsOneWidget);
     expect(find.text('Thursday Tea').hitTestable(), findsOneWidget);
     expect(find.text('Sunday Cafe'), findsNothing);
   });

@@ -263,19 +263,19 @@ void main() {
     );
     final chips = find
         .descendant(
-          of: find.byWidgetPredicate((w) => w is ListView && w.scrollDirection == Axis.horizontal),
+          of: find.byWidgetPredicate((w) => w is SingleChildScrollView && w.scrollDirection == Axis.horizontal),
           matching: find.byType(Scrollable),
         )
         .first;
-    await t.scrollUntilVisible(find.widgetWithText(ChoiceChip, 'Split'), 80, scrollable: chips);
+    await t.scrollUntilVisible(find.widgetWithText(ActionChip, 'Split'), 80, scrollable: chips);
     await t.pumpAndSettle();
-    await t.tap(find.widgetWithText(ChoiceChip, 'Split'));
+    await t.tap(find.widgetWithText(ActionChip, 'Split'));
     await t.pumpAndSettle();
     expect(find.text('Dinner Place'), findsOneWidget);
     expect(find.text('Cab Co'), findsNothing);
-    await t.drag(chips, const Offset(1000, 0));
+    await t.ensureVisible(find.byKey(const ValueKey('activity-clear')));
     await t.pumpAndSettle();
-    await t.tap(find.widgetWithText(ChoiceChip, 'All'));
+    await t.tap(find.byKey(const ValueKey('activity-clear')));
     await t.pumpAndSettle();
 
     await t.longPress(find.text('Cab Co'));

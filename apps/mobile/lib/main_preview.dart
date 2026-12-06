@@ -26,6 +26,7 @@ import 'app/snapshot.dart' show Category;
 import 'app/shell.dart';
 import 'app/surfaces.dart';
 import 'app/theme.dart';
+import 'features/activity/activity_filters.dart';
 import 'features/activity/receipt_viewer.dart';
 import 'features/activity/receipts_section.dart' show showAddReceiptSheet;
 import 'features/activity/transactions_page.dart';
@@ -73,6 +74,18 @@ class PreviewApp extends StatefulWidget {
 
 /// "Now" in the sample data (payments added in the preview land there).
 final _sampleNow = DateTime(2026, 11, 24, 21);
+
+/// Activity's filters for `?open=filters|filtered` (spent on food or
+/// transport, ₹200–1,000) and `?open=nomatch` (received food: nothing).
+ActivityFilters _sampleFilters(String? open) => switch (open) {
+  'filters' || 'filtered' => ActivityFilters(
+    direction: Direction.spent,
+    categories: const {Category.food, Category.transport},
+    amount: AmountRange.from200to1000,
+  ),
+  'nomatch' => const ActivityFilters(direction: Direction.received, categories: {Category.food}),
+  _ => ActivityFilters.none,
+};
 
 /// Width of the preview's phone frame.
 const _phoneWidth = 412.0;
@@ -170,6 +183,7 @@ class _PreviewAppState extends State<PreviewApp> {
     super.initState();
     // ?open=settings|security|notifications|backup|restore|restoreconfirm|passphrase|txn|unusual|message|split|splitask|person|payback|nudge|remind|add|entry|category|budget|budgetsheet|subscriptions|bill|billpaid
     // |group|groupsettle|groupadd|groupexpense|newgroup|ask|askunknown|askfresh|label|labelled|quicklabels|receipt|receiptadd
+    // |filters|filtered|nomatch (Activity, set up by the page itself)
     // (&scroll=receipts on txn; &receipt=<n> on receipt)
     // opens that page or sheet (screenshots).
     final open = Uri.base.queryParameters['open'];
@@ -525,7 +539,9 @@ class _PreviewAppState extends State<PreviewApp> {
       home: _firstRun
           ? FirstRunPage(actions: SampleSetup(), backup: _backup, onDone: () => setState(() => _firstRun = false))
           : AppShell(
-              initialTab: int.tryParse(Uri.base.queryParameters['tab'] ?? '') ?? 0,
+              initialTab: _sampleFilters(Uri.base.queryParameters['open']).isEmpty
+                  ? int.tryParse(Uri.base.queryParameters['tab'] ?? '') ?? 0
+                  : 1,
               links: _links,
               onRoute: _opener.call,
               gate: _lock.gate,
@@ -575,6 +591,11 @@ class _PreviewAppState extends State<PreviewApp> {
                     trackedFrom: data.trackedFrom,
                     focus: _activity,
                     groups: data.groups,
+                    // ?open=filters|filtered|nomatch: Activity's filter
+                    // sheet over sample filters, those filters on, or
+                    // filters nothing matches (F1 screenshots).
+                    initialFilters: _sampleFilters(Uri.base.queryParameters['open']),
+                    openFilters: Uri.base.queryParameters['open'] == 'filters',
                   ),
                 ),
                 MoneyView(

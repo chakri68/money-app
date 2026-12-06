@@ -13,7 +13,12 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   exploration with the owner comes after.
 - **UI redesign in progress** (from `docs/design/philosophy.md`; tabs Overview · Activity ·
   Spaces · Review). Done: UI-1 foundations (`94728e5`, `bad8929`), UI-2 Overview and Activity
-  (`da8e9da`, `914f622`, `92fb0fd`). Next: UI-3 sheets (payment, add, Ask), Spaces, Review,
+  (`da8e9da`, `914f622`, `92fb0fd`), UI-3a surfaces and sheets (`30cdb6e`, `fd3948a`), UI-3b
+  Spaces, Review, Settings, first run (`ea38726`, `6b80855`). Small follow-ups from the UI-3b
+  re-review: privacy mode still shows rupees in `txn_sheet` ("₹X of ₹Y paid back", "₹X was more
+  than they owed"), group settle snack bars and payback result messages (route through
+  `inlineAmount`); first run at 2× on 360×640 hides the second fact below the fold; two long
+  finder lines in `reminders_test`. Next: UI-3 sheets (payment, add, Ask), Spaces, Review,
   Settings, shared `Surface` borders; then phone check with real data (shortcut icons at night,
   themed icon weight).
 - **T21 quick labels for any payment left as "Other"** (owner, 2026-12-06): the quick-label

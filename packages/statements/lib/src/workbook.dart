@@ -11,7 +11,10 @@ import 'biff.dart';
 import 'cfb.dart';
 import 'csv.dart';
 import 'grid.dart';
-import 'header.dart' show detectHeaderRow;
+import 'header.dart' show detectHeaderRow, suggestMapping;
+import 'mapping.dart' show BalanceConvention;
+import 'rows.dart' show readRows;
+import 'values.dart' show parseDateText;
 import 'html.dart';
 import 'xlsx.dart';
 
@@ -39,14 +42,17 @@ SniffedKind sniffStatement(List<int> bytes) {
 final class StatementFile {
   final Grid grid;
 
-  /// Which sheet was chosen, of how many (1 and 1 for CSV and HTML).
-  final int sheet, sheetCount;
+  /// Which sheet was read, of the workbook's [sheetNames] (one unnamed
+  /// sheet for CSV and HTML).
+  final int sheet;
+  final List<String> sheetNames;
 
   /// The workbook was password-protected (and opened with the password).
   final bool wasEncrypted;
 
-  const StatementFile(this.grid, {this.sheet = 0, this.sheetCount = 1, this.wasEncrypted = false});
+  const StatementFile(this.grid, {this.sheet = 0, this.sheetNames = const [''], this.wasEncrypted = false});
 
+  int get sheetCount => sheetNames.length;
   StatementFileKind get kind => grid.kind;
 }
 
@@ -54,12 +60,17 @@ final class StatementFile {
 bool needsPassword(List<int> bytes) => isCfb(bytes) && isEncryptedPackage(CompoundFile.parse(bytes));
 
 /// [bytes] read into a grid. [password] opens a protected `.xlsx`; it is
-/// used in memory only and never kept, logged or put in an error.
+/// used in memory only and never kept, logged or put in an error. Of a
+/// workbook, [sheet] (an index into [StatementFile.sheetNames]) is read
+/// when given ("Use another sheet" in the mapping screen), else the sheet
+/// whose first rows read the most statement rows; only that sheet is read
+/// in full.
 ///
 /// Throws [StatementException]: `passwordRequired` / `wrongPassword` /
-/// `unsupportedEncryption` for protected files, `unsupportedFormat` for
-/// Excel 5/95 or older and for PDF (F4i), `corrupt`, `tooLarge`.
-StatementFile readStatementFile(List<int> bytes, {String? password}) {
+/// `unsupportedEncryption` / `encryptionTooSlow` for protected files,
+/// `unsupportedFormat` for Excel 5/95 or older and for PDF (F4i),
+/// `noSuchSheet`, `corrupt`, `tooLarge`.
+StatementFile readStatementFile(List<int> bytes, {String? password, int? sheet}) {
   final b = bytes is Uint8List ? bytes : Uint8List.fromList(bytes);
   switch (sniffStatement(b)) {
     case SniffedKind.compound:
@@ -69,42 +80,67 @@ StatementFile readStatementFile(List<int> bytes, {String? password}) {
         final inner = decryptAgile(cf, password);
         // Inside is an ordinary `.xlsx` (or, rarely, a binary `.xlsb`: unsupported).
         if (!isZip(inner)) throw const StatementException(StatementError.unsupportedFormat);
-        final f = _pick(readXlsxSheets(inner));
-        return StatementFile(f.grid, sheet: f.sheet, sheetCount: f.sheetCount, wasEncrypted: true);
+        final book = XlsxBook(inner);
+        return _choose([for (final s in book.sheets) (s.$1, s.$3)], book.preview, book.read, sheet, encrypted: true);
       }
-      return _pick(readXlsSheets(cf));
+      final book = openXls(cf);
+      return _choose([for (final s in book.sheets) (s.$1, s.$3)], (i) => book.read(i, previewRows: previewRows), book.read, sheet);
     case SniffedKind.xlsx:
-      return _pick(readXlsxSheets(b));
+      final book = XlsxBook(b);
+      return _choose([for (final s in book.sheets) (s.$1, s.$3)], book.preview, book.read, sheet);
     case SniffedKind.html:
+      if (sheet != null && sheet != 0) throw const StatementException(StatementError.noSuchSheet);
       return StatementFile(readHtml(b));
     case SniffedKind.pdf:
       throw const StatementException(StatementError.unsupportedFormat);
     case SniffedKind.text:
+      if (sheet != null && sheet != 0) throw const StatementException(StatementError.noSuchSheet);
       return StatementFile(readCsv(b));
   }
 }
 
-/// Of a workbook's sheets, the one with the statement's table: the first
-/// visible sheet with a header row and dated rows under it, else the
-/// first hidden one with them, else the visible sheet with the most cells.
-StatementFile _pick(List<(Grid, bool visible)> sheets) {
+/// How many statement rows a sheet's first rows read: the rows a
+/// suggested mapping reads under its header, else its dated rows, else 0
+/// (F4b review I5: a summary sheet with one dated line loses to the
+/// transactions).
+int sheetScore(Grid preview) {
+  final h = detectHeaderRow(preview);
+  if (h == null) return 0;
+  final s = suggestMapping(preview, h, convention: BalanceConvention.held);
+  if (s != null) {
+    final n = readRows(preview, h, s.mapping).rows.length;
+    if (n > 0) return n;
+  }
+  var dated = 0;
+  for (var r = h + 1; r < preview.length; r++) {
+    if (preview.rows[r].any((c) => c is DateCell || (c is TextCell && parseDateText(c.text) != null))) dated++;
+  }
+  return dated;
+}
+
+/// The sheet to read: [requested], else the best-scoring preview
+/// (visible sheets first on ties, then the earlier one); read in full.
+StatementFile _choose(
+  List<(String name, bool visible)> sheets,
+  Grid Function(int) preview,
+  Grid Function(int) read,
+  int? requested, {
+  bool encrypted = false,
+}) {
   if (sheets.isEmpty) throw const StatementException(StatementError.corrupt);
-  int? found;
-  for (final visible in [true, false]) {
-    for (var i = 0; i < sheets.length && found == null; i++) {
-      if (sheets[i].$2 == visible && detectHeaderRow(sheets[i].$1) != null) found = i;
+  final names = [for (final s in sheets) s.$1];
+  if (requested != null) {
+    if (requested < 0 || requested >= sheets.length) throw const StatementException(StatementError.noSuchSheet);
+    return StatementFile(read(requested), sheet: requested, sheetNames: names, wasEncrypted: encrypted);
+  }
+  var best = 0;
+  (int, int) bestScore = (-1, -1);
+  for (var i = 0; i < sheets.length; i++) {
+    final score = (sheetScore(preview(i)), sheets[i].$2 ? 1 : 0);
+    if (score.$1 > bestScore.$1 || (score.$1 == bestScore.$1 && score.$2 > bestScore.$2)) {
+      best = i;
+      bestScore = score;
     }
   }
-  if (found == null) {
-    var most = -1;
-    for (var i = 0; i < sheets.length; i++) {
-      final n = sheets[i].$1.rows.fold(0, (s, r) => s + r.where((c) => !c.isEmpty).length);
-      if (sheets[i].$2 && n > most) {
-        most = n;
-        found = i;
-      }
-    }
-    found ??= 0;
-  }
-  return StatementFile(sheets[found].$1, sheet: found, sheetCount: sheets.length);
+  return StatementFile(read(best), sheet: best, sheetNames: names, wasEncrypted: encrypted);
 }

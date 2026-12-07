@@ -32,9 +32,6 @@ const _blockKey = [0x14, 0x6e, 0x0b, 0xe7, 0xab, 0xac, 0xd0, 0xd6];
 const _blockHmacKey = [0x5f, 0xb2, 0xad, 0x01, 0x0c, 0xb9, 0xe1, 0xf6];
 const _blockHmacValue = [0xa0, 0x67, 0x7f, 0x02, 0xb2, 0x2c, 0x84, 0x33];
 
-/// Most hash iterations accepted (Office uses 100,000).
-const maxSpinCount = 10000000;
-
 /// Whether a compound file is an encrypted OOXML package.
 bool isEncryptedPackage(CompoundFile cf) => cf.has('EncryptionInfo') && cf.has('EncryptedPackage');
 
@@ -119,12 +116,39 @@ _Info _parseInfo(Uint8List info) {
     throw _corrupt;
   }
   if (!haveKeyData || !havePassword) throw _unsupported; // e.g. certificate-only
-  if (out.spinCount < 0 || out.spinCount > maxSpinCount) throw _corrupt;
+  if (out.spinCount < 0) throw _corrupt;
+  if (out.spinCount > maxSpinCount) throw const StatementException(StatementError.encryptionTooSlow);
   for (final bits in [out.keyData.keyBits, out.pKeyBits]) {
     if (bits != 128 && bits != 192 && bits != 256) throw _unsupported;
   }
   if (out.keyData.blockSize != 16 || out.pBlockSize != 16) throw _unsupported;
+  _checkLengths(out);
   return out;
+}
+
+/// Every length a crafted `EncryptionInfo` could get wrong, checked before
+/// any of it is used, so a bad file is only ever `corrupt` (F4b review
+/// I2): the declared hash sizes equal the digests', salts are 1–64 bytes,
+/// each encrypted value is whole AES blocks and long enough for what is
+/// read from it, and the integrity check is present (a file without it,
+/// or with a zero hash size, could not be checked for tampering).
+void _checkLengths(_Info i) {
+  final kd = i.keyData;
+  final digest = kd.hash.convert(const []).bytes.length;
+  final pDigest = i.pHash!.convert(const []).bytes.length;
+  bool blocks(Uint8List? b, int atLeast) => b != null && b.length % 16 == 0 && b.length >= atLeast && b.isNotEmpty;
+  final ok = kd.hashSize == digest &&
+      i.pHashSize == pDigest &&
+      kd.salt.isNotEmpty &&
+      kd.salt.length <= 64 &&
+      i.pSalt!.isNotEmpty &&
+      i.pSalt!.length <= 64 &&
+      blocks(i.verifierInput, i.pSalt!.length) &&
+      blocks(i.verifierHash, i.pHashSize) &&
+      blocks(i.encryptedKey, i.keyData.keyBits ~/ 8) &&
+      blocks(i.encryptedHmacKey, kd.hashSize) &&
+      blocks(i.encryptedHmacValue, kd.hashSize);
+  if (!ok) throw _corrupt;
 }
 
 Uint8List _cat(List<int> a, List<int> b) => Uint8List(a.length + b.length)
@@ -161,8 +185,14 @@ Uint8List decryptAgile(CompoundFile cf, String password) {
   final package = cf.stream('EncryptedPackage') ?? (throw _corrupt);
   final h = info.pHash!;
 
-  // H0 = H(salt + password); Hn = H(iterator + Hn-1).
-  var hv = Uint8List.fromList(h.convert(_cat(info.pSalt!, utf16le(password))).bytes);
+  // H0 = H(salt + password); Hn = H(iterator + Hn-1). The byte copies of
+  // the password are zeroed after the first hash (best effort: the
+  // String itself cannot be cleared in Dart).
+  final pw = utf16le(password);
+  final salted = _cat(info.pSalt!, pw);
+  var hv = Uint8List.fromList(h.convert(salted).bytes);
+  pw.fillRange(0, pw.length, 0);
+  salted.fillRange(0, salted.length, 0);
   final buf = Uint8List(4 + hv.length);
   final bd = buf.buffer.asByteData();
   for (var i = 0; i < info.spinCount; i++) {
@@ -184,9 +214,10 @@ Uint8List decryptAgile(CompoundFile cf, String password) {
   if (!same) throw const StatementException(StatementError.wrongPassword);
   final secret = _fit(_aesCbcDecrypt(keyFor(_blockKey), iv, info.encryptedKey!), info.keyData.keyBits ~/ 8);
 
-  // The data-integrity HMAC over the whole EncryptedPackage stream.
+  // The data-integrity HMAC over the whole EncryptedPackage stream
+  // (required: checked present in _checkLengths).
   final kd = info.keyData;
-  if (info.encryptedHmacKey != null && info.encryptedHmacValue != null) {
+  {
     final iv1 = _fit(kd.hash.convert(_cat(kd.salt, _blockHmacKey)).bytes, kd.blockSize);
     final hmacKey = _fit(_aesCbcDecrypt(secret, iv1, info.encryptedHmacKey!), kd.hashSize);
     final iv2 = _fit(kd.hash.convert(_cat(kd.salt, _blockHmacValue)).bytes, kd.blockSize);

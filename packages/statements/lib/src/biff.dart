@@ -18,7 +18,7 @@ const _corrupt = StatementException(StatementError.corrupt);
 
 // Record types.
 const _bof = 0x0809, _eof = 0x000A, _filePass = 0x002F, _dateMode = 0x0022;
-const _format = 0x041E, _xf = 0x00E0, _boundSheet = 0x0085, _sst = 0x00FC, _continue = 0x003C;
+const _format = 0x041E, _xf = 0x00E0, _boundSheet = 0x0085, _sstRecord = 0x00FC, _continue = 0x003C;
 const _labelSst = 0x00FD, _label = 0x0204, _rString = 0x00D6, _number = 0x0203, _rk = 0x027E;
 const _mulRk = 0x00BD, _formula = 0x0006, _string = 0x0207, _boolErr = 0x0205;
 
@@ -152,105 +152,138 @@ double _rkValue(int rk) {
   return rk & 0x01 != 0 ? v / 100 : v;
 }
 
-/// The worksheets of a BIFF8 `Workbook` stream, as grids, with whether
-/// each is visible, in workbook order.
-List<(Grid, bool visible)> readBiffSheets(Uint8List wb) {
-  final it = _records(wb, 0).iterator;
-  if (!it.moveNext() || it.current.type != _bof) {
-    // BIFF2–4 BOF records have other type codes.
-    if (wb.length >= 2 && (wb[0] == 0x09 && (wb[1] == 0x00 || wb[1] == 0x02 || wb[1] == 0x04))) {
-      throw const StatementException(StatementError.unsupportedFormat);
-    }
-    throw _corrupt;
-  }
-  final version = _u16(it.current.data, 0);
-  if (version != 0x0600) throw const StatementException(StatementError.unsupportedFormat);
+/// Records between a FORMULA and the STRING holding its text result
+/// (shared formulas, arrays, data tables).
+const _shrFmla = 0x04BC, _array = 0x0221, _table = 0x0236;
 
-  var date1904 = false;
-  final formats = <int, String>{};
-  final xfFormat = <int>[];
-  final sheets = <(int offset, bool visible)>[];
-  List<Uint8List>? sstSegs;
-  var inSst = false;
-  while (it.moveNext()) {
-    final r = it.current;
-    if (r.type == _continue && inSst) {
-      sstSegs!.add(r.data);
-      continue;
-    }
-    inSst = false;
-    switch (r.type) {
-      case _eof:
-        break;
-      case _filePass:
-        throw const StatementException(StatementError.unsupportedEncryption);
-      case _dateMode:
-        date1904 = _u16(r.data, 0) == 1;
-      case _format:
-        formats[_u16(r.data, 0)] = _xlString(r.data, 2);
-      case _xf:
-        xfFormat.add(_u16(r.data, 2));
-      case _boundSheet:
-        final offset = _u32(r.data, 0);
-        final state = r.data.length > 4 ? r.data[4] & 0x03 : 0;
-        final type = r.data.length > 5 ? r.data[5] : 0;
-        if (type == 0) sheets.add((offset, state == 0));
-      case _sst:
-        sstSegs = [r.data];
-        inSst = true;
-    }
-    if (r.type == _eof) break;
-  }
-  final sst = sstSegs == null ? const <String>[] : _readSst(sstSegs);
+/// An opened BIFF8 workbook: the globals read once (formats, shared
+/// strings, the sheet list), each sheet parsed on demand, a preview of
+/// its first rows for choosing or the whole of the chosen one.
+final class BiffBook {
+  final Uint8List _wb;
+  final bool _date1904;
+  final Map<int, String> _formats;
+  final List<int> _xfFormat;
+  final List<String> _sst;
+  final List<(String name, int offset, bool visible)> sheets;
 
-  bool isDate(int ixfe) {
-    if (ixfe < 0 || ixfe >= xfFormat.length) return false;
-    final id = xfFormat[ixfe];
-    return isDateFormat(id, formats[id]);
+  BiffBook._(this._wb, this._date1904, this._formats, this._xfFormat, this._sst, this.sheets);
+
+  /// Throws [StatementException]: `unsupportedFormat` (BIFF5 or older),
+  /// `unsupportedEncryption` (FILEPASS), `corrupt`, `tooLarge`.
+  factory BiffBook(Uint8List wb) {
+    final it = _records(wb, 0).iterator;
+    if (!it.moveNext() || it.current.type != _bof) {
+      // BIFF2–4 BOF records have other type codes.
+      if (wb.length >= 2 && (wb[0] == 0x09 && (wb[1] == 0x00 || wb[1] == 0x02 || wb[1] == 0x04))) {
+        throw const StatementException(StatementError.unsupportedFormat);
+      }
+      throw _corrupt;
+    }
+    final version = _u16(it.current.data, 0);
+    if (version != 0x0600) throw const StatementException(StatementError.unsupportedFormat);
+
+    var date1904 = false;
+    final formats = <int, String>{};
+    final xfFormat = <int>[];
+    final sheets = <(String, int, bool)>[];
+    List<Uint8List>? sstSegs;
+    var inSst = false;
+    while (it.moveNext()) {
+      final r = it.current;
+      if (r.type == _continue && inSst) {
+        sstSegs!.add(r.data);
+        continue;
+      }
+      inSst = false;
+      switch (r.type) {
+        case _eof:
+          break;
+        case _filePass:
+          throw const StatementException(StatementError.unsupportedEncryption);
+        case _dateMode:
+          date1904 = _u16(r.data, 0) == 1;
+        case _format:
+          formats[_u16(r.data, 0)] = _xlString(r.data, 2);
+        case _xf:
+          xfFormat.add(_u16(r.data, 2));
+        case _boundSheet:
+          final offset = _u32(r.data, 0);
+          final state = r.data.length > 4 ? r.data[4] & 0x03 : 0;
+          final type = r.data.length > 5 ? r.data[5] : 0;
+          var name = '';
+          if (r.data.length > 7) {
+            final cch = r.data[6];
+            name = _chars(r.data, 8, cch, r.data[7] & 0x01 != 0).$1;
+          }
+          if (type == 0) sheets.add((name, offset, state == 0));
+        case _sstRecord:
+          sstSegs = [r.data];
+          inSst = true;
+      }
+      if (r.type == _eof) break;
+    }
+    final sst = sstSegs == null ? const <String>[] : _readSst(sstSegs);
+    return BiffBook._(wb, date1904, formats, xfFormat, sst, sheets);
   }
 
-  Cell numberCell(double v, int ixfe) {
-    if (isDate(ixfe)) {
-      final d = dayFromSerial(v, date1904: date1904);
+  bool _isDate(int ixfe) {
+    if (ixfe < 0 || ixfe >= _xfFormat.length) return false;
+    final id = _xfFormat[ixfe];
+    return isDateFormat(id, _formats[id]);
+  }
+
+  Cell _numberCell(double v, int ixfe) {
+    if (_isDate(ixfe)) {
+      final d = dayFromSerial(v, date1904: _date1904);
       if (d != null) return DateCell(d.year, d.month, d.day);
     }
     return NumberCell(v == v.truncateToDouble() && v.abs() < 1e15 ? v.toInt() : v);
   }
 
-  final out = <(Grid, bool)>[];
-  for (final (offset, visible) in sheets) {
-    if (offset >= wb.length) throw _corrupt;
+  /// Sheet [i]'s cells; with [previewRows], only the rows above it.
+  Grid read(int i, {int? previewRows}) {
+    final offset = sheets[i].$2;
+    if (offset >= _wb.length) throw _corrupt;
     final b = GridBuilder();
-    final rs = _records(wb, offset).iterator;
+    void set(int row, int col, Cell c) {
+      if (previewRows == null || row < previewRows) b.set(row, col, c);
+    }
+
+    final rs = _records(_wb, offset).iterator;
     if (!rs.moveNext() || rs.current.type != _bof) throw _corrupt;
     (int, int)? pendingString; // a FORMULA whose string result follows
     while (rs.moveNext()) {
       final r = rs.current;
       final d = r.data;
       if (r.type == _eof) break;
-      if (pendingString != null && r.type == _string) {
-        b.set(pendingString.$1, pendingString.$2, TextCell(_xlString(d, 0)));
+      if (pendingString != null) {
+        if (r.type == _string) {
+          set(pendingString.$1, pendingString.$2, TextCell(_xlString(d, 0)));
+          pendingString = null;
+          continue;
+        }
+        // Shared-formula, array and table records may sit in between.
+        if (r.type == _shrFmla || r.type == _array || r.type == _table) continue;
         pendingString = null;
-        continue;
       }
-      pendingString = null;
       switch (r.type) {
         case _labelSst:
-          final i = _u32(d, 6);
-          if (i >= sst.length) throw _corrupt;
-          b.set(_u16(d, 0), _u16(d, 2), TextCell(sst[i]));
+          final k = _u32(d, 6);
+          if (k >= _sst.length) throw _corrupt;
+          set(_u16(d, 0), _u16(d, 2), TextCell(_sst[k]));
         case _label || _rString:
-          b.set(_u16(d, 0), _u16(d, 2), TextCell(_xlString(d, 6)));
+          set(_u16(d, 0), _u16(d, 2), TextCell(_xlString(d, 6)));
         case _number:
           if (d.length < 14) throw _corrupt;
-          b.set(_u16(d, 0), _u16(d, 2), numberCell(ByteData.sublistView(d).getFloat64(6, Endian.little), _u16(d, 4)));
+          set(_u16(d, 0), _u16(d, 2), _numberCell(ByteData.sublistView(d).getFloat64(6, Endian.little), _u16(d, 4)));
         case _rk:
-          b.set(_u16(d, 0), _u16(d, 2), numberCell(_rkValue(_u32(d, 6)), _u16(d, 4)));
+          set(_u16(d, 0), _u16(d, 2), _numberCell(_rkValue(_u32(d, 6)), _u16(d, 4)));
         case _mulRk:
           final row = _u16(d, 0), first = _u16(d, 2);
           final n = (d.length - 6) ~/ 6;
           for (var k = 0; k < n; k++) {
-            b.set(row, first + k, numberCell(_rkValue(_u32(d, 4 + 6 * k + 2)), _u16(d, 4 + 6 * k)));
+            set(row, first + k, _numberCell(_rkValue(_u32(d, 4 + 6 * k + 2)), _u16(d, 4 + 6 * k)));
           }
         case _formula:
           if (d.length < 14) throw _corrupt;
@@ -260,27 +293,40 @@ List<(Grid, bool visible)> readBiffSheets(Uint8List wb) {
               case 0:
                 pendingString = (row, col);
               case 1:
-                b.set(row, col, TextCell(d[8] != 0 ? 'TRUE' : 'FALSE'));
+                set(row, col, TextCell(d[8] != 0 ? 'TRUE' : 'FALSE'));
             }
           } else {
-            b.set(row, col, numberCell(ByteData.sublistView(d).getFloat64(6, Endian.little), _u16(d, 4)));
+            set(row, col, _numberCell(ByteData.sublistView(d).getFloat64(6, Endian.little), _u16(d, 4)));
           }
         case _boolErr:
-          if (d.length >= 8 && d[7] == 0) b.set(_u16(d, 0), _u16(d, 2), TextCell(d[6] != 0 ? 'TRUE' : 'FALSE'));
+          if (d.length >= 8 && d[7] == 0) set(_u16(d, 0), _u16(d, 2), TextCell(d[6] != 0 ? 'TRUE' : 'FALSE'));
       }
     }
-    out.add((b.build(StatementFileKind.xls, date1904: date1904), visible));
+    return b.build(StatementFileKind.xls, date1904: _date1904);
   }
-  return out;
 }
 
-/// A compound file's workbook sheets: `Workbook` (BIFF8). A `Book`
-/// stream alone is Excel 5/95 (BIFF5): unsupported.
-List<(Grid, bool visible)> readXlsSheets(CompoundFile cf) {
+/// Every worksheet of a BIFF8 `Workbook` stream read in full, with
+/// whether each is visible (tests and tools; the app reads one sheet
+/// through [BiffBook]).
+List<(Grid, bool visible)> readBiffSheets(Uint8List wb) {
+  final book = BiffBook(wb);
+  return [for (var i = 0; i < book.sheets.length; i++) (book.read(i), book.sheets[i].$3)];
+}
+
+/// A compound file's workbook (`Workbook`, BIFF8). A `Book` stream alone
+/// is Excel 5/95 (BIFF5): unsupported.
+BiffBook openXls(CompoundFile cf) {
   final wb = cf.stream('Workbook');
   if (wb == null) {
     if (cf.has('Book')) throw const StatementException(StatementError.unsupportedFormat);
     throw _corrupt;
   }
-  return readBiffSheets(wb);
+  return BiffBook(wb);
+}
+
+/// Every worksheet of a compound file's workbook, read in full.
+List<(Grid, bool visible)> readXlsSheets(CompoundFile cf) {
+  final book = openXls(cf);
+  return [for (var i = 0; i < book.sheets.length; i++) (book.read(i), book.sheets[i].$3)];
 }

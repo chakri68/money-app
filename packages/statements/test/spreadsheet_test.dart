@@ -228,10 +228,12 @@ void main() {
           throwsError(StatementError.unsupportedEncryption));
     });
 
-    test('the agile spin count is bounded', () {
+    test('the agile spin count is bounded, with its own error past the cap', () {
       final enc = agileEncrypt(plain, password, spinCount: 10);
       expect(keysOf(enc, password: password), csvKeys);
-      expect(maxSpinCount, greaterThanOrEqualTo(100000));
+      expect(maxSpinCount, 1000000);
+      final slow = agileEncrypt(plain, password, spinCount: maxSpinCount + 1, fakeSpin: true);
+      expect(() => readStatementFile(slow, password: password), throwsError(StatementError.encryptionTooSlow));
     });
   });
 
@@ -266,9 +268,10 @@ void main() {
         if (sig == 0x02014b50) d.setUint32(i + 24, 10, Endian.little);
         if (sig == 0x04034b50) d.setUint32(i + 22, 10, Endian.little);
       }
+      // Inflating stops one byte past the declared size: a lie is corrupt
+      // at once, never inflated in full (F4b review I3).
       final z = ZipReader(lying, budget: 1024 * 1024);
-      expect(() => z.read('xl/worksheets/sheet1.xml'), throwsError(StatementError.tooLarge));
-      // Under the cap but not the size declared: damaged.
+      expect(() => z.read('xl/worksheets/sheet1.xml'), throwsError(StatementError.corrupt));
       expect(() => ZipReader(lying).read('xl/worksheets/sheet1.xml'), throwsError(StatementError.corrupt));
     });
 
@@ -276,25 +279,40 @@ void main() {
       expect(() => readStatementFile(buildXlsx([XSheet('S', monthRows())], doctype: true)), throwsError(StatementError.corrupt));
     });
 
-    test('row, column and cell caps', () {
-      final far = buildXlsx([
+    test('row, column and cell caps; a stray far cell does not refuse the file', () {
+      // A stray value far below: kept, the empty run between collapsed.
+      final far = readStatementFile(buildXlsx([
         XSheet('S', [
-          ['x'],
+          ...monthRows(),
           ...List.filled(maxRows + 1, const <Object?>[]),
-          ['too far'],
+          ['stray'],
         ]),
-      ]);
-      expect(() => readStatementFile(far), throwsError(StatementError.tooLarge));
-      final wide = buildXlsx([
-        XSheet('S', [List<Object?>.generate(maxColumns + 2, (i) => i == maxColumns + 1 ? 'x' : null)]),
-      ]);
-      expect(() => readStatementFile(wide), throwsError(StatementError.tooLarge));
+      ])).grid;
+      expect(far.length, lessThan(100));
+      expect(far.rows.last.single.text, 'stray');
+      // A stray value far to the right: dropped and counted.
+      final wide = readStatementFile(buildXlsx([
+        XSheet('S', [
+          ...monthRows(),
+          List<Object?>.generate(maxColumns + 2, (i) => i == maxColumns + 1 ? 'x' : null),
+        ]),
+      ])).grid;
+      expect(wide.droppedCells, 1);
+      expect(keysOf(buildXlsx([XSheet('S', [...monthRows(), List<Object?>.generate(maxColumns + 2, (i) => i == maxColumns + 1 ? 'x' : null)])])), csvKeys);
+      // Too many rows holding something, too many cells.
+      final rows = GridBuilder(maxRowCount: 2);
+      rows
+        ..set(0, 0, const TextCell('a'))
+        ..set(5, 0, const TextCell('b'));
+      expect(() => rows.set(9, 0, const TextCell('c')), throwsError(StatementError.tooLarge));
       final b = GridBuilder(maxCellCount: 3);
       b
         ..set(0, 0, const TextCell('a'))
         ..set(0, 1, const TextCell('b'))
         ..set(1, 0, const TextCell('c'));
       expect(() => b.set(1, 1, const TextCell('d')), throwsError(StatementError.tooLarge));
+      expect(maxCells, 600000);
+      expect(maxUncompressedBytes, 32 * 1024 * 1024);
     });
   });
 

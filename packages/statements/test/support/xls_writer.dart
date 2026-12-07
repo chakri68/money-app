@@ -122,6 +122,7 @@ Uint8List buildBiff8(
   bool sstSwitchWidth = false,
   bool filePass = false,
   int version = 0x0600,
+  bool sharedFormula = false,
 }) {
   final strings = <String>[];
   final index = <String, int>{};
@@ -196,6 +197,8 @@ Uint8List buildBiff8(
             recs.add(_record(0x027E, [...head.take(), 2, 0, ...(_W()..u32(_rk(serialOf(day, date1904: date1904))!)).take()]));
           case FormulaText(:final value):
             recs.add(_record(0x0006, [...head.take(), 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF, 0, 0, 0, 0, 0, 0, 0, 0]));
+            // Excel writes SHRFMLA between a shared formula and its STRING.
+            if (sharedFormula) recs.add(_record(0x04BC, List.filled(10, 0)));
             recs.add(_record(0x0207, _xlString(value)));
         }
         c++;
@@ -230,8 +233,14 @@ Uint8List buildBiff8(
 
 /// A `.xls` file: a compound file with the workbook stream (`Book` for
 /// BIFF5).
-Uint8List buildXls(List<XSheet> sheets, {bool date1904 = false, int sstMaxPayload = 8224, bool sstSwitchWidth = false, bool filePass = false, bool biff5 = false}) {
+Uint8List buildXls(List<XSheet> sheets,
+    {bool date1904 = false, int sstMaxPayload = 8224, bool sstSwitchWidth = false, bool filePass = false, bool biff5 = false, bool sharedFormula = false}) {
   final wb = buildBiff8(sheets,
-      date1904: date1904, sstMaxPayload: sstMaxPayload, sstSwitchWidth: sstSwitchWidth, filePass: filePass, version: biff5 ? 0x0500 : 0x0600);
+      date1904: date1904,
+      sstMaxPayload: sstMaxPayload,
+      sstSwitchWidth: sstSwitchWidth,
+      filePass: filePass,
+      version: biff5 ? 0x0500 : 0x0600,
+      sharedFormula: sharedFormula);
   return buildCfb({biff5 ? 'Book' : 'Workbook': wb});
 }

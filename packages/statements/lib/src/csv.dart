@@ -221,11 +221,18 @@ List<List<String>> parseDelimited(String text, String delimiter, {int? maxRowsTo
 }
 
 /// A CSV or TSV statement's bytes as a [Grid] of text cells: encoding and
-/// delimiter found as above. Throws only [StatementException] (`tooLarge`).
+/// delimiter found as above. Throws only [StatementException] (`tooLarge`:
+/// past the row, column or [maxCells] caps).
 Grid readCsv(List<int> bytes, {String? delimiter}) {
   final text = decodeStatementText(bytes);
   final d = delimiter ?? sniffDelimiter(text);
   final rows = parseDelimited(text, d);
+  var cells = 0;
+  for (final r in rows) {
+    for (final f in r) {
+      if (f.isNotEmpty && ++cells > maxCells) throw const StatementException(StatementError.tooLarge);
+    }
+  }
   return Grid(StatementFileKind.csv, [
     for (final r in rows) [for (final f in r) TextCell(f)],
   ]);

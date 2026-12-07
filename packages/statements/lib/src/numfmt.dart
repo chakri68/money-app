@@ -2,10 +2,12 @@
 /// format is a date serial (XLS `XF`/`FORMAT`, XLSX `styles.xml`).
 library;
 
-/// Built-in format ids that are dates: 14–22 and 45–47, and the East Asian
-/// date ids 27–36 and 50–58.
+/// Built-in format ids that show a date: 14–17 (dates) and 22 (date and
+/// time), and the East Asian date ids 27–31, 36 and 50–54. The time-only
+/// ids (18–21, 45–47, and East Asian 32–35, 55–58) are not dates: a time
+/// shown alone says nothing about the day.
 bool _builtinDate(int id) =>
-    (id >= 14 && id <= 22) || (id >= 45 && id <= 47) || (id >= 27 && id <= 36) || (id >= 50 && id <= 58);
+    (id >= 14 && id <= 17) || id == 22 || (id >= 27 && id <= 31) || id == 36 || (id >= 50 && id <= 54);
 
 final _quoted = RegExp(r'"[^"]*"');
 final _escaped = RegExp(r'\\.');

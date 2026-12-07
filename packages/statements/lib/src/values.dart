@@ -285,18 +285,36 @@ Day? dayFromSerial(num serial, {bool date1904 = false}) {
   return Day.of(d.year, d.month, d.day);
 }
 
-/// A bare number taken as a date serial only within 1980–2099: in a date
-/// column a number outside that is an amount (a footer's total), not a
-/// statement day. Date-styled cells are [DateCell]s and need no guess.
+/// A bare number taken as a date serial: within 1980–2099 only.
 Day? _plausibleSerial(Day? d) => d != null && d.year >= 1980 && d.year < 2100 ? d : null;
 
-/// Any cell as a day: a [DateCell] as is, a [NumberCell] as a serial
-/// (1980–2099 only), text by [parseDateText].
-Day? readDate(Cell c, {DateOrder order = DateOrder.dayFirst, bool date1904 = false, Region? region}) => switch (c) {
+/// Any cell as a day: a [DateCell] as is, text by [parseDateText], and a
+/// bare [NumberCell] as a serial (1980–2099) only when [serials]: the
+/// caller has seen that its whole column holds bare numbers, with no date
+/// cell and no written date (`bareSerialColumn`). Otherwise a number in a
+/// date column is an amount (a footer's total), never a date (F4b review
+/// I4).
+Day? readDate(Cell c, {DateOrder order = DateOrder.dayFirst, bool date1904 = false, Region? region, bool serials = false}) =>
+    switch (c) {
       DateCell(:final year, :final month, :final day) => Day.of(year, month, day),
-      NumberCell(:final value) => _plausibleSerial(dayFromSerial(value, date1904: date1904)),
+      NumberCell(:final value) => serials ? _plausibleSerial(dayFromSerial(value, date1904: date1904)) : null,
       TextCell() => parseDateText(c.text, order: order, region: region),
     };
+
+/// Whether [cells] (a date column under its header) hold dates only as
+/// bare numbers: some numbers, no date cell and no written date. Labels
+/// ("Total") and blanks do not count either way.
+bool bareSerialColumn(Iterable<Cell> cells) {
+  var numbers = false;
+  for (final c in cells) {
+    if (c is DateCell) return false;
+    if (c is NumberCell) numbers = true;
+    if (c is TextCell && !c.isEmpty && (parseDateText(c.text) != null || parseDateText(c.text, order: DateOrder.monthFirst) != null)) {
+      return false;
+    }
+  }
+  return numbers;
+}
 
 /// The order of a date column from all its cells: a first part over 12
 /// means day first, a second part over 12 means month first, else

@@ -6,7 +6,7 @@ library;
 import 'package:money_ingestion/money_ingestion.dart' show Direction, Region, india;
 
 import 'grid.dart';
-import 'header.dart' show moneyRolesFromHeaders;
+import 'header.dart' show isHeaderRow, moneyRolesFromHeaders;
 import 'mapping.dart';
 import 'values.dart';
 
@@ -204,6 +204,14 @@ StatementTable readRows(Grid grid, int headerRow, StatementMapping mapping, {Reg
   final drCrCol = mapping.columnOf(ColumnRole.drCr);
   final moneyCols = [?outCol, ?inCol, ?amtCol];
   final header = headerRow < grid.length ? normalizedCells(grid.rows[headerRow]) : const <String>[];
+  Iterable<Cell> column(int c) sync* {
+    for (var i = headerRow + 1; i < grid.length; i++) {
+      yield grid.cell(i, c);
+    }
+  }
+
+  final dateSerials = bareSerialColumn(column(dateCol));
+  final valueSerials = valueCol != null && bareSerialColumn(column(valueCol));
 
   final rows = <StatementRow>[];
   final issues = <RowIssue>[];
@@ -294,7 +302,7 @@ StatementTable readRows(Grid grid, int headerRow, StatementMapping mapping, {Reg
       continue;
     }
     final dateCell = grid.cell(line, dateCol);
-    var day = readDate(dateCell, order: mapping.dateOrder, date1904: grid.date1904, region: r);
+    var day = readDate(dateCell, order: mapping.dateOrder, date1904: grid.date1904, region: r, serials: dateSerials);
     final narration = narrationAt(line);
     final amounted = hasAmount(line);
 
@@ -464,7 +472,7 @@ StatementTable readRows(Grid grid, int headerRow, StatementMapping mapping, {Reg
       if (t.isNotEmpty) ref = t;
     }
     Day? valueDay;
-    if (valueCol != null) valueDay = readDate(grid.cell(line, valueCol), order: mapping.dateOrder, date1904: grid.date1904, region: r);
+    if (valueCol != null) valueDay = readDate(grid.cell(line, valueCol), order: mapping.dateOrder, date1904: grid.date1904, region: r, serials: valueSerials);
     rows.add(StatementRow(
       line: line,
       day: day,
@@ -515,7 +523,11 @@ StatementTable readRows(Grid grid, int headerRow, StatementMapping mapping, {Reg
     continuationLines: continuation,
     repeatedHeaders: repeated,
     bareSignRows: bareSigns,
-    moneyFromHeaders: headerRow < grid.length && moneyRolesFromHeaders(grid.rows[headerRow], mapping, region: r),
+    // Only a real header row counts: one a caller picks that fails the
+    // detection rule (a money-word row above the table) never makes the
+    // columns "from the headers" (F4a re-review 3).
+    moneyFromHeaders:
+        headerRow < grid.length && isHeaderRow(grid, headerRow) && moneyRolesFromHeaders(grid.rows[headerRow], mapping, region: r),
     issues: issues,
     endLine: end,
   );

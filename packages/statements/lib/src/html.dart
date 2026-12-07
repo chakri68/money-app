@@ -36,22 +36,73 @@ String decodeEntities(String s) => s.replaceAllMapped(_entity, (m) {
       return _named[e.toLowerCase()] ?? m.group(0)!;
     });
 
-final _tag = RegExp(r'<(/?)([a-zA-Z][a-zA-Z0-9:]*)([^>]*)>|<!--[\s\S]*?-->|<![^>]*>');
-final _colspan = RegExp(r'''colspan\s*=\s*["']?\s*([0-9]+)''', caseSensitive: false);
+final _tagName = RegExp(r'^(/?)([a-zA-Z][a-zA-Z0-9:]*)');
+final _colspan = RegExp(r"""colspan\s*=\s*["']?\s*([0-9]+)""", caseSensitive: false);
+final _rowspan = RegExp(r"""rowspan\s*=\s*["']?\s*([0-9]+)""", caseSensitive: false);
 final _space = RegExp(r'\s+');
 
+/// A tag found by [_tags]: its name (lower case), whether it closes, its
+/// attribute text, and where it starts and ends in the text.
+typedef _Tag = ({String name, bool closing, String attrs, int start, int end});
+
+/// The tags of [text], scanned by hand in one pass (F4b review: a regex
+/// with a lazy comment alternative goes quadratic on many unterminated
+/// `<!--`). A comment runs to its `-->` (or the end); `<!…>` and `<?…>`
+/// are skipped; a `<` with no `>` after it ends the scan (the rest is
+/// text).
+Iterable<_Tag> _tags(String text) sync* {
+  var i = 0;
+  final n = text.length;
+  while (i < n) {
+    final lt = text.indexOf('<', i);
+    if (lt < 0) return;
+    if (text.startsWith('<!--', lt)) {
+      final close = text.indexOf('-->', lt + 4);
+      if (close < 0) return;
+      yield (name: '', closing: false, attrs: '', start: lt, end: close + 3);
+      i = close + 3;
+      continue;
+    }
+    final gt = text.indexOf('>', lt + 1);
+    if (gt < 0) return;
+    final inner = text.substring(lt + 1, gt);
+    final m = _tagName.firstMatch(inner);
+    if (m == null) {
+      // `<!DOCTYPE …>`, `<?xml …?>`: skipped. A stray `<` in text: kept as
+      // text (the next tag's scan starts after it).
+      if (inner.startsWith('!') || inner.startsWith('?')) {
+        yield (name: '', closing: false, attrs: '', start: lt, end: gt + 1);
+        i = gt + 1;
+      } else {
+        i = lt + 1;
+      }
+      continue;
+    }
+    yield (name: m.group(2)!.toLowerCase(), closing: m.group(1) == '/', attrs: inner.substring(m.end), start: lt, end: gt + 1);
+    i = gt + 1;
+  }
+}
+
+int _span(RegExp re, String attrs, int max) {
+  final v = int.tryParse(re.firstMatch(attrs)?.group(1) ?? '1') ?? 1;
+  return v < 1 ? 1 : (v > max ? max : v);
+}
+
 final class _Table {
-  final rows = <List<(String, int)>>[];
+  final rows = <List<(String, int colspan, int rowspan)>>[];
   // The row and cell being read in this table.
-  List<(String, int)>? row;
+  List<(String, int, int)>? row;
   StringBuffer? cell;
-  var span = 1;
+  var colspan = 1, rowspan = 1;
 }
 
 /// The HTML in [bytes] as a [Grid]: the table with the most rows. A table
 /// inside a table's cell is its own table; the outer cell's text goes on
-/// after it. Throws [StatementException] (`corrupt`) when there is no
-/// table, `tooLarge` past the caps.
+/// after it. Cells are placed by the HTML table algorithm: a `colspan` or
+/// `rowspan` reserves the slots it covers (left empty: a value is never
+/// copied), so the cells after it stay in their own columns (F4b review
+/// I1). Throws [StatementException] (`corrupt`) when there is no table,
+/// `tooLarge` past the caps.
 Grid readHtml(List<int> bytes) {
   final text = decodeStatementText(bytes);
   final tables = <_Table>[];
@@ -63,7 +114,7 @@ Grid readHtml(List<int> bytes) {
   void endCell(_Table t) {
     final cell = t.cell;
     if (cell != null) {
-      (t.row ??= []).add((collapseHtml(cell.toString()), t.span));
+      (t.row ??= []).add((collapseHtml(cell.toString()), t.colspan, t.rowspan));
       if (++cells > maxCells) throw const StatementException(StatementError.tooLarge);
     }
     t.cell = null;
@@ -79,21 +130,21 @@ Grid readHtml(List<int> bytes) {
     t.row = null;
   }
 
-  for (final m in _tag.allMatches(text)) {
-    final between = text.substring(pos, m.start);
-    pos = m.end;
+  for (final tag in _tags(text)) {
+    final between = text.substring(pos, tag.start);
+    pos = tag.end;
     if (skipUntil.isNotEmpty) {
-      if (m.group(1) == '/' && m.group(2)?.toLowerCase() == skipUntil) skipUntil = '';
+      if (tag.closing && tag.name == skipUntil) skipUntil = '';
       continue;
     }
     final top = stack.isEmpty ? null : stack.last;
     top?.cell?.write(between);
-    final name = m.group(2)?.toLowerCase();
-    if (name == null) continue; // a comment or declaration
-    final closing = m.group(1) == '/';
+    final name = tag.name;
+    if (name.isEmpty) continue; // a comment or declaration
+    final closing = tag.closing;
     switch (name) {
       case 'script' || 'style':
-        if (!closing && !(m.group(3) ?? '').trimRight().endsWith('/')) skipUntil = name;
+        if (!closing && !tag.attrs.trimRight().endsWith('/')) skipUntil = name;
       case 'table':
         if (closing) {
           if (top != null) {
@@ -115,8 +166,8 @@ Grid readHtml(List<int> bytes) {
           endCell(top);
           if (!closing) {
             top.cell = StringBuffer();
-            final span = int.tryParse(_colspan.firstMatch(m.group(3) ?? '')?.group(1) ?? '1') ?? 1;
-            top.span = span < 1 ? 1 : (span > maxColumns ? maxColumns : span);
+            top.colspan = _span(_colspan, tag.attrs, maxColumns);
+            top.rowspan = _span(_rowspan, tag.attrs, maxRows);
           }
         }
       case 'br' || 'p' || 'div':
@@ -134,22 +185,41 @@ Grid readHtml(List<int> bytes) {
     if (t.rows.length > best.rows.length) best = t;
   }
   final b = GridBuilder();
+  // Rows each column is still covered for by a rowspan from above.
+  final covered = <int, int>{};
   for (var r = 0; r < best.rows.length; r++) {
     var c = 0;
-    for (final (text, span) in best.rows[r]) {
+    bool taken(int col) => (covered[col] ?? 0) > 0;
+    for (final (text, colspan, rowspan) in best.rows[r]) {
+      while (taken(c)) {
+        c++;
+      }
       b.set(r, c, TextCell(text));
-      c += span;
-      if (c > maxColumns) throw const StatementException(StatementError.tooLarge);
+      for (var k = 0; k < colspan; k++) {
+        // Slots this cell covers in the rows below.
+        if (rowspan > 1) covered[c + k] = rowspan;
+      }
+      c += colspan;
+    }
+    // One row of each rowspan used up.
+    for (final col in covered.keys.toList()) {
+      final left = covered[col]! - 1;
+      if (left <= 0) {
+        covered.remove(col);
+      } else {
+        covered[col] = left;
+      }
     }
   }
   // Keep blank rows: header detection skips them like a CSV's.
   final g = b.build(StatementFileKind.html);
   if (g.length < best.rows.length) {
-    return Grid(StatementFileKind.html, [...g.rows, for (var i = g.length; i < best.rows.length; i++) const <Cell>[]]);
+    return Grid(StatementFileKind.html, [...g.rows, for (var i = g.length; i < best.rows.length; i++) const <Cell>[]],
+        droppedCells: g.droppedCells);
   }
   return g;
 }
 
 /// A cell's HTML as text: tags already split off, entities decoded,
 /// whitespace (and non-breaking spaces) collapsed.
-String collapseHtml(String s) => decodeEntities(s.replaceAll(RegExp(r'<[^>]*>'), ' ')).replaceAll(' ', ' ').replaceAll(_space, ' ').trim();
+String collapseHtml(String s) => decodeEntities(s).replaceAll('\u00A0', ' ').replaceAll(_space, ' ').trim();

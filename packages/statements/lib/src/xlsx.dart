@@ -9,7 +9,8 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:archive/archive.dart' show Inflate, InputMemoryStream, OutputMemoryStream, InputStream;
+import 'package:archive/archive.dart'
+    show Inflate, InputMemoryStream, OutputMemoryStream, InputStream, getCrc32;
 import 'package:xml/xml_events.dart';
 
 import 'csv.dart' show decodeStatementText;
@@ -21,7 +22,12 @@ const _corrupt = StatementException(StatementError.corrupt);
 const _tooLarge = StatementException(StatementError.tooLarge);
 
 /// The `PK\x03\x04` zip signature.
-bool isZip(List<int> b) => b.length >= 4 && b[0] == 0x50 && b[1] == 0x4B && b[2] == 0x03 && b[3] == 0x04;
+bool isZip(List<int> b) =>
+    b.length >= 4 &&
+    b[0] == 0x50 &&
+    b[1] == 0x4B &&
+    b[2] == 0x03 &&
+    b[3] == 0x04;
 
 final class _CapReached implements Exception {
   const _CapReached();
@@ -62,8 +68,15 @@ final class _CappedOutput extends OutputMemoryStream {
 }
 
 final class _ZipEntry {
-  final int method, compressedSize, size, localOffset, flags;
-  const _ZipEntry(this.method, this.compressedSize, this.size, this.localOffset, this.flags);
+  final int method, compressedSize, size, localOffset, flags, crc;
+  const _ZipEntry(
+    this.method,
+    this.compressedSize,
+    this.size,
+    this.localOffset,
+    this.flags,
+    this.crc,
+  );
 }
 
 /// A zip read from its central directory; entries inflate on demand, all
@@ -72,6 +85,10 @@ final class ZipReader {
   final Uint8List _b;
   final Map<String, _ZipEntry> _entries;
   int _budget;
+
+  /// Bytes inflated so far, failed attempts included (how much work a
+  /// file made us do; a size that lies stops one byte past its claim).
+  int inflatedBytes = 0;
 
   ZipReader._(this._b, this._entries, this._budget);
 
@@ -97,9 +114,11 @@ final class ZipReader {
     var p = cdOffset;
     var claimed = 0;
     for (var k = 0; k < count; k++) {
-      if (p + 46 > b.length || d.getUint32(p, Endian.little) != 0x02014b50) throw _corrupt;
+      if (p + 46 > b.length || d.getUint32(p, Endian.little) != 0x02014b50)
+        throw _corrupt;
       final flags = d.getUint16(p + 8, Endian.little);
       final method = d.getUint16(p + 10, Endian.little);
+      final crc = d.getUint32(p + 16, Endian.little);
       final compressed = d.getUint32(p + 20, Endian.little);
       final size = d.getUint32(p + 24, Endian.little);
       final nameLen = d.getUint16(p + 28, Endian.little);
@@ -109,10 +128,13 @@ final class ZipReader {
       if (p + 46 + nameLen > b.length) throw _corrupt;
       // Zip64 sizes (0xFFFFFFFF) are far past any statement.
       if (compressed == 0xFFFFFFFF || size == 0xFFFFFFFF) throw _tooLarge;
-      final name = utf8.decode(Uint8List.sublistView(b, p + 46, p + 46 + nameLen), allowMalformed: true);
+      final name = utf8.decode(
+        Uint8List.sublistView(b, p + 46, p + 46 + nameLen),
+        allowMalformed: true,
+      );
       claimed += size;
       if (claimed > budget) throw _tooLarge;
-      entries[name] = _ZipEntry(method, compressed, size, local, flags);
+      entries[name] = _ZipEntry(method, compressed, size, local, flags, crc);
       p += 46 + nameLen + extraLen + commentLen;
     }
     return ZipReader._(b, entries, budget);
@@ -121,38 +143,97 @@ final class ZipReader {
   bool has(String name) => _entries.containsKey(name);
   Iterable<String> get names => _entries.keys;
 
-  /// The inflated entry [name], or null when there is none.
-  Uint8List? read(String name) {
-    final e = _entries[name];
-    if (e == null) return null;
+  /// The entry's compressed bytes.
+  Uint8List _raw(_ZipEntry e) {
     if (e.flags & 0x01 != 0) throw _corrupt; // zip encryption
     final d = ByteData.sublistView(_b);
     final p = e.localOffset;
-    if (p + 30 > _b.length || d.getUint32(p, Endian.little) != 0x04034b50) throw _corrupt;
-    final start = p + 30 + d.getUint16(p + 26, Endian.little) + d.getUint16(p + 28, Endian.little);
+    if (p + 30 > _b.length || d.getUint32(p, Endian.little) != 0x04034b50)
+      throw _corrupt;
+    final start =
+        p +
+        30 +
+        d.getUint16(p + 26, Endian.little) +
+        d.getUint16(p + 28, Endian.little);
     if (start + e.compressedSize > _b.length) throw _corrupt;
-    final data = Uint8List.sublistView(_b, start, start + e.compressedSize);
+    return Uint8List.sublistView(_b, start, start + e.compressedSize);
+  }
+
+  /// The inflated entry [name], or null when there is none. Inflating
+  /// stops one byte past the size the entry declares (a size that lies is
+  /// `corrupt` at once, never inflated in full), and the declared sizes of
+  /// everything read stay within the budget (`tooLarge`). The CRC-32 must
+  /// match.
+  Uint8List? read(String name) {
+    final e = _entries[name];
+    if (e == null) return null;
+    if (e.size > _budget) throw _tooLarge;
+    final data = _raw(e);
     final Uint8List out;
     switch (e.method) {
       case 0:
         out = data;
       case 8:
-        final sink = _CappedOutput(_budget);
+        final sink = _CappedOutput(e.size + 1);
         try {
-          Inflate.stream(InputMemoryStream(data), output: sink, throwOnError: true);
+          Inflate.stream(
+            InputMemoryStream(data),
+            output: sink,
+            throwOnError: true,
+          );
         } on _CapReached {
-          throw _tooLarge;
+          inflatedBytes += sink.length;
+          throw _corrupt;
+        } catch (_) {
+          inflatedBytes += sink.length;
+          throw _corrupt;
+        }
+        out = sink.getBytes();
+        inflatedBytes += out.length;
+      default:
+        throw _corrupt;
+    }
+    if (out.length != e.size) throw _corrupt;
+    if (getCrc32(out) != e.crc) throw _corrupt;
+    _budget -= out.length;
+    return out;
+  }
+
+  /// About the first [maxBytes] bytes of entry [name] (whole deflate
+  /// blocks, so possibly more, never past [maxBytes] + 64 KiB): enough to
+  /// score a sheet without inflating it all. Not CRC-checked (the chosen
+  /// sheet is read in full with [read]); counted against the budget.
+  Uint8List? readPrefix(String name, int maxBytes) {
+    final e = _entries[name];
+    if (e == null) return null;
+    final data = _raw(e);
+    Uint8List out;
+    switch (e.method) {
+      case 0:
+        out = Uint8List.sublistView(
+          data,
+          0,
+          data.length < maxBytes ? data.length : maxBytes,
+        );
+      case 8:
+        final sink = _CappedOutput(
+          maxBytes + 65536 < e.size + 1 ? maxBytes + 65536 : e.size + 1,
+        );
+        try {
+          final inflate = Inflate.lazy(InputMemoryStream(data), output: sink);
+          while (sink.length < maxBytes && inflate.inflateBlock()) {}
+        } on _CapReached {
+          // Enough for a preview.
         } catch (_) {
           throw _corrupt;
         }
         out = sink.getBytes();
+        inflatedBytes += out.length;
       default:
         throw _corrupt;
     }
-    // A size the headers did not declare: damaged or crafted.
-    if (out.length != e.size) throw _corrupt;
+    if (out.length > _budget) throw _tooLarge;
     _budget -= out.length;
-    if (_budget < 0) throw _tooLarge;
     return out;
   }
 }
@@ -177,8 +258,10 @@ String _xmlText(Uint8List bytes) {
 }
 
 /// Events of [bytes]' XML; malformed XML is corrupt.
-Iterable<XmlEvent> _events(Uint8List bytes) sync* {
-  final it = parseEvents(_xmlText(bytes)).iterator;
+Iterable<XmlEvent> _events(Uint8List bytes, {bool complete = true}) sync* {
+  // A whole part must be well formed (tags closed, one root): XML cut
+  // short is damage. A preview reads a prefix, so it cannot ask that.
+  final it = parseEvents(_xmlText(bytes), validateNesting: complete, validateDocument: complete).iterator;
   while (true) {
     try {
       if (!it.moveNext()) return;
@@ -192,13 +275,19 @@ Iterable<XmlEvent> _events(Uint8List bytes) sync* {
 }
 
 /// Relationship id → target path (resolved against [base]'s folder).
-Map<String, (String type, String target)> _rels(ZipReader zip, String relsPath, String baseDir) {
+Map<String, (String type, String target)> _rels(
+  ZipReader zip,
+  String relsPath,
+  String baseDir,
+) {
   final bytes = zip.read(relsPath);
   if (bytes == null) return const {};
   final out = <String, (String, String)>{};
   for (final e in _events(bytes)) {
     if (e is XmlStartElementEvent && _localName(e.name) == 'Relationship') {
-      final id = _attr(e, 'Id'), target = _attr(e, 'Target'), type = _attr(e, 'Type') ?? '';
+      final id = _attr(e, 'Id'),
+          target = _attr(e, 'Target'),
+          type = _attr(e, 'Type') ?? '';
       if (id == null || target == null) continue;
       out[id] = (type, _resolve(baseDir, target));
     }
@@ -296,7 +385,16 @@ List<bool> _dateStyles(Uint8List bytes) {
   return (row - 1, col - 1);
 }
 
-Grid _sheet(Uint8List bytes, List<String> sst, List<bool> dateStyle, bool date1904) {
+/// A sheet's cells. With [previewRows], only rows above that index are
+/// kept, reading stops past them, and XML cut short (a prefix) ends the
+/// preview instead of failing.
+Grid _sheet(
+  Uint8List bytes,
+  List<String> sst,
+  List<bool> dateStyle,
+  bool date1904, {
+  int? previewRows,
+}) {
   final b = GridBuilder();
   var row = -1, col = -1;
   // The cell being read.
@@ -337,109 +435,178 @@ Grid _sheet(Uint8List bytes, List<String> sst, List<bool> dateStyle, bool date19
           cell = NumberCell(n);
         }
     }
-    if (cell != null) b.set(cellRow, cellCol, cell);
+    if (cell != null && (previewRows == null || cellRow < previewRows))
+      b.set(cellRow, cellCol, cell);
   }
 
-  for (final e in _events(bytes)) {
-    if (e is XmlStartElementEvent) {
-      switch (_localName(e.name)) {
-        case 'row':
-          final r = int.tryParse(_attr(e, 'r') ?? '');
-          row = r != null && r >= 1 ? r - 1 : row + 1;
-          col = -1;
-        case 'c':
-          final ref = _attr(e, 'r');
-          final rc = ref == null ? null : cellRef(ref);
-          if (rc != null) {
-            cellRow = rc.$1;
-            cellCol = rc.$2;
-          } else {
-            cellRow = row < 0 ? 0 : row;
-            cellCol = col + 1;
-          }
-          col = cellCol;
-          type = _attr(e, 't');
-          style = int.tryParse(_attr(e, 's') ?? '0') ?? 0;
-          value = null;
-          inline.clear();
-          if (e.isSelfClosing) type = 'e'; // an empty, styled cell
-        case 'v':
-          if (!e.isSelfClosing) {
-            inV = true;
-            value = StringBuffer();
-          }
-        case 'is':
-          if (!e.isSelfClosing) inIs = true;
-        case 'rPh':
-          if (!e.isSelfClosing) phonetic++;
-        case 't':
-          if (inIs && !e.isSelfClosing) inT = true;
+  try {
+    for (final e in _events(bytes, complete: previewRows == null)) {
+      if (previewRows != null && row >= previewRows) break;
+      if (e is XmlStartElementEvent) {
+        switch (_localName(e.name)) {
+          case 'row':
+            final r = int.tryParse(_attr(e, 'r') ?? '');
+            row = r != null && r >= 1 ? r - 1 : row + 1;
+            col = -1;
+          case 'c':
+            final ref = _attr(e, 'r');
+            final rc = ref == null ? null : cellRef(ref);
+            if (rc != null) {
+              cellRow = rc.$1;
+              cellCol = rc.$2;
+            } else {
+              cellRow = row < 0 ? 0 : row;
+              cellCol = col + 1;
+            }
+            col = cellCol;
+            type = _attr(e, 't');
+            style = int.tryParse(_attr(e, 's') ?? '0') ?? 0;
+            value = null;
+            inline.clear();
+            if (e.isSelfClosing) type = 'e'; // an empty, styled cell
+          case 'v':
+            if (!e.isSelfClosing) {
+              inV = true;
+              value = StringBuffer();
+            }
+          case 'is':
+            if (!e.isSelfClosing) inIs = true;
+          case 'rPh':
+            if (!e.isSelfClosing) phonetic++;
+          case 't':
+            if (inIs && !e.isSelfClosing) inT = true;
+        }
+      } else if (e is XmlEndElementEvent) {
+        switch (_localName(e.name)) {
+          case 'c':
+            finish();
+          case 'v':
+            inV = false;
+          case 'is':
+            inIs = false;
+          case 'rPh':
+            phonetic--;
+          case 't':
+            inT = false;
+        }
+      } else if (e is XmlTextEvent || e is XmlCDATAEvent) {
+        final text = e is XmlTextEvent ? e.value : (e as XmlCDATAEvent).value;
+        if (inV) value?.write(text);
+        if (inT && phonetic == 0) inline.write(text);
       }
-    } else if (e is XmlEndElementEvent) {
-      switch (_localName(e.name)) {
-        case 'c':
-          finish();
-        case 'v':
-          inV = false;
-        case 'is':
-          inIs = false;
-        case 'rPh':
-          phonetic--;
-        case 't':
-          inT = false;
-      }
-    } else if (e is XmlTextEvent || e is XmlCDATAEvent) {
-      final text = e is XmlTextEvent ? e.value : (e as XmlCDATAEvent).value;
-      if (inV) value?.write(text);
-      if (inT && phonetic == 0) inline.write(text);
     }
+  } on StatementException catch (e) {
+    // A preview reads a prefix of the XML: its cut end is not damage.
+    if (previewRows == null || e.error != StatementError.corrupt) rethrow;
   }
   return b.build(StatementFileKind.xlsx, date1904: date1904);
 }
 
-/// The worksheets of an `.xlsx`, as grids, with whether each is visible,
-/// in workbook order. Throws [StatementException].
-List<(Grid, bool visible)> readXlsxSheets(List<int> bytes, {int budget = maxUncompressedBytes}) {
-  final zip = ZipReader(bytes, budget: budget);
-  var workbookPath = 'xl/workbook.xml';
-  for (final r in _rels(zip, '_rels/.rels', '').values) {
-    if (r.$1.endsWith('/officeDocument')) workbookPath = r.$2;
-  }
-  final wbBytes = zip.read(workbookPath);
-  if (wbBytes == null) throw _corrupt;
-  final dir = workbookPath.contains('/') ? workbookPath.substring(0, workbookPath.lastIndexOf('/')) : '';
-  final relsPath = '${dir.isEmpty ? '' : '$dir/'}_rels/${workbookPath.split('/').last}.rels';
-  final rels = _rels(zip, relsPath, dir);
+/// Bytes of a sheet's XML read to score it: about its first 100 rows.
+const _previewBytes = 512 * 1024;
 
-  var date1904 = false;
-  final sheets = <(String target, bool visible)>[];
-  for (final e in _events(wbBytes)) {
-    if (e is! XmlStartElementEvent) continue;
-    final n = _localName(e.name);
-    if (n == 'workbookPr') {
-      final v = _attr(e, 'date1904');
-      date1904 = v == '1' || v == 'true';
-    } else if (n == 'sheet') {
-      final id = _attr(e, 'id');
-      final rel = id == null ? null : rels[id];
-      if (rel == null || !rel.$1.endsWith('/worksheet')) continue; // chart sheets and the like
-      final state = _attr(e, 'state');
-      sheets.add((rel.$2, state == null || state == 'visible'));
+/// Rows of a sheet read to score it.
+const previewRows = 100;
+
+/// An opened `.xlsx`: its worksheets' names and visibility, a cheap
+/// preview of each (its first [previewRows] rows, from a prefix of its
+/// XML) for choosing, and the full read of the one chosen. Only that one
+/// is inflated and parsed in full (F4b review I3).
+final class XlsxBook {
+  final ZipReader _zip;
+  final List<(String name, String target, bool visible)> sheets;
+  final List<String> _sst;
+  final List<bool> _dateStyle;
+  final bool _date1904;
+
+  XlsxBook._(
+    this._zip,
+    this.sheets,
+    this._sst,
+    this._dateStyle,
+    this._date1904,
+  );
+
+  /// Opens [bytes]. Throws [StatementException].
+  factory XlsxBook(List<int> bytes, {int budget = maxUncompressedBytes}) {
+    final zip = ZipReader(bytes, budget: budget);
+    var workbookPath = 'xl/workbook.xml';
+    for (final r in _rels(zip, '_rels/.rels', '').values) {
+      if (r.$1.endsWith('/officeDocument')) workbookPath = r.$2;
     }
-  }
-  String? partOf(String typeSuffix) {
-    for (final r in rels.values) {
-      if (r.$1.endsWith(typeSuffix)) return r.$2;
+    final wbBytes = zip.read(workbookPath);
+    if (wbBytes == null) throw _corrupt;
+    final dir = workbookPath.contains('/')
+        ? workbookPath.substring(0, workbookPath.lastIndexOf('/'))
+        : '';
+    final relsPath =
+        '${dir.isEmpty ? '' : '$dir/'}_rels/${workbookPath.split('/').last}.rels';
+    final rels = _rels(zip, relsPath, dir);
+
+    var date1904 = false;
+    final sheets = <(String, String, bool)>[];
+    for (final e in _events(wbBytes)) {
+      if (e is! XmlStartElementEvent) continue;
+      final n = _localName(e.name);
+      if (n == 'workbookPr') {
+        final v = _attr(e, 'date1904');
+        date1904 = v == '1' || v == 'true';
+      } else if (n == 'sheet') {
+        final id = _attr(e, 'id');
+        final rel = id == null ? null : rels[id];
+        if (rel == null || !rel.$1.endsWith('/worksheet'))
+          continue; // chart sheets and the like
+        final state = _attr(e, 'state');
+        sheets.add((
+          _attr(e, 'name') ?? '',
+          rel.$2,
+          state == null || state == 'visible',
+        ));
+      }
     }
-    return null;
+    String? partOf(String typeSuffix) {
+      for (final r in rels.values) {
+        if (r.$1.endsWith(typeSuffix)) return r.$2;
+      }
+      return null;
+    }
+
+    final sstPath = partOf('/sharedStrings');
+    final stylesPath = partOf('/styles');
+    final sst = sstPath == null
+        ? const <String>[]
+        : _sharedStrings(zip.read(sstPath) ?? Uint8List(0));
+    final dateStyle = stylesPath == null
+        ? const <bool>[]
+        : _dateStyles(zip.read(stylesPath) ?? Uint8List(0));
+    return XlsxBook._(zip, sheets, sst, dateStyle, date1904);
   }
 
-  final sstPath = partOf('/sharedStrings');
-  final stylesPath = partOf('/styles');
-  final sst = sstPath == null ? const <String>[] : _sharedStrings(zip.read(sstPath) ?? Uint8List(0));
-  final dateStyle = stylesPath == null ? const <bool>[] : _dateStyles(zip.read(stylesPath) ?? Uint8List(0));
+  Grid preview(int i) => _sheet(
+    _zip.readPrefix(sheets[i].$2, _previewBytes) ?? (throw _corrupt),
+    _sst,
+    _dateStyle,
+    _date1904,
+    previewRows: previewRows,
+  );
+
+  Grid read(int i) => _sheet(
+    _zip.read(sheets[i].$2) ?? (throw _corrupt),
+    _sst,
+    _dateStyle,
+    _date1904,
+  );
+}
+
+/// Every worksheet of an `.xlsx` read in full, with whether each is
+/// visible (tests and tools; the app reads one sheet through [XlsxBook]).
+List<(Grid, bool visible)> readXlsxSheets(
+  List<int> bytes, {
+  int budget = maxUncompressedBytes,
+}) {
+  final book = XlsxBook(bytes, budget: budget);
   return [
-    for (final (target, visible) in sheets)
-      (_sheet(zip.read(target) ?? (throw _corrupt), sst, dateStyle, date1904), visible),
+    for (var i = 0; i < book.sheets.length; i++)
+      (book.read(i), book.sheets[i].$3),
   ];
 }

@@ -33,20 +33,26 @@ bool _anyDate(Cell c) =>
     c is DateCell ||
     (c is TextCell && (parseDateText(c.text) != null || parseDateText(c.text, order: DateOrder.monthFirst) != null));
 
-/// The header row: the first of the first [headerSearchRows] rows with at
-/// least three text cells whose next non-blank row (separator rows such as
-/// `*****` skipped) has a cell that is a date. Null when there is none.
+/// Whether [row] passes the header rule: at least three word cells, and
+/// the next non-blank row (separator rows such as `*****` skipped) has a
+/// cell that is a date.
+bool isHeaderRow(Grid grid, int row) {
+  if (row < 0 || row >= grid.length) return false;
+  if (grid.rows[row].where(_isTextCell).length < 3) return false;
+  var next = row + 1;
+  while (next < grid.length && _isSeparatorRow(grid.rows[next])) {
+    next++;
+  }
+  if (next >= grid.length) return false;
+  return grid.rows[next].any(_anyDate);
+}
+
+/// The header row: the first of the first [headerSearchRows] rows that
+/// passes [isHeaderRow]. Null when there is none.
 int? detectHeaderRow(Grid grid) {
   final limit = grid.length < headerSearchRows ? grid.length : headerSearchRows;
   for (var r = 0; r < limit; r++) {
-    final row = grid.rows[r];
-    if (row.where(_isTextCell).length < 3) continue;
-    var next = r + 1;
-    while (next < grid.length && _isSeparatorRow(grid.rows[next])) {
-      next++;
-    }
-    if (next >= grid.length) continue;
-    if (grid.rows[next].any(_anyDate)) return r;
+    if (isHeaderRow(grid, r)) return r;
   }
   return null;
 }

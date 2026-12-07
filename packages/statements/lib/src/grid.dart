@@ -83,7 +83,11 @@ final class Grid {
   final List<List<Cell>> rows;
   final bool date1904;
 
-  const Grid(this.kind, this.rows, {this.date1904 = false});
+  /// Cells a spreadsheet reader dropped past [maxColumns] (a stray value
+  /// far to the right), counted so the preview can say so.
+  final int droppedCells;
+
+  const Grid(this.kind, this.rows, {this.date1904 = false, this.droppedCells = 0});
 
   int get length => rows.length;
 
@@ -100,8 +104,17 @@ final class Grid {
 /// Why a file or a mapping cannot be read. Carries a class and counts only:
 /// never a cell's text (statements are never logged).
 enum StatementError {
-  /// Over the reader's limits (rows, columns, bytes).
+  /// Over the reader's limits (rows, cells, bytes).
   tooLarge,
+
+  /// The password protection's key stretching is set far past Office's
+  /// (a spin count over [maxSpinCount]): opening it would take minutes on
+  /// a phone. "Save it again with a password in Excel, or download it as
+  /// CSV."
+  encryptionTooSlow,
+
+  /// The caller asked for a sheet the workbook does not have.
+  noSuchSheet,
 
   /// No header row with dated rows under it.
   noHeader,
@@ -145,17 +158,31 @@ const maxColumns = 200;
 
 /// Most non-empty cells a spreadsheet reader takes (a cell cap besides
 /// the row and column caps).
-const maxCells = 2000000;
+const maxCells = 600000;
 
-/// Most bytes a reader inflates from a zip (XLSX) in all.
-const maxUncompressedBytes = 100 * 1024 * 1024;
+/// Most bytes a reader inflates from a zip (XLSX) in all: a 50k-row
+/// statement's XML is perhaps 15–25 MB.
+const maxUncompressedBytes = 32 * 1024 * 1024;
+
+/// Most hash iterations accepted when opening a protected workbook
+/// (Office uses 100,000; the format allows 10M, which would take minutes
+/// on a phone per attempt).
+const maxSpinCount = 1000000;
+
+/// The last row index a spreadsheet can have (Excel: 1,048,576 rows).
+const _maxSheetRow = 1048576;
 
 /// Collects cells placed by (row, column), as spreadsheet readers find
-/// them, into a [Grid]; enforces [maxRows], [maxColumns] and [maxCells]
-/// (`tooLarge`). Empty cells are not stored.
+/// them, into a [Grid]. Caps: [maxRowCount] rows holding something and
+/// [maxCellCount] cells (`tooLarge`); a cell past [maxColumnCount] is
+/// dropped and counted (a stray value far to the right must not refuse
+/// the file; no statement has 200 columns). Runs of more than 100 empty
+/// rows are kept as one (a stray value far below does not allocate a
+/// million rows; blank rows mean nothing to the readers). Empty text
+/// cells are not stored.
 final class GridBuilder {
   final Map<int, Map<int, Cell>> _rows = {};
-  int _cells = 0;
+  int _cells = 0, _dropped = 0;
   final int maxRowCount, maxColumnCount, maxCellCount;
 
   GridBuilder({this.maxRowCount = maxRows, this.maxColumnCount = maxColumns, this.maxCellCount = maxCells});
@@ -163,25 +190,34 @@ final class GridBuilder {
   int get cellCount => _cells;
 
   void set(int row, int column, Cell cell) {
-    if (row < 0 || column < 0) throw const StatementException(StatementError.corrupt);
+    if (row < 0 || column < 0 || row >= _maxSheetRow) throw const StatementException(StatementError.corrupt);
     if (cell.isEmpty && cell is TextCell) return;
-    if (row >= maxRowCount || column >= maxColumnCount) throw const StatementException(StatementError.tooLarge);
-    final r = _rows.putIfAbsent(row, () => {});
+    if (column >= maxColumnCount) {
+      _dropped++;
+      return;
+    }
+    final r = _rows[row] ?? (_rows.length >= maxRowCount ? throw const StatementException(StatementError.tooLarge) : (_rows[row] = {}));
     if (!r.containsKey(column) && ++_cells > maxCellCount) throw const StatementException(StatementError.tooLarge);
     r[column] = cell;
   }
 
   Grid build(StatementFileKind kind, {bool date1904 = false}) {
-    if (_rows.isEmpty) return Grid(kind, const [], date1904: date1904);
-    final last = _rows.keys.reduce((a, b) => a > b ? a : b);
-    return Grid(kind, [
-      for (var r = 0; r <= last; r++)
-        () {
-          final cells = _rows[r];
-          if (cells == null || cells.isEmpty) return const <Cell>[];
-          final width = cells.keys.reduce((a, b) => a > b ? a : b) + 1;
-          return [for (var c = 0; c < width; c++) cells[c] ?? Cell.empty];
-        }(),
-    ], date1904: date1904);
+    if (_rows.isEmpty) return Grid(kind, const [], date1904: date1904, droppedCells: _dropped);
+    final keys = _rows.keys.toList()..sort();
+    final out = <List<Cell>>[];
+    var next = 0;
+    for (final r in keys) {
+      final gap = r - next;
+      // Keep short gaps as they are (line numbers stay the sheet's); a long
+      // one collapses to a single blank row.
+      for (var i = 0; i < (gap > 100 ? 1 : gap); i++) {
+        out.add(const <Cell>[]);
+      }
+      final cells = _rows[r]!;
+      final width = cells.keys.reduce((a, b) => a > b ? a : b) + 1;
+      out.add([for (var c = 0; c < width; c++) cells[c] ?? Cell.empty]);
+      next = r + 1;
+    }
+    return Grid(kind, out, date1904: date1904, droppedCells: _dropped);
   }
 }

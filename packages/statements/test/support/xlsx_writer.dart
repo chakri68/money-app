@@ -54,6 +54,8 @@ Uint8List buildXlsx(
   bool date1904 = false,
   bool doctype = false,
   bool prefixed = false,
+  bool stored = false,
+  String Function(int sheet, String xml)? editSheetXml,
 }) {
   final sst = <String>[];
   final sstIndex = <String, int>{};
@@ -106,9 +108,15 @@ Uint8List buildXlsx(
     return b.toString();
   }
 
-  final sheetXmls = [for (final s in sheets) sheetXml(s)];
+  final sheetXmls = [
+    for (var i = 0; i < sheets.length; i++) editSheetXml == null ? sheetXml(sheets[i]) : editSheetXml(i, sheetXml(sheets[i])),
+  ];
   final a = Archive();
-  void add(String name, String text) => a.addFile(ArchiveFile.bytes(name, utf8.encode(text)));
+  void add(String name, String text) {
+    final f = ArchiveFile.bytes(name, utf8.encode(text));
+    if (stored) f.compression = CompressionType.none;
+    a.addFile(f);
+  }
   add('[Content_Types].xml',
       '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"/>');
   add('_rels/.rels',

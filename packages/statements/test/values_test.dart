@@ -168,7 +168,8 @@ void main() {
     test('Excel serials, 1904 system', () {
       expect(dayFromSerial(1, date1904: true), const Day(1904, 1, 2));
       expect(dayFromSerial(44869, date1904: true), const Day(2026, 11, 5));
-      expect(readDate(const NumberCell(44869), date1904: true), const Day(2026, 11, 5));
+      expect(readDate(const NumberCell(44869), date1904: true, serials: true), const Day(2026, 11, 5));
+      expect(readDate(const NumberCell(44869), date1904: true), isNull); // only for a bare-serial column
     });
 
     test('a date cell is read as is', () {

@@ -41,6 +41,8 @@ Uint8List agileEncrypt(
   List<int> package,
   String password, {
   int spinCount = 1000,
+  bool fakeSpin = false,
+  String Function(String xml)? editXml,
   int seed = 7,
   bool tamper = false,
   int keyBits = 256,
@@ -54,7 +56,8 @@ Uint8List agileEncrypt(
   final verifier = random(16), hmacKey = random(hashSize);
 
   var hv = h.convert(_cat(pwSalt, _utf16(password))).bytes;
-  for (var i = 0; i < spinCount; i++) {
+  // [fakeSpin]: declare [spinCount] but hash none (a fast test file).
+  for (var i = 0; i < (fakeSpin ? 0 : spinCount); i++) {
     hv = h.convert(_cat(_u32(i), hv)).bytes;
   }
   Uint8List keyFor(List<int> block) => _fit(h.convert(_cat(hv, block)).bytes, keyBits ~/ 8);
@@ -88,6 +91,6 @@ Uint8List agileEncrypt(
       'encryptedKeyValue="${b64(encKey)}"/></keyEncryptor></keyEncryptors></encryption>';
   final info = BytesBuilder()
     ..add([4, 0, 4, 0, 0x40, 0, 0, 0])
-    ..add(utf8.encode(xml));
+    ..add(utf8.encode(editXml == null ? xml : editXml(xml)));
   return buildCfb({'EncryptionInfo': info.takeBytes(), 'EncryptedPackage': encrypted});
 }

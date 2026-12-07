@@ -8637,6 +8637,18 @@ class $StatementFormatsTable extends StatementFormats
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _dateColumnMeta = const VerificationMeta(
+    'dateColumn',
+  );
+  @override
+  late final GeneratedColumn<String> dateColumn = GeneratedColumn<String>(
+    'date_column',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant('transaction'),
+  );
   static const VerificationMeta _createdAtMeta = const VerificationMeta(
     'createdAt',
   );
@@ -8668,6 +8680,7 @@ class $StatementFormatsTable extends StatementFormats
     accountMask,
     accountType,
     mapping,
+    dateColumn,
     createdAt,
     updatedAt,
   ];
@@ -8743,6 +8756,12 @@ class $StatementFormatsTable extends StatementFormats
     } else if (isInserting) {
       context.missing(_mappingMeta);
     }
+    if (data.containsKey('date_column')) {
+      context.handle(
+        _dateColumnMeta,
+        dateColumn.isAcceptableOrUnknown(data['date_column']!, _dateColumnMeta),
+      );
+    }
     if (data.containsKey('created_at')) {
       context.handle(
         _createdAtMeta,
@@ -8796,6 +8815,10 @@ class $StatementFormatsTable extends StatementFormats
         DriftSqlType.string,
         data['${effectivePrefix}mapping'],
       )!,
+      dateColumn: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}date_column'],
+      )!,
       createdAt: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}created_at'],
@@ -8828,6 +8851,12 @@ class StatementFormatRow extends DataClass
   /// `AccountType.name` of the account: `bank`, `card` or `wallet`.
   final String accountType;
   final String mapping;
+
+  /// Which of the file's dates its rows are dated by: `transaction` (the
+  /// default) or `value` (F4c re-review R4: two formats of one account
+  /// dated by different columns put one movement on two days; the overlap
+  /// check flags that).
+  final String dateColumn;
   final int createdAt;
   final int updatedAt;
   const StatementFormatRow({
@@ -8838,6 +8867,7 @@ class StatementFormatRow extends DataClass
     required this.accountMask,
     required this.accountType,
     required this.mapping,
+    required this.dateColumn,
     required this.createdAt,
     required this.updatedAt,
   });
@@ -8851,6 +8881,7 @@ class StatementFormatRow extends DataClass
     map['account_mask'] = Variable<String>(accountMask);
     map['account_type'] = Variable<String>(accountType);
     map['mapping'] = Variable<String>(mapping);
+    map['date_column'] = Variable<String>(dateColumn);
     map['created_at'] = Variable<int>(createdAt);
     map['updated_at'] = Variable<int>(updatedAt);
     return map;
@@ -8865,6 +8896,7 @@ class StatementFormatRow extends DataClass
       accountMask: Value(accountMask),
       accountType: Value(accountType),
       mapping: Value(mapping),
+      dateColumn: Value(dateColumn),
       createdAt: Value(createdAt),
       updatedAt: Value(updatedAt),
     );
@@ -8883,6 +8915,7 @@ class StatementFormatRow extends DataClass
       accountMask: serializer.fromJson<String>(json['accountMask']),
       accountType: serializer.fromJson<String>(json['accountType']),
       mapping: serializer.fromJson<String>(json['mapping']),
+      dateColumn: serializer.fromJson<String>(json['dateColumn']),
       createdAt: serializer.fromJson<int>(json['createdAt']),
       updatedAt: serializer.fromJson<int>(json['updatedAt']),
     );
@@ -8898,6 +8931,7 @@ class StatementFormatRow extends DataClass
       'accountMask': serializer.toJson<String>(accountMask),
       'accountType': serializer.toJson<String>(accountType),
       'mapping': serializer.toJson<String>(mapping),
+      'dateColumn': serializer.toJson<String>(dateColumn),
       'createdAt': serializer.toJson<int>(createdAt),
       'updatedAt': serializer.toJson<int>(updatedAt),
     };
@@ -8911,6 +8945,7 @@ class StatementFormatRow extends DataClass
     String? accountMask,
     String? accountType,
     String? mapping,
+    String? dateColumn,
     int? createdAt,
     int? updatedAt,
   }) => StatementFormatRow(
@@ -8921,6 +8956,7 @@ class StatementFormatRow extends DataClass
     accountMask: accountMask ?? this.accountMask,
     accountType: accountType ?? this.accountType,
     mapping: mapping ?? this.mapping,
+    dateColumn: dateColumn ?? this.dateColumn,
     createdAt: createdAt ?? this.createdAt,
     updatedAt: updatedAt ?? this.updatedAt,
   );
@@ -8939,6 +8975,9 @@ class StatementFormatRow extends DataClass
           ? data.accountType.value
           : this.accountType,
       mapping: data.mapping.present ? data.mapping.value : this.mapping,
+      dateColumn: data.dateColumn.present
+          ? data.dateColumn.value
+          : this.dateColumn,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
     );
@@ -8954,6 +8993,7 @@ class StatementFormatRow extends DataClass
           ..write('accountMask: $accountMask, ')
           ..write('accountType: $accountType, ')
           ..write('mapping: $mapping, ')
+          ..write('dateColumn: $dateColumn, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt')
           ..write(')'))
@@ -8969,6 +9009,7 @@ class StatementFormatRow extends DataClass
     accountMask,
     accountType,
     mapping,
+    dateColumn,
     createdAt,
     updatedAt,
   );
@@ -8983,6 +9024,7 @@ class StatementFormatRow extends DataClass
           other.accountMask == this.accountMask &&
           other.accountType == this.accountType &&
           other.mapping == this.mapping &&
+          other.dateColumn == this.dateColumn &&
           other.createdAt == this.createdAt &&
           other.updatedAt == this.updatedAt);
 }
@@ -8995,6 +9037,7 @@ class StatementFormatsCompanion extends UpdateCompanion<StatementFormatRow> {
   final Value<String> accountMask;
   final Value<String> accountType;
   final Value<String> mapping;
+  final Value<String> dateColumn;
   final Value<int> createdAt;
   final Value<int> updatedAt;
   const StatementFormatsCompanion({
@@ -9005,6 +9048,7 @@ class StatementFormatsCompanion extends UpdateCompanion<StatementFormatRow> {
     this.accountMask = const Value.absent(),
     this.accountType = const Value.absent(),
     this.mapping = const Value.absent(),
+    this.dateColumn = const Value.absent(),
     this.createdAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
   });
@@ -9016,6 +9060,7 @@ class StatementFormatsCompanion extends UpdateCompanion<StatementFormatRow> {
     required String accountMask,
     required String accountType,
     required String mapping,
+    this.dateColumn = const Value.absent(),
     required int createdAt,
     required int updatedAt,
   }) : signature = Value(signature),
@@ -9034,6 +9079,7 @@ class StatementFormatsCompanion extends UpdateCompanion<StatementFormatRow> {
     Expression<String>? accountMask,
     Expression<String>? accountType,
     Expression<String>? mapping,
+    Expression<String>? dateColumn,
     Expression<int>? createdAt,
     Expression<int>? updatedAt,
   }) {
@@ -9045,6 +9091,7 @@ class StatementFormatsCompanion extends UpdateCompanion<StatementFormatRow> {
       if (accountMask != null) 'account_mask': accountMask,
       if (accountType != null) 'account_type': accountType,
       if (mapping != null) 'mapping': mapping,
+      if (dateColumn != null) 'date_column': dateColumn,
       if (createdAt != null) 'created_at': createdAt,
       if (updatedAt != null) 'updated_at': updatedAt,
     });
@@ -9058,6 +9105,7 @@ class StatementFormatsCompanion extends UpdateCompanion<StatementFormatRow> {
     Value<String>? accountMask,
     Value<String>? accountType,
     Value<String>? mapping,
+    Value<String>? dateColumn,
     Value<int>? createdAt,
     Value<int>? updatedAt,
   }) {
@@ -9069,6 +9117,7 @@ class StatementFormatsCompanion extends UpdateCompanion<StatementFormatRow> {
       accountMask: accountMask ?? this.accountMask,
       accountType: accountType ?? this.accountType,
       mapping: mapping ?? this.mapping,
+      dateColumn: dateColumn ?? this.dateColumn,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );
@@ -9098,6 +9147,9 @@ class StatementFormatsCompanion extends UpdateCompanion<StatementFormatRow> {
     if (mapping.present) {
       map['mapping'] = Variable<String>(mapping.value);
     }
+    if (dateColumn.present) {
+      map['date_column'] = Variable<String>(dateColumn.value);
+    }
     if (createdAt.present) {
       map['created_at'] = Variable<int>(createdAt.value);
     }
@@ -9117,6 +9169,7 @@ class StatementFormatsCompanion extends UpdateCompanion<StatementFormatRow> {
           ..write('accountMask: $accountMask, ')
           ..write('accountType: $accountType, ')
           ..write('mapping: $mapping, ')
+          ..write('dateColumn: $dateColumn, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt')
           ..write(')'))
@@ -16079,6 +16132,7 @@ typedef $$StatementFormatsTableCreateCompanionBuilder =
       required String accountMask,
       required String accountType,
       required String mapping,
+      Value<String> dateColumn,
       required int createdAt,
       required int updatedAt,
     });
@@ -16091,6 +16145,7 @@ typedef $$StatementFormatsTableUpdateCompanionBuilder =
       Value<String> accountMask,
       Value<String> accountType,
       Value<String> mapping,
+      Value<String> dateColumn,
       Value<int> createdAt,
       Value<int> updatedAt,
     });
@@ -16136,6 +16191,11 @@ class $$StatementFormatsTableFilterComposer
 
   ColumnFilters<String> get mapping => $composableBuilder(
     column: $table.mapping,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get dateColumn => $composableBuilder(
+    column: $table.dateColumn,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -16194,6 +16254,11 @@ class $$StatementFormatsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get dateColumn => $composableBuilder(
+    column: $table.dateColumn,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get createdAt => $composableBuilder(
     column: $table.createdAt,
     builder: (column) => ColumnOrderings(column),
@@ -16240,6 +16305,11 @@ class $$StatementFormatsTableAnnotationComposer
 
   GeneratedColumn<String> get mapping =>
       $composableBuilder(column: $table.mapping, builder: (column) => column);
+
+  GeneratedColumn<String> get dateColumn => $composableBuilder(
+    column: $table.dateColumn,
+    builder: (column) => column,
+  );
 
   GeneratedColumn<int> get createdAt =>
       $composableBuilder(column: $table.createdAt, builder: (column) => column);
@@ -16292,6 +16362,7 @@ class $$StatementFormatsTableTableManager
                 Value<String> accountMask = const Value.absent(),
                 Value<String> accountType = const Value.absent(),
                 Value<String> mapping = const Value.absent(),
+                Value<String> dateColumn = const Value.absent(),
                 Value<int> createdAt = const Value.absent(),
                 Value<int> updatedAt = const Value.absent(),
               }) => StatementFormatsCompanion(
@@ -16302,6 +16373,7 @@ class $$StatementFormatsTableTableManager
                 accountMask: accountMask,
                 accountType: accountType,
                 mapping: mapping,
+                dateColumn: dateColumn,
                 createdAt: createdAt,
                 updatedAt: updatedAt,
               ),
@@ -16314,6 +16386,7 @@ class $$StatementFormatsTableTableManager
                 required String accountMask,
                 required String accountType,
                 required String mapping,
+                Value<String> dateColumn = const Value.absent(),
                 required int createdAt,
                 required int updatedAt,
               }) => StatementFormatsCompanion.insert(
@@ -16324,6 +16397,7 @@ class $$StatementFormatsTableTableManager
                 accountMask: accountMask,
                 accountType: accountType,
                 mapping: mapping,
+                dateColumn: dateColumn,
                 createdAt: createdAt,
                 updatedAt: updatedAt,
               ),

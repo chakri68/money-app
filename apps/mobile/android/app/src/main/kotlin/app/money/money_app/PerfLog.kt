@@ -28,6 +28,8 @@ object PerfLog {
         Regex("^startup mark=(?:first_frame|snapshot|other) main_ms=$N process_ms=(?:$N|na)$"),
         Regex("^snapshot load_ms=$N txns=$N worker=[01]$"),
         Regex("^snapshot worker=0 fallback=1$"),
+        // Statement import steps (F4e): a phase, a row count, a time.
+        Regex("^statement phase=(?:parse|stage|decide|undo|other) rows=$N ms=$N$"),
     )
 
     fun isTimingLine(line: String?): Boolean =

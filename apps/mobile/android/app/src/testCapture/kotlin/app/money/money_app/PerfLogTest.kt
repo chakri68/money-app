@@ -18,6 +18,8 @@ class PerfLogTest {
         assertTrue(PerfLog.isTimingLine("startup mark=snapshot main_ms=420 process_ms=910"))
         assertTrue(PerfLog.isTimingLine("snapshot load_ms=230 txns=2000 worker=1"))
         assertTrue(PerfLog.isTimingLine("snapshot worker=0 fallback=1"))
+        assertTrue(PerfLog.isTimingLine("statement phase=decide rows=5000 ms=2100"))
+        assertTrue(PerfLog.isTimingLine("statement phase=stage rows=12 ms=40"))
     }
 
     @Test
@@ -31,5 +33,7 @@ class PerfLogTest {
         assertFalse(PerfLog.isTimingLine("startup mark=ramesh main_ms=1 process_ms=na"))
         assertFalse(PerfLog.isTimingLine("snapshot load_ms=230 txns=2000 worker=1 amount=460"))
         assertFalse(PerfLog.isTimingLine("amount=₹460"))
+        assertFalse(PerfLog.isTimingLine("statement phase=decide rows=5000 ms=2100 file=acme.csv"))
+        assertFalse(PerfLog.isTimingLine("statement phase=acme rows=1 ms=1"))
     }
 }

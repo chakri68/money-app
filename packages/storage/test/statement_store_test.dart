@@ -195,7 +195,7 @@ void main() {
         rows: rows,
         periodFrom: DateTime(2026, 12, 1),
         periodTo: DateTime(2026, 12, 10),
-        checksJson: '{"continuity":"passed","rows":3}',
+        checksJson: '{"v":1,"continuity":1,"rows":3,"directionUnconfirmed":false}',
       );
       var imp = (await store.statementImport(id))!;
       expect(imp.state, StatementImportState.staged);
@@ -251,6 +251,95 @@ void main() {
       expect(await store.posted(), hasLength(3));
       expect((await store.statementRow('stmt:b'))!.importIds, hasLength(2));
       expect((await store.statementImport(second))!.counts!.added, 2, reason: 'b is its payment\'s only evidence');
+    });
+  });
+
+  group('F4e: checks, overlap, date column', () {
+    test('the checks saved are counts and flags only (M5)', () async {
+      final f = await saveFormat(store);
+      for (final bad in ['{"continuity":"passed"}', '[1]', '{"a":{"b":{"c":1}}}', 'not json']) {
+        await expectLater(
+          store.stageImport(
+            formatId: f.id,
+            mode: StatementImportMode.checked,
+            fileKind: 'csv',
+            rows: [rowOf(f, 'a', day: 5)],
+            checksJson: bad,
+          ),
+          throwsArgumentError,
+          reason: bad,
+        );
+      }
+      expect(await store.statementImports(), isEmpty);
+      await store.stageImport(
+        formatId: f.id,
+        mode: StatementImportMode.checked,
+        fileKind: 'csv',
+        rows: [rowOf(f, 'a', day: 5)],
+        checksJson: '{"v":1,"rows":1,"nested":{"x":null,"y":true}}',
+      );
+    });
+
+    test('the date column is saved per format (R4)', () async {
+      final f = await saveFormat(store);
+      expect(f.dateColumn, StatementDateColumn.transaction);
+      final v = await store.saveStatementFormat(
+        signature: 'shape-v',
+        name: 'n',
+        institutionId: bank,
+        accountMask: '2222',
+        accountType: AccountType.bank,
+        mappingJson: mapping,
+        dateColumn: StatementDateColumn.value,
+      );
+      expect((await store.statementFormat(v.id))!.dateColumn, StatementDateColumn.value);
+    });
+
+    test('overlap: none, the same rows again, and a file that differs', () async {
+      final f = await saveFormat(store);
+      expect(await store.statementOverlap(f.id, [rowOf(f, 'a', day: 5)]), isNull, reason: 'nothing imported yet');
+      await importAll(store, f, [
+        rowOf(f, 'a', day: 5),
+        rowOf(f, 'b', day: 6, amount: 700),
+        rowOf(f, 'c', day: 8, amount: 900),
+      ]);
+      // The same rows again: nothing to say.
+      expect(
+        await store.statementOverlap(f.id, [rowOf(f, 'b', day: 6, amount: 700), rowOf(f, 'c', day: 8, amount: 900)]),
+        isNull,
+      );
+      // Outside the earlier period: no overlap.
+      expect(await store.statementOverlap(f.id, [rowOf(f, 'z', day: 20, amount: 1)]), isNull);
+      // Days 6–10: b again with another narration, c missing, d new, and
+      // c's movement under another key.
+      final o = (await store.statementOverlap(f.id, [
+        rowOf(f, 'b', day: 6, amount: 700, narration: 'OTHER TEXT'),
+        rowOf(f, 'c2', day: 8, amount: 900),
+        rowOf(f, 'd', day: 7, amount: 1),
+        rowOf(f, 'e', day: 10, amount: 2),
+      ]))!;
+      expect((o.from, o.to), ('2026-12-06', '2026-12-08'));
+      expect((o.added, o.missing, o.changed, o.otherKeys, o.dateColumnsDiffer), (2, 1, 1, 1, false));
+      expect(o.importIds, hasLength(1));
+    });
+
+    test('overlap: another format of the account dated by the value date is flagged; undone imports do not count', () async {
+      final f = await saveFormat(store);
+      final first = await importAll(store, f, [rowOf(f, 'a', day: 5), rowOf(f, 'b', day: 6, amount: 700)]);
+      final v = await store.saveStatementFormat(
+        signature: 'shape-v',
+        name: 'n',
+        institutionId: bank,
+        accountMask: '2222',
+        accountType: AccountType.bank,
+        mappingJson: mapping,
+        dateColumn: StatementDateColumn.value,
+      );
+      final o = (await store.statementOverlap(v.id, [rowOf(v, 'a', day: 5), rowOf(v, 'b', day: 6, amount: 700)]))!;
+      expect((o.added, o.missing, o.changed, o.dateColumnsDiffer), (0, 0, 0, true));
+      await store.beginUndo(first);
+      await store.undoImportRows(first);
+      expect(await store.statementOverlap(v.id, [rowOf(v, 'x', day: 5, amount: 3)]), isNull);
     });
   });
 

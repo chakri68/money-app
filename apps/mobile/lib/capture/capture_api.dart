@@ -10,6 +10,10 @@ class CaptureApi {
   /// Receipts' bytes (T19): Kotlin takes them on a background task queue.
   static const _receipts = MethodChannel('money/receipts');
 
+  /// Statement files' bytes (F4e): read by Kotlin on a background task
+  /// queue, never on the main thread.
+  static const _statements = MethodChannel('money/statements');
+
   Future<CaptureStatus> capabilities() async {
     final m = await _ch.invokeMapMethod<String, Object?>('capabilities');
     return CaptureStatus.fromMap(m ?? const {});
@@ -270,6 +274,10 @@ class CaptureApi {
   Future<void> jobProgress(int done, int total) =>
       _ch.invokeMethod('jobProgress', {'done': done, 'total': total});
 
+  /// Stops a running light job a screen may stop (Kotlin `STOPPABLE`:
+  /// `statementImport`); it ends after its batch, its progress saved.
+  Future<void> jobStop(String kind) => _ch.invokeMethod('jobStop', {'kind': kind});
+
   /// Inside a job only: true once the user or the system stopped the job.
   Future<bool> jobCancelled() async => await _ch.invokeMethod<bool>('jobCancelled') ?? false;
 
@@ -335,6 +343,23 @@ class CaptureApi {
   /// the uri the import job reads (a content uri, or `camera:<name>` for a
   /// photo just taken into the app's cache) and its type; null when
   /// cancelled. No app for it: `NO_APP`.
+  /// UI only: the document picker for a statement (CSV, XLS, XLSX, HTML;
+  /// no permission). Null when cancelled. The name is for the screen only.
+  Future<({String uri, String? name, int? size})?> statementPick() async {
+    final m = await _ch.invokeMapMethod<String, Object?>('statementPick');
+    if (m == null) return null;
+    final uri = m['uri'];
+    if (uri is! String) return null;
+    final size = m['size'];
+    return (uri: uri, name: m['name'] as String?, size: size is int ? size : null);
+  }
+
+  /// A picked statement's bytes (at most 20 MB: `BAD_ARGS` `too large`;
+  /// unreadable: `gone`). Read once, never copied to storage.
+  Future<Uint8List> statementRead(String uri) async =>
+      (await _statements.invokeMethod<Uint8List>('statementRead', {'uri': uri})) ??
+      (throw PlatformException(code: 'BAD_ARGS', message: 'gone'));
+
   Future<({String uri, String mime})?> receiptPick(String source) async {
     final m = await _ch.invokeMapMethod<String, Object?>('receiptPick', {'source': source});
     if (m == null) return null;

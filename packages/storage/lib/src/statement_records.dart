@@ -35,6 +35,9 @@ final class StatementFormatRecord {
 
   /// `StatementMapping.toJson()` as saved (JSON `{"v":2,…}`).
   final String mappingJson;
+
+  /// Which date dates its rows (R4).
+  final StatementDateColumn dateColumn;
   final DateTime createdAt;
   final DateTime updatedAt;
 
@@ -46,6 +49,7 @@ final class StatementFormatRecord {
     required this.accountMask,
     required this.accountType,
     required this.mappingJson,
+    this.dateColumn = StatementDateColumn.transaction,
     required this.createdAt,
     required this.updatedAt,
   });
@@ -278,4 +282,63 @@ final class StatementLaneBusy implements Exception {
 
   @override
   String toString() => 'StatementLaneBusy($importId)';
+}
+
+/// Which of a statement's dates its rows are dated by (F4c re-review R4):
+/// stored per format. Two formats of one account dated by different
+/// columns put one movement on two days, which the overlap check flags.
+enum StatementDateColumn {
+  /// The transaction (or posting) date: the default, and preferred when a
+  /// file has both.
+  transaction,
+
+  /// The value date.
+  value,
+}
+
+/// How a file's rows differ from what earlier live imports of its account
+/// hold where their periods overlap (plan §3.6.4, F4a review Minor 5),
+/// counts only. Rows the same (same key, same narration) are not counted:
+/// importing them again changes nothing.
+final class StatementOverlap {
+  const StatementOverlap({
+    required this.from,
+    required this.to,
+    required this.importIds,
+    this.added = 0,
+    this.missing = 0,
+    this.changed = 0,
+    this.otherKeys = 0,
+    this.dateColumnsDiffer = false,
+  });
+
+  /// The overlap's first and last day, `YYYY-MM-DD`.
+  final String from;
+  final String to;
+
+  /// The earlier live imports it overlaps, oldest first.
+  final List<int> importIds;
+
+  /// Rows of the new file in the overlap that no earlier import has.
+  final int added;
+
+  /// Rows earlier imports have in the overlap that the new file does not.
+  final int missing;
+
+  /// Rows with the same key whose narration differs.
+  final int changed;
+
+  /// Of [added], rows matching a [missing] one on day, direction and
+  /// amount: probably the same movements under other keys (an export with
+  /// and one without a balance column). The matcher counts them once (F4c
+  /// I2); shown so the owner knows why.
+  final int otherKeys;
+
+  /// An overlapping import's format dates its rows by another column (R4).
+  final bool dateColumnsDiffer;
+
+  @override
+  String toString() =>
+      'StatementOverlap($from..$to, imports $importIds: +$added -$missing ~$changed, $otherKeys other keys, '
+      'dates ${dateColumnsDiffer ? 'differ' : 'agree'})';
 }

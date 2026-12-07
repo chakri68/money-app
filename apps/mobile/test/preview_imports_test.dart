@@ -7,7 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 /// lives in lib/app/device_pages.dart, lib/capture/ and lib/features/settings/
 /// (the device Settings page), reached only from lib/main.dart.
 void main() {
-  test('main_preview.dart does not import storage, ffi or capture code', () {
+  test('main_preview.dart does not import storage, statements, ffi or capture code', () {
     final seen = <String>{};
     final bad = <String>[];
     final directive = RegExp(r'''^\s*(?:import|export)\s+['"]([^'"]+)['"]''', multiLine: true);
@@ -17,6 +17,8 @@ void main() {
     const forbidden = [
       'dart:ffi',
       'package:money_storage',
+      // Statement files are read on the phone only (F4e).
+      'package:money_statements',
       'package:drift',
       'package:sqlite3',
       'package:money_app/capture/',

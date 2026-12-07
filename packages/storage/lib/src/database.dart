@@ -446,6 +446,12 @@ class StatementFormats extends Table {
   /// `AccountType.name` of the account: `bank`, `card` or `wallet`.
   TextColumn get accountType => text()();
   TextColumn get mapping => text()();
+
+  /// Which of the file's dates its rows are dated by: `transaction` (the
+  /// default) or `value` (F4c re-review R4: two formats of one account
+  /// dated by different columns put one movement on two days; the overlap
+  /// check flags that).
+  TextColumn get dateColumn => text().withDefault(const Constant('transaction'))();
   IntColumn get createdAt => integer()();
   IntColumn get updatedAt => integer()();
 }

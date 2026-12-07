@@ -57,4 +57,21 @@ class AiJobRequestTest {
         assertEquals("model", AiJobWorker.screenLane("question"))
         assertFalse("question" in AiJobWorker.LIGHT)
     }
+
+    @Test
+    fun statementImportIsALightJobWhoseInputIsItsKindOnly() {
+        // F4e: no file, uri or password ever reaches WorkManager's input.
+        assertTrue("statementImport" in AiJobWorker.LIGHT)
+        assertEquals("money.ai.statementImport", AiJobWorker.uniqueName("statementImport"))
+        val r = AiJobWorker.lightRequest("statementImport", 0)
+        assertEquals(setOf("kind", "mode"), r.workSpec.input.keyValueMap.keys)
+        assertEquals("statementImport", r.workSpec.input.getString("kind"))
+        assertEquals(AiJobWorker.MODE_AUTO, r.workSpec.input.getString("mode"))
+    }
+
+    @Test
+    fun onlyTheStatementImportMayBeStoppedWhileRunning() {
+        assertEquals(setOf("statementImport"), AiJobWorker.STOPPABLE)
+        assertTrue(AiJobWorker.STOPPABLE.all { it in AiJobWorker.LIGHT })
+    }
 }

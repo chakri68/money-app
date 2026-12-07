@@ -1761,6 +1761,15 @@ class StatementFormats extends Table with TableInfo {
     requiredDuringInsert: true,
     $customConstraints: 'NOT NULL',
   );
+  late final GeneratedColumn<String> dateColumn = GeneratedColumn<String>(
+    'date_column',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    $customConstraints: 'NOT NULL DEFAULT \'transaction\'',
+    defaultValue: const CustomExpression('\'transaction\''),
+  );
   late final GeneratedColumn<int> createdAt = GeneratedColumn<int>(
     'created_at',
     aliasedName,
@@ -1786,6 +1795,7 @@ class StatementFormats extends Table with TableInfo {
     accountMask,
     accountType,
     mapping,
+    dateColumn,
     createdAt,
     updatedAt,
   ];

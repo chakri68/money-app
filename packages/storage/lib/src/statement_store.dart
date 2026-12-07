@@ -22,6 +22,7 @@ extension StatementStore on LedgerStore {
     required String accountMask,
     required AccountType accountType,
     required String mappingJson,
+    StatementDateColumn dateColumn = StatementDateColumn.transaction,
   }) => _db.transaction(() async {
     await _writeLock();
     final inst = institutionId.trim();
@@ -47,6 +48,7 @@ extension StatementStore on LedgerStore {
               accountMask: mask,
               accountType: accountType.name,
               mapping: mappingJson,
+              dateColumn: Value(dateColumn.name),
               createdAt: now,
               updatedAt: now,
             ),
@@ -58,6 +60,7 @@ extension StatementStore on LedgerStore {
         name: Value(name),
         accountType: Value(accountType.name),
         mapping: Value(mappingJson),
+        dateColumn: Value(dateColumn.name),
         updatedAt: Value(now),
       ),
     );
@@ -210,7 +213,7 @@ extension StatementStore on LedgerStore {
     await _writeLock();
     final format = await statementFormat(formatId);
     if (format == null) throw ArgumentError.value(formatId, 'formatId', 'no such format');
-    if (jsonDecode(checksJson) is! Map) throw ArgumentError.value('…', 'checksJson', 'not a JSON object');
+    _checkChecks(checksJson);
     final reader = format.readerFor(mode);
     final seen = <String>{};
     final ordered = <(StatementRowInput, Observation, String)>[];
@@ -288,6 +291,113 @@ extension StatementStore on LedgerStore {
     await _setAccountType(format.accountId, format.institutionId, format.accountMask, format.accountType);
     return id;
   });
+
+  /// How [rows] (a new file of format [formatId], not staged yet) differ
+  /// from what earlier live imports of the same account hold where their
+  /// periods overlap (plan §3.6.4): rows added or missing there, rows with
+  /// the same key and another narration, and whether an overlapping
+  /// import's format dates its rows by another column (R4). Null when
+  /// nothing differs (no overlap, or the same rows again). Counts only;
+  /// read-only. Indexed by account and day.
+  Future<StatementOverlap?> statementOverlap(int formatId, List<StatementRowInput> rows) async {
+    final format = await statementFormat(formatId);
+    if (format == null) throw ArgumentError.value(formatId, 'formatId', 'no such format');
+    if (rows.isEmpty) return null;
+    final days = [for (final r in rows) statementDay(r.message.sentAt)]..sort();
+    final from = days.first;
+    final to = days.last;
+    final imports =
+        await (_db.select(_db.statementImports)
+              ..where(
+                (i) => i.accountId.equals(format.accountId) & i.state.isNotIn(const ['undoing', 'undone']),
+              )
+              ..orderBy([(i) => OrderingTerm(expression: i.id)]))
+            .get();
+    final ranges = <(String, String)>[];
+    final covering = <int>[];
+    var differ = false;
+    for (final i in imports) {
+      var pf = i.periodFrom;
+      var pt = i.periodTo;
+      if (pf == null || pt == null) {
+        final span = await _db
+            .customSelect(
+              'SELECT min(r.day) AS lo, max(r.day) AS hi FROM statement_rows r '
+              'JOIN statement_row_imports ri ON ri.message_id = r.message_id WHERE ri.import_id = ?1',
+              variables: [Variable.withInt(i.id)],
+              readsFrom: {_db.statementRows, _db.statementRowImports},
+            )
+            .getSingle();
+        pf = span.read<String?>('lo');
+        pt = span.read<String?>('hi');
+        if (pf == null || pt == null) continue;
+      }
+      final lo = pf.compareTo(from) > 0 ? pf : from;
+      final hi = pt.compareTo(to) < 0 ? pt : to;
+      if (lo.compareTo(hi) > 0) continue;
+      ranges.add((lo, hi));
+      covering.add(i.id);
+      final f = await statementFormat(i.formatId);
+      if (f != null && f.dateColumn != format.dateColumn) differ = true;
+    }
+    if (ranges.isEmpty) return null;
+    bool inside(String day) => ranges.any((r) => day.compareTo(r.$1) >= 0 && day.compareTo(r.$2) <= 0);
+    final stored = <String, StatementRowRow>{};
+    for (final (lo, hi) in ranges) {
+      final found = await _db
+          .customSelect(
+            'SELECT r.* FROM statement_rows r WHERE r.account_id = ?1 AND r.day BETWEEN ?2 AND ?3 '
+            'AND EXISTS (SELECT 1 FROM statement_row_imports ri JOIN statement_imports i ON i.id = ri.import_id '
+            "WHERE ri.message_id = r.message_id AND i.state NOT IN ('undoing', 'undone'))",
+            variables: [Variable.withString(format.accountId), Variable.withString(lo), Variable.withString(hi)],
+            readsFrom: {_db.statementRows, _db.statementRowImports, _db.statementImports},
+          )
+          .get();
+      for (final r in found) {
+        final row = _db.statementRows.map(r.data);
+        stored[row.messageId] = row;
+      }
+    }
+    final fresh = {
+      for (final r in rows)
+        if (inside(statementDay(r.message.sentAt))) r.message.id: r,
+    };
+    var changed = 0;
+    final addedMoves = <(String, String, int)>[];
+    for (final MapEntry(key: id, value: r) in fresh.entries) {
+      final had = stored[id];
+      if (had == null) {
+        addedMoves.add((statementDay(r.message.sentAt), r.reading.direction!.name, r.reading.amountMinor!));
+      } else if (had.narration != r.message.body) {
+        changed++;
+      }
+    }
+    final missingMoves = [
+      for (final row in stored.values)
+        if (!fresh.containsKey(row.messageId)) (row.day, row.direction, row.amountMinor),
+    ];
+    var otherKeys = 0;
+    final pool = [...missingMoves];
+    for (final m in addedMoves) {
+      final i = pool.indexOf(m);
+      if (i >= 0) {
+        pool.removeAt(i);
+        otherKeys++;
+      }
+    }
+    if (addedMoves.isEmpty && missingMoves.isEmpty && changed == 0 && !differ) return null;
+    final allDays = [for (final r in ranges) ...[r.$1, r.$2]]..sort();
+    return StatementOverlap(
+      from: allDays.first,
+      to: allDays.last,
+      importIds: covering,
+      added: addedMoves.length,
+      missing: missingMoves.length,
+      changed: changed,
+      otherKeys: otherKeys,
+      dateColumnsDiffer: differ,
+    );
+  }
 
   Future<StatementImportRecord?> statementImport(int id) async {
     final r = await (_db.select(_db.statementImports)..where((i) => i.id.equals(id))).getSingleOrNull();
@@ -676,6 +786,25 @@ int _calendarDayGap(DateTime a, DateTime b) {
   return DateTime.utc(x.year, x.month, x.day).difference(DateTime.utc(y.year, y.month, y.day)).inDays.abs();
 }
 
+/// The checks saved on an import are counts and flags only (F4d review
+/// M5): a JSON object whose values are numbers, booleans or null, one
+/// level of nesting at most, at most 64 keys; never a string (a cell or a
+/// narration must not end up there).
+void _checkChecks(String json) {
+  Object? j;
+  try {
+    j = jsonDecode(json);
+  } on FormatException {
+    throw ArgumentError.value('…', 'checksJson', 'not JSON');
+  }
+  bool plain(Object? v) => v == null || v is num || v is bool;
+  bool ok(Object? v, int depth) => switch (v) {
+    final Map<String, Object?> m when m.length <= 64 => m.values.every((x) => plain(x) || (depth < 1 && ok(x, depth + 1))),
+    _ => false,
+  };
+  if (!ok(j, 0)) throw ArgumentError.value('…', 'checksJson', 'counts and flags only');
+}
+
 void _checkMapping(String json) {
   Object? j;
   try {
@@ -694,6 +823,7 @@ StatementFormatRecord _format(StatementFormatRow r) => StatementFormatRecord(
   accountMask: r.accountMask,
   accountType: AccountType.values.byName(r.accountType),
   mappingJson: r.mapping,
+  dateColumn: StatementDateColumn.values.asNameMap()[r.dateColumn] ?? StatementDateColumn.transaction,
   createdAt: DateTime.fromMillisecondsSinceEpoch(r.createdAt, isUtc: true),
   updatedAt: DateTime.fromMillisecondsSinceEpoch(r.updatedAt, isUtc: true),
 );

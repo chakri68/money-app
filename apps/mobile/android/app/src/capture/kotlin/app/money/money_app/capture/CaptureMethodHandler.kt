@@ -68,6 +68,14 @@ class CaptureMethodHandler(
             StandardMethodCodec.INSTANCE,
             messenger.makeBackgroundTaskQueue(),
         ).setMethodCallHandler(ReceiptsChannel(context) { activity })
+        // Statement files' bytes (up to 20 MB, F4e): read on a background
+        // task queue too.
+        MethodChannel(
+            messenger,
+            StatementsChannel.CHANNEL,
+            StandardMethodCodec.INSTANCE,
+            messenger.makeBackgroundTaskQueue(),
+        ).setMethodCallHandler(StatementsChannel(context))
     }
 
     private fun granted(p: String) =
@@ -323,6 +331,11 @@ class CaptureMethodHandler(
                 null
             }
 
+            "jobStop" -> background(result) {
+                AiJobWorker.stopLight(context, call.argument<String>("kind") ?: throw IllegalArgumentException("kind"))
+                null
+            }
+
             "jobUnschedule" -> background(result) {
                 AiJobWorker.unschedule(context, call.argument<String>("kind") ?: throw IllegalArgumentException("kind"))
                 null
@@ -474,6 +487,16 @@ class CaptureMethodHandler(
             }
 
             // --- Receipts (T19) ---------------------------------------------
+
+            // UI only: the document picker for a statement (F4e).
+            "statementPick" -> {
+                val act = activity
+                if (act == null) {
+                    result.error("NO_ACTIVITY", "UI only", null)
+                    return
+                }
+                Statements.pick(act, result)
+            }
 
             // UI only: the camera, the photo picker or the document picker.
             "receiptPick" -> {

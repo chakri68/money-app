@@ -8,6 +8,7 @@ import app.money.money_app.capture.CaptureMethodHandler
 import app.money.money_app.capture.CryptoMigrationWorker
 import app.money.money_app.capture.Documents
 import app.money.money_app.capture.Receipts
+import app.money.money_app.capture.Statements
 import app.money.money_app.capture.importPickedModel
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
@@ -41,6 +42,7 @@ object CaptureBridge {
         pendingNotifyResult = null
         Documents.onDestroy()
         Receipts.onDestroy()
+        Statements.onDestroy()
     }
 
     fun onPermissionsResult(requestCode: Int, grantResults: IntArray) {
@@ -64,6 +66,7 @@ object CaptureBridge {
     fun onActivityResult(activity: Activity, requestCode: Int, resultCode: Int, data: Intent?) {
         if (Documents.onActivityResult(activity, requestCode, resultCode, data)) return
         if (Receipts.onActivityResult(activity, requestCode, resultCode, data)) return
+        if (Statements.onActivityResult(activity, requestCode, resultCode, data)) return
         if (requestCode != CaptureMethodHandler.PICK_MODEL_REQUEST) return
         val r = pendingImportResult ?: return
         pendingImportResult = null

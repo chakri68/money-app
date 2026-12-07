@@ -110,6 +110,19 @@ void main() {
     expect(book.read(3).length, 2501);
   });
 
+  test('re-review Minor: once the preview budget is spent, previews inflate nothing more', () {
+    final xlsx = buildXlsx([XSheet('S', statementRows(n: 2500))]);
+    final zip = ZipReader(xlsx);
+    var spentAt = -1;
+    for (var i = 0; i < 200; i++) {
+      final before = zip.inflatedBytes;
+      final p = zip.readPrefix('xl/worksheets/sheet1.xml', 128 * 1024)!;
+      if (p.isEmpty && spentAt < 0) spentAt = i;
+      if (spentAt >= 0 && i > spentAt) expect(zip.inflatedBytes, before, reason: 'preview $i');
+    }
+    expect(spentAt, greaterThan(0), reason: 'the 8 MB preview budget runs out');
+  });
+
   test('Minor 5: grid lines map back to sheet rows when blank runs collapse', () {
     final xlsx = buildXlsx([
       XSheet('S', [

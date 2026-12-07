@@ -1,5 +1,6 @@
 package app.money.money_app.capture
 
+import app.money.money_app.PerfLog
 import app.money.money_app.R
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -29,6 +30,7 @@ import androidx.work.WorkerParameters
 import io.flutter.FlutterInjector
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.dart.DartExecutor
+import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -54,7 +56,7 @@ import java.util.concurrent.TimeUnit
  * runs it again later and saved readings make it resume.
  *
  * Light jobs (F6, [LIGHT]: insights, digest, reminders, nudgeFlush, ask,
- * nudgeAction, widget, backup, restore, receipts, receiptsCleanup) run here too, each in its own lane (unique work per kind): seconds of Dart over
+ * nudgeAction, widget, backup, restore, receipts, receiptsCleanup, statementImport) run here too, each in its own lane (unique work per kind): seconds of Dart over
  * saved state, no model, no foreground notification, no constraints. They
  * are scheduled with [schedule] (a time, or "soon" for a chained insights
  * run) and never started by a screen.
@@ -126,11 +128,14 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
             "restore" to "restore",
             "receipts" to "receipts",
             "receiptsCleanup" to "receiptsCleanup",
+            // F4e: a statement import's rows decided (or an import undone),
+            // in batches; its work is in the ledger, never in input data.
+            "statementImport" to "statementImport",
         )
         val KINDS = LANES.keys
 
         /** Light jobs: no foreground notification, no model, run at a time. */
-        val LIGHT = setOf("insights", "digest", "reminders", "nudgeFlush", "ask", "nudgeAction", "unusual", "widget", "backup", "restore", "receipts", "receiptsCleanup")
+        val LIGHT = setOf("insights", "digest", "reminders", "nudgeFlush", "ask", "nudgeAction", "unusual", "widget", "backup", "restore", "receipts", "receiptsCleanup", "statementImport")
 
         /** A chained insights run waits this long, so a burst of passes makes one run. */
         const val CHAIN_DELAY_SECONDS = 10L
@@ -394,6 +399,20 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
             wm.enqueueUniqueWork(name, policy, lightRequest(kind, delay))
         }
 
+        /** Light jobs a screen may stop while they run ([stopLight]). */
+        val STOPPABLE = setOf("statementImport")
+
+        /**
+         * Stops light [kind] (one of [STOPPABLE]): a pending run is dropped,
+         * a running one sees [isStopped] (Dart's `jobCancelled`) and ends
+         * after its batch, its progress saved. Blocking: off the main thread.
+         */
+        @Synchronized
+        fun stopLight(context: Context, kind: String) {
+            require(kind in STOPPABLE) { "not stoppable" }
+            WorkManager.getInstance(context).cancelUniqueWork(uniqueName(kind)).result.get()
+        }
+
         /** Drops a pending run of light [kind]; a running one finishes. */
         @Synchronized
         fun unschedule(context: Context, kind: String) {
@@ -470,6 +489,15 @@ class AiJobWorker(context: Context, params: WorkerParameters) : Worker(context, 
                     onBackgroundDone = { done.countDown() },
                     job = this,
                 ).attach(e.dartExecutor.binaryMessenger)
+                // Timing lines from jobs too (a statement import's decide
+                // and undo, measured on the phone; PERF-1's filter).
+                MethodChannel(e.dartExecutor.binaryMessenger, PerfLog.CHANNEL).setMethodCallHandler { call, result ->
+                    when (call.method) {
+                        "log" -> result.success(PerfLog.log(call.arguments as? String))
+                        "processMs" -> result.success(PerfLog.processMs())
+                        else -> result.notImplemented()
+                    }
+                }
                 e.dartExecutor.executeDartEntrypoint(
                     DartExecutor.DartEntrypoint(loader.findAppBundlePath(), "aiJobMain"),
                     listOf(kind, mode),

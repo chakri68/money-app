@@ -102,6 +102,12 @@ class PerfLog {
     if (enabled) _sink(fallbackLine);
   }
 
+  /// A statement import step (F4e, measured on the phone): [phase] one of
+  /// `parse`, `stage`, `decide`, `undo`; how many rows and how long.
+  void statement(String phase, {required int rows, required int ms}) {
+    if (enabled) _sink(statementLine(phase, rows: rows, ms: ms));
+  }
+
   /// One snapshot load: how long, how many payments, where it ran.
   void snapshot(int ms, {required int txns, required bool worker}) {
     if (!enabled) return;
@@ -238,6 +244,13 @@ String startupLine(String mark, {required int sinceMainMs, int? sinceProcessMs})
 
 /// The worker failed; this load and the rest run on the UI isolate.
 const fallbackLine = 'snapshot worker=0 fallback=1';
+
+/// The statement import phases a line may name.
+const statementPhases = {'parse', 'stage', 'decide', 'undo'};
+
+/// `statement phase=<phase> rows=<n> ms=<n>`: timings and counts only.
+String statementLine(String phase, {required int rows, required int ms}) =>
+    'statement phase=${statementPhases.contains(phase) ? phase : 'other'} rows=$rows ms=$ms';
 
 /// `snapshot load_ms=230 txns=2000 worker=1`.
 String snapshotLine(int ms, {required int txns, required bool worker}) =>

@@ -212,6 +212,9 @@ final class ZipReader {
   Uint8List? readPrefix(String name, int maxBytes) {
     final e = _entries[name];
     if (e == null) return null;
+    // The preview budget spent: no inflation at all (F4b re-review Minor;
+    // thousands of sheets would otherwise each still inflate ~576 KB).
+    if (_previewBudget <= 0) return Uint8List(0);
     final data = _raw(e);
     Uint8List out;
     switch (e.method) {
@@ -242,7 +245,11 @@ final class ZipReader {
     }
     // Previews have their own budget, apart from the full reads': many
     // small sheets must not use up the 32 MB (F4b re-review Minor 4).
-    if (out.length > _previewBudget) return Uint8List(0);
+    if (out.length > _previewBudget) {
+      // Spent: later previews inflate nothing.
+      _previewBudget = 0;
+      return Uint8List(0);
+    }
     _previewBudget -= out.length;
     return out;
   }

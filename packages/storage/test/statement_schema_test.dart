@@ -139,7 +139,8 @@ void main() {
       raw.execute(
         'CREATE TABLE statement_formats (id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, signature TEXT NOT NULL, '
         'name TEXT NOT NULL, institution_id TEXT NOT NULL, account_mask TEXT NOT NULL, account_type TEXT NOT NULL, '
-        'mapping TEXT NOT NULL, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)',
+        "mapping TEXT NOT NULL, date_column TEXT NOT NULL DEFAULT 'transaction', created_at INTEGER NOT NULL, "
+        'updated_at INTEGER NOT NULL)',
       );
       raw.close();
       final s = open(key: _key);

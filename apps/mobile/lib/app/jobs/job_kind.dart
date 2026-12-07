@@ -53,7 +53,12 @@ enum JobKind {
 
   /// Deletes receipts no payment has used for a week (the blob store's
   /// clean-up, F8): after a removal, and at each app start.
-  receiptsCleanup(label: 'Receipt clean-up', listed: false);
+  receiptsCleanup(label: 'Receipt clean-up', listed: false),
+
+  /// Decides the rows of a staged statement import, or undoes one (F4e,
+  /// `statement_import.dart`): resumable, in batches, its work found in the
+  /// ledger (never in WorkManager input: no file and no password reach it).
+  statementImport(label: 'Statement import', listed: false);
 
   // Never rename a value: the name is the Kotlin job kind and a store key
   // (`job:<name>`).

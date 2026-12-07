@@ -23,6 +23,7 @@ import 'model_notes_job.dart';
 import 'off_ui.dart';
 import 'process_queue.dart';
 import 'receipt_jobs.dart';
+import 'statement_import.dart' show resumeStatementImports;
 import 'receipt_read_job.dart';
 
 /// The device app's link to capture and the jobs, for as long as the app is
@@ -123,6 +124,9 @@ class DeviceSession {
           // Receipts picked and not yet added are added; cached copies no
           // import needs go; the blob clean-up runs (T19).
           await resumeReceipts(api);
+          // Statement imports or undos not finished (a run cut short, or a
+          // restored ledger) are carried on by their job (F4e).
+          await resumeStatementImports(api);
           await ledgerChanged(api);
           // The chained run is listed while it waits: the poll sees it end.
           await jobs.reload();

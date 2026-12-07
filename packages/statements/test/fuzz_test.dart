@@ -16,8 +16,10 @@ void readAll(List<int> bytes) {
     final header = detectHeaderRow(grid);
     if (header == null) return;
     readPreamble(grid, header);
-    final mapping = suggestMapping(grid, header);
-    if (mapping == null || !mapping.isValid) return;
+    final suggestion = suggestMapping(grid, header);
+    if (suggestion == null) return;
+    // A suggestion is always a valid mapping (readRows would throw).
+    final mapping = suggestion.mapping;
     final table = readRows(grid, header, mapping);
     for (final r in table.rows) {
       expect(r.amountMinor, greaterThan(0));
@@ -71,7 +73,7 @@ void main() {
     expect(detectHeaderRow(readCsv(const [])), isNull);
     final half = readCsv(full.sublist(0, full.length ~/ 2));
     final h = detectHeaderRow(half)!;
-    final t = readRows(half, h, suggestMapping(half, h)!);
+    final t = readRows(half, h, suggestMapping(half, h)!.mapping);
     expect(t.rows, isNotEmpty);
   });
 }

@@ -3,8 +3,9 @@
 library;
 
 import 'package:money_ingestion/money_ingestion.dart';
+import 'package:money_reconciliation/money_reconciliation.dart' show accountIdFor;
 
-import 'checks.dart' show ImportMode;
+import 'checks.dart' show ImportMode, RowOrder;
 import 'keys.dart';
 import 'rows.dart';
 
@@ -82,18 +83,22 @@ String? narrationCounterparty(String narration) {
 }
 
 /// Every row of one import as messages and readings, keys and references
-/// computed over the whole file (they depend on the other rows).
+/// computed over the whole file (they depend on the other rows). The
+/// account is one value: its id in the keys is `accountIdFor(institution,
+/// last 4)`, the same id the readings give the ledger, so the two can
+/// never disagree. [order] is the order continuity proved (else the dates
+/// say).
 List<(SourceMessage, Observation)> statementRows({
   required List<StatementRow> rows,
-  required String accountId,
   required String formatId,
   required String formatName,
   String? institutionId,
   required String accountLast4,
   required ImportMode mode,
+  RowOrder? order,
   Region? region,
 }) {
-  final keys = rowKeys(accountId, rows);
+  final keys = rowKeys(accountIdFor(institutionId, accountLast4), rows, order: order);
   final refs = rowReferences(rows, region: region);
   return [
     for (var i = 0; i < rows.length; i++)

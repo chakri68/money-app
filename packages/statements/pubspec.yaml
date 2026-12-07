@@ -13,6 +13,8 @@ dependencies:
     path: ../domain
   money_ingestion:
     path: ../ingestion
+  money_reconciliation:
+    path: ../reconciliation
 
 dev_dependencies:
   test: any

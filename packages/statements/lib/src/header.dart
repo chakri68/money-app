@@ -82,21 +82,64 @@ List<ColumnRole> suggestRoles(List<Cell> header, {Region? region}) {
   return roles;
 }
 
+/// A suggested mapping and what the owner must look at before confirming.
+final class MappingSuggestion {
+  final StatementMapping mapping;
+
+  /// Continuity picked the money columns or the sign (header words alone
+  /// did not give a mapping that balances).
+  final bool proved;
+
+  /// Every numeric date in the date column reads as a valid date either
+  /// way (all parts 12 or less) and the two readings differ: the order is
+  /// a guess (from the printed period, else the smaller span, else the
+  /// region's default) and the owner must choose it, shown with month
+  /// names. Continuity cannot catch a swapped date.
+  final bool dateOrderAmbiguous;
+
+  const MappingSuggestion(this.mapping, {this.proved = false, this.dateOrderAmbiguous = false});
+}
+
 /// A mapping suggested for [grid] with its header at [headerRow]: roles
 /// from the header words, the shape from the roles (and the amount cells:
-/// a Dr/Cr suffix), the date order from the date column's cells. Then, if
-/// the file has a balance column, the money columns are proved by
-/// continuity ([proveMapping]) and the proved mapping wins. Null when the
-/// header has no date column.
-StatementMapping? suggestMapping(Grid grid, int headerRow, {Region? region}) {
+/// a Dr/Cr suffix), the date order from the date column's cells. A Dr/Cr
+/// column whose cells are mostly not Dr/Cr words (a rail "Type" column) is
+/// ignored. If the result does not balance, continuity fills the columns
+/// the header did not name ([proveMapping]). [convention] (held for a
+/// bank account, owed for a card) comes from the account's type or the
+/// owner; it is never inferred. [period] (the preamble's) breaks a date
+/// order tie. Null when there is no date column or no valid mapping: the
+/// owner maps the columns by hand.
+MappingSuggestion? suggestMapping(
+  Grid grid,
+  int headerRow, {
+  Region? region,
+  BalanceConvention convention = BalanceConvention.held,
+  (Day, Day)? period,
+}) {
   final r = region ?? india;
   var roles = suggestRoles(grid.rows[headerRow], region: r);
   final dateCol = roles.indexOf(ColumnRole.date);
   if (dateCol < 0) return null;
   final dataLines = [for (var i = headerRow + 1; i < grid.length; i++) i];
-  final order = dateOrderOf(dataLines.map((i) => grid.cell(i, dateCol)),
-          fallback: r.datesDayFirst ? DateOrder.dayFirst : DateOrder.monthFirst) ??
-      DateOrder.dayFirst;
+  final (order, ambiguous) = _dateOrder(
+    [for (final i in dataLines) grid.cell(i, dateCol)],
+    fallback: r.datesDayFirst ? DateOrder.dayFirst : DateOrder.monthFirst,
+    period: period,
+  );
+
+  // A Dr/Cr column must hold Dr/Cr words.
+  final drCr = roles.indexOf(ColumnRole.drCr);
+  if (drCr >= 0) {
+    var filled = 0, words = 0;
+    for (final i in dataLines.take(_sampleLines)) {
+      final t = grid.cell(i, drCr).text;
+      if (t.isEmpty) continue;
+      filled++;
+      if (parseDrCr(t) != null) words++;
+    }
+    if (filled == 0 || words * 2 < filled) roles = [for (final x in roles) x == ColumnRole.drCr ? ColumnRole.ignore : x];
+  }
 
   bool has(ColumnRole x) => roles.contains(x);
   DirectionShape shape;
@@ -110,101 +153,175 @@ StatementMapping? suggestMapping(Grid grid, int headerRow, {Region? region}) {
     roles = [
       for (final x in roles) x == ColumnRole.moneyOut || x == ColumnRole.moneyIn ? ColumnRole.amount : x,
     ];
-    final amt = roles.indexOf(ColumnRole.amount);
-    final suffixed = dataLines.any((i) {
-      final a = readAmount(grid.cell(i, amt));
-      return a is AmountOk && a.value.marker != null;
-    });
-    shape = suffixed ? DirectionShape.amountWithSuffix : DirectionShape.signed;
+    shape = _hasMarkers(grid, dataLines, roles.indexOf(ColumnRole.amount))
+        ? DirectionShape.amountWithSuffix
+        : DirectionShape.signed;
     roles = [for (final x in roles) x == ColumnRole.drCr ? ColumnRole.ignore : x];
   } else {
     shape = DirectionShape.twoColumns;
   }
-  final suggested = StatementMapping(roles: roles, dateOrder: order, shape: shape);
-  if (suggested.isValid && suggested.columnOf(ColumnRole.balance) != null) {
-    final table = readRows(grid, headerRow, suggested, region: r);
-    if (_readsClean(table) &&
-        checkContinuity(table.rows, printedOpening: table.printedOpening).passed) {
-      return suggested;
-    }
+  final suggested = StatementMapping(roles: roles, dateOrder: order, shape: shape, balance: convention);
+  if (suggested.isValid && _balances(grid, headerRow, suggested, r)) {
+    return MappingSuggestion(suggested, dateOrderAmbiguous: ambiguous);
   }
-  return proveMapping(grid, headerRow, suggested, region: r) ?? suggested;
+  final proved = proveMapping(grid, headerRow, suggested, region: r);
+  if (proved != null) return MappingSuggestion(proved, proved: true, dateOrderAmbiguous: ambiguous);
+  return suggested.isValid ? MappingSuggestion(suggested, dateOrderAmbiguous: ambiguous) : null;
+}
+
+/// Lines sampled to judge a column (numeric, Dr/Cr words).
+const _sampleLines = 200;
+
+bool _hasMarkers(Grid grid, List<int> lines, int column) => lines.any((i) {
+      final a = readAmount(grid.cell(i, column));
+      return a is AmountOk && a.value.marker != null;
+    });
+
+/// The date order of a column, and whether it is a guess. With evidence
+/// (a part over 12) it is not; otherwise the order putting every day in
+/// [period], else the one with the smaller span, else [fallback].
+(DateOrder, bool) _dateOrder(List<Cell> cells, {required DateOrder fallback, (Day, Day)? period}) {
+  final known = dateOrderOf(cells, fallback: fallback);
+  var evidence = false, differ = false;
+  for (final c in cells) {
+    if (c is! TextCell) continue;
+    final p = numericDateParts(c.text);
+    if (p == null) continue;
+    if (p.$1 > 12 || p.$2 > 12) evidence = true;
+    if (p.$1 != p.$2) differ = true;
+  }
+  if (known == null) return (fallback, true);
+  if (evidence || !differ) return (known, false);
+  List<Day> days(DateOrder o) => [
+        for (final c in cells)
+          if (c is TextCell && numericDateParts(c.text) != null) ?parseDateText(c.text, order: o),
+      ];
+  final a = days(DateOrder.dayFirst), b = days(DateOrder.monthFirst);
+  bool inside(List<Day> ds) => period != null && ds.every((d) => d.compareTo(period.$1) >= 0 && !d.isAfter(period.$2));
+  final inA = inside(a), inB = inside(b);
+  if (inA != inB) return (inA ? DateOrder.dayFirst : DateOrder.monthFirst, true);
+  int span(List<Day> ds) {
+    if (ds.isEmpty) return 0;
+    var lo = ds.first, hi = ds.first;
+    for (final d in ds) {
+      if (d.compareTo(lo) < 0) lo = d;
+      if (d.isAfter(hi)) hi = d;
+    }
+    return DateTime.utc(hi.year, hi.month, hi.day).difference(DateTime.utc(lo.year, lo.month, lo.day)).inDays;
+  }
+
+  final sa = span(a), sb = span(b);
+  if (sa != sb) return (sa < sb ? DateOrder.dayFirst : DateOrder.monthFirst, true);
+  return (fallback, true);
 }
 
 /// Rows read, and no line under the header failed (a dated line after the
 /// footer is not this mapping's fault).
 bool _readsClean(StatementTable t) => t.rows.isNotEmpty && t.issues.every((i) => i.problem == RowProblem.afterEnd);
 
-/// Columns that hold amounts in at least half of their filled cells under
-/// the header (date columns excluded).
-List<int> numericColumns(Grid grid, int headerRow, {Set<int> exclude = const {}}) {
+bool _balances(Grid g, int headerRow, StatementMapping m, Region? region) {
+  final table = readRows(g, headerRow, m, region: region);
+  if (!_readsClean(table)) return false;
+  return checkContinuity(
+    table.rows,
+    printedOpening: table.printedOpening,
+    leadingBalance: table.leadingBalance,
+    trailingBalance: table.trailingBalance,
+    convention: m.balance,
+  ).passed;
+}
+
+/// Columns that hold amounts in at least half of their filled cells in the
+/// first [_sampleLines] lines under the header ([exclude]d columns
+/// skipped). Stops after [limit] columns: a caller that cannot use more
+/// need not scan the rest.
+List<int> numericColumns(Grid grid, int headerRow, {Set<int> exclude = const {}, int? limit}) {
   final width = grid.width;
+  final last = headerRow + 1 + _sampleLines < grid.length ? headerRow + 1 + _sampleLines : grid.length;
   final out = <int>[];
   for (var c = 0; c < width; c++) {
     if (exclude.contains(c)) continue;
     var filled = 0, amounts = 0;
-    for (var i = headerRow + 1; i < grid.length; i++) {
+    for (var i = headerRow + 1; i < last; i++) {
       final cell = grid.cell(i, c);
       if (cell.isEmpty) continue;
       filled++;
       if (readAmount(cell) is AmountOk) amounts++;
     }
-    if (filled > 0 && amounts * 2 >= filled) out.add(c);
+    if (filled > 0 && amounts * 2 >= filled) {
+      out.add(c);
+      if (limit != null && out.length >= limit) break;
+    }
   }
   return out;
 }
 
-/// The one assignment of money columns under which every balance follows
-/// (plan §3.5 "proved by continuity"): among numeric columns, every
-/// balance column with every money-out/money-in pair, and every single
-/// signed column with both signs. Keeps [base]'s date, narration and
-/// reference roles. Null when no assignment, or more than one, passes.
+/// The one way to fill what [base]'s header words left open so that every
+/// balance follows (plan §3.5 "proved by continuity"). Columns the header
+/// named keep their roles, and explicit Dr/Cr markers are never
+/// overridden: only unnamed numeric columns are tried as the balance and
+/// as the money columns (a pair, or one amount: with markers read as a
+/// suffix, else signed both ways), and a named bare signed amount may
+/// have its sign flipped. The balance convention is [base]'s, never
+/// chosen here. Null when nothing, or more than one reading, balances.
 StatementMapping? proveMapping(Grid grid, int headerRow, StatementMapping base, {Region? region, int maxColumns = 8}) {
-  final keep = {
+  final named = {
     for (var i = 0; i < base.roles.length; i++)
-      if (const {ColumnRole.date, ColumnRole.valueDate, ColumnRole.narration, ColumnRole.reference}.contains(base.roles[i])) i,
+      if (base.roles[i] != ColumnRole.ignore) i,
   };
-  final numeric = numericColumns(grid, headerRow, exclude: keep);
-  if (numeric.length < 2 || numeric.length > maxColumns) return null;
+  final free = numericColumns(grid, headerRow, exclude: named, limit: maxColumns + 1);
+  if (free.length > maxColumns) return null;
   final width = grid.width > base.roles.length ? grid.width : base.roles.length;
-  List<ColumnRole> rolesWith(Map<int, ColumnRole> money) => [
-        for (var i = 0; i < width; i++)
-          if (keep.contains(i)) base.roles[i] else money[i] ?? ColumnRole.ignore,
+  final dataLines = [for (var i = headerRow + 1; i < grid.length; i++) i];
+  final namedBalance = base.columnOf(ColumnRole.balance);
+  final namedOut = base.columnOf(ColumnRole.moneyOut), namedIn = base.columnOf(ColumnRole.moneyIn);
+  final namedAmount = base.columnOf(ColumnRole.amount);
+  final namedMoney = (namedOut != null && namedIn != null) || namedAmount != null;
+
+  List<ColumnRole> rolesWith(Map<int, ColumnRole> extra) => [
+        for (var i = 0; i < width; i++) extra[i] ?? base.roleOf(i),
       ];
 
   // Screened on the first lines (a prefix of a continuous table is
   // continuous), then the survivors on the whole file.
   final screen = grid.length > headerRow + 81 ? Grid(grid.kind, grid.rows.sublist(0, headerRow + 81), date1904: grid.date1904) : null;
-  bool passes(Grid g, StatementMapping m) {
-    final table = readRows(g, headerRow, m, region: region);
-    if (!_readsClean(table)) return false;
-    return checkContinuity(table.rows, printedOpening: table.printedOpening).passed;
-  }
-
   final passing = <StatementMapping>[];
   void tryMapping(StatementMapping m) {
-    if (screen != null && !passes(screen, m)) return;
-    if (passes(grid, m)) passing.add(m);
+    if (!m.isValid) return;
+    if (screen != null && !_balances(screen, headerRow, m, region)) return;
+    if (_balances(grid, headerRow, m, region)) passing.add(m);
   }
 
-  for (final bal in numeric) {
-    for (final o in numeric) {
-      if (o == bal) continue;
-      for (final i in numeric) {
-        if (i == bal || i == o) continue;
-        tryMapping(StatementMapping(
-          roles: rolesWith({bal: ColumnRole.balance, o: ColumnRole.moneyOut, i: ColumnRole.moneyIn}),
-          dateOrder: base.dateOrder,
+  final balances = namedBalance != null ? [namedBalance] : free;
+  for (final bal in balances) {
+    final balRole = namedBalance != null ? <int, ColumnRole>{} : {bal: ColumnRole.balance};
+    if (namedMoney) {
+      // Only the sign of a named bare signed amount is open.
+      if (base.shape == DirectionShape.signed) {
+        for (final neg in [true, false]) {
+          tryMapping(base.copyWith(roles: rolesWith(balRole), negativeIsOut: neg));
+        }
+      } else if (namedBalance == null) {
+        tryMapping(base.copyWith(roles: rolesWith(balRole)));
+      }
+      continue;
+    }
+    final money = [for (final c in free) if (c != bal) c];
+    for (final o in money) {
+      for (final i in money) {
+        if (i == o) continue;
+        tryMapping(base.copyWith(
+          roles: rolesWith({...balRole, o: ColumnRole.moneyOut, i: ColumnRole.moneyIn}),
           shape: DirectionShape.twoColumns,
         ));
       }
-      for (final neg in [true, false]) {
-        tryMapping(StatementMapping(
-          roles: rolesWith({bal: ColumnRole.balance, o: ColumnRole.amount}),
-          dateOrder: base.dateOrder,
-          shape: DirectionShape.signed,
-          negativeIsOut: neg,
-        ));
+      final amountRoles = rolesWith({...balRole, o: ColumnRole.amount});
+      if (_hasMarkers(grid, dataLines.take(_sampleLines).toList(), o)) {
+        tryMapping(base.copyWith(roles: amountRoles, shape: DirectionShape.amountWithSuffix));
+      } else {
+        for (final neg in [true, false]) {
+          tryMapping(base.copyWith(roles: amountRoles, shape: DirectionShape.signed, negativeIsOut: neg));
+        }
       }
     }
   }

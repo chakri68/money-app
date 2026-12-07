@@ -203,11 +203,13 @@ final india = Region(
     'valueDate': [r'\bvalue\s*(?:date|dt)\b'],
     'date': [r'\b(?:txn|tran|transaction|posting|post|book(?:ing)?)?\s*(?:date|dt)\b'],
     'balance': [r'\bbalance\b', r'\bbal\b'],
-    'reference': [r'\bchq\b', r'\bcheque\b', r'\bref(?:erence)?\b', r'\butr\b', r'\binstrument\b'],
+    'reference': [r'\bchq', r'\bcheque', r'\bref(?:erence)?\b', r'\butr\b', r'\binstrument\b'],
     'narration': [r'\bnarration\b', r'\bparticulars\b', r'\bdescription\b', r'\bdetails\b', r'\bremarks\b'],
-    'drCr': [r'^(?:dr\s*/\s*cr|cr\s*/\s*dr|type|txn type|transaction type|debit\s*/\s*credit)$'],
-    'moneyOut': [r'\bwithdrawals?\b', r'\bdebits?\b', r'\bpaid out\b', r'\bmoney out\b'],
-    'moneyIn': [r'\bdeposits?\b', r'\bcredits?\b', r'\bpaid in\b', r'\bmoney in\b'],
+    // Not a bare "Type": that is often the rail (UPI, NEFT). A Dr/Cr
+    // column must also hold Dr/Cr words to be taken as one.
+    'drCr': [r'^(?:dr\s*/\s*cr|cr\s*/\s*dr|d\s*/\s*c|c\s*/\s*d|debit\s*/\s*credit|credit\s*/\s*debit)\.?$'],
+    'moneyOut': [r'\bwithdrawals?\b', r'\bdebits?\b', r'\bpaid out\b', r'\bmoney out\b', r'^dr\b\.?(?:\s*(?:amt|amount)\b\.?)?$'],
+    'moneyIn': [r'\bdeposits?\b', r'\bcredits?\b', r'\bpaid in\b', r'\bmoney in\b', r'^cr\b\.?(?:\s*(?:amt|amount)\b\.?)?$'],
     'amount': [r'\bamount\b', r'\bamt\b'],
   },
   statementOpeningPhrases: const [r'\bopening\s+bal(?:ance)?\b', r'\bbalance\s+(?:b/f|brought\s+forward)\b', r'\bb/f\b'],

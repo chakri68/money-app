@@ -97,6 +97,7 @@ String synthCsv(
   bool indian = true,
   String delimiter = ',',
   bool separatorRow = false,
+  bool owed = false,
 }) {
   final out = <List<String>>[];
   if (preamble) {
@@ -120,7 +121,10 @@ String synthCsv(
     bal += l.signed;
     final d = writeDate(l.day, dateStyle);
     final amt = _money(l.signed, indian: indian);
-    final b = '${_money(bal, indian: indian)}${bal < 0 ? ' Dr' : ''}';
+    // A card's balance is what is owed: the held balance negated.
+    final b = owed
+        ? '${-bal < 0 ? '-' : ''}${_money(-bal, indian: indian)}'
+        : '${_money(bal, indian: indian)}${bal < 0 ? ' Dr' : ''}';
     body.add(switch (shape) {
       'two' => [d, l.narration, l.ref, d, l.signed < 0 ? amt : '', l.signed > 0 ? amt : '', if (balance) b],
       'drcr' => [d, l.narration, l.ref, amt, l.signed < 0 ? 'DR' : 'CR', if (balance) b],

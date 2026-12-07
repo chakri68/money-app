@@ -102,12 +102,11 @@ void main() {
   test('a whole file: keys and references over all rows', () {
     final grid = readCsv(utf8.encode(synthCsv(synthMonth())));
     final header = detectHeaderRow(grid)!;
-    final mapping = suggestMapping(grid, header)!;
+    final mapping = suggestMapping(grid, header)!.mapping;
     final table = readRows(grid, header, mapping);
     final checks = checkStatement(table, today: const Day(2026, 12, 7));
     final out = statementRows(
       rows: table.rows,
-      accountId: 'acct:acme:2222',
       formatId: 'f1',
       formatName: 'Acme savings, CSV',
       institutionId: 'acme',

@@ -36,6 +36,18 @@ enum DirectionShape {
   signed,
 }
 
+/// What the balance column counts (C1 of the F4a review). Set by the owner
+/// or by the account's type (a card's balance is what is owed), never by
+/// the continuity proof: with an owed balance every direction inverted
+/// also balances, so continuity cannot tell them apart.
+enum BalanceConvention {
+  /// Money held (a bank or wallet account): money in raises it.
+  held,
+
+  /// Money owed (a credit card): a charge raises it, a payment lowers it.
+  owed,
+}
+
 /// Labels of printed totals the owner picked once (plan §3.6.2): a cell
 /// whose text equals the label (lower-cased, whitespace collapsed) is
 /// followed by its value, to the right or in the cell below.
@@ -77,7 +89,15 @@ final class StatementMapping {
   /// For [DirectionShape.signed]: a negative amount is money out (bank
   /// exports) or, when false, money in (card exports listing charges as
   /// positive).
+  ///
+  /// Only bare signs: an explicit Dr/Cr marker on the amount wins.
   final bool negativeIsOut;
+  final BalanceConvention balance;
+
+  /// A dated row followed by lines with amounts and an empty date cell (a
+  /// merged date cell in a spreadsheet): those lines take the date above.
+  /// Off by default; an undated line with amounts is then an issue.
+  final bool inheritDate;
   final TotalsLabels? totals;
 
   const StatementMapping({
@@ -85,6 +105,8 @@ final class StatementMapping {
     this.dateOrder = DateOrder.dayFirst,
     required this.shape,
     this.negativeIsOut = true,
+    this.balance = BalanceConvention.held,
+    this.inheritDate = false,
     this.totals,
   });
 
@@ -132,14 +154,19 @@ final class StatementMapping {
     DateOrder? dateOrder,
     DirectionShape? shape,
     bool? negativeIsOut,
+    BalanceConvention? balance,
+    bool? inheritDate,
     TotalsLabels? totals,
+    bool clearTotals = false,
   }) =>
       StatementMapping(
         roles: roles ?? this.roles,
         dateOrder: dateOrder ?? this.dateOrder,
         shape: shape ?? this.shape,
         negativeIsOut: negativeIsOut ?? this.negativeIsOut,
-        totals: totals ?? this.totals,
+        balance: balance ?? this.balance,
+        inheritDate: inheritDate ?? this.inheritDate,
+        totals: clearTotals ? null : (totals ?? this.totals),
       );
 
   Map<String, Object?> toJson() => {
@@ -148,6 +175,8 @@ final class StatementMapping {
         'dateOrder': dateOrder.name,
         'shape': shape.name,
         'negativeIsOut': negativeIsOut,
+        'balance': balance.name,
+        'inheritDate': inheritDate,
         if (totals != null && !totals!.isEmpty) 'totals': totals!.toJson(),
       };
 
@@ -166,12 +195,22 @@ final class StatementMapping {
     final roles = j['roles'];
     if (roles is! List) throw bad;
     final neg = j['negativeIsOut'];
+    final inherit = j['inheritDate'];
+    if (neg is! bool || inherit is! bool) throw bad;
+    final totals = j['totals'];
+    TotalsLabels? labels;
+    if (totals != null) {
+      if (totals is! Map || totals.values.any((v) => v is! String)) throw bad;
+      labels = TotalsLabels.fromJson(totals);
+    }
     return StatementMapping(
       roles: [for (final r in roles) byName(ColumnRole.values, r)],
       dateOrder: byName(DateOrder.values, j['dateOrder']),
       shape: byName(DirectionShape.values, j['shape']),
-      negativeIsOut: neg is bool ? neg : true,
-      totals: TotalsLabels.fromJson(j['totals']),
+      negativeIsOut: neg,
+      balance: byName(BalanceConvention.values, j['balance']),
+      inheritDate: inherit,
+      totals: labels,
     );
   }
 
@@ -182,10 +221,12 @@ final class StatementMapping {
       o.dateOrder == dateOrder &&
       o.shape == shape &&
       o.negativeIsOut == negativeIsOut &&
+      o.balance == balance &&
+      o.inheritDate == inheritDate &&
       o.totals == totals;
 
   @override
-  int get hashCode => Object.hash(Object.hashAll(roles), dateOrder, shape, negativeIsOut, totals);
+  int get hashCode => Object.hash(Object.hashAll(roles), dateOrder, shape, negativeIsOut, balance, inheritDate, totals);
 }
 
 bool _listEq<T>(List<T> a, List<T> b) {

@@ -23,8 +23,9 @@ final class AmountValue {
   bool operator ==(Object o) => o is AmountValue && o.minor == minor && o.marker == marker;
   @override
   int get hashCode => Object.hash(minor, marker);
+  /// Redacted: a value from a statement is never printed or logged.
   @override
-  String toString() => 'AmountValue($minor, $marker)';
+  String toString() => 'AmountValue';
 }
 
 /// What reading an amount cell gave: a value, nothing (blank, `-`), or a
@@ -111,10 +112,8 @@ AmountRead parseAmountText(String text) {
 /// A spreadsheet number as paise: only when `x * 100` is within 1e-6 of an
 /// integer (else null: the row is an error, never rounded).
 int? amountFromNumber(num x) {
-  if (x is int) {
-    final v = x * 100;
-    return v.abs() <= maxAbsMinor ? v : null;
-  }
+  // Range first: `x * 100` on a huge int wraps silently.
+  if (x is int) return x.abs() <= maxAbsMinor ~/ 100 ? x * 100 : null;
   if (!x.isFinite) return null;
   final y = x * 100;
   if (y.abs() > maxAbsMinor) return null;
@@ -177,8 +176,9 @@ final class Day implements Comparable<Day> {
   bool operator ==(Object o) => o is Day && o.year == year && o.month == month && o.day == day;
   @override
   int get hashCode => Object.hash(year, month, day);
+  /// Redacted: a statement's dates are never printed or logged.
   @override
-  String toString() => iso;
+  String toString() => 'Day';
 }
 
 const _months = {
@@ -188,16 +188,23 @@ const _months = {
   'october': 10, 'nov': 11, 'november': 11, 'dec': 12, 'december': 12,
 };
 
-// An optional time after the date: "10:15", "10:15:30", "10:15 AM", "T10:15".
-const _time = r'(?:[ T]+\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?\s*(?:[AaPp]\.?[Mm]\.?)?(?:\s*(?:Z|[+-]\d{2}:?\d{2}))?)?';
-final _iso = RegExp('^(\\d{4})[-/.](\\d{1,2})[-/.](\\d{1,2})$_time\$');
-final _numeric = RegExp('^(\\d{1,2})([-/.])(\\d{1,2})\\2(\\d{2}|\\d{4})$_time\$');
-final _named = RegExp('^(\\d{1,2})[-/. ]+([A-Za-z]{3,9})\\.?[-/., ]+(\\d{2}|\\d{4})$_time\$');
-final _namedMonthFirst = RegExp('^([A-Za-z]{3,9})\\.?[ -]+(\\d{1,2}),?[ -]+(\\d{4})$_time\$');
+final _iso = RegExp(r'^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$');
+final _numeric = RegExp(r'^(\d{1,2})([-/.])(\d{1,2})\2(\d{2}|\d{4})$');
+final _named = RegExp(r'^(\d{1,2})[-/. ]+([A-Za-z]{3,9})\.?[-/., ]+(\d{2}|\d{4})$');
+final _namedMonthFirst = RegExp(r'^([A-Za-z]{3,9})\.?[ -]+(\d{1,2}),?[ -]+(\d{4})$');
+
+/// An optional time after the date ("10:15", "10:15:30", "10:15 AM",
+/// "T10:15:30Z", "10:15:30+05:30"): group 1 the date part, then hours,
+/// minutes, seconds, AM/PM and the zone.
+final _withTime = RegExp(
+  r'^(.*?)(?:[ T]+(\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?\s*([AaPp])?\.?(?:[Mm]\.?)?\s*(Z|[+-]\d{2}:?\d{2})?)?$',
+);
 
 /// The two numeric parts of [text] when it is a `A/B/Y` date, else null.
 (int, int)? numericDateParts(String text) {
-  final m = _numeric.firstMatch(text.trim());
+  final w = _withTime.firstMatch(text.trim());
+  if (w == null) return null;
+  final m = _numeric.firstMatch(w.group(1)!.trim());
   return m == null ? null : (int.parse(m.group(1)!), int.parse(m.group(3)!));
 }
 
@@ -205,11 +212,39 @@ int _year(String y) => y.length == 2 ? 2000 + int.parse(y) : int.parse(y);
 
 /// [text] as a day: `DD/MM/YY`, `DD/MM/YYYY`, `DD-MM-YYYY`, `DD.MM.YYYY`,
 /// `DD-MMM-YYYY`, `DD MMM YY`, `MMM DD, YYYY`, `YYYY-MM-DD`, each with or
-/// without a time (dropped). Two-digit years are 2000 + YY. Numeric parts
+/// without a time. A time without a zone is dropped; with a zone (`Z`,
+/// `+05:30`) the day is the local day of that instant. Two-digit years are 2000 + YY. Numeric parts
 /// are read by [order]. Null when not a real date.
 Day? parseDateText(String text, {DateOrder order = DateOrder.dayFirst}) {
-  final s = text.trim();
-  if (s.isEmpty || s.length > 40) return null;
+  final t = text.trim();
+  if (t.isEmpty || t.length > 40) return null;
+  final w = _withTime.firstMatch(t);
+  if (w == null) return null;
+  final date = _dateOnly(w.group(1)!.trim(), order);
+  final zone = w.group(6);
+  if (date == null || zone == null) return date;
+  // A time with a zone: the day is the local day of that instant (a UTC
+  // evening is the next morning in India).
+  var hour = int.parse(w.group(2)!);
+  final ampm = w.group(5)?.toLowerCase();
+  if (ampm != null) {
+    if (hour < 1 || hour > 12) return null;
+    hour = hour % 12 + (ampm == 'p' ? 12 : 0);
+  }
+  final minute = int.parse(w.group(3)!), second = int.parse(w.group(4) ?? '0');
+  if (hour > 23 || minute > 59 || second > 59) return null;
+  var offset = 0;
+  if (zone != 'Z') {
+    final z = zone.replaceAll(':', '');
+    offset = (int.parse(z.substring(1, 3)) * 60 + int.parse(z.substring(3, 5))) * (z[0] == '-' ? -1 : 1);
+  }
+  final local = DateTime.utc(date.year, date.month, date.day, hour, minute, second)
+      .subtract(Duration(minutes: offset))
+      .toLocal();
+  return Day.of(local.year, local.month, local.day);
+}
+
+Day? _dateOnly(String s, DateOrder order) {
   var m = _iso.firstMatch(s);
   if (m != null) return Day.of(int.parse(m.group(1)!), int.parse(m.group(2)!), int.parse(m.group(3)!));
   m = _numeric.firstMatch(s);

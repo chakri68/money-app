@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'grid.dart';
+import 'values.dart' show parseDateText, DateOrder;
 
 /// Delimiters a statement's text may use, in tie-break order.
 const csvDelimiters = [',', '\t', ';', '|'];
@@ -26,29 +27,48 @@ String decodeStatementText(List<int> bytes) {
   try {
     return utf8.decode(b);
   } on FormatException {
-    return _windows1252(b);
+    // A stray byte in an otherwise UTF-8 file (₹ written as UTF-8) must
+    // not turn every ₹ into mojibake: UTF-8 wins when its valid multi-byte
+    // sequences are at least as many as the bytes that fit none.
+    final (valid, invalid) = _utf8Sequences(b);
+    return valid > 0 && valid >= invalid ? utf8.decode(b, allowMalformed: true) : _windows1252(b);
   }
 }
 
-String _utf16(Uint8List b, int start, {required bool littleEndian}) {
-  final units = <int>[];
-  for (var i = start; i + 1 < b.length; i += 2) {
-    units.add(littleEndian ? b[i] | (b[i + 1] << 8) : (b[i] << 8) | b[i + 1]);
-  }
-  // Lone surrogates become U+FFFD rather than throwing.
-  final out = StringBuffer();
-  for (var i = 0; i < units.length; i++) {
-    final u = units[i];
-    if (u >= 0xD800 && u <= 0xDBFF && i + 1 < units.length && units[i + 1] >= 0xDC00 && units[i + 1] <= 0xDFFF) {
-      out.writeCharCode(0x10000 + ((u - 0xD800) << 10) + (units[i + 1] - 0xDC00));
+/// Valid UTF-8 multi-byte sequences in [b], and high bytes in none.
+(int, int) _utf8Sequences(Uint8List b) {
+  var valid = 0, invalid = 0;
+  var i = 0;
+  while (i < b.length) {
+    final c = b[i];
+    if (c < 0x80) {
       i++;
-    } else if (u >= 0xD800 && u <= 0xDFFF) {
-      out.writeCharCode(0xFFFD);
+      continue;
+    }
+    final need = c >= 0xC2 && c <= 0xDF ? 1 : (c >= 0xE0 && c <= 0xEF ? 2 : (c >= 0xF0 && c <= 0xF4 ? 3 : 0));
+    var ok = need > 0;
+    for (var k = 1; ok && k <= need; k++) {
+      if (i + k >= b.length || (b[i + k] & 0xC0) != 0x80) ok = false;
+    }
+    if (ok) {
+      valid++;
+      i += need + 1;
     } else {
-      out.writeCharCode(u);
+      invalid++;
+      i++;
     }
   }
-  return out.toString();
+  return (valid, invalid);
+}
+
+String _utf16(Uint8List b, int start, {required bool littleEndian}) {
+  final units = Uint16List((b.length - start) ~/ 2);
+  for (var i = 0; i < units.length; i++) {
+    final at = start + 2 * i;
+    units[i] = littleEndian ? b[at] | (b[at + 1] << 8) : (b[at] << 8) | b[at + 1];
+  }
+  // Code units as they are: a lone surrogate stays one (never throws).
+  return String.fromCharCodes(units);
 }
 
 /// Windows-1252's 0x80–0x9F (the rest is Latin-1). Undefined bytes map to
@@ -68,13 +88,14 @@ String _windows1252(Uint8List b) {
   return out.toString();
 }
 
-/// The delimiter of [text]: of [csvDelimiters], the one giving the most rows
-/// of one equal width (wider than one cell) among the first lines; ties go
-/// to the wider table, then to list order. Comma when none splits anything.
+/// The delimiter of [text]: of [csvDelimiters], the one whose longest run
+/// of consecutive rows of one equal width (wider than one cell) among the
+/// first lines holds the most rows with a date (the table, not a preamble
+/// of addresses full of commas), then the longest run, then the widest,
+/// then list order. Comma when none splits anything.
 String sniffDelimiter(String text) {
   var best = ',';
-  var bestCount = 0;
-  var bestWidth = 0;
+  (int, int, int) bestScore = (0, 0, 0);
   for (final d in csvDelimiters) {
     final List<List<String>> rows;
     try {
@@ -82,25 +103,29 @@ String sniffDelimiter(String text) {
     } on StatementException {
       continue; // too wide to be this file's delimiter
     }
-    final counts = <int, int>{};
-    for (final r in rows) {
-      if (r.length > 1) counts[r.length] = (counts[r.length] ?? 0) + 1;
-    }
-    var count = 0, width = 0;
-    counts.forEach((w, c) {
-      if (c > count || (c == count && w > width)) {
-        count = c;
-        width = w;
+    (int, int, int) score = (0, 0, 0);
+    var runStart = 0;
+    for (var i = 0; i <= rows.length; i++) {
+      final ends = i == rows.length || rows[i].length < 2 || rows[i].length != rows[runStart].length;
+      if (!ends) continue;
+      if (i > runStart && rows[runStart].length > 1) {
+        final run = rows.sublist(runStart, i);
+        final dated = run.where((r) => r.any((f) => f.length <= 40 && (parseDateText(f) ?? parseDateText(f, order: DateOrder.monthFirst)) != null)).length;
+        final s = (dated, run.length, run.first.length);
+        if (_better(s, score)) score = s;
       }
-    });
-    if (count > bestCount || (count == bestCount && count > 0 && width > bestWidth)) {
+      runStart = i < rows.length && rows[i].length < 2 ? i + 1 : i;
+    }
+    if (_better(score, bestScore)) {
       best = d;
-      bestCount = count;
-      bestWidth = width;
+      bestScore = score;
     }
   }
   return best;
 }
+
+bool _better((int, int, int) a, (int, int, int) b) =>
+    a.$1 != b.$1 ? a.$1 > b.$1 : (a.$2 != b.$2 ? a.$2 > b.$2 : a.$3 > b.$3);
 
 /// RFC 4180 fields of [text] split by [delimiter]. A quote opens a quoted
 /// field only at a field's start (elsewhere it is a character); `""` inside
@@ -122,7 +147,9 @@ List<List<String>> parseDelimited(String text, String delimiter, {int? maxRowsTo
     row.add(field.toString());
     field.clear();
     fieldStart = true;
-    if (row.length > maxColumns) throw const StatementException(StatementError.tooLarge);
+    // A memory guard only; the limit is checked after trailing empty
+    // fields are trimmed (Excel pads rows with commas).
+    if (row.length > maxColumns * 50) throw const StatementException(StatementError.tooLarge);
   }
 
   bool endRow() {
@@ -130,6 +157,7 @@ List<List<String>> parseDelimited(String text, String delimiter, {int? maxRowsTo
     while (row.isNotEmpty && row.last.trim().isEmpty) {
       row.removeLast();
     }
+    if (row.length > maxColumns) throw const StatementException(StatementError.tooLarge);
     rows.add(row);
     row = <String>[];
     if (rows.length > maxRows) throw const StatementException(StatementError.tooLarge);

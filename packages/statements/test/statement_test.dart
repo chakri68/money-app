@@ -12,7 +12,7 @@ const today = Day(2026, 12, 7);
 ({Grid grid, int header, StatementMapping mapping, StatementTable table}) read(String csv) {
   final grid = readCsv(utf8.encode(csv));
   final header = detectHeaderRow(grid)!;
-  final mapping = suggestMapping(grid, header)!;
+  final mapping = suggestMapping(grid, header)!.mapping;
   return (grid: grid, header: header, mapping: mapping, table: readRows(grid, header, mapping));
 }
 
@@ -85,21 +85,83 @@ void main() {
       expect(read(synthCsv(month, shape: 'signed')).mapping.shape, DirectionShape.signed);
     });
 
-    test('signed with positive charges (a card export): continuity proves the sign', () {
-      // The file lists money out as positive and money in as negative.
-      final flipped = [for (final l in month) SynthLine(l.day, -l.signed, l.narration, l.ref)];
-      final csv = synthCsv(flipped, shape: 'signed', footer: false);
-      // Balances written as if the flipped amounts were real: re-sign them so
-      // the true movement is the original one.
-      final grid = readCsv(utf8.encode(csv));
-      final header = detectHeaderRow(grid)!;
-      final m = suggestMapping(grid, header)!;
-      expect(m.shape, DirectionShape.signed);
-      // The balance follows "negative is money out", so the suggestion stands.
-      expect(m.negativeIsOut, isTrue);
-      // A file whose balance runs the other way proves "negative is money in".
-      final wrongWay = m.copyWith(negativeIsOut: false);
-      expect(checkContinuity(readRows(grid, header, wrongWay).rows).passed, isFalse);
+    group('card files with an owed balance (C1)', () {
+      // A card month: charges are money out, the bill payment money in; the
+      // balance is what is owed, so it rises with each charge.
+      final card = [
+        SynthLine(const Day(2026, 11, 3), -45000, 'ACME STORE SOMECITY'),
+        SynthLine(const Day(2026, 11, 9), -120000, 'ACME FUEL SOMECITY'),
+        SynthLine(const Day(2026, 11, 15), 300000, 'PAYMENT RECEIVED THANK YOU'),
+        SynthLine(const Day(2026, 11, 20), -9900, 'ACME STREAMING'),
+      ];
+      // Owed ₹5,000 at the start: held -5,000.
+      String cardCsv(String shape, {bool positiveCharges = false}) {
+        if (!positiveCharges) return synthCsv(card, shape: shape, opening: -500000, owed: true, footer: false);
+        // Charges written positive and payments negative, the balance owed:
+        // the same figures as the held balance of the sign-flipped lines.
+        final flipped = [for (final l in card) SynthLine(l.day, -l.signed, l.narration)];
+        return synthCsv(flipped, shape: shape, opening: 500000, footer: false);
+      }
+
+      List<int> owedRead(String csv) {
+        final grid = readCsv(utf8.encode(csv));
+        final h = detectHeaderRow(grid)!;
+        final s = suggestMapping(grid, h, convention: BalanceConvention.owed)!;
+        expect(s.mapping.balance, BalanceConvention.owed);
+        final t = readRows(grid, h, s.mapping);
+        final c = checkStatement(t, today: today, convention: BalanceConvention.owed);
+        expect(c.mode, ImportMode.checked);
+        return signedOf(t);
+      }
+
+      final truth = [for (final l in card) l.signed];
+
+      test('Debit/Credit columns: charges are money out', () {
+        expect(owedRead(cardCsv('two')), truth);
+      });
+
+      test('a Dr/Cr suffix: Dr charges are money out', () {
+        expect(owedRead(cardCsv('suffix')), truth);
+      });
+
+      test('a signed column with positive charges: the sign is proved under the owed convention', () {
+        final grid = readCsv(utf8.encode(cardCsv('signed', positiveCharges: true)));
+        final h = detectHeaderRow(grid)!;
+        final s = suggestMapping(grid, h, convention: BalanceConvention.owed)!;
+        expect(s.mapping.negativeIsOut, isFalse);
+        expect(signedOf(readRows(grid, h, s.mapping)), truth);
+      });
+
+      test('read as held, a card file never passes with directions swapped', () {
+        for (final shape in ['two', 'suffix']) {
+          final grid = readCsv(utf8.encode(cardCsv(shape)));
+          final h = detectHeaderRow(grid)!;
+          final s = suggestMapping(grid, h)!;
+          // The header words and the markers stand: Debit stays money out,
+          // Dr stays a debit; the balances do not follow, so match only.
+          expect(s.proved, isFalse, reason: shape);
+          final t = readRows(grid, h, s.mapping);
+          expect(signedOf(t), truth, reason: shape);
+          final c = checkStatement(t, today: today);
+          expect(c.continuity.failed, isTrue, reason: shape);
+          expect(c.mode, ImportMode.matchOnly, reason: shape);
+        }
+      });
+
+      test('a Dr/Cr marker wins over negativeIsOut', () {
+        const csv = 'Date,Narration,Amount\n01/11/26,a,100.00 Dr\n02/11/26,b,50.00 Cr\n03/11/26,c,-20.00\n';
+        final g = readCsv(utf8.encode(csv));
+        for (final neg in [true, false]) {
+          final m = StatementMapping(
+            roles: const [ColumnRole.date, ColumnRole.narration, ColumnRole.amount],
+            shape: DirectionShape.signed,
+            negativeIsOut: neg,
+          );
+          final t = readRows(g, 0, m);
+          expect(signedOf(t).sublist(0, 2), [-10000, 5000], reason: 'negativeIsOut $neg');
+          expect(t.rows[2].direction, neg ? Direction.debit : Direction.credit);
+        }
+      });
     });
 
     test('unlabelled money columns are proved by continuity', () {
@@ -110,10 +172,10 @@ void main() {
           '04/11/26,Thing three,50.00,,800.00\n';
       final g = readCsv(utf8.encode(csv));
       final h = detectHeaderRow(g)!;
-      final m = suggestMapping(g, h)!;
+      final m = suggestMapping(g, h)!.mapping;
       expect(m.roles, [ColumnRole.date, ColumnRole.narration, ColumnRole.moneyOut, ColumnRole.moneyIn, ColumnRole.balance]);
       final t = readRows(g, h, m);
-      expect(t.printedOpening, 100000); // a dated line with a balance and no amount, before any row
+      expect(t.leadingBalance, 100000); // a dated line with a balance and no amount, before any row
       expect(signedOf(t), [-25000, 10000, -5000]);
     });
 
@@ -123,13 +185,17 @@ void main() {
           '02/11/26,b,1.234,,100.00\n'
           '03/11/26,c,10.00,,90.00\n';
       final g = readCsv(utf8.encode(csv));
-      final t = readRows(g, 0, suggestMapping(g, 0)!);
+      final t = readRows(g, 0, suggestMapping(g, 0)!.mapping);
       expect(t.issues, [const RowIssue(1, RowProblem.bothDirections), const RowIssue(2, RowProblem.badAmount)]);
       expect(t.rows.single.line, 3);
 
       const drcr = 'Date,Narration,Amount,Dr/Cr\n01/11/26,a,10.00,?\n';
       final g2 = readCsv(utf8.encode(drcr));
-      expect(readRows(g2, 0, suggestMapping(g2, 0)!).issues, [const RowIssue(1, RowProblem.noDirection)]);
+      const m = StatementMapping(
+        roles: [ColumnRole.date, ColumnRole.narration, ColumnRole.amount, ColumnRole.drCr],
+        shape: DirectionShape.amountWithDrCrColumn,
+      );
+      expect(readRows(g2, 0, m).issues, [const RowIssue(1, RowProblem.noDirection)]);
     });
   });
 
@@ -177,7 +243,7 @@ void main() {
     late StatementTable t;
     setUp(() {
       final g = readCsv(utf8.encode(csv));
-      t = readRows(g, 0, suggestMapping(g, 0)!);
+      t = readRows(g, 0, suggestMapping(g, 0)!.mapping);
     });
 
     test('continuation lines join the narration', () {
@@ -203,7 +269,7 @@ void main() {
           '32/11/26,b,10.00,,80.00\n'
           '03/11/26,c,10.00,,70.00\n';
       final g = readCsv(utf8.encode(broken));
-      final t = readRows(g, 0, suggestMapping(g, 0)!);
+      final t = readRows(g, 0, suggestMapping(g, 0)!.mapping);
       expect(t.issues, [const RowIssue(2, RowProblem.badDate)]);
       expect(t.rows.length, 2);
     });
@@ -362,7 +428,7 @@ void main() {
       ];
       final grid = Grid(StatementFileKind.xls, xlsRows);
       final header = detectHeaderRow(grid)!;
-      final m = suggestMapping(grid, header)!;
+      final m = suggestMapping(grid, header)!.mapping;
       final xls = readRows(grid, header, m);
       expect(checkContinuity(xls.rows).passed, isTrue);
       expect(rowKeys(account, xls.rows), rowKeys(account, csv.table.rows));

@@ -164,11 +164,18 @@ void main() {
       expect(l.posted.single.verified, isTrue);
     });
 
-    test('two formats of one account, with and without the institution: one payment', () {
+    test('two formats of one account, with and without the institution: asked (R5), then remembered', () {
       final l = MemoryLedger();
       recRow(l, row('a', day: 5, format: 'csv'));
-      expect(recRow(l, row('b', day: 5, institution: null, format: 'xls')), Attach(txnOf(l, 'stmt:a')));
+      final b = row('b', day: 5, institution: null, format: 'xls');
+      final t = txnOf(l, 'stmt:a');
+      expect(recRow(l, b), Review([t], reviewOtherAccount), reason: 'maybe another bank with the same last 4');
       expect(l.posted, hasLength(1));
+      expect(l.settle(b.id, SameAs(t), b.o, reader: b.o.parser), Attach(t));
+      final link = proposedAccountLink(b.id, b.o, l, t)!;
+      l.linkAccounts(link);
+      expect(recRow(l, row('a2', day: 9, amount: 777, format: 'csv')), const NewTxn());
+      expect(recRow(l, row('b2', day: 9, amount: 777, institution: null, format: 'xls')), Attach(txnOf(l, 'stmt:a2')));
     });
 
     test('a match-only row waiting in Review meets the checked import\'s payment', () {
@@ -194,12 +201,75 @@ void main() {
         recRow(l, row(id, day: 5, format: 'a'));
       }
       for (final id in ['b1', 'b2']) {
-        expect(recRow(l, row(id, day: 5, format: 'b', institution: null)), isA<Attach>());
+        // Another key (another balance-after), the same institution.
+        expect(recRow(l, row(id, day: 5, format: 'b')), isA<Attach>());
       }
       expect(l.posted, hasLength(2));
       for (final t in l.posted) {
         expect(l.liveEvidenceOf(t.id).map((e) => e.reader).toSet(), {'statement:a', 'statement:b'});
       }
+    });
+  });
+
+  group('re-review R3, R5, R6', () {
+    test('R3: a tie goes to the own account: the row\'s same-day SMS wins over a same-day card payment', () {
+      final l = MemoryLedger();
+      rec(l, 'sms:card', sms(at: DateTime(2026, 12, 5, 9), account: '1111'));
+      rec(l, 'sms:acct', sms(at: DateTime(2026, 12, 5, 18)));
+      expect(recRow(l, row('a', day: 5)), Attach(txnOf(l, 'sms:acct')));
+      // A second row that day: no own-account candidate left, so it asks.
+      expect(recRow(l, row('b', day: 5)), Review([txnOf(l, 'sms:card')], reviewOtherAccount));
+      expect(l.posted, hasLength(2));
+    });
+
+    test('R5: same last 4, the import without an institution: asked, never merged', () {
+      // An SMS of bank acme on ••2222; the row of an import with no bank.
+      final l = MemoryLedger();
+      rec(l, 'sms:1', sms(at: DateTime(2026, 12, 5, 9)));
+      expect(recRow(l, row('a', day: 5, institution: null)), Review([txnOf(l, 'sms:1')], reviewOtherAccount));
+      expect(l.posted, hasLength(1));
+      // The other way: the row first, the SMS of a known bank later.
+      final m = MemoryLedger();
+      recRow(m, row('a', day: 5, institution: null));
+      expect(rec(m, 'sms:1', sms(at: DateTime(2026, 12, 5, 9))), Review([txnOf(m, 'stmt:a')], reviewOtherAccount));
+      expect(m.posted, hasLength(1));
+      // Both without a bank: the same account, as before.
+      final n = MemoryLedger();
+      rec(n, 'sms:1', sms(at: DateTime(2026, 12, 5, 9), institution: null));
+      expect(recRow(n, row('a', day: 5, institution: null)), Attach(txnOf(n, 'sms:1')));
+    });
+
+    test('R5: messages are unchanged (an SMS of an unknown bank still meets a known one by email)', () {
+      final l = MemoryLedger();
+      rec(l, 'sms:1', sms(at: DateTime(2026, 12, 5, 9), institution: null));
+      expect(rec(l, 'email:1', sms(at: DateTime(2026, 12, 5, 9, 5), source: MessageSource.email)), isA<Attach>());
+    });
+
+    test('R6: after a match-only re-read, the row is still checked when decided again', () {
+      final l = MemoryLedger();
+      final checked = row('a', day: 5);
+      final unchecked = row('a', day: 5, checked: false);
+      recRow(l, checked);
+      expect(recRow(l, unchecked), const Skip());
+      // The owner says Not a payment, then undoes it, with the reading the
+      // store would hand over: the row must post again as checked.
+      l.settle(checked.id, const NotPayment(), unchecked.o, reader: unchecked.o.parser);
+      expect(l.posted, isEmpty);
+      expect(l.settle(checked.id, null, unchecked.o, reader: unchecked.o.parser), const NewTxn());
+      expect(l.posted.single.verified, isTrue);
+      expect(l.liveEvidenceFor(checked.id)!.reader, 'statement:f1');
+    });
+
+    test('R6: what a store keeps', () {
+      final c = row('a', day: 5).o;
+      final u = row('a', day: 5, checked: false).o;
+      final w = withdrawnStatementReading(c);
+      expect(statementReadingToKeep(stored: c, storedReader: c.parser, o: u, reader: u.parser).reader, 'statement:f1');
+      expect(statementReadingToKeep(stored: u, storedReader: u.parser, o: c, reader: c.parser).reader, 'statement:f1');
+      expect(statementReadingToKeep(stored: c, storedReader: c.parser, o: w, reader: w.parser).reading, same(w));
+      // After an undone import, a match-only re-import is the reading.
+      expect(statementReadingToKeep(stored: w, storedReader: w.parser, o: u, reader: u.parser).reading, same(u));
+      expect(statementReadingToKeep(o: u, reader: u.parser).reading, same(u));
     });
   });
 

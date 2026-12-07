@@ -216,6 +216,10 @@ final class MemoryLedger implements LedgerView {
   final _reviews = <String, Review>{};
   final _userDecisions = <String, UserDecision>{};
   final _links = <AccountLink>{};
+
+  /// Each statement row's kept reading and reader
+  /// ([statementReadingToKeep]).
+  final _rowReadings = <String, ({Observation reading, String reader})>{};
   var _nextTxn = 1;
 
   /// Seeds existing state. [evidence] keeps its order: entries recorded later
@@ -257,6 +261,13 @@ final class MemoryLedger implements LedgerView {
   Decision record(String messageId, Observation o, {required String reader}) => _record(messageId, o, reader);
 
   Decision _record(String messageId, Observation o, String reader, {bool decisionChanged = false}) {
+    if (sourceOf(messageId, o) == MessageSource.statement) {
+      final had = _rowReadings[messageId];
+      final kept = statementReadingToKeep(stored: had?.reading, storedReader: had?.reader, o: o, reader: reader);
+      _rowReadings[messageId] = kept;
+      o = kept.reading;
+      reader = kept.reader;
+    }
     final d = decide(messageId, o, this, reader: reader, decisionChanged: decisionChanged);
     _upcoming.remove(messageId);
     _reviews.remove(messageId);

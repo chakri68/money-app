@@ -382,9 +382,10 @@ Decision decide(
     // A checked row is never replaced by a match-only reading of itself
     // (review I3: a key without a balance can come from either import).
     if (source == MessageSource.statement &&
-        isCheckedStatementReader(linked.reader) &&
-        isUncheckedStatementReader(reader) &&
-        o.movesMoney) {
+        !identical(
+          statementReadingToKeep(stored: linked.observation, storedReader: linked.reader, o: o, reader: reader).reading,
+          o,
+        )) {
       return const Skip();
     }
     if (alone && isUncheckedStatementReader(reader)) {
@@ -569,6 +570,10 @@ Decision _decideUnlinked(String messageId, Observation o, LedgerView view, Strin
     }
     if (days == null) continue;
     final rowPairing = statement || rowsOnly;
+    if (rowPairing && !_linked(o, view, t) && _importLacksBank(o, statement, view, t, rowsOnly)) {
+      elsewhere.add((txn: t, live: live, days: days));
+      continue;
+    }
     if (!_accountCompatible(o, view, t, links: rowPairing)) {
       if (rowPairing && _maybeSameBank(o, view, t)) elsewhere.add((txn: t, live: live, days: days));
       continue;
@@ -577,17 +582,19 @@ Decision _decideUnlinked(String messageId, Observation o, LedgerView view, Strin
   }
   int nearest(List<_Candidate> cs) => cs.map((c) => c.days).reduce((a, b) => a < b ? a : b);
   final all = _ids(candidates.map((c) => c.txn));
-  // A payment on another account as near as any on this one: ask (D6e,
-  // review C1, C2), never attach to a farther one or post a second.
-  if (elsewhere.isNotEmpty && (candidates.isEmpty || nearest(elsewhere) <= nearest(candidates))) {
-    final ids = _ids([for (final c in [...candidates, ...elsewhere]) c.txn]);
+  // A payment on another account nearer than any on this one, or none on
+  // this one: ask (D6e, review C1, C2), never attach to a farther one or
+  // post a second. On a tie the own account's wins (review R3).
+  if (elsewhere.isNotEmpty && (candidates.isEmpty || nearest(elsewhere) < nearest(candidates))) {
+    final ids = _ids([
+      for (final c in [...candidates, ...elsewhere]) c.txn,
+    ]);
     return Review(ids, source == MessageSource.manual ? reviewLooksRecorded : reviewOtherAccount);
   }
   if (candidates.isEmpty) return fresh;
   if (source == MessageSource.manual) return Review(all, reviewLooksRecorded);
   // Statement rows are dated by day: pair by the nearest day (D6c, D6d).
-  final rows =
-      statement || candidates.every((c) => c.live.every((e) => e.source == MessageSource.statement));
+  final rows = statement || candidates.every((c) => c.live.every((e) => e.source == MessageSource.statement));
   var pool = candidates;
   if (rows) {
     final n = nearest(candidates);
@@ -611,7 +618,9 @@ Decision _decideUnlinked(String messageId, Observation o, LedgerView view, Strin
 
 /// [o] (a statement row) and [other] (a row of another import) are the same
 /// movement: the same account (masks equal, institutions equal or one
-/// unknown), the same day, amount and direction (review I2).
+/// unknown: whether an unknown one may be another bank is asked at the
+/// account, [_importLacksBank]), the same day, amount and direction
+/// (review I2).
 bool _sameMovement(Observation o, Observation other) {
   final a = accountOf(o);
   final b = accountOf(other);
@@ -621,6 +630,28 @@ bool _sameMovement(Observation o, Observation other) {
   if (a.mask != b.mask) return false;
   if (a.institutionId != null && b.institutionId != null && a.institutionId != b.institutionId) return false;
   return o.amountMinor == other.amountMinor && o.direction == other.direction && _dayGap(at, bt) == 0;
+}
+
+/// The owner linked [o]'s account and [t]'s.
+bool _linked(Observation o, LedgerView view, LedgerTxn t) {
+  final mine = accountOf(o);
+  final id = t.accountId;
+  return mine != null && id != null && id != mine.id && view.accountsLinked(mine.id, id);
+}
+
+/// In a row pair, [o]'s account and [t]'s have the same last 4 but only one
+/// institution is known, and the unknown one is a statement import's
+/// ([o] a row with none, or [t] backed by rows only on an account with
+/// none): maybe two banks' accounts, so ask, never merge (review R5).
+bool _importLacksBank(Observation o, bool statement, LedgerView view, LedgerTxn t, bool rowsOnly) {
+  final mine = accountOf(o);
+  final id = t.accountId;
+  if (mine == null || id == null || id == mine.id) return false;
+  final theirs = view.account(id);
+  if (theirs == null || theirs.mask != mine.mask) return false;
+  if (mine.institutionId == null && theirs.institutionId != null) return statement;
+  if (theirs.institutionId == null && mine.institutionId != null) return rowsOnly;
+  return false;
 }
 
 /// Calendar days between [a] and [b], in local time (statement rows are

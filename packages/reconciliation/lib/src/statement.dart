@@ -103,3 +103,29 @@ AccountLink? proposedAccountLink(String messageId, Observation o, LedgerView vie
 /// Both types are known (not [AccountType.unknown]) and differ.
 bool typesDiffer(AccountType? a, AccountType? b) =>
     a != null && b != null && a != AccountType.unknown && b != AccountType.unknown && a != b;
+
+/// The reading (and its reader) to record and keep for statement row
+/// message when [o], read by [reader], arrives and [stored] (read by
+/// [storedReader]) is the row's current kept reading: a match-only reading
+/// never replaces a checked reading of money that moved (review I3, R6),
+/// so every later decision about the row (a re-decide after a detach, the
+/// owner's undo, the reconcile pass) still reads it as checked. A withdrawn
+/// reading (undo of the import) or a checked one always replaces it.
+/// `MemoryLedger` applies it to every statement row it records; a store
+/// must apply it before writing the row's observation (F4d).
+({Observation reading, String reader}) statementReadingToKeep({
+  Observation? stored,
+  String? storedReader,
+  required Observation o,
+  required String reader,
+}) {
+  if (stored != null &&
+      storedReader != null &&
+      isCheckedStatementReader(storedReader) &&
+      stored.movesMoney &&
+      isUncheckedStatementReader(reader) &&
+      o.movesMoney) {
+    return (reading: stored, reader: storedReader);
+  }
+  return (reading: o, reader: reader);
+}

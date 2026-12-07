@@ -608,3 +608,10 @@ Order: F4a → F4b → F4c → F4d → F4e → F4f (first usable import) → F4g
 - Is every long step in the job and every parse off the UI isolate?
 - Undo: does it remove exactly what the import added, and keep splits,
   receipts and categories by the existing void rules?
+
+## Owner answers (2026-12-07)
+1. Rows before Track-from: import all; the results screen offers "Count from <date>" (never moved silently).
+2. Import lives in Settings → Statements (coordinator's call, the recommended default).
+3. Statements that can't be checked: match only; unmatched rows wait in Review with "Add all as payments".
+4. Statement-only payments: no notifications.
+5. PDF after CSV/XLS (F4i last), after a PdfRenderer spike on the Pixel 8.

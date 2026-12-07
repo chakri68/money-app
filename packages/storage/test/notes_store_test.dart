@@ -105,8 +105,41 @@ void main() {
       await store.record(message('sms:1', o), o);
       final now = (await store.observation('sms:1'))!.txnId!;
       expect(now, isNot(a));
-      expect(await store.paymentNote(b), 'Synthetic second');
-      if (now != b) expect(await store.paymentNote(now), 'Synthetic first');
+      expect(now, isNot(b));
+      expect(await store.paymentNotes(), {b: 'Synthetic second', now: 'Synthetic first'});
+    });
+
+    test('notes join: a blank line between, never twice, blanks dropped', () {
+      expect(joinNotes('A', 'B'), 'A\n\nB');
+      expect(joinNotes('A\n\nB', 'B'), 'A\n\nB');
+      expect(joinNotes('A\n\nB\n\nC', 'B'), 'A\n\nB\n\nC');
+      expect(joinNotes('AB', 'B'), 'AB\n\nB', reason: 'only a whole paragraph counts as there');
+      expect(joinNotes(null, ' B '), 'B');
+      expect(joinNotes(' A ', '  '), 'A');
+      expect(joinNotes(null, null), isNull);
+      // A join may pass the limit: nothing is cut.
+      expect(joinNotes('x' * 400, 'y' * 400)!.length, 802);
+    });
+
+    test('M1: a re-posted payment landing on one with its own note: the two are joined, none left on the void one', () async {
+      final saved = await store.addManual(input(account: null, note: 'Synthetic entry note'));
+      final old = saved.txnId!;
+      await store.deleteManual(saved.entry.id);
+      final id = await post(store, 'sms:1', reading(at: t0.add(const Duration(minutes: 5))));
+      await store.setPaymentNote(id, 'Synthetic SMS note');
+      await store.restoreManual(saved.entry.id);
+      await store.settle(saved.entry.messageId, SameAs(id));
+      expect(await store.paymentNotes(), {id: 'Synthetic SMS note\n\nSynthetic entry note'});
+      expect(await store.paymentNote(old), isNull);
+    });
+
+    test('the long-note error counts characters as the limit does (code points)', () {
+      try {
+        cleanPaymentNote('🍵' * 501);
+        fail('not refused');
+      } on ArgumentError catch (e) {
+        expect('$e', contains('501 characters'));
+      }
     });
 
     group('hand entries: one note, the payment\'s', () {
@@ -161,13 +194,44 @@ void main() {
         expect(await store.paymentNotes(), {id: 'Synthetic merged'});
       });
 
-      test('"Same as" a payment with its own note: that note stays, the entry\'s waits (not lost)', () async {
+      test('I1: "Same as" a payment with its own note joins the two; a later entry edit keeps both', () async {
         final id = await post(store, 'sms:1', reading());
         await store.setPaymentNote(id, 'Synthetic SMS note');
         final saved = await store.addManual(input(account: null, note: 'Synthetic entry note'));
         await store.settle(saved.entry.messageId, SameAs(id));
-        expect(await store.paymentNote(id), 'Synthetic SMS note');
-        expect((await store.manualEntry(saved.entry.id))!.note, 'Synthetic entry note');
+        const both = 'Synthetic SMS note\n\nSynthetic entry note';
+        expect(await store.paymentNote(id), both);
+        expect((await store.manualEntry(saved.entry.id))!.note, isNull, reason: 'no hidden second note');
+        // The entry sheet shows the payment's note; a payee fix saves it as shown.
+        await store.editManual(saved.entry.id, input(account: null, payee: 'Fixed payee', note: both));
+        expect(await store.paymentNote(id), both);
+      });
+
+      test('I1: an edit never writes over a note waiting on an entry with no payment', () async {
+        final id = await post(store, 'sms:1', reading());
+        final saved = await store.addManual(input(account: null, note: 'Synthetic waiting'));
+        expect(saved.txnId, isNull);
+        await store.editManual(saved.entry.id, input(account: null, note: 'Synthetic typed'));
+        expect((await store.manualEntry(saved.entry.id))!.note, 'Synthetic waiting\n\nSynthetic typed');
+        await store.settle(saved.entry.messageId, SameAs(id));
+        expect(await store.paymentNotes(), {id: 'Synthetic waiting\n\nSynthetic typed'});
+      });
+
+      test('I2: a joined note over 500 is kept on an edit, can be shortened, not made longer', () async {
+        final id = await post(store, 'sms:1', reading());
+        await store.setPaymentNote(id, 'A' * 400);
+        final saved = await store.addManual(input(account: null, note: 'B' * 400));
+        await store.settle(saved.entry.messageId, SameAs(id));
+        final long = await store.paymentNote(id);
+        expect(long!.length, 802, reason: 'joined whole, nothing cut');
+        await store.editManual(saved.entry.id, input(account: null, payee: 'Fixed', note: long));
+        expect(await store.paymentNote(id), long);
+        await store.setPaymentNote(id, long.substring(0, 801));
+        expect((await store.paymentNote(id))!.length, 801);
+        expect(() => store.setPaymentNote(id, '${long}C'), throwsArgumentError);
+        expect(() => store.editManual(saved.entry.id, input(account: null, note: 'Z' * 900)), throwsArgumentError);
+        await store.setPaymentNote(id, 'short');
+        expect(() => store.setPaymentNote(id, 'L' * 501), throwsArgumentError);
       });
     });
   });
@@ -388,6 +452,101 @@ void main() {
       expect(version(), 12);
       expect(dump(), before);
       expect(schemaOf(path), await freshSchema());
+    });
+
+    /// Takes the file back to v11 and gives entries their notes as v11
+    /// stored them (on the entry row).
+    void toV11(Map<int, String> notes, {String? key}) {
+      final raw = openRaw(key: key);
+      undoSchema12(raw);
+      for (final MapEntry(key: id, value: note) in notes.entries) {
+        raw.execute('UPDATE manual_entries SET note = ? WHERE id = ?', [note, id]);
+      }
+      raw.execute('PRAGMA user_version = 11');
+      raw.close();
+    }
+
+    test('I1: two entries on one payment in a v11 file: both notes joined on it, none left waiting', () async {
+      final s = open();
+      final sms = await post(s, 'sms:1', reading());
+      final a = await s.addManual(input(account: null, note: null));
+      final b = await s.addManual(input(account: null, note: null));
+      await s.settle(a.entry.messageId, SameAs(sms));
+      await s.settle(b.entry.messageId, SameAs(sms));
+      await s.close();
+      toV11({a.entry.id: 'Synthetic first', b.entry.id: 'Synthetic second'});
+      final up = open();
+      expect(await up.paymentNotes(), {sms: 'Synthetic first\n\nSynthetic second'});
+      expect((await up.manualEntry(a.entry.id))!.note, isNull);
+      expect((await up.manualEntry(b.entry.id))!.note, isNull);
+      await up.close();
+      // Run again (version set back): nothing joined twice.
+      final raw = openRaw();
+      raw.execute('PRAGMA user_version = 11');
+      raw.close();
+      final again = open();
+      expect(await again.paymentNotes(), {sms: 'Synthetic first\n\nSynthetic second'});
+      await again.close();
+    });
+
+    test('I2: notes over 500 from before F5 never block a write: Not a payment, an edit, a shortening', () async {
+      final s = open();
+      await post(s, 'sms:1', reading());
+      final a = await s.addManual(input(note: null, amount: 1100));
+      final c = await s.addManual(input(account: null, note: null)); // on Review, a candidate: sms:1's payment
+      await s.close();
+      toV11({a.entry.id: 'A' * 600, c.entry.id: 'C' * 600});
+      final up = open();
+      expect((await up.paymentNote(a.txnId!))!.length, 600);
+      expect((await up.manualEntry(c.entry.id))!.note!.length, 600);
+      // Its candidate goes: the waiting entry is decided again, and posts.
+      await up.settle('sms:1', const NotPayment());
+      final cTxn = (await up.observation(c.entry.messageId))!.txnId;
+      if (cTxn != null) expect((await up.paymentNote(cTxn))!.length, 600);
+      await up.editManual(a.entry.id, input(note: 'A' * 600, amount: 1200));
+      expect((await up.paymentNote(a.txnId!))!.length, 600);
+      await up.setPaymentNote(a.txnId!, 'A' * 599);
+      expect((await up.paymentNote(a.txnId!))!.length, 599);
+      await up.close();
+    });
+
+    test('I2: a waiting note over 500 from before F5 joins on "Same as"', () async {
+      final s = open();
+      final sms = await post(s, 'sms:1', reading());
+      final c = await s.addManual(input(account: null, note: null));
+      await s.close();
+      toV11({c.entry.id: 'C' * 600});
+      final up = open();
+      await up.settle(c.entry.messageId, SameAs(sms));
+      expect((await up.paymentNote(sms))!.length, 600);
+      await up.close();
+    });
+
+    test('M3: a deleted entry\'s note moves only when its payment is void; Undo brings either back', () async {
+      final s = open();
+      await post(s, 'sms:0', reading(amount: 100)); // the card account is known
+      final merged = await s.addManual(input(account: 'acct:hdfc:1234', amount: 50000));
+      final sms = await post(s, 'sms:1', reading(at: t0.add(const Duration(hours: 1))));
+      expect(sms, merged.txnId, reason: 'the SMS attached to the entry\'s payment');
+      final alone = await s.addManual(input(note: null, amount: 3300));
+      await s.deleteManual(merged.entry.id);
+      await s.deleteManual(alone.entry.id);
+      await s.close();
+      toV11({merged.entry.id: 'Synthetic merged', alone.entry.id: 'Synthetic alone'});
+      final up = open();
+      // The live SMS payment never showed the deleted entry's note: not now either.
+      expect(await up.paymentNote(sms), isNull);
+      expect((await up.manualEntry(merged.entry.id))!.note, 'Synthetic merged');
+      expect(await up.paymentNote(alone.txnId!), 'Synthetic alone');
+      final back = await up.restoreManual(alone.entry.id);
+      expect(await up.paymentNote(back.txnId!), 'Synthetic alone');
+      // Undo: back on its payment, or waiting on the entry while on Review.
+      final again = await up.restoreManual(merged.entry.id);
+      final where = again.txnId == null
+          ? (await up.manualEntry(merged.entry.id))!.note
+          : await up.paymentNote(again.txnId!);
+      expect(where, 'Synthetic merged');
+      await up.close();
     });
 
     test('migrations from every version (1 to 11) give exactly the version-12 schema', () async {

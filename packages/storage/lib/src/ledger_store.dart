@@ -1074,8 +1074,13 @@ final class LedgerStore {
     final ms = now.millisecondsSinceEpoch;
     if (input != null) await _checkManual(input);
     final ManualEntryRow before;
+    // The payment the entry is on before this write, and its note: the
+    // note the entry sheet showed (F5).
+    String? beforePayment;
+    String? shownNote;
     if (id == null) {
       final i = input!;
+      cleanPaymentNote(i.note);
       final newId = await _db
           .into(_db.manualEntries)
           .insert(
@@ -1096,6 +1101,11 @@ final class LedgerStore {
       if (found == null) throw StateError('no such entry');
       if (input != null && found.deletedAt != null) throw StateError('the entry is deleted');
       before = found;
+      beforePayment = (await observation(manualMessageId(id)))?.txnId;
+      if (beforePayment != null) shownNote = await paymentNote(beforePayment);
+      // A new or changed note is at most the limit; one kept as stored
+      // (from before F5, or joined) may be longer.
+      if (input != null) cleanPaymentNote(input.note, current: shownNote ?? found.note);
       await (_db.update(_db.manualEntries)..where((m) => m.id.equals(id))).write(
         ManualEntriesCompanion(
           updatedAt: Value(ms),
@@ -1105,7 +1115,8 @@ final class LedgerStore {
           payee: input == null ? const Value.absent() : Value(_blankNull(input.payee)),
           occurredAt: input == null ? const Value.absent() : Value(input.occurredAt.millisecondsSinceEpoch),
           accountId: input == null ? const Value.absent() : Value(input.accountId),
-          note: input == null ? const Value.absent() : Value(_blankNull(input.note)),
+          // The note is the payment's (F5): written below, never over a
+          // note waiting on the entry.
         ),
       );
     }
@@ -1121,13 +1132,21 @@ final class LedgerStore {
     await _db.into(_db.observations).insertOnConflictUpdate(_observationRow(messageId, o, now, decision: 'pending'));
     final d = await _decideAndApply(messageId, o, now, (mem) => mem.record(messageId, o, reader: manualReader));
     final txnId = await _followEntry(entryId);
-    // An edit's note is the payment's note now (F5): it replaces it, or
-    // clears it when blank (the entry sheet shows and edits that note).
-    if (id != null && input != null && txnId != null) {
-      await _setNote(txnId, input.note);
-      await (_db.update(
-        _db.manualEntries,
-      )..where((m) => m.id.equals(entryId))).write(const ManualEntriesCompanion(note: Value(null)));
+    // An edit's note is the payment's note (F5): on the payment it was
+    // on, it replaces the note the sheet showed (blank clears it).
+    // Otherwise (it moved, or has no payment now) a changed note joins
+    // what is there, so no note the sheet did not show is lost.
+    if (id != null && input != null) {
+      final typed = _blankNull(input.note)?.trim();
+      if (txnId != null && txnId == beforePayment) {
+        await _setNote(txnId, typed);
+      } else if (typed != null && typed != shownNote) {
+        final waiting = (await (_db.select(_db.manualEntries)..where((m) => m.id.equals(entryId))).getSingle()).note;
+        await (_db.update(_db.manualEntries)..where((m) => m.id.equals(entryId))).write(
+          ManualEntriesCompanion(note: Value(joinNotes(waiting, typed))),
+        );
+        if (txnId != null) await _settleEntryNote(entryId, txnId);
+      }
     }
     // A payment deleted takes its attachments off with it (kept for the
     // grace period, so Undo brings them back); one a message still backs
@@ -1184,7 +1203,6 @@ final class LedgerStore {
 
   Future<void> _checkManual(ManualInput i) async {
     if (i.amountMinor <= 0) throw ArgumentError.value(i.amountMinor, 'amountMinor', 'must be above zero');
-    cleanPaymentNote(i.note);
     final a = i.accountId;
     if (a == null || a == cashAccountId) return;
     final found = await (_db.select(_db.accounts)..where((r) => r.id.equals(a))).getSingleOrNull();

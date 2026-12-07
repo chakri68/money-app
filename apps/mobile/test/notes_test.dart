@@ -12,9 +12,11 @@ import 'package:money_app/app/theme.dart';
 import 'package:money_app/capture/capture_api.dart';
 import 'package:money_app/capture/ledger_snapshot.dart';
 import 'package:money_app/features/activity/activity_filters.dart';
+import 'package:money_app/features/activity/filter_sheet.dart' show showActivityFilters;
 import 'package:money_app/features/activity/note_sheet.dart';
 import 'package:money_app/features/activity/txn_row.dart';
 import 'package:money_app/features/activity/txn_sheet.dart';
+import 'package:money_app/features/entry/entry_sheet.dart' show showEntrySheet;
 import 'package:money_app/preview/sample_source.dart';
 import 'package:money_reconciliation/money_reconciliation.dart' show cashAccountId;
 import 'package:money_storage/money_storage.dart';
@@ -41,6 +43,17 @@ class _Api extends CaptureApi {
 
   @override
   Future<void> aiPut(String key, String json) async => kv[key] = json;
+}
+
+/// Entries that keep what each edit saved.
+class _EditRecorder extends FakeEntries {
+  final edited = <EntryInput>[];
+
+  @override
+  Future<EntrySaved> editEntry(String entryId, EntryInput input) async {
+    edited.add(input);
+    return EntrySaved(entryId);
+  }
 }
 
 /// Entries whose note write fails (the note's text in the error).
@@ -134,7 +147,37 @@ void main() {
       await t.tap(find.byKey(const ValueKey('note-remove')));
       await t.pumpAndSettle();
       expect(entries.notes.last, ('txn:1', null));
-      expect(find.byKey(const ValueKey('txn-note-add')), findsOneWidget);
+      // M2: the Undo is in the sheet, not a snackbar under it.
+      expect(find.byType(SnackBar), findsNothing);
+      expect(find.byKey(const ValueKey('txn-note-removed')), findsOneWidget);
+      await t.tap(find.byKey(const ValueKey('txn-note-undo')));
+      await t.pumpAndSettle();
+      expect(entries.notes.last, ('txn:1', 'New note'));
+      expect(find.byKey(const ValueKey('txn-note')), findsOneWidget);
+      expect(find.text('New note'), findsOneWidget);
+      expect(find.byKey(const ValueKey('txn-note-removed')), findsNothing);
+    });
+
+    testWidgets('large text (2×) with the keyboard up: the editor\'s Save stays above it', (t) async {
+      phone(t, text: 2);
+      t.view.viewInsets = const FakeViewPadding(bottom: 900);
+      addTearDown(t.view.resetViewInsets);
+      final entries = FakeEntries();
+      await openSheet(t, _txn(note: 'Old note'), entries: entries);
+      await t.scrollUntilVisible(
+        find.byKey(const ValueKey('txn-note')),
+        200,
+        scrollable: find.descendant(of: find.byKey(const ValueKey('txn-sheet-list')), matching: find.byType(Scrollable)).first,
+      );
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('txn-note')));
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+      final save = find.byKey(const ValueKey('note-save'));
+      final screen = t.view.physicalSize / t.view.devicePixelRatio;
+      final keyboardTop = screen.height - 900 / t.view.devicePixelRatio;
+      expect(t.getRect(save).bottom, lessThanOrEqualTo(keyboardTop));
+      expect(t.getSize(save).height, greaterThanOrEqualTo(48));
     });
 
     testWidgets('a hand entry shows one note: the payment\'s, not again as the entry\'s text', (t) async {
@@ -222,6 +265,12 @@ void main() {
       const f = NoteLengthFormatter();
       final full = TextEditingValue(text: 'a' * 500);
       expect(f.formatEditUpdate(full, TextEditingValue(text: 'a' * 501)), full);
+      // I2: a note already over the limit can be shortened (or kept), not lengthened.
+      final over = TextEditingValue(text: 'b' * 600);
+      final shorter = TextEditingValue(text: 'b' * 599);
+      expect(f.formatEditUpdate(over, shorter), shorter);
+      expect(f.formatEditUpdate(over, TextEditingValue(text: 'b' * 601)), over);
+      expect(f.formatEditUpdate(over, TextEditingValue(text: '${'b' * 599}c')), TextEditingValue(text: '${'b' * 599}c'));
       final emoji = TextEditingValue(text: '🍵' * 500);
       expect(f.formatEditUpdate(const TextEditingValue(), emoji), emoji);
       expect(cleanNote('   '), isNull);
@@ -231,7 +280,84 @@ void main() {
     test('the app\'s limit is the ledger\'s', () => expect(maxNoteLength, paymentNoteMaxLength));
   });
 
+  group('entry sheet (I3)', () {
+    testWidgets('the note field keeps line breaks and shows the counter', (t) async {
+      phone(t);
+      final entries = _EditRecorder();
+      final txn = Txn(
+        id: 'txn:2',
+        at: DateTime(2026, 12, 3, 9),
+        title: 'Chai stall',
+        amountMinor: 4000,
+        category: Category.food,
+        source: TxnSource.manual,
+        verified: false,
+        account: 'Cash',
+        entry: const TxnEntry(id: 'manual:1', payee: 'Chai stall', accountId: 'acct:cash'),
+        note: 'Dinner\nTaxi home',
+      );
+      await t.pumpWidget(
+        MaterialApp(
+          theme: buildTheme(Brightness.light),
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showEntrySheet(
+                  context,
+                  actions: entries,
+                  editing: txn,
+                  accounts: const [AccountChoice('acct:cash', 'Cash')],
+                  now: () => DateTime(2026, 12, 3, 9),
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.tap(find.text('open'));
+      await t.pumpAndSettle();
+      final field = find.byKey(const ValueKey('entry-note'));
+      expect(t.widget<TextField>(field).controller!.text, 'Dinner\nTaxi home');
+      await t.enterText(field, 'Dinner\nTaxi home!');
+      await t.pump();
+      expect(t.widget<TextField>(field).controller!.text, 'Dinner\nTaxi home!');
+      expect(find.text('17 / 500'), findsOneWidget);
+      await t.tap(find.byKey(const ValueKey('entry-save')));
+      await t.pumpAndSettle();
+      expect(entries.edited.single.note, 'Dinner\nTaxi home!');
+    });
+  });
+
   group('Activity', () {
+    testWidgets('"Has note" is offered only when some payment has a note', (t) async {
+      phone(t);
+      Future<void> open(List<Txn> txns) async {
+        await t.pumpWidget(
+          MaterialApp(
+            theme: buildTheme(Brightness.light),
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => TextButton(
+                  onPressed: () =>
+                      showActivityFilters(context, current: ActivityFilters.none, txns: txns, today: DateTime(2026, 12, 3)),
+                  child: const Text('open'),
+                ),
+              ),
+            ),
+          ),
+        );
+        await t.tap(find.text('open'));
+        await t.pumpAndSettle();
+      }
+
+      await open([_txn()]);
+      expect(find.byKey(const ValueKey('filter-toggle-note'), skipOffstage: false), findsNothing);
+      await t.pumpWidget(const SizedBox());
+      await open([_txn(note: 'Noted')]);
+      expect(find.byKey(const ValueKey('filter-toggle-note'), skipOffstage: false), findsOneWidget);
+    });
+
     testWidgets('a row marks a note, never shows its text', (t) async {
       phone(t);
       Future<void> row(Txn txn) => t.pumpWidget(

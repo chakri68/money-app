@@ -776,24 +776,41 @@ Future<void> movePayeeChoices(DatabaseConnectionUser db) async {
 }
 
 /// Schema 12: a hand entry's note becomes its payment's note
-/// (`payment_notes`, one note concept on a payment, F5). Only entries
-/// linked to a transaction move; the note is copied (`INSERT OR IGNORE`,
-/// never over a note already there) and then cleared on the entry only
-/// where the payment's note is that same text, so the note is moved, never
-/// lost: running it again (an upgrade cut short, a second engine at the
-/// same moment) changes nothing. An entry not linked to a payment keeps its
+/// (`payment_notes`, one note concept on a payment, F5). Entries linked to a
+/// transaction move, oldest first; a deleted entry's only when its payment
+/// is void (for Undo: a deleted entry merged into a live payment was not
+/// shown there, so its note stays on the entry and comes back with Undo).
+/// Two notes on one payment are joined (a blank line between), never one
+/// dropped; a note already there as a paragraph is not added again, so
+/// running it again (an upgrade cut short, a second engine at the same
+/// moment) changes nothing. Each statement is atomic. Text is moved as it
+/// is, whatever its length. An entry not linked to a payment keeps its
 /// note until it is one (`_followEntry`).
 Future<void> moveEntryNotes(DatabaseConnectionUser db) async {
-  await db.customStatement(
-    'INSERT OR IGNORE INTO payment_notes (txn_id, note, updated_at) '
-    'SELECT txn_id, note, updated_at FROM manual_entries '
-    "WHERE txn_id IS NOT NULL AND note IS NOT NULL AND trim(note) <> '' "
-    'ORDER BY updated_at DESC, id DESC',
-  );
-  await db.customStatement(
-    'UPDATE manual_entries SET note = NULL WHERE txn_id IS NOT NULL AND note IS NOT NULL '
-    'AND (trim(note) = \'\' OR note = (SELECT p.note FROM payment_notes p WHERE p.txn_id = manual_entries.txn_id))',
-  );
+  final rows = await db.customSelect(
+    'SELECT e.id AS id, e.txn_id AS txn_id, e.note AS note FROM manual_entries e '
+    'WHERE e.txn_id IS NOT NULL AND e.note IS NOT NULL AND (e.deleted_at IS NULL '
+    "OR EXISTS (SELECT 1 FROM txns t WHERE t.id = e.txn_id AND t.state = 'void_')) "
+    'ORDER BY e.updated_at, e.id',
+  ).get();
+  for (final r in rows) {
+    final id = r.read<int>('id');
+    final txn = r.read<String>('txn_id');
+    final note = r.read<String>('note').trim();
+    if (note.isNotEmpty) {
+      await db.customStatement(
+        'INSERT OR IGNORE INTO payment_notes (txn_id, note, updated_at) '
+        'SELECT ?, ?, updated_at FROM manual_entries WHERE id = ?',
+        [txn, note, id],
+      );
+      await db.customStatement(
+        'UPDATE payment_notes SET note = note || char(10, 10) || ? WHERE txn_id = ? '
+        'AND instr(char(10, 10) || note || char(10, 10), char(10, 10) || ? || char(10, 10)) = 0',
+        [note, txn, note],
+      );
+    }
+    await db.customStatement('UPDATE manual_entries SET note = NULL WHERE id = ?', [id]);
+  }
 }
 
 /// Schema 8: a share settled before part payments existed was paid in

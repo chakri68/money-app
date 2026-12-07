@@ -85,6 +85,9 @@ class _FilterSheetState extends State<FilterSheet> {
   late final List<Category> _categories;
   late final List<String> _accounts;
   late final bool _anySplit;
+
+  /// Some payment has a note (F5): only then is "Has note" offered.
+  late final bool _anyNote;
   late final DateTime _earliest;
 
   late int _count;
@@ -95,11 +98,13 @@ class _FilterSheetState extends State<FilterSheet> {
     final cats = <Category>{...widget.current.categories};
     final uses = <String, int>{for (final a in widget.current.accounts) a: 0};
     var anySplit = false;
+    var anyNote = false;
     var earliest = widget.today;
     for (final t in widget.txns) {
       cats.add(t.category);
       if (t.account case final a?) uses[a] = (uses[a] ?? 0) + 1;
       if (t.splitWith.isNotEmpty) anySplit = true;
+      if (t.note != null) anyNote = true;
       if (t.at.isBefore(earliest)) earliest = t.at;
     }
     _categories = [
@@ -113,6 +118,7 @@ class _FilterSheetState extends State<FilterSheet> {
         return byUse != 0 ? byUse : a.compareTo(b);
       });
     _anySplit = anySplit || widget.current.split;
+    _anyNote = anyNote || widget.current.hasNote;
     _earliest = DateTime(earliest.year, earliest.month, earliest.day);
     final q = widget.query.trim().toLowerCase();
     _searched = [
@@ -318,7 +324,7 @@ class _FilterSheetState extends State<FilterSheet> {
         children: [
           if (_anySplit) _toggle('split', 'Split', 'Shared with people', d.split, (v) => _set(d.copyWith(split: v))),
           _toggle('labelled', 'Labelled', 'Named with a quick label', d.labelled, (v) => _set(d.copyWith(labelled: v))),
-          _toggle('note', 'Has note', 'You wrote a note on it', d.hasNote, (v) => _set(d.copyWith(hasNote: v))),
+          if (_anyNote) _toggle('note', 'Has note', 'You wrote a note on it', d.hasNote, (v) => _set(d.copyWith(hasNote: v))),
           _toggle('unusual', 'Unusual', 'Flagged when it came in', d.unusual, (v) => _set(d.copyWith(unusual: v))),
           _toggle(
             'unverified',

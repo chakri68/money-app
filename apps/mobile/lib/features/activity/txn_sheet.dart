@@ -3,6 +3,7 @@ import '../statements/txn_statement_actions.dart';
 import '../../app/own_moves.dart' show activeMoves;
 import 'move_actions.dart';
 import 'note_sheet.dart';
+
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
@@ -172,6 +173,10 @@ class _TxnSheetState extends State<TxnSheet> {
   /// Its note (F5) as shown: changed here, before the screens reload.
   late String? _note = widget.txn.note;
 
+  /// The note removed here, until Undo or the sheet closes: the Undo sits
+  /// in the sheet (a snackbar would be under it).
+  String? _removedNote;
+
   /// The name shown: the label's, else the payee's.
   String get _title => switch (_label) {
     final l? => l.name,
@@ -267,7 +272,7 @@ class _TxnSheetState extends State<TxnSheet> {
   bool get _canNote => widget.entries != null && widget.txn.id != null;
 
   /// Adds, changes or removes the payment's note (F5). Removing it offers
-  /// Undo. Nothing of the note is logged.
+  /// Undo in the sheet, until it closes. Nothing of the note is logged.
   Future<void> _editNote(BuildContext context) async {
     final (entries, id) = (widget.entries, widget.txn.id);
     if (entries == null || id == null) return;
@@ -285,26 +290,30 @@ class _TxnSheetState extends State<TxnSheet> {
       return;
     }
     if (!mounted) return;
-    setState(() => _note = note);
-    if (note != null) return;
-    messenger?.showSnackBar(
-      SnackBar(
-        content: const Text('Note removed.'),
-        persist: false,
-        duration: const Duration(seconds: 6),
-        action: SnackBarAction(
-          label: 'Undo',
-          onPressed: () async {
-            try {
-              await entries.setPaymentNote(id, before);
-              if (mounted) setState(() => _note = before);
-            } on Object catch (e) {
-              debugPrint('Note undo failed: ${e.runtimeType}');
-            }
-          },
-        ),
-      ),
-    );
+    setState(() {
+      _note = note;
+      _removedNote = note == null ? before : null;
+    });
+  }
+
+  /// Puts back the note removed here (F5).
+  Future<void> _undoRemoveNote(BuildContext context) async {
+    final (entries, id, removed) = (widget.entries, widget.txn.id, _removedNote);
+    if (entries == null || id == null || removed == null) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    try {
+      await entries.setPaymentNote(id, removed);
+    } on Object catch (e) {
+      debugPrint('Note undo failed: ${e.runtimeType}');
+      messenger?.showSnackBar(const SnackBar(content: Text("Couldn't undo that. Try again.")));
+      return;
+    }
+    if (mounted) {
+      setState(() {
+        _note = removed;
+        _removedNote = null;
+      });
+    }
   }
 
   /// "This is fine" for the unusual mark (payee memory learns it, its alert
@@ -714,6 +723,26 @@ class _TxnSheetState extends State<TxnSheet> {
                     value: note,
                     onTap: _canNote ? () => _editNote(context) : null,
                   )
+                else if (_canNote && _removedNote != null)
+                  DetailRow(
+                    key: const ValueKey('txn-note-removed'),
+                    icon: Icons.notes,
+                    label: 'Note',
+                    value: Wrap(
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: Space.sm,
+                      children: [
+                        const Text('Removed.'),
+                        TextButton(
+                          key: const ValueKey('txn-note-undo'),
+                          onPressed: () => _undoRemoveNote(context),
+                          child: const Text('Undo'),
+                        ),
+                      ],
+                    ),
+                    // Or write a new one.
+                    onTap: () => _editNote(context),
+                  )
                 else if (_canNote)
                   DetailRow(
                     key: const ValueKey('txn-note-add'),
@@ -850,7 +879,15 @@ Future<void> showMessageSheet(BuildContext context, Future<LinkedMessage?> Funct
 /// reason, and "This is fine" ([onFine]; null: not offered). Once [fine],
 /// what that means for [payee] from now on, with Undo ([onUndo]).
 class UnusualCard extends StatelessWidget {
-  const UnusualCard(this.mark, {super.key, this.payee = '', this.fine = false, this.busy = false, this.onFine, this.onUndo});
+  const UnusualCard(
+    this.mark, {
+    super.key,
+    this.payee = '',
+    this.fine = false,
+    this.busy = false,
+    this.onFine,
+    this.onUndo,
+  });
   final UnusualMark mark;
   final String payee;
   final bool fine;
@@ -863,7 +900,11 @@ class UnusualCard extends StatelessWidget {
     final t = Theme.of(context).textTheme;
     final c = AppColors.of(context);
     final action = fine
-        ? TextButton(key: const ValueKey('txn-unusual-undo'), onPressed: busy ? null : onUndo, child: const Text('Undo'))
+        ? TextButton(
+            key: const ValueKey('txn-unusual-undo'),
+            onPressed: busy ? null : onUndo,
+            child: const Text('Undo'),
+          )
         : onFine == null
         ? null
         : TextButton(

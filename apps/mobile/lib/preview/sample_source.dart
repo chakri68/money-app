@@ -519,7 +519,12 @@ class SampleMoneySource extends ChangeNotifier
   @override
   Future<void> setPaymentNote(String txnId, String? note) async {
     final text = note?.trim();
-    if (text != null && text.runes.length > maxNoteLength) throw ArgumentError.value('(too long)', 'note');
+    // As the ledger: the limit is on what is typed, a longer stored note
+    // can be kept or shortened.
+    final before = _notes[txnId]?.runes.length ?? 0;
+    if (text != null && text.runes.length > maxNoteLength && text.runes.length > before) {
+      throw ArgumentError.value('(too long)', 'note');
+    }
     if (text == null || text.isEmpty) {
       _notes.remove(txnId);
     } else {

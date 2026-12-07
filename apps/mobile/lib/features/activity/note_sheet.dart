@@ -12,15 +12,47 @@ String? cleanNote(String text) {
   return t.isEmpty ? null : t;
 }
 
-/// Keeps a note at most [maxNoteLength] characters, counted as the ledger
-/// counts them (code points: an emoji is one). An edit that would go over
-/// is refused whole, so a paste never leaves half a word or half an emoji.
+/// Keeps what is typed to at most [maxNoteLength] characters, counted as
+/// the ledger counts them (code points: an emoji is one). An edit that
+/// would go over is refused whole, so a paste never leaves half a word or
+/// half an emoji; an edit that does not make the text longer is always
+/// taken, so a note already longer (from before F5, or two joined) can be
+/// kept and shortened.
 class NoteLengthFormatter extends TextInputFormatter {
   const NoteLengthFormatter();
 
   @override
-  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) =>
-      newValue.text.runes.length > maxNoteLength ? oldValue : newValue;
+  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
+    final n = newValue.text.runes.length;
+    return n <= maxNoteLength || n <= oldValue.text.runes.length ? newValue : oldValue;
+  }
+}
+
+/// "42 / 500" under a note field (the note sheet's and the entry sheet's),
+/// read as "42 of 500 characters"; follows [controller].
+class NoteCounter extends StatelessWidget {
+  const NoteCounter(this.controller, {super.key});
+  final TextEditingController controller;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = AppColors.of(context);
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: controller,
+      builder: (context, value, _) {
+        final used = value.text.runes.length;
+        return Align(
+          alignment: AlignmentDirectional.centerEnd,
+          child: Text(
+            '$used / $maxNoteLength',
+            style: t.bodySmall?.copyWith(color: used > maxNoteLength ? c.negative : c.muted),
+            semanticsLabel: '$used of $maxNoteLength characters',
+          ),
+        );
+      },
+    );
+  }
 }
 
 /// The sheet to add the owner's note to a payment, or change or remove
@@ -54,10 +86,7 @@ class _NoteSheetState extends State<NoteSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final t = Theme.of(context).textTheme;
-    final c = AppColors.of(context);
     final editing = widget.note != null;
-    final used = _text.text.runes.length;
     // The actions stay pinned under the text, so Save is always in reach
     // (large text, the keyboard up); the rest scrolls.
     return SheetFrame(
@@ -87,15 +116,7 @@ class _NoteSheetState extends State<NoteSheet> {
                   onChanged: (_) => setState(() {}),
                 ),
                 const SizedBox(height: Space.xs),
-                Align(
-                  alignment: AlignmentDirectional.centerEnd,
-                  child: Text(
-                    '$used / $maxNoteLength',
-                    key: const ValueKey('note-count'),
-                    style: t.bodySmall?.copyWith(color: c.muted),
-                    semanticsLabel: '$used of $maxNoteLength characters',
-                  ),
-                ),
+                NoteCounter(_text, key: const ValueKey('note-count')),
               ],
             ),
           ),

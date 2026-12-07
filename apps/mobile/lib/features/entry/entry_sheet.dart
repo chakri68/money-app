@@ -9,7 +9,7 @@ import '../../app/snapshot.dart';
 import '../../app/shell.dart' show keepOnLink;
 import '../../app/surfaces.dart';
 import '../../app/theme.dart';
-import '../activity/note_sheet.dart' show NoteLengthFormatter;
+import '../activity/note_sheet.dart' show NoteCounter, NoteLengthFormatter;
 import '../activity/txn_row.dart' show CategoryBadge, hhmm;
 import '../overview/overview_page.dart' show shortDate;
 
@@ -463,9 +463,11 @@ class _EntrySheetState extends State<EntrySheet> {
                   controller: _note,
                   focusNode: _noteFocus,
                   textCapitalization: TextCapitalization.sentences,
-                  textInputAction: TextInputAction.done,
-                  onSubmitted: (_) => _noteFocus.unfocus(),
-                  // The payment's note (F5): the same note its sheet edits.
+                  // The payment's note (F5): the same note its sheet edits,
+                  // several lines kept as they are.
+                  keyboardType: TextInputType.multiline,
+                  minLines: 1,
+                  maxLines: 4,
                   inputFormatters: const [NoteLengthFormatter()],
                   decoration: InputDecoration(
                     hintText: 'Note (optional)',
@@ -473,6 +475,10 @@ class _EntrySheetState extends State<EntrySheet> {
                     isDense: true,
                   ),
                 ),
+                if (_noteFocus.hasFocus || _note.text.isNotEmpty) ...[
+                  const SizedBox(height: Space.xxs),
+                  NoteCounter(_note, key: const ValueKey('entry-note-count')),
+                ],
               ],
             ),
           ),

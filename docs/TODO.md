@@ -34,10 +34,23 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
      no note text in logcat. Original plan: owner notes ("Zepto is
      groceries", "this UPI ID is rent") in a fixed slot of the prompt; validation
      unchanged (ADR-003); "Try on recent messages" preview before saving.
-  4. **Bank statements: in progress** (plan `docs/superpowers/plans/2026-12-07-statement-import.md`,
-     owner answers in it; F4a core first). Original note: CSV/XLS first (column mapping saved
-     per bank), PDF later via the local model with code checks; rows go through the
-     existing reconciliation/dedupe so nothing counts twice. Needs its own plan.
+  4. **Bank statements: CSV/XLS/XLSX/HTML done and reviewed** (plan
+     `docs/superpowers/plans/2026-12-07-statement-import.md`): F4a core (`2821630`…`4b18027`),
+     F4b readers (`cd525e1`, `b591e72`, `fb3e123`), F4c matching (`5bfa78d`…`2e0578b`), F4d
+     storage, schema 11 (`aeb6c70`…`c34bb1f`), F4e pipeline (`0d95402`…`4962a25`), F4f screens
+     (`779c439`…`31fbc19`), F4g names/balances/coverage (`351bdf9`…`9ecca23`), F4h own-account
+     moves (`bd15e06`…`4e51ff9`; owner: cash withdrawals are spend in "Cash"; loan EMIs and
+     insurance premiums get "Loans & EMIs"). **Left: F4i PDF**, after a PdfRenderer spike on the
+     Pixel 8. Phone checks: a real CSV/XLS per bank (pass/fail and error class only), password
+     XLSX, 5k-row parse/stage/decide/undo timings (`MoneyPerf statement`), names pass pacing.
+- **F5 notes on any payment: done and reviewed** (`1412eb1`, `a8d3efb`, `eebcc1e`, `bd577dc`;
+  schema 12; upgrades now run once under the write lock, and a newer ledger is refused).
+- **F6 tappable pay links: done and reviewed** (`29d1420`, `ddb7d9b`): the hand-off page is live
+  at https://chakri.me/money-pay/ (public repo `chakri68/money-pay`, only `index.html`, copied
+  from `web/pay/index.html`; republish by copying the file there and checking the served sha256
+  and the CSP hashes). Owner sets it in Settings → Reminders → Tappable pay links. Group
+  reminders and Split on WhatsApp (equal splits). Owner-default: members netted against other
+  dealings stay out of group messages.
 - **UI redesign in progress** (from `docs/design/philosophy.md`; tabs Overview · Activity ·
   Spaces · Review). Done: UI-1 foundations (`94728e5`, `bad8929`), UI-2 Overview and Activity
   (`da8e9da`, `914f622`, `92fb0fd`), UI-3a surfaces and sheets (`30cdb6e`, `fd3948a`), UI-3b

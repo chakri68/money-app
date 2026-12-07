@@ -276,7 +276,8 @@ class _StatementResultSheetState extends State<StatementResultSheet> {
         builder: (context) => AlertDialog(
           title: const Text('Add them unchecked?'),
           content: const Text(
-            "This statement's balances didn't add up, so whether each row is money in or out wasn't checked. "
+            "This statement didn't pass its checks (its balances, or which way the money went), so whether "
+            "each row is money in or out wasn't checked. "
             'Add them only if the rows look right.',
           ),
           actions: [
@@ -341,7 +342,7 @@ class _StatementResultSheetState extends State<StatementResultSheet> {
                             padding: const EdgeInsets.only(top: Space.sm),
                             child: Text(
                               i.checksFailed
-                                  ? "Its balances didn't add up: rows are only matched, and new ones wait in Review."
+                                  ? "It didn't pass its checks: rows are only matched, and new ones wait in Review."
                                   : "It couldn't be checked: rows are only matched, and new ones wait in Review.",
                               style: t.bodySmall?.copyWith(color: c.muted),
                             ),
@@ -377,7 +378,10 @@ class _StatementResultSheetState extends State<StatementResultSheet> {
                     ),
                   ],
                   const SizedBox(height: Space.lg),
-                  if (i.state == StatementImportState.done && i.review > 0)
+                  // Only an unchecked import's rows wait as "not on any
+                  // message"; a checked one's questions are other kinds,
+                  // which Add all never settles (F4f review M5).
+                  if (i.state == StatementImportState.done && !i.checked && i.review > 0)
                     Padding(
                       padding: const EdgeInsets.only(bottom: Space.sm),
                       child: TonalButton(
@@ -405,13 +409,20 @@ class _StatementResultSheetState extends State<StatementResultSheet> {
                         textAlign: TextAlign.center,
                       ),
                     ),
-                  if (i.state == StatementImportState.done || i.state == StatementImportState.failed)
-                    TonalButton(
-                      key: const ValueKey('statement-undo'),
-                      label: 'Undo import',
-                      icon: Icons.undo,
-                      expand: true,
-                      onPressed: _busy ? null : () => _undo(i),
+                  // A paused (or running) import can be dropped too: Undo
+                  // takes over its lane (F4f review M7).
+                  if (i.state == StatementImportState.done ||
+                      i.state == StatementImportState.failed ||
+                      i.state == StatementImportState.deciding)
+                    Padding(
+                      padding: const EdgeInsets.only(top: Space.sm),
+                      child: TonalButton(
+                        key: const ValueKey('statement-undo'),
+                        label: 'Undo import',
+                        icon: Icons.undo,
+                        expand: true,
+                        onPressed: _busy ? null : () => _undo(i),
+                      ),
                     ),
                 ],
               ),

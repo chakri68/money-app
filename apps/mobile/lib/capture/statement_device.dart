@@ -21,6 +21,7 @@ import '../app/statements.dart' as app show StatementStaged;
 import 'capture_api.dart';
 import 'ledger.dart';
 import 'statement_import.dart';
+import 'statement_prepare.dart' show previewedFileHash;
 import 'track_from.dart';
 
 class DeviceStatements extends StatementActions {
@@ -39,6 +40,7 @@ class DeviceStatements extends StatementActions {
   StatementMapping? _mapping;
   StatementDraft? _current;
   var _ambiguous = false;
+  var _dateOrderChosen = false;
 
   var _imports = <StatementImportView>[];
   var _recent = <StatementAccount>[];
@@ -111,7 +113,8 @@ class DeviceStatements extends StatementActions {
     notifyListeners();
   }
 
-  Future<store.StatementFormatRecord?> _format(int id) => withLedger(api, null, (s) async => s?.statementFormat(id));
+  Future<store.StatementFormatRecord?> _format(int id) =>
+      withLedger(api, service.ledger, (s) async => s?.statementFormat(id));
 
   static DateTime? _day(String? iso) => iso == null ? null : DateTime.tryParse(iso);
 
@@ -137,7 +140,16 @@ class DeviceStatements extends StatementActions {
     _mapping = null;
     _current = null;
     _ambiguous = false;
+    _dateOrderChosen = false;
+    _header = null;
   }
+
+  /// Whether a file is held in memory (tests: [discard] and staging drop it).
+  @visibleForTesting
+  bool get holdsFile => _bytes != null || _file != null || _mapping != null || _current != null;
+
+  @override
+  void discard() => _clear();
 
   @override
   Future<StatementOpenResult> open({String? password, int? sheet, bool owed = false}) async {
@@ -155,6 +167,7 @@ class DeviceStatements extends StatementActions {
       if (file == null) return const StatementUnreadable("Couldn't read the file.");
       _file = file;
       _ambiguous = p.dateOrderAmbiguous;
+      _dateOrderChosen = false;
       _mapping = p.mappingJson == null
           ? null
           : StatementMapping.fromJson(jsonDecode(p.mappingJson!) as Map<String, Object?>);
@@ -230,6 +243,8 @@ class DeviceStatements extends StatementActions {
       roles: [for (final r in m?.roles ?? const <ColumnRole>[]) StatementRole.values.byName(r.name)],
       dayFirst: (m?.dateOrder ?? DateOrder.dayFirst) == DateOrder.dayFirst,
       dateOrderAmbiguous: _ambiguous,
+      dateOrderChosen: _dateOrderChosen,
+      datedByValue: _datedByValue(m, header),
       owed: m?.balance == BalanceConvention.owed,
       negativeIsOut: m?.negativeIsOut ?? true,
       signed: m?.shape == DirectionShape.signed,
@@ -242,6 +257,16 @@ class DeviceStatements extends StatementActions {
     );
     _current = d;
     return d;
+  }
+
+  /// The column mapped as the date is the one its header calls a value
+  /// date (as F4e's `readForImport` decides `dateColumn`).
+  bool _datedByValue(StatementMapping? m, int? header) {
+    final grid = _file?.grid;
+    if (m == null || header == null || grid == null || header >= grid.length) return false;
+    final col = m.columnOf(ColumnRole.date);
+    final named = suggestRoles(grid.rows[header]);
+    return col != null && col < named.length && named[col] == ColumnRole.valueDate;
   }
 
   /// The direction shape the roles call for ([keep] when they still fit).
@@ -287,7 +312,10 @@ class DeviceStatements extends StatementActions {
       roles[column] = next;
       m = m.copyWith(roles: roles, shape: _shapeOf(roles, m.shape));
     }
-    if (dayFirst != null) m = m.copyWith(dateOrder: dayFirst ? DateOrder.dayFirst : DateOrder.monthFirst);
+    if (dayFirst != null) {
+      m = m.copyWith(dateOrder: dayFirst ? DateOrder.dayFirst : DateOrder.monthFirst);
+      _dateOrderChosen = true;
+    }
     if (owed != null) m = m.copyWith(balance: owed ? BalanceConvention.owed : BalanceConvention.held);
     if (negativeIsOut != null) m = m.copyWith(negativeIsOut: negativeIsOut);
     if (totalsLabels != null) {
@@ -338,9 +366,17 @@ class DeviceStatements extends StatementActions {
     firstBadRow: k.firstBadLine == null ? null : (_file?.grid.sheetRowOf(k.firstBadLine!) ?? k.firstBadLine!) + 1,
   );
 
+  /// [draft] is the one last shown: checks and staging run on exactly the
+  /// mapping the owner saw (and confirmed).
+  void _shown(StatementDraft draft) {
+    if (!identical(draft, _current)) throw StateError('the mapping changed');
+  }
+
   @override
-  Future<StatementChecksView> check(StatementDraft draft, StatementAccount account) async =>
-      _checks(await service.check(_request(account)));
+  Future<StatementChecksView> check(StatementDraft draft, StatementAccount account) async {
+    _shown(draft);
+    return _checks(await service.check(_request(account)));
+  }
 
   @override
   Future<StatementStageResult> stage(
@@ -349,6 +385,14 @@ class DeviceStatements extends StatementActions {
     bool unchecked = false,
     bool anyway = false,
   }) async {
+    _shown(draft);
+    // The previewed grid is still the picked file's (F4e follow-up nit:
+    // `fileHash` checked where both are present).
+    final bytes = _bytes;
+    final file = _file;
+    if (bytes != null && file != null && await compute(_hashOf, (bytes, file.sheet)) != file.fileHash) {
+      throw StateError('the file changed');
+    }
     try {
       final out = await service.stage(_request(account, unchecked: unchecked, anyway: anyway));
       if (out.overlap case final o? when !out.staged) {
@@ -430,3 +474,5 @@ class DeviceStatements extends StatementActions {
   Future<void> setAccountKind(String accountId, StatementAccountKind kind) =>
       _busy(() => service.setAccountType(accountId, AccountType.values.byName(kind.name)));
 }
+
+String _hashOf((Uint8List, int) f) => previewedFileHash(f.$1, f.$2);

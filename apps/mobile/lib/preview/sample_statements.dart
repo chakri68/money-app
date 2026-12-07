@@ -141,6 +141,9 @@ class SampleStatements extends StatementActions {
   @override
   Future<bool> pick() async => true;
 
+  @override
+  void discard() {}
+
   /// The sample file's draft with [roles].
   StatementDraft draft({
     List<StatementRole>? roles,
@@ -148,6 +151,7 @@ class SampleStatements extends StatementActions {
     bool confirmed = false,
     bool needsConfirm = false,
     bool ambiguous = false,
+    bool? dayFirst,
     List<String> sheets = const ['Statement'],
   }) {
     final r =
@@ -183,6 +187,10 @@ class SampleStatements extends StatementActions {
       roles: r,
       owed: owed,
       dateOrderAmbiguous: ambiguous,
+      dayFirst: dayFirst ?? true,
+      dateOrderChosen: dayFirst != null,
+      // The header names column 3 ("Value Dt") the value date.
+      datedByValue: r.indexOf(StatementRole.date) == 3,
       directionNeedsConfirm: needsConfirm,
       directionConfirmed: confirmed,
       suggestedLast4: '2222',
@@ -194,7 +202,9 @@ class SampleStatements extends StatementActions {
                   final p = row[3].split('/');
                   final out = row[outCol].isNotEmpty;
                   return StatementSampleRow(
-                    day: DateTime(2000 + int.parse(p[2]), int.parse(p[1]), int.parse(p[0])),
+                    day: dayFirst ?? true
+                        ? DateTime(2000 + int.parse(p[2]), int.parse(p[1]), int.parse(p[0]))
+                        : DateTime(2000 + int.parse(p[2]), int.parse(p[0]), int.parse(p[1])),
                     out: owed ? !out : out,
                     amountMinor: paise(out ? row[outCol] : row[inCol]),
                     details: row[1],
@@ -221,13 +231,36 @@ class SampleStatements extends StatementActions {
     Map<String, String>? totalsLabels,
   }) async {
     final roles = [...draft.roles];
-    if (column != null && role != null && column < roles.length) roles[column] = role;
-    return this.draft(roles: roles, owed: owed ?? draft.owed, needsConfirm: draft.directionNeedsConfirm);
+    if (column != null && role != null && column < roles.length) {
+      // One column per role (as the device keeps it).
+      if (role != StatementRole.ignore) {
+        for (var i = 0; i < roles.length; i++) {
+          if (roles[i] == role) roles[i] = StatementRole.ignore;
+        }
+      }
+      roles[column] = role;
+    }
+    return this.draft(
+      roles: roles,
+      owed: owed ?? draft.owed,
+      needsConfirm: draft.directionNeedsConfirm,
+      // A changed convention or sign drops a confirmation.
+      confirmed: owed == null && negativeIsOut == null && draft.directionConfirmed,
+      ambiguous: draft.dateOrderAmbiguous,
+      dayFirst: dayFirst ?? (draft.dateOrderChosen ? draft.dayFirst : null),
+    );
   }
 
   @override
   Future<StatementDraft> confirmDirection(StatementDraft draft, StatementSampleRow sample) async =>
-      this.draft(roles: draft.roles, owed: draft.owed, needsConfirm: true, confirmed: true);
+      this.draft(
+        roles: draft.roles,
+        owed: draft.owed,
+        needsConfirm: true,
+        confirmed: true,
+        ambiguous: draft.dateOrderAmbiguous,
+        dayFirst: draft.dateOrderChosen ? draft.dayFirst : null,
+      );
 
   @override
   Future<StatementChecksView> check(StatementDraft draft, StatementAccount account) async =>

@@ -219,9 +219,11 @@ final class StatementImportRecord {
     this.undoneAt,
   });
 
-  /// A check that ran failed (continuity, totals or the shape), so the owner
-  /// chose match-only and the rows' directions are unchecked: "Add all"
-  /// must say so (F4e review I1). From the saved checks' `failed` flag.
+  /// A check that ran failed (continuity, totals or the shape), or the
+  /// direction rests on a convention the owner did not confirm, so the
+  /// owner chose match-only and the rows' directions are unchecked: "Add
+  /// all" must say so (F4e review I1, F4f review I1). From the saved
+  /// checks' `failed` flag.
   bool get checksFailed {
     try {
       final j = jsonDecode(checksJson);

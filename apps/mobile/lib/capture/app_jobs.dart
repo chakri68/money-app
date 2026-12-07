@@ -220,6 +220,10 @@ Future<JobContext> _context(
       payeeChoices: from?.payeeChoices ?? const {},
       cardBills: from?.cardBills ?? const [],
       lastBackupAt: lastBackupAt,
+      quietPaymentIds: {
+        for (final t in from?.txns ?? const <Txn>[])
+          if (t.statementOnly) ?t.id,
+      },
     );
 
 /// The context for the digest and reminders: insights computed now for
@@ -247,6 +251,7 @@ JobContext withFreshInsights(JobContext saved, {JobEntry<SavedInsights> entry = 
       payeeChoices: saved.payeeChoices,
       cardBills: saved.cardBills,
       lastBackupAt: saved.lastBackupAt,
+      quietPaymentIds: saved.quietPaymentIds,
     );
   } on Object catch (e) {
     debugPrint('Insights for the digest not computed: ${e.runtimeType}');

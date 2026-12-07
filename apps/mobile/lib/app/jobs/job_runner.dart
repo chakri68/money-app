@@ -28,6 +28,7 @@ class JobContext {
     this.payeeChoices = const {},
     this.cardBills = const [],
     this.lastBackupAt,
+    this.quietPaymentIds = const {},
   });
   final DateTime now;
   final PrefValues prefs;
@@ -50,6 +51,10 @@ class JobContext {
 
   /// When the last good backup was made (T16), or null: never.
   final DateTime? lastBackupAt;
+
+  /// The ids of [payments] only a statement backs: counted in figures, but
+  /// never what sets off a nudge (owner answer 4, F4f review M6).
+  final Set<String> quietPaymentIds;
 
   /// What the insights job saved last (null before its first run). For the
   /// other jobs; the insights entry must not compare with it (it may be its

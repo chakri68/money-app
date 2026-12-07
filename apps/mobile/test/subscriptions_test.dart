@@ -287,6 +287,8 @@ void main() {
       );
       final ns = renewalNudges([up], const {}, morning: morning, now: morning);
       expect(ns.single.title, 'Streamco went up to ₹649');
+      // F4f M6: its newest payment only on a statement: quiet.
+      expect(renewalNudges([up], const {}, morning: morning, now: morning, quietPrice: (_) => true), isEmpty);
       expect(ns.single.body, 'From ₹499 a month, since 28 Nov.');
       expect(ns.single.dedupeKey, 'price:streamco:64900');
       expect(

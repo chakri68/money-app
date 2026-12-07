@@ -123,9 +123,18 @@ String budgetName(MonthlyBudget budget) => switch (categoryOfBudget(budget)) {
 /// update"; the body has whole-rupee figures ([BudgetState.shown]) and no
 /// days left (a nudge held overnight would be a day off). A tap opens the
 /// Budgets page.
-Nudge? budgetNudge(BudgetLine line, {required DateTime now, List<int> thresholds = const [80, 100]}) {
+///
+/// [loud] is the same budget's line over the payments that may set off a
+/// nudge (without the statement-only ones, F4f review M6): the threshold
+/// told is the one it reached; the figures stay [line]'s, all payments.
+Nudge? budgetNudge(
+  BudgetLine line, {
+  required DateTime now,
+  List<int> thresholds = const [80, 100],
+  BudgetLine? loud,
+}) {
   final s = line.state;
-  final t = s.highestCrossed;
+  final t = (loud ?? line).state.highestCrossed;
   if (t == null) return null;
   final b = line.budget;
   final shown = s.shown;

@@ -218,6 +218,7 @@ List<Nudge> renewalNudges(
   Map<PayeeRef, PayeeChoices> choices, {
   required DateTime morning,
   required DateTime now,
+  bool Function(Subscription s)? quietPrice,
 }) {
   final subs = subscriptionsOf(recurrences, choices).live;
   final byDay = <String, List<Subscription>>{};
@@ -259,6 +260,8 @@ List<Nudge> renewalNudges(
   for (final s in subs) {
     final at = s.recurrence.priceChangedAt;
     if (!s.priceWentUp || at == null) continue;
+    // Its newest payment came from a statement only: quiet (F4f review M6).
+    if (quietPrice?.call(s) ?? false) continue;
     final age = daysBetween(s.recurrence.lastAt, now);
     if (age < 0 || age > priceNewsDays) continue;
     out.add(

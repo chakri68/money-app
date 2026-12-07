@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:money_app/app/amount.dart';
+import 'package:money_app/app/controls.dart' show SegmentedControl;
 import 'package:money_app/app/review_actions.dart';
 import 'package:money_app/app/snapshot.dart';
 import 'package:money_app/app/statements.dart';
@@ -34,6 +35,9 @@ class _Fake extends SampleStatements {
   Future<void> refresh() async {}
 
   @override
+  void discard() => calls.add('discard');
+
+  @override
   Future<bool> pick() async {
     calls.add('pick');
     return true;
@@ -57,7 +61,14 @@ class _Fake extends SampleStatements {
     Map<String, String>? totalsLabels,
   }) async {
     calls.add(['update', ?column, ?role?.name, ?owed, ?dayFirst].join(' '));
-    return super.update(draft, column: column, role: role, owed: owed);
+    return super.update(
+      draft,
+      column: column,
+      role: role,
+      owed: owed,
+      dayFirst: dayFirst,
+      negativeIsOut: negativeIsOut,
+    );
   }
 
   @override
@@ -211,16 +222,16 @@ void main() {
       await t.tap(find.byKey(const ValueKey('statement-count-from')));
       await t.pumpAndSettle();
       expect(fake.calls, contains('countFrom 1 Nov 2026'));
-      await t.tap(find.byKey(const ValueKey('statement-addall')));
-      await t.pumpAndSettle();
-      expect(fake.calls, contains('addAll 4'), reason: 'a checked import adds without a warning');
+      // M5: a checked import's questions are never "not on any message":
+      // Add all has nothing to add there.
+      expect(find.byKey(const ValueKey('statement-addall')), findsNothing);
     });
 
     testWidgets('Add all on an import whose checks failed warns first', (t) async {
       await show(t, StatementsPage(actions: fake, poll: const Duration(days: 1)));
       await t.tap(find.byKey(const ValueKey('statement-import-3')));
       await t.pumpAndSettle();
-      expect(find.textContaining("Its balances didn't add up"), findsOneWidget);
+      expect(find.textContaining("It didn't pass its checks"), findsOneWidget);
       await t.tap(find.byKey(const ValueKey('statement-addall')));
       await t.pumpAndSettle();
       expect(find.text('Add them unchecked?'), findsOneWidget);
@@ -236,7 +247,8 @@ void main() {
       await t.tap(find.byKey(const ValueKey('statement-import-5')));
       await t.pumpAndSettle();
       expect(find.text('Pausing keeps what is done; it carries on the next time the app opens.'), findsOneWidget);
-      expect(find.byKey(const ValueKey('statement-undo')), findsNothing);
+      // M7: a running or paused import can be dropped too.
+      expect(find.byKey(const ValueKey('statement-undo')), findsOneWidget);
       await t.tap(find.byKey(const ValueKey('statement-pause')));
       await t.pumpAndSettle();
       expect(fake.calls, contains('pause'));
@@ -289,6 +301,30 @@ void main() {
       expect(fake.calls, ['pick', 'open - -', 'open password -', 'open password -', 'open password 1']);
     });
 
+    testWidgets('M4: leaving the flow drops the file (a cancelled password, the mapping page closed)', (t) async {
+      fake.opens.add(const StatementNeedsPassword());
+      await show(
+        t,
+        Builder(
+          builder: (context) => TextButton(onPressed: () => startStatementImport(context, fake), child: const Text('go')),
+        ),
+      );
+      await t.tap(find.text('go'));
+      await t.pumpAndSettle();
+      expect(fake.calls, isNot(contains('discard')));
+      await t.tapAt(const Offset(200, 40));
+      await t.pumpAndSettle();
+      expect(fake.calls.last, 'discard');
+      fake.calls.clear();
+      await t.tap(find.text('go'));
+      await t.pumpAndSettle();
+      expect(find.text('Map the columns'), findsWidgets);
+      expect(fake.calls, isNot(contains('discard')));
+      await t.pageBack();
+      await t.pumpAndSettle();
+      expect(fake.calls.last, 'discard');
+    });
+
     testWidgets('an unreadable file says why', (t) async {
       fake.opens.add(const StatementUnreadable("This kind of file can't be read yet."));
       await show(
@@ -337,16 +373,90 @@ void main() {
       await page(t, fake.draft());
       await t.scrollUntilVisible(scrollable: _vertical, find.byKey(const ValueKey('statement-continue')), 300);
       expect(t.widget<FilledButton>(find.byKey(const ValueKey('statement-continue'))).onPressed, isNull);
-      expect(find.text('Choose the bank and enter the last 4 digits to go on.'), findsOneWidget);
+      expect(find.text('Choose bank, card or wallet to go on.'), findsOneWidget);
+    });
+
+    testWidgets('I1: a new account\'s kind is never preselected, and the card scenario waits for the direction', (t) async {
+      // A card statement of an account not seen before, whose direction
+      // rests on the convention.
+      fake.recent = const [];
+      await page(t, fake.draft(needsConfirm: true));
+      FilledButton go() => t.widget<FilledButton>(find.byKey(const ValueKey('statement-continue')));
+      final kind = t.widget<SegmentedControl<StatementAccountKind?>>(find.byKey(const ValueKey('statement-kind')));
+      expect(kind.selected, isNull, reason: 'the convention is never defaulted');
+      await t.tap(find.byKey(const ValueKey('statement-institution')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('statement-institution-orbit')));
+      await t.pumpAndSettle();
+      await t.enterText(find.byKey(const ValueKey('statement-last4')), '2391');
+      await t.pump();
+      await t.scrollUntilVisible(scrollable: _vertical, find.byKey(const ValueKey('statement-continue')), 300);
+      expect(go().onPressed, isNull);
+      await t.scrollUntilVisible(scrollable: _vertical, find.text('Choose bank, card or wallet to go on.'), 100);
+      await t.scrollUntilVisible(scrollable: _vertical, find.text('Card'), -300);
+      await t.tap(find.text('Card'));
+      await t.pumpAndSettle();
+      expect(fake.calls, contains('update true'));
+      await t.scrollUntilVisible(scrollable: _vertical, find.byKey(const ValueKey('statement-continue')), 300);
+      expect(go().onPressed, isNull, reason: 'the direction is not confirmed');
+      await t.scrollUntilVisible(scrollable: _vertical, find.text('Check one row above to go on.'), 100);
+      await t.scrollUntilVisible(scrollable: _vertical, find.byKey(const ValueKey('statement-direction-right')), -300);
+      await t.ensureVisible(find.byKey(const ValueKey('statement-direction-right')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('statement-direction-right')));
+      await t.pumpAndSettle();
+      await t.scrollUntilVisible(scrollable: _vertical, find.byKey(const ValueKey('statement-continue')), 300);
+      expect(go().onPressed, isNotNull);
+      await t.tap(find.byKey(const ValueKey('statement-continue')));
+      await t.pumpAndSettle();
+      expect(fake.calls, contains('check Orbit Card ••2391'));
+    });
+
+    testWidgets('a known account brings its kind and reads the file with its convention', (t) async {
+      fake.recent = const [
+        StatementAccount(institution: StatementInstitution('orbit', 'Orbit Card'), last4: '2222', kind: StatementAccountKind.card),
+      ];
+      await page(t, fake.draft());
+      final kind = t.widget<SegmentedControl<StatementAccountKind?>>(find.byKey(const ValueKey('statement-kind')));
+      expect(kind.selected, StatementAccountKind.card);
+      expect(fake.calls, contains('update true'));
+    });
+
+    testWidgets('M2: Which date shows the date used and swaps only when it changes', (t) async {
+      await page(t, fake.draft(), account: fake.recentAccounts.first);
+      await t.scrollUntilVisible(scrollable: _vertical, find.byKey(const ValueKey('statement-date-column')), 200);
+      expect(t.widget<SegmentedControl<bool>>(find.byKey(const ValueKey('statement-date-column'))).selected, isFalse);
+      Finder seg(String l) => find.descendant(of: find.byKey(const ValueKey('statement-date-column')), matching: find.text(l));
+      await t.tap(seg('Transaction date'));
+      await t.pumpAndSettle();
+      expect(fake.calls.where((c) => c.startsWith('update')), isEmpty, reason: 'already used');
+      await t.tap(seg('Value date'));
+      await t.pumpAndSettle();
+      expect(fake.calls.where((c) => c.startsWith('update')), hasLength(2));
+      expect(t.widget<SegmentedControl<bool>>(find.byKey(const ValueKey('statement-date-column'))).selected, isTrue);
+      await t.tap(seg('Value date'));
+      await t.pumpAndSettle();
+      expect(fake.calls.where((c) => c.startsWith('update')), hasLength(2), reason: 'idempotent');
     });
 
     testWidgets('an ambiguous date order asks, showing the first row with its month', (t) async {
       await page(t, fake.draft(ambiguous: true), account: fake.recentAccounts.first);
       await t.scrollUntilVisible(scrollable: _vertical, find.byKey(const ValueKey('statement-date-order')), 200);
-      expect(find.text('The first row reads as 1 Nov 2026.'), findsOneWidget);
+      // M1: asked, nothing preselected, both readings shown.
+      expect(t.widget<SegmentedControl<bool?>>(find.byKey(const ValueKey('statement-date-order'))).selected, isNull);
+      expect(find.text('Day first, the first row is 1 Nov 2026; month first, 11 Jan 2026.'), findsOneWidget);
+      await t.scrollUntilVisible(scrollable: _vertical, find.byKey(const ValueKey('statement-continue')), 300);
+      expect(t.widget<FilledButton>(find.byKey(const ValueKey('statement-continue'))).onPressed, isNull);
+      await t.scrollUntilVisible(scrollable: _vertical, find.text('Choose which way the dates are written to go on.'), 100);
+      await t.scrollUntilVisible(scrollable: _vertical, find.text('Month first'), -300);
+      await t.ensureVisible(find.text('Month first'));
+      await t.pumpAndSettle();
       await t.tap(find.text('Month first'));
       await t.pumpAndSettle();
       expect(fake.calls, contains('update false'));
+      expect(find.text('The first row reads as 11 Jan 2026.'), findsOneWidget);
+      await t.scrollUntilVisible(scrollable: _vertical, find.byKey(const ValueKey('statement-continue')), 300);
+      expect(t.widget<FilledButton>(find.byKey(const ValueKey('statement-continue'))).onPressed, isNotNull);
     });
 
     testWidgets('an unconfirmed direction asks one row, and confirms only that mapping', (t) async {
@@ -397,6 +507,31 @@ void main() {
       expect(fake.calls.last, 'stage unchecked=false anyway=false');
     });
 
+    testWidgets('M3: privacy mode covers whole-rupee cells and the header picker\'s lines', (t) async {
+      const d = StatementDraft(
+        sheetNames: ['Statement'],
+        sheet: 0,
+        lines: [
+          ['Date', 'Narration', 'Amount', 'Balance'],
+          ['01/11/26', 'SAMPLE SHOP', '1,500', '84352'],
+          ['02/11/26', 'SAMPLE CAFE', '250', '84102'],
+        ],
+        headerRow: 0,
+        roles: [StatementRole.date, StatementRole.narration, StatementRole.amount, StatementRole.balance],
+      );
+      await show(t, StatementMappingPage(actions: fake, draft: d, account: fake.recentAccounts.first), privacy: true);
+      for (final v in ['1,500', '84352', '250', '84102']) {
+        expect(find.textContaining(v), findsNothing, reason: v);
+      }
+      expect(find.text('SAMPLE SHOP'), findsOneWidget);
+      await t.tap(find.text('Header line'));
+      await t.pumpAndSettle();
+      expect(find.text('01/11/26 · SAMPLE SHOP · •••• · ••••'), findsOneWidget);
+      for (final v in ['1,500', '84352']) {
+        expect(find.textContaining(v), findsNothing, reason: v);
+      }
+    });
+
     testWidgets('amounts follow privacy mode; 2x text fits', (t) async {
       await show(
         t,
@@ -418,6 +553,30 @@ void main() {
   });
 
   group('Review', () {
+    testWidgets('I3: a large import shows its first rows, then more on a tap, built lazily', (t) async {
+      final many = [
+        for (var i = 0; i < 500; i++)
+          ReviewItem(
+            id: 'stmt:many-$i',
+            kind: ReviewKind.check,
+            title: 'Only on your statement',
+            detail: 'Row $i',
+            amountMinor: 1000 + i,
+            statementImportId: 4,
+          ),
+      ];
+      await show(t, ReviewPage(items: many, actions: _Review(), statements: fake));
+      final more = find.byKey(const ValueKey('review-more-4'));
+      await t.scrollUntilVisible(more, 300, scrollable: _vertical);
+      expect(find.text('Show 50 more of 497'), findsOneWidget);
+      expect(find.byKey(const ValueKey('review-stmt:many-3')), findsNothing);
+      await t.tap(more);
+      await t.pumpAndSettle();
+      expect(find.byKey(const ValueKey('review-stmt:many-3')), findsOneWidget);
+      // Only what is on screen is built.
+      expect(find.byWidgetPredicate((w) => w.key is ValueKey<String> && (w.key! as ValueKey<String>).value.startsWith('review-stmt:many-')).evaluate().length, lessThan(20));
+    });
+
     final rows = sampleStatementReview(const []);
 
     testWidgets('statement rows grouped by import, with Add all; a failed-check import warns first', (t) async {

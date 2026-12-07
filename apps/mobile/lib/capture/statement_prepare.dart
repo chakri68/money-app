@@ -220,6 +220,11 @@ final class StatementCheck {
   /// match-only explicitly.
   bool get failed => continuity < 0 || totals < 0 || shapeProblems > 0;
 
+  /// The rows' directions are not checked: a check failed, or they rest on
+  /// a convention the owner did not confirm (F4f review I1). Never staged
+  /// unasked; saved as the import's `failed` flag, so "Add all" warns.
+  bool get directionsUnchecked => failed || directionUnconfirmed;
+
   @override
   String toString() =>
       'StatementCheck(${mode.name}, $rows rows, continuity $continuity, totals $totals, shape $shapeProblems)';
@@ -291,8 +296,9 @@ final class ReadStatement {
     'shapeProblems': checks.shape.problems.length,
     'directionUnconfirmed': checks.directionUnconfirmed,
     // Read by storage (`StatementImportRecord.checksFailed`): "Add all"
-    // says the directions are unchecked.
-    'failed': check.failed,
+    // says the directions are unchecked (a failed check, or a direction
+    // the owner did not confirm: F4f review I1).
+    'failed': check.directionsUnchecked,
   });
 }
 

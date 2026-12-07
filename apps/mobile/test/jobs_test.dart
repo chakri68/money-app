@@ -60,9 +60,15 @@ class Rig {
   NudgeCenter center([NudgeNotifier? n]) =>
       NudgeCenter(prefs: prefs, store: kv, notifier: n ?? notifier, now: () => clock);
   JobRunner runner([NudgeNotifier? n]) => JobRunner(log: log, nudges: center(n));
-  Future<JobContext> at(DateTime now, {List<Payment> payments = const []}) async {
+  Future<JobContext> at(DateTime now, {List<Payment> payments = const [], Set<String> quiet = const {}}) async {
     clock = now;
-    return JobContext(now: now, prefs: await prefs.readAll(), payments: payments, insights: await log.insights());
+    return JobContext(
+      now: now,
+      prefs: await prefs.readAll(),
+      payments: payments,
+      insights: await log.insights(),
+      quietPaymentIds: quiet,
+    );
   }
 }
 
@@ -334,6 +340,21 @@ void main() {
       final run = (await r.runner().run(const InsightsEntry(), await r.at(at, payments: ps)))!;
       return [for (final e in run.outcomes.entries) if (e.value == NudgeOutcome.shown) e.key];
     }
+
+    test('F4f M6: a threshold crossed only by statement-only payments is quiet; the next message tells it', () async {
+      final r = await rig();
+      final ps = [spend('a', DateTime(2026, 12, 1), 500000), spend('stmt', DateTime(2026, 12, 2), 400000)];
+      var run = (await r.runner().run(const InsightsEntry(), await r.at(noon, payments: ps, quiet: {'stmt'})))!;
+      expect(run.outcomes, isEmpty, reason: 'counted (90% spent) but quiet');
+      // A message-backed payment then reaches 80% on its own: told, with all the figures.
+      final later = noon.add(const Duration(hours: 2));
+      run = (await r.runner().run(
+        const InsightsEntry(),
+        await r.at(later, payments: [...ps, spend('b', DateTime(2026, 12, 3), 300000)], quiet: {'stmt'}),
+      ))!;
+      expect(run.outcomes.keys, ['budget:2026-12:total:1000000:80']);
+      expect((r.notifier as MemoryNudgeNotifier).shown.single.body, '₹2,000 over ₹10,000 this month.');
+    });
 
     test('no budget: no alerts; under 80%: none', () async {
       final r = Rig();

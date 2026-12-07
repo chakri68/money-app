@@ -526,6 +526,23 @@ void main() {
   });
 
   group('reviews (F4c R2) and "Add all"', () {
+    test('F4f I3: the latest import of every row waiting in Review, in one query', () async {
+      final f = await saveFormat(store);
+      final a = await importAll(store, f, [
+        rowOf(f, 'r1', day: 5, mode: StatementImportMode.matchOnly),
+        rowOf(f, 'r2', day: 9, amount: 800, mode: StatementImportMode.matchOnly),
+      ], mode: StatementImportMode.matchOnly);
+      expect(await store.reviewRowImports(), {'stmt:r1': a, 'stmt:r2': a});
+      // The same file again: its rows' latest import is the new one.
+      final b = await importAll(store, f, [
+        rowOf(f, 'r1', day: 5, mode: StatementImportMode.matchOnly),
+      ], mode: StatementImportMode.matchOnly);
+      expect(await store.reviewRowImports(), {'stmt:r1': b, 'stmt:r2': a});
+      // A row settled no longer waits.
+      await store.settle('stmt:r2', const ItsPayment());
+      expect(await store.reviewRowImports(), {'stmt:r1': b});
+    });
+
     test('"Add all" re-decides first: a row a checked import posted since is not added twice', () async {
       final f = await saveFormat(store);
       final mo = await importAll(store, f, [

@@ -23,15 +23,22 @@ Future<void> startStatementImport(BuildContext context, StatementActions actions
     say("Couldn't open the file picker.");
     return;
   }
-  if (!context.mounted) return;
-  final draft = await openStatement(context, actions);
-  if (draft == null || !context.mounted) return;
-  await Navigator.of(context).push(
-    MaterialPageRoute<void>(
-      settings: const RouteSettings(name: 'page'),
-      builder: (_) => StatementMappingPage(actions: actions, draft: draft),
-    ),
-  );
+  // The file stays in memory for this flow only: dropped when the owner
+  // leaves it (a cancelled password or sheet, the mapping page closed),
+  // staged or not (F4f review M4).
+  try {
+    if (!context.mounted) return;
+    final draft = await openStatement(context, actions);
+    if (draft == null || !context.mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        settings: const RouteSettings(name: 'page'),
+        builder: (_) => StatementMappingPage(actions: actions, draft: draft),
+      ),
+    );
+  } finally {
+    actions.discard();
+  }
 }
 
 /// Opens the picked file: asks for a password while one is needed, and for
@@ -220,7 +227,9 @@ class _StatementMappingPageState extends State<StatementMappingPage> {
   late StatementDraft _draft = widget.draft;
   StatementInstitution? _institution;
   late final _last4 = TextEditingController();
-  StatementAccountKind _kind = StatementAccountKind.bank;
+  /// Bank, card or wallet: it sets the balance convention, so it is never
+  /// defaulted for an account not seen before (F4f review I1).
+  StatementAccountKind? _kind;
   var _busy = false;
 
   @override
@@ -232,6 +241,12 @@ class _StatementMappingPageState extends State<StatementMappingPage> {
       _institution = a.institution;
       _last4.text = a.last4;
       _kind = a.kind;
+      // The known account's convention, read again with it.
+      if (a.kind.owed != _draft.owed) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _apply(() => widget.actions.update(_draft, owed: a.kind.owed));
+        });
+      }
     } else if (hint != null) {
       _last4.text = hint;
     }
@@ -246,8 +261,9 @@ class _StatementMappingPageState extends State<StatementMappingPage> {
 
   StatementAccount? get _account {
     final i = _institution;
-    if (i == null || !StatementAccount.validLast4(_last4.text)) return null;
-    return StatementAccount(institution: i, last4: _last4.text.trim(), kind: _kind);
+    final kind = _kind;
+    if (i == null || kind == null || !StatementAccount.validLast4(_last4.text)) return null;
+    return StatementAccount(institution: i, last4: _last4.text.trim(), kind: kind);
   }
 
   void _say(String text) => ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(text)));
@@ -330,6 +346,7 @@ class _StatementMappingPageState extends State<StatementMappingPage> {
   }
 
   Future<void> _pickHeader() async {
+    final hidden = PrivacyMode.of(context)?.value ?? false;
     final row = await showAppSheet<int>(
       context,
       routeSettings: const RouteSettings(name: 'sheet'),
@@ -347,7 +364,7 @@ class _StatementMappingPageState extends State<StatementMappingPage> {
                     if (line.any((c) => c.trim().isNotEmpty))
                       ListRow(
                         key: ValueKey('statement-header-$i'),
-                        title: line.where((c) => c.trim().isNotEmpty).join(' · '),
+                        title: _line(line.where((c) => c.trim().isNotEmpty).join(' · '), hidden),
                         subtitle: 'Line ${i + 1}',
                         selected: i == _draft.headerRow,
                         onTap: () => Navigator.pop(context, i),
@@ -397,17 +414,21 @@ class _StatementMappingPageState extends State<StatementMappingPage> {
     }
   }
 
+  /// Payments dated by the value date ([valueDate]) or the transaction
+  /// date: the two date columns' roles swap, only when that changes which
+  /// is used (F4f review M2).
   Future<void> _swapDates(bool valueDate) async {
     final dateCol = _draft.roles.indexOf(StatementRole.date);
     final valueCol = _draft.roles.indexOf(StatementRole.valueDate);
-    if (dateCol < 0 || valueCol < 0 || !valueDate) return;
+    if (dateCol < 0 || valueCol < 0 || valueDate == _draft.datedByValue) return;
     await _apply(() async {
       final d1 = await widget.actions.update(_draft, column: dateCol, role: StatementRole.valueDate);
       return widget.actions.update(d1, column: valueCol, role: StatementRole.date);
     });
   }
 
-  Future<void> _kindChanged(StatementAccountKind kind) async {
+  Future<void> _kindChanged(StatementAccountKind? kind) async {
+    if (kind == null) return;
     setState(() => _kind = kind);
     if (kind.owed != _draft.owed) await _apply(() => widget.actions.update(_draft, owed: kind.owed));
   }
@@ -447,6 +468,15 @@ class _StatementMappingPageState extends State<StatementMappingPage> {
     }
   }
 
+  /// What "Check and import" waits for, in a line (null: nothing).
+  String? _waitingFor(StatementDraft d) {
+    if (_kind == null) return 'Choose bank, card or wallet to go on.';
+    if (_account == null) return 'Choose the bank and enter the last 4 digits to go on.';
+    if (!d.dateOrderSettled) return 'Choose which way the dates are written to go on.';
+    if (!d.directionSettled) return 'Check one row above to go on.';
+    return null;
+  }
+
   String get _period {
     final s = _draft.samples;
     if (s.isEmpty) return '';
@@ -470,7 +500,8 @@ class _StatementMappingPageState extends State<StatementMappingPage> {
         const SectionHeading('Account'),
         // Full width (outside the card's padding) so its labels fit at
         // large text.
-        SegmentedControl<StatementAccountKind>(
+        SegmentedControl<StatementAccountKind?>(
+          key: const ValueKey('statement-kind'),
           segments: const [
             (StatementAccountKind.bank, 'Bank'),
             (StatementAccountKind.card, 'Card'),
@@ -489,7 +520,7 @@ class _StatementMappingPageState extends State<StatementMappingPage> {
               DetailRow(
                 key: const ValueKey('statement-institution'),
                 icon: Icons.account_balance_outlined,
-                label: 'Bank',
+                label: 'Issued by',
                 value: _institution?.name ?? 'Choose',
                 onTap: _pickInstitution,
               ),
@@ -534,15 +565,24 @@ class _StatementMappingPageState extends State<StatementMappingPage> {
               children: [
                 Text('Which way are the dates written?', style: t.bodyMedium),
                 const SizedBox(height: Space.sm),
-                SegmentedControl<bool>(
+                SegmentedControl<bool?>(
                   key: const ValueKey('statement-date-order'),
                   segments: const [(true, 'Day first'), (false, 'Month first')],
-                  selected: d.dayFirst,
-                  onChanged: _busy ? null : (v) => _apply(() => widget.actions.update(d, dayFirst: v)),
+                  // Asked, never preselected (F4f review M1).
+                  selected: d.dateOrderChosen ? d.dayFirst : null,
+                  onChanged: _busy
+                      ? null
+                      : (v) => v == null ? null : _apply(() => widget.actions.update(d, dayFirst: v)),
                   expand: true,
                 ),
                 const SizedBox(height: Space.sm),
-                Text('The first row reads as ${statementDay(firstDay)}.', style: t.bodySmall?.copyWith(color: c.muted)),
+                Text(
+                  d.dateOrderChosen
+                      ? 'The first row reads as ${statementDay(firstDay)}.'
+                      : 'Day first, the first row is ${statementDay(_readAs(firstDay, d.dayFirst, true))}; '
+                            'month first, ${statementDay(_readAs(firstDay, d.dayFirst, false))}.',
+                  style: t.bodySmall?.copyWith(color: c.muted),
+                ),
               ],
             ),
           ),
@@ -559,7 +599,7 @@ class _StatementMappingPageState extends State<StatementMappingPage> {
                 SegmentedControl<bool>(
                   key: const ValueKey('statement-date-column'),
                   segments: const [(false, 'Transaction date'), (true, 'Value date')],
-                  selected: false,
+                  selected: d.datedByValue,
                   onChanged: _busy ? null : _swapDates,
                   expand: true,
                 ),
@@ -675,17 +715,13 @@ class _StatementMappingPageState extends State<StatementMappingPage> {
         const SizedBox(height: Space.xl),
         FilledButton(
           key: const ValueKey('statement-continue'),
-          onPressed: _busy || !d.ready || account == null ? null : _continue,
+          onPressed: _busy || !d.canImport || account == null ? null : _continue,
           child: const Text('Check and import'),
         ),
-        if (account == null)
+        if (_waitingFor(d) case final why?)
           Padding(
             padding: const EdgeInsets.only(top: Space.sm),
-            child: Text(
-              'Choose the bank and enter the last 4 digits to go on.',
-              style: t.bodySmall?.copyWith(color: c.muted),
-              textAlign: TextAlign.center,
-            ),
+            child: Text(why, style: t.bodySmall?.copyWith(color: c.muted), textAlign: TextAlign.center),
           ),
       ],
     );
@@ -712,6 +748,7 @@ class _ColumnsTable extends StatelessWidget {
     }
     final names = draft.lines[header];
     final hidden = PrivacyMode.of(context)?.value ?? false;
+    bool money(int col) => col < draft.roles.length && _moneyRoles.contains(draft.roles[col]);
     final below = [for (var i = header + 1; i < draft.lines.length && i <= header + 4; i++) draft.lines[i]];
     final width = MediaQuery.textScalerOf(context).scale(132);
     return Surface(
@@ -745,7 +782,7 @@ class _ColumnsTable extends StatelessWidget {
                         Padding(
                           padding: const EdgeInsets.only(top: Space.xs),
                           child: Text(
-                            _cell(col < line.length ? line[col] : '', hidden),
+                            _cell(col < line.length ? line[col] : '', hidden, money: money(col)),
                             style: t.bodySmall?.copyWith(color: c.muted),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -762,10 +799,28 @@ class _ColumnsTable extends StatelessWidget {
   }
 }
 
-/// A cell of the file as shown: in privacy mode an amount-like cell is
-/// covered, as amounts are everywhere else.
-String _cell(String text, bool hidden) =>
-    hidden && RegExp(r'\d[\d,]*\.\d\d').hasMatch(text) ? '••••' : text;
+const _moneyRoles = {StatementRole.moneyOut, StatementRole.moneyIn, StatementRole.amount, StatementRole.balance};
+
+/// A cell of the file as shown: in privacy mode a cell of a [money] column
+/// with a digit, and any amount-like cell ("1,240.50", "1,500", "1500"),
+/// is covered, as amounts are everywhere else (F4f review M3).
+String _cell(String text, bool hidden, {bool money = false}) {
+  if (!hidden) return text;
+  if (money && RegExp(r'\d').hasMatch(text)) return '••••';
+  return RegExp(r'^\s*[-+(]?\s*(₹|Rs\.?|INR)?\s*\d[\d,]*(\.\d+)?\s*\)?\s*(Cr|Dr|CR|DR)?\s*$').hasMatch(text) ||
+          RegExp(r'\d[\d,]*\.\d\d').hasMatch(text)
+      ? '••••'
+      : text;
+}
+
+/// A whole line as the header picker lists it: in privacy mode runs of 3
+/// digits or more (amounts, balances, references) are covered.
+String _line(String text, bool hidden) => hidden ? text.replaceAll(RegExp(r'\d[\d,.]*\d[\d,.]*\d'), '••••') : text;
+
+/// [day], read with day first ([asRead]), as it reads with [dayFirst]
+/// (the day and month swapped when they differ and both can be a month).
+DateTime _readAs(DateTime day, bool asRead, bool dayFirst) =>
+    asRead == dayFirst || day.day > 12 ? day : DateTime(day.year, day.day, day.month);
 
 class _SampleRow extends StatelessWidget {
   const _SampleRow({required this.sample});

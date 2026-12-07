@@ -243,8 +243,9 @@ Future<StatementStaged> _stageOnWorker(CaptureApi api, StatementImportRequest r,
 Future<StatementStaged> stageStatement(LedgerStore store, StatementImportRequest r, {required DateTime today}) async {
   final read = readForImport(r, today: today);
   final check = read.check;
-  // A check that ran failed: never staged unasked (F4e review I1).
-  if (check.failed && !r.asMatchOnly) throw StatementChecksFailed(check);
+  // A check that ran failed, or a direction not confirmed: never staged
+  // unasked (F4e review I1, F4f review I1).
+  if (check.directionsUnchecked && !r.asMatchOnly) throw StatementChecksFailed(check);
   final type = AccountType.values.asNameMap()[r.accountType];
   if (type == null || type == AccountType.unknown) throw const StatementReadFailed('badAccountType');
   final format = await store.saveStatementFormat(

@@ -275,15 +275,17 @@ Future<MoneySnapshot> snapshotFromLedger(
   final decided = await ledger.userDecisionsOf(inReview.map((r) => r.messageId));
   // Statement rows: the import each came in (its latest), and whether it
   // is unchecked (F4f).
-  final imports = <int, StatementImportRecord?>{};
+  // Two queries however many rows wait (a match-only import can put
+  // hundreds in Review: F4f review I3).
   final statementOf = <String, ({int id, bool unchecked})>{};
-  for (final r in inReview) {
-    if (!r.messageId.startsWith(statementMessagePrefix)) continue;
-    final id = (await ledger.statementRow(r.messageId))?.importIds.lastOrNull;
-    if (id == null) continue;
-    final imp = imports[id] ??= await ledger.statementImport(id);
-    if (imp == null) continue;
-    statementOf[r.messageId] = (id: id, unchecked: imp.mode != StatementImportMode.checked || imp.checksFailed);
+  if (inReview.any((r) => r.messageId.startsWith(statementMessagePrefix))) {
+    final rowImports = await ledger.reviewRowImports();
+    final imports = {for (final i in await ledger.statementImports()) i.id: i};
+    for (final MapEntry(key: messageId, value: id) in rowImports.entries) {
+      final imp = imports[id];
+      if (imp == null) continue;
+      statementOf[messageId] = (id: id, unchecked: imp.mode != StatementImportMode.checked || imp.checksFailed);
+    }
   }
   final review = [
     for (final r in inReview)

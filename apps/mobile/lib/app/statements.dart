@@ -104,6 +104,8 @@ class StatementDraft {
     this.roles = const [],
     this.dayFirst = true,
     this.dateOrderAmbiguous = false,
+    this.dateOrderChosen = false,
+    this.datedByValue = false,
     this.owed = false,
     this.negativeIsOut = true,
     this.signed = false,
@@ -133,6 +135,14 @@ class StatementDraft {
 
   /// The dates read both ways: the owner chooses, seeing month names.
   final bool dateOrderAmbiguous;
+
+  /// The owner chose the date order (needed when [dateOrderAmbiguous]:
+  /// nothing is preselected, F4f review M1).
+  final bool dateOrderChosen;
+
+  /// Of two date columns, the one mapped as the date is the value date (as
+  /// its header names it).
+  final bool datedByValue;
 
   /// The balance is what is owed (a card).
   final bool owed;
@@ -165,6 +175,16 @@ class StatementDraft {
   bool get hasBalance => roles.contains(StatementRole.balance);
   bool get hasTwoDates => roles.contains(StatementRole.date) && roles.contains(StatementRole.valueDate);
   bool get ready => problem == null && samples.isNotEmpty;
+
+  /// The direction is the owner's: not resting on an unconfirmed
+  /// convention (F4f review I1).
+  bool get directionSettled => !directionNeedsConfirm || directionConfirmed;
+
+  /// The date order is known: not ambiguous, or the owner chose.
+  bool get dateOrderSettled => !dateOrderAmbiguous || dateOrderChosen;
+
+  /// It can be checked and imported (with an account).
+  bool get canImport => ready && directionSettled && dateOrderSettled;
 }
 
 /// What the checks said, before anything is staged (numbers only).
@@ -198,8 +218,9 @@ class StatementChecksView {
   /// not follow.
   final int? firstBadRow;
 
-  /// A check that ran failed: "Fix the mapping" or "Import as unchecked".
-  bool get failed => continuity < 0 || totals < 0 || shapeProblems > 0;
+  /// A check that ran failed, or a direction the owner did not confirm:
+  /// "Fix the mapping" or "Import as unchecked" (F4f review I1).
+  bool get failed => continuity < 0 || totals < 0 || shapeProblems > 0 || directionUnconfirmed;
 }
 
 /// How a file differs from earlier imports of its account (counts only).
@@ -306,8 +327,8 @@ class StatementImportView {
   final int added;
   final int review;
 
-  /// A check failed and the owner imported it as unchecked: "Add all" says
-  /// the directions are unchecked.
+  /// A check failed, or a direction was not confirmed, and the owner
+  /// imported it as unchecked: "Add all" says the directions are unchecked.
   final bool checksFailed;
 
   bool get running =>
@@ -349,6 +370,10 @@ abstract class StatementActions extends ChangeNotifier {
   /// The document picker; false when cancelled. The file is kept in memory
   /// for [open] only: its name is never shown.
   Future<bool> pick();
+
+  /// Drops the picked file, its grid and mapping from memory: the owner
+  /// left the flow without staging (F4f review M4). Staging drops it too.
+  void discard();
 
   /// Opens the picked file (with [password] for a protected workbook, at
   /// [sheet] of a workbook), with the balance convention [owed].

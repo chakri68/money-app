@@ -786,6 +786,21 @@ extension StatementStore on LedgerStore {
     );
   }
 
+  /// The latest import of each statement row waiting in Review, by message
+  /// id: one query however many rows wait (the Review snapshot, F4f review
+  /// I3; [statementImports] gives the imports themselves).
+  Future<Map<String, int>> reviewRowImports() async {
+    final rows = await _db
+        .customSelect(
+          'SELECT ri.message_id AS m, MAX(ri.import_id) AS i FROM statement_row_imports ri '
+          "WHERE ri.message_id IN (SELECT DISTINCT message_id FROM observations WHERE decision = 'review' "
+          "AND message_id LIKE 'stmt:%') GROUP BY ri.message_id",
+          readsFrom: {_db.statementRowImports, _db.observations},
+        )
+        .get();
+    return {for (final r in rows) r.read<String>('m'): r.read<int>('i')};
+  }
+
   /// Statement rows waiting in Review are decided again from their stored
   /// (kept) readings: a payment posted since (a checked import, a late SMS)
   /// takes them (F4c R2; the reconcile pass calls this). Returns how many

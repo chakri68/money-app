@@ -85,7 +85,24 @@ final class InsightsEntry extends JobEntry<SavedInsights> {
     if (budgets.isEmpty) return const [];
     final thresholds = c.prefs.get(Prefs.alertThresholds);
     final lines = monthlyBudgets(monthToDate(c.payments, now: c.now), budgets, now: c.now, thresholds: thresholds);
-    return [for (final l in lines) ?budgetNudge(l, now: c.now, thresholds: thresholds)];
+    // A threshold crossed only by statement-only payments is not told
+    // (they appear quietly, F4f review M6).
+    final quiet = c.quietPaymentIds;
+    final loud = quiet.isEmpty
+        ? const <String, BudgetLine>{}
+        : {
+            for (final l in monthlyBudgets(
+              monthToDate([for (final p in c.payments) if (!quiet.contains(p.id)) p], now: c.now),
+              budgets,
+              now: c.now,
+              thresholds: thresholds,
+            ))
+              l.budget.id: l,
+          };
+    return [
+      for (final l in lines)
+        ?budgetNudge(l, now: c.now, thresholds: thresholds, loud: quiet.isEmpty ? null : loud[l.budget.id]),
+    ];
   }
 
   /// Categories whose recurrences are never subscriptions: a SIP, money
@@ -223,7 +240,20 @@ final class RemindersEntry extends JobEntry<RemindersState> {
     final morning = dueRemindersAt(c.now);
     final recurrences = c.insights?.recurrences;
     if (morning == null || recurrences == null) return const [];
-    return subscriptions.renewalNudges(recurrences, c.payeeChoices, morning: morning, now: c.now);
+    // A price rise told only when its payment is not statement-only (F4f
+    // review M6): the newest payment of the payee.
+    final newest = <String, Payment>{};
+    for (final p in c.payments) {
+      final k = p.payeeKey;
+      if (k != null && (newest[k] == null || p.at.isAfter(newest[k]!.at))) newest[k] = p;
+    }
+    return subscriptions.renewalNudges(
+      recurrences,
+      c.payeeChoices,
+      morning: morning,
+      now: c.now,
+      quietPrice: (s) => c.quietPaymentIds.contains(newest[s.recurrence.payeeKey]?.id),
+    );
   }
 
   /// T11: three days before a card bill is due, and on the day if it is

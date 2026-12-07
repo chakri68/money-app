@@ -22,7 +22,7 @@ import '../activity/txn_sheet.dart' show shortDateTime, showMessageSheet;
 /// With [messages], an item with an id has "Show message". Parser holds the
 /// model has not read yet are listed apart ("Waiting for the model") and not
 /// counted; they can be settled all the same.
-class ReviewPage extends StatelessWidget {
+class ReviewPage extends StatefulWidget {
   const ReviewPage({
     super.key,
     required this.items,
@@ -43,8 +43,24 @@ class ReviewPage extends StatelessWidget {
   final MessageReader? messages;
   final ValueChanged<ReviewItem>? onCheck;
 
+  /// How many of an import's rows show before "Show more" (a statement can
+  /// put hundreds in Review: F4f review I3).
+  static const statementRowsShown = 3;
+
+  /// How many more each "Show more" adds.
+  static const statementRowsPage = 50;
+
+  @override
+  State<ReviewPage> createState() => _ReviewPageState();
+}
+
+class _ReviewPageState extends State<ReviewPage> {
+  /// Rows shown per statement import (more after "Show more").
+  final _shown = <int, int>{};
+
   @override
   Widget build(BuildContext context) {
+    final ReviewPage(:items, :settled, :actions, :messages, :onCheck, :statements) = widget;
     final t = Theme.of(context).textTheme;
     final c = AppColors.of(context);
     final count = items.where(toCheck).length;
@@ -67,73 +83,110 @@ class ReviewPage extends StatelessWidget {
       actions: i.id != null && i.kind != ReviewKind.format ? actions : null,
       // A payment entered by hand has no message to show.
       messages: i.id == null || i.byHand ? null : messages,
-      onCheck: onCheck == null ? null : () => onCheck!(i),
+      onCheck: onCheck == null ? null : () => onCheck(i),
       statements: statements,
     );
-    return ListView(
-      padding: pagePadding(context),
-      children: [
-        const PageHeader('Review'),
-        // What is waiting, in a line; nothing when the queue is empty (the
-        // card below says so).
-        if (items.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(left: Space.xs),
-            child: Text(
-              reviewSummary(
-                count,
-                formats: items.where((i) => i.kind == ReviewKind.format).length,
-                waiting: waiting.length,
-              ),
-              style: t.bodyMedium?.copyWith(color: c.muted),
+    WidgetBuilder spaced(ReviewItem i) =>
+        (_) => Padding(
+          padding: const EdgeInsets.only(bottom: Space.md),
+          child: card(i),
+        );
+    // Built lazily (ListView.builder): only the cards on screen are built.
+    final entries = <WidgetBuilder>[
+      (_) => const PageHeader('Review'),
+      // What is waiting, in a line; nothing when the queue is empty (the
+      // card below says so).
+      if (items.isNotEmpty)
+        (_) => Padding(
+          padding: const EdgeInsets.only(left: Space.xs),
+          child: Text(
+            reviewSummary(
+              count,
+              formats: items.where((i) => i.kind == ReviewKind.format).length,
+              waiting: waiting.length,
+            ),
+            style: t.bodyMedium?.copyWith(color: c.muted),
+          ),
+        ),
+      (_) => const SizedBox(height: Space.lg),
+      // "All caught up" only when nothing at all waits (guide §9).
+      if (items.isEmpty)
+        (_) => const StateCard(
+          key: ValueKey('review-empty'),
+          icon: Icons.check,
+          title: "You're all caught up.",
+          detail: 'Payments the app is unsure about wait here for you.',
+        ),
+      for (final i in todo) spaced(i),
+      for (final id in importIds) ...[
+        (_) => StatementReviewHeader(
+          key: ValueKey('review-statement-$id'),
+          importId: id,
+          rows: byImport[id]!,
+          statements: statements,
+        ),
+        for (final i in byImport[id]!.take(_shown[id] ?? ReviewPage.statementRowsShown)) spaced(i),
+        if (byImport[id]!.length > (_shown[id] ?? ReviewPage.statementRowsShown))
+          (_) => _ShowMore(
+            key: ValueKey('review-more-$id'),
+            hidden: byImport[id]!.length - (_shown[id] ?? ReviewPage.statementRowsShown),
+            onTap: () => setState(
+              () => _shown[id] = (_shown[id] ?? ReviewPage.statementRowsShown) + ReviewPage.statementRowsPage,
             ),
           ),
-        const SizedBox(height: Space.lg),
-        // "All caught up" only when nothing at all waits (guide §9).
-        if (items.isEmpty)
-          const StateCard(
-            key: ValueKey('review-empty'),
-            icon: Icons.check,
-            title: "You're all caught up.",
-            detail: 'Payments the app is unsure about wait here for you.',
-          ),
-        for (final i in todo) ...[card(i), const SizedBox(height: Space.md)],
-        for (final id in importIds) ...[
-          StatementReviewHeader(
-            key: ValueKey('review-statement-$id'),
-            importId: id,
-            rows: byImport[id]!,
-            statements: statements,
-          ),
-          for (final i in byImport[id]!) ...[card(i), const SizedBox(height: Space.md)],
-        ],
-        if (waiting.isNotEmpty) ...[
-          const SectionHeading('Waiting for the model'),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(Space.xs, 0, Space.xs, Space.md),
-            child: Text(
-              'The basic parser could not read these. The model reads them on the charger and may settle '
-              'them; you can settle them now.',
-              style: t.bodySmall?.copyWith(color: c.muted),
-            ),
-          ),
-          for (final i in waiting) ...[card(i), const SizedBox(height: Space.md)],
-        ],
-        if (held.isNotEmpty) ...[
-          const SectionHeading('Held back, no action needed'),
-          // Show message and Not a payment only (no checked amount: nothing to post or match).
-          for (final i in held) ...[card(i), const SizedBox(height: Space.md)],
-        ],
-        if (settled.isNotEmpty) ...[
-          const SectionHeading('Not payments (settled by you)'),
-          GroupedRows(
-            indent: Sizes.icon + Space.md,
-            children: [for (final s in settled) _SettledRow(s, key: ValueKey('settled-${s.id}'), actions: actions)],
-          ),
-        ],
       ],
+      if (waiting.isNotEmpty) ...[
+        (_) => const SectionHeading('Waiting for the model'),
+        (_) => Padding(
+          padding: const EdgeInsets.fromLTRB(Space.xs, 0, Space.xs, Space.md),
+          child: Text(
+            'The basic parser could not read these. The model reads them on the charger and may settle '
+            'them; you can settle them now.',
+            style: t.bodySmall?.copyWith(color: c.muted),
+          ),
+        ),
+        for (final i in waiting) spaced(i),
+      ],
+      if (held.isNotEmpty) ...[
+        (_) => const SectionHeading('Held back, no action needed'),
+        // Show message and Not a payment only (no checked amount: nothing to post or match).
+        for (final i in held) spaced(i),
+      ],
+      if (settled.isNotEmpty) ...[
+        (_) => const SectionHeading('Not payments (settled by you)'),
+        (_) => GroupedRows(
+          indent: Sizes.icon + Space.md,
+          children: [for (final s in settled) _SettledRow(s, key: ValueKey('settled-${s.id}'), actions: actions)],
+        ),
+      ],
+    ];
+    return ListView.builder(
+      padding: pagePadding(context),
+      itemCount: entries.length,
+      itemBuilder: (context, i) => entries[i](context),
     );
   }
+}
+
+/// "Show more" under a statement import's first rows on Review: [hidden]
+/// rows are not built until asked for.
+class _ShowMore extends StatelessWidget {
+  const _ShowMore({super.key, required this.hidden, required this.onTap});
+  final int hidden;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: Space.md),
+    child: TonalButton(
+      label: hidden <= ReviewPage.statementRowsPage
+          ? 'Show $hidden more'
+          : 'Show ${ReviewPage.statementRowsPage} more of $hidden',
+      icon: Icons.expand_more,
+      expand: true,
+      onPressed: onTap,
+    ),
+  );
 }
 
 /// Review's line under its title: how many to check and how long that takes;
@@ -460,7 +513,6 @@ class _SettledRowState extends State<_SettledRow> {
   }
 }
 
-
 /// The heading of one statement import's rows on Review (F4f): its account
 /// and period, and "Add all as payments" for its rows no message has. When
 /// its checks failed, adding them says the directions are unchecked first.
@@ -477,6 +529,26 @@ class StatementReviewHeader extends StatefulWidget {
 class _StatementReviewHeaderState extends State<StatementReviewHeader> {
   var _busy = false;
 
+  @override
+  void initState() {
+    super.initState();
+    widget.statements?.addListener(_changed);
+    // The imports are read when the Statements page opens: read them for
+    // the account and period here too.
+    final s = widget.statements;
+    if (s != null && !s.imports.any((i) => i.id == widget.importId)) Future.microtask(s.refresh);
+  }
+
+  @override
+  void dispose() {
+    widget.statements?.removeListener(_changed);
+    super.dispose();
+  }
+
+  void _changed() {
+    if (mounted) setState(() {});
+  }
+
   Future<void> _addAll(StatementImportView? view) async {
     final statements = widget.statements!;
     final unchecked = view?.checksFailed ?? widget.rows.any((r) => r.statementUnchecked);
@@ -486,7 +558,8 @@ class _StatementReviewHeaderState extends State<StatementReviewHeader> {
         builder: (context) => AlertDialog(
           title: const Text('Add them unchecked?'),
           content: const Text(
-            "This statement's balances didn't add up, so whether each row is money in or out wasn't checked. "
+            "This statement didn't pass its checks (its balances, or which way the money went), so whether "
+            "each row is money in or out wasn't checked. "
             'Add them only if the rows look right.',
           ),
           actions: [

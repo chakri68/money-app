@@ -61,6 +61,22 @@ final class Region {
   /// A bank branch code ("ABCD0123456").
   final RegExp ifscShape;
 
+  /// Statement column header words (F4a, `packages/statements`), by column
+  /// role name (`date`, `valueDate`, `narration`, `reference`, `moneyOut`,
+  /// `moneyIn`, `amount`, `drCr`, `balance`): regex sources matched against
+  /// the header cell lower-cased with whitespace collapsed, tried in this
+  /// order. They only suggest a mapping; the owner confirms it.
+  final Map<String, List<String>> statementHeaders;
+
+  /// Words in a statement line that give the opening or closing balance
+  /// ("Opening balance"), not a payment.
+  final List<String> statementOpeningPhrases;
+  final List<String> statementClosingPhrases;
+
+  /// Numeric dates whose parts are all 12 or less are read day first
+  /// (`DD/MM/YYYY`) when this is true.
+  final bool datesDayFirst;
+
   const Region({
     required this.currency,
     required this.amountPrefix,
@@ -81,6 +97,10 @@ final class Region {
     this.notCardPaymentPhrases = const [],
     required this.referenceShape,
     required this.ifscShape,
+    this.statementHeaders = const {},
+    this.statementOpeningPhrases = const [],
+    this.statementClosingPhrases = const [],
+    this.datesDayFirst = true,
   });
 }
 
@@ -178,4 +198,18 @@ final india = Region(
   ],
   referenceShape: RegExp(r'^(?![A-Za-z]{4}0[A-Za-z0-9]{6}$)(?=[A-Za-z]*[0-9])[A-Za-z0-9]{6,24}$'),
   ifscShape: RegExp(r'^[A-Za-z]{4}0[A-Za-z0-9]{6}$'),
+  statementHeaders: const {
+    // Checked first: "Value Dt" is not the transaction date.
+    'valueDate': [r'\bvalue\s*(?:date|dt)\b'],
+    'date': [r'\b(?:txn|tran|transaction|posting|post|book(?:ing)?)?\s*(?:date|dt)\b'],
+    'balance': [r'\bbalance\b', r'\bbal\b'],
+    'reference': [r'\bchq\b', r'\bcheque\b', r'\bref(?:erence)?\b', r'\butr\b', r'\binstrument\b'],
+    'narration': [r'\bnarration\b', r'\bparticulars\b', r'\bdescription\b', r'\bdetails\b', r'\bremarks\b'],
+    'drCr': [r'^(?:dr\s*/\s*cr|cr\s*/\s*dr|type|txn type|transaction type|debit\s*/\s*credit)$'],
+    'moneyOut': [r'\bwithdrawals?\b', r'\bdebits?\b', r'\bpaid out\b', r'\bmoney out\b'],
+    'moneyIn': [r'\bdeposits?\b', r'\bcredits?\b', r'\bpaid in\b', r'\bmoney in\b'],
+    'amount': [r'\bamount\b', r'\bamt\b'],
+  },
+  statementOpeningPhrases: const [r'\bopening\s+bal(?:ance)?\b', r'\bbalance\s+(?:b/f|brought\s+forward)\b', r'\bb/f\b'],
+  statementClosingPhrases: const [r'\bclosing\s+bal(?:ance)?\b', r'\bbalance\s+(?:c/f|carried\s+forward)\b', r'\bc/f\b'],
 );

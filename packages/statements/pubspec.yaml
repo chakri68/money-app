@@ -1,0 +1,19 @@
+name: money_statements
+description: Bank, card and wallet statements read into rows, checked by code and turned into observations (F4). Pure Dart, no IO beyond bytes.
+version: 0.1.0
+publish_to: none
+resolution: workspace
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  crypto: ^3.0.6
+  money_domain:
+    path: ../domain
+  money_ingestion:
+    path: ../ingestion
+
+dev_dependencies:
+  test: any
+  lints: any

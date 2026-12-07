@@ -10,6 +10,7 @@ workspace:
   - packages/ingestion
   - packages/reconciliation
   - packages/storage
+  - packages/statements
   - apps/mobile
 
 # The ledger database is encrypted (ADR-004): package:sqlite3 ships

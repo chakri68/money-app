@@ -428,7 +428,7 @@ void main() {
   });
 
   group('F4d fix wave', () {
-    test('C1 S2: a match-only row, then a checked import of it: the question is gone; the Review list is refused', () async {
+    test('C1 S2: a match-only row, then a checked import of it: a stale Review tap is refused, never posts twice', () async {
       final f = await saveFormat(store);
       await importAll(store, f, [rowOf(f, 'm', day: 5, mode: StatementImportMode.matchOnly)], mode: StatementImportMode.matchOnly);
       // A balance-less row waits; the checked export (other key) posts it.
@@ -439,21 +439,25 @@ void main() {
       final k = (await store.observation('stmt:k'))!.txnId;
       expect((await store.observation('stmt:m'))!.txnId, k);
       expect(await store.reviews(), isEmpty);
-      // "Add it" tapped on a Review list from before: refused, with its payment.
+      // "Add it" tapped on a Review list from before, with no flag: refused,
+      // with its payment.
       await expectLater(
-        store.settle('stmt:m', const ItsPayment(), ifWaiting: true),
+        store.settle('stmt:m', const ItsPayment()),
         throwsA(isA<StatementRowNotWaiting>().having((e) => e.txnId, 'txnId', k)),
       );
       expect(await store.posted(), hasLength(1));
     });
 
-    test('G1: a row the matcher attached can still be separated ("Not the same payment")', () async {
+    test('G1: a row the matcher attached can still be separated, explicitly ("Not the same payment")', () async {
       final f = await saveFormat(store);
       await recSms(store, 'sms:1', DateTime(2026, 12, 6, 9), smsReading());
       await importAll(store, f, [rowOf(f, 'a', day: 5)]);
       final t = (await store.observation('sms:1'))!.txnId;
       expect((await store.observation('stmt:a'))!.txnId, t);
-      expect(await store.settle('stmt:a', const ItsPayment()), Detach(t!, const NewTxn()));
+      // Not without saying so (a stale Review tap looks the same).
+      await expectLater(store.settle('stmt:a', const ItsPayment()), throwsA(isA<StatementRowNotWaiting>()));
+      expect(await store.posted(), hasLength(1));
+      expect(await store.settle('stmt:a', const ItsPayment(), separate: true), Detach(t!, const NewTxn()));
       expect(await store.posted(), hasLength(2));
       expect((await store.observation('stmt:a'))!.txnId, isNot(t));
     });
@@ -596,6 +600,21 @@ void main() {
       expect(row.candidateTxnIds, [(await store.observation('sms:1'))!.txnId]);
     });
 
+    test('G3: a correction that changes nothing for a row keeps its payment and id (no churn)', () async {
+      await recSms(store, 'sms:1', DateTime(2026, 12, 5, 19), smsReading(account: '1111'));
+      final card = accountIdFor(bank, '1111');
+      await store.setAccountType(card, AccountType.card);
+      final f = await saveFormat(store);
+      await importAll(store, f, [rowOf(f, 'a', day: 5)]);
+      final id = (await store.observation('stmt:a'))!.txnId;
+      // The same type again, and another type that still differs from bank.
+      await store.setAccountType(card, AccountType.card);
+      expect((await store.observation('stmt:a'))!.txnId, id);
+      await store.setAccountType(card, AccountType.wallet);
+      expect((await store.observation('stmt:a'))!.txnId, id);
+      expect(await store.posted(), hasLength(2));
+    });
+
     test('G3: a row the owner decided keeps its decision through a correction', () async {
       await recSms(store, 'sms:1', DateTime(2026, 12, 5, 19), smsReading(account: '1111'));
       final card = accountIdFor(bank, '1111');
@@ -695,9 +714,12 @@ void main() {
           // "It's a payment" through the store's guard; the reference does
           // what the guard does: decide again, settle only if still waiting.
           parent[ops.length] = rowAt;
+          // From the Review list (refused unless waiting) or the payment
+          // sheet's "Not the same payment" (separate).
+          final separate = r.nextBool();
           ops.add(() async {
             try {
-              await s.settle(id, const ItsPayment());
+              await s.settle(id, const ItsPayment(), separate: separate);
             } on StatementRowNotWaiting {
               // Already recorded.
             }
@@ -705,7 +727,7 @@ void main() {
           memOps.add(() {
             final o = last[id]!;
             if (!mem.reviews.containsKey(id)) {
-              mem.settle(id, const ItsPayment(), o, reader: o.parser);
+              if (separate) mem.settle(id, const ItsPayment(), o, reader: o.parser);
               return;
             }
             mem.record(id, o, reader: o.parser);

@@ -275,25 +275,27 @@ final class LedgerStore {
   /// dropped first (`MemoryLedger.settle`). Throws [StateError] when the
   /// message was never recorded (there is no reading to decide).
   ///
-  /// A statement row waiting in Review that the owner settles **It's a
-  /// payment** or **Same as** (with no earlier decision of theirs) is
-  /// decided again first (F4d review C1): a late SMS or another import may
-  /// have recorded it since. If it was waiting and no longer is, nothing is
-  /// settled and [StatementRowNotWaiting] gives the payment it is on now
-  /// (`txnId`: "Already recorded"). A row the matcher attached (not
-  /// waiting) is settled as asked: **It's a payment** separates it ("Not
-  /// the same payment", re-review G1). With [ifWaiting] (the Review list,
-  /// whose question may be older than the ledger), a row not waiting is
-  /// refused too.
-  Future<Decision> settle(String messageId, UserDecision? decision, {bool ifWaiting = false}) async {
+  /// A statement row the owner settles **It's a payment** or **Same as**
+  /// (with no earlier decision of theirs) must still be waiting in Review
+  /// (F4d review C1, re-review 2): one stored as waiting is decided again
+  /// first (a late SMS or another import may have recorded it since); if
+  /// it is not waiting (then or after that), nothing is settled and
+  /// [StatementRowNotWaiting] gives the payment it is on (`txnId`: "Already
+  /// recorded"). So a question tapped from an older Review list can never
+  /// post a movement twice. Separating a row the matcher attached ("Not the
+  /// same payment", from the payment sheet) is an explicit [separate]:
+  /// then a row not waiting is settled as asked.
+  Future<Decision> settle(String messageId, UserDecision? decision, {bool separate = false}) async {
     if (messageId.startsWith(statementMessagePrefix) &&
         (decision is ItsPayment || decision is SameAs) &&
         await userDecision(messageId) == null) {
       final before = await observation(messageId);
-      if (before != null && (before.decision == 'review' || ifWaiting)) {
+      if (before != null) {
         if (before.decision == 'review') await StatementStore(this)._rerecord(messageId);
         final now = (await observation(messageId))!;
-        if (now.decision != 'review') throw StatementRowNotWaiting(now.decision, now.txnId);
+        if (now.decision != 'review' && (before.decision == 'review' || !separate)) {
+          throw StatementRowNotWaiting(now.decision, now.txnId);
+        }
       }
     }
     return _settle(messageId, decision);

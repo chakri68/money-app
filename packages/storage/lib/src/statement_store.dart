@@ -86,10 +86,11 @@ extension StatementStore on LedgerStore {
   /// ledger does not have.
   Future<void> setAccountType(String accountId, AccountType type) async {
     if (type == AccountType.unknown) throw ArgumentError.value(type, 'type');
-    await _db.transaction(() async {
+    final changed = await _db.transaction(() async {
       await _writeLock();
       final a = await (_db.select(_db.accounts)..where((x) => x.id.equals(accountId))).getSingleOrNull();
       if (a == null) throw StateError('no such account');
+      if (a.type == type.name) return false;
       await _forceAccountType(accountId, a.institutionId, a.mask ?? '', type);
       final links = await (_db.select(_db.accountLinks)..where(
             (l) => l.removedAt.isNull() & (l.aliasAccountId.equals(accountId) | l.accountId.equals(accountId)),
@@ -104,7 +105,10 @@ extension StatementStore on LedgerStore {
             ))
             .write(AccountLinksCompanion(removedAt: Value(_clock().millisecondsSinceEpoch)));
       }
+      return true;
     });
+    // The same type again changes nothing (re-review 2: no churn).
+    if (!changed) return;
     await _rerecordReviews(reviewOtherAccount);
     await _repairRowsNear(accountId);
   }
@@ -145,6 +149,10 @@ extension StatementStore on LedgerStore {
       if (others.isNotEmpty) continue;
       await _db.transaction(() async {
         await _writeLock();
+        // Only when the row would be decided otherwise than as its own
+        // payment: a separate payment keeps its id, its category, label and
+        // split (re-review 2).
+        if (await _decidesAsNew(r.messageId, o, r.reader)) return;
         final now = _clock();
         final w = withdrawnStatementReading(o);
         await _decideAndApply(r.messageId, w, now, (mem) => mem.record(r.messageId, w, reader: r.reader));
@@ -641,6 +649,25 @@ extension StatementStore on LedgerStore {
       undoneAt: undoneAt == null ? const Value.absent() : Value(undoneAt.millisecondsSinceEpoch),
     ),
   );
+}
+
+extension on LedgerStore {
+  /// What row [messageId] (reading [o] by [reader]) would be decided as if
+  /// it were not linked: a new payment? A read only.
+  Future<bool> _decidesAsNew(String messageId, Observation o, String reader) async {
+    final ws = await _WorkingSet.load(_db, messageId, o);
+    final mem = MemoryLedger(redecideRows: false)
+      ..load(
+        txns: ws.txns.values,
+        evidence: [
+          for (final e in ws.evidence)
+            if (e.messageId != messageId) e,
+        ],
+        accounts: ws.accounts.values,
+        accountLinks: ws.links,
+      );
+    return decide(messageId, o, mem, reader: reader) is NewTxn;
+  }
 }
 
 int _calendarDayGap(DateTime a, DateTime b) {

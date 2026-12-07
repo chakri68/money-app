@@ -91,14 +91,17 @@ const statementNamesDoneKey = 'statementNames:done';
 /// whether [more] rows wait (the read job plans its messages again first).
 typedef NamesStep = ({bool changed, bool more});
 
-/// What [nameStatementRows] has done for [model]: the model, the prompt and
-/// the finished imports (a new import, an undo or a re-import changes it).
+/// What [nameStatementRows] has done for [model]: the model, the prompt,
+/// the finished imports (a new import, an undo or a re-import changes it)
+/// and the candidate rows' fingerprint (`statementNamesFingerprint`).
 Future<String> _namesSignature(LedgerStore ledger, String model) async {
   final done = [
     for (final i in await ledger.statementImports())
       if (i.state == StatementImportState.done) i.id,
   ]..sort();
-  return '$model|$statementNamesVersion|${done.join(',')}';
+  // And the rows' own state: a payment that lost its message, a row moved
+  // into Review (F4g re-review: no import changes then).
+  return '$model|$statementNamesVersion|${done.join(',')}|${await ledger.statementNamesFingerprint()}';
 }
 
 /// Names at most [batch] statement rows of [ledger] that still need a name

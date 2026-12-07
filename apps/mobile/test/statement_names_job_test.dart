@@ -12,7 +12,7 @@ import 'package:money_app/capture/capture_api.dart';
 import 'package:money_app/capture/ledger_snapshot.dart' show snapshotFromLedger;
 import 'package:money_app/capture/statement_names_job.dart';
 import 'package:money_ingestion/money_ingestion.dart';
-import 'package:money_reconciliation/money_reconciliation.dart' show AccountType;
+import 'package:money_reconciliation/money_reconciliation.dart' show AccountType, NotPayment;
 import 'package:money_storage/money_storage.dart';
 
 import 'formats_test.dart' show JobApi, stored, upiA;
@@ -259,5 +259,27 @@ void main() {
     await import([('UPI-OTHER SHOP', 2000, Direction.debit)]);
     await runReadJob(again, ledger: ledger, now: true, pause: pause, clock: () => today);
     expect(again.names, hasLength(1));
+  });
+
+  test('F4g re-review: a payment that loses its message (Not a payment) is named, the marker notwithstanding', () async {
+    // An SMS (₹777) and a checked row that attaches to it.
+    final at = DateTime(2026, 12, 5, 9);
+    await ledger.record(
+      SourceMessage(id: 'sms:777', source: MessageSource.sms, sender: 'AX-ACMEBK', senderKey: 'acmebk', institutionId: 'acme', sentAt: at, receivedAt: at, body: ''),
+      const Observation(status: ObservationStatus.parsed, parser: 'ai:g', amountMinor: 77700, direction: Direction.debit, accountLast4: '2222', counterparty: 'acmestore@okbank'),
+    );
+    await import([('UPI-SAMPLE STORE-store@okbank', 77700, Direction.debit)]);
+    expect(await ledger.statementRowsToName(), isEmpty, reason: 'a message backs it');
+    final api = _NamesApi()
+      ..answers = {'UPI-SAMPLE STORE-store@okbank': '{"merchant_name":"Sample Store","category":"shopping"}'};
+    await runReadJob(api, ledger: ledger, now: true, pause: pause, clock: () => today);
+    expect(api.names, isEmpty);
+    expect(api.store.containsKey(statementNamesDoneKey), isTrue);
+    // The SMS was not a payment: the row's payment is statement-only now.
+    await ledger.settle('sms:777', const NotPayment());
+    expect(await ledger.statementRowsToName(), hasLength(1));
+    await runReadJob(api, ledger: ledger, now: true, pause: pause, clock: () => today);
+    expect(api.names, ['UPI-SAMPLE STORE-store@okbank']);
+    expect((await ledger.postedBetween()).single.merchant, 'Sample Store');
   });
 }

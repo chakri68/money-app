@@ -836,6 +836,24 @@ extension StatementStore on LedgerStore {
     ];
   }
 
+  /// A cheap fingerprint of what [statementRowsToName] may list (F4g
+  /// re-review): the statement rows waiting in Review (count and largest
+  /// id, on the review index) and how many evidence links were ever
+  /// removed (a payment losing its message, "Not a payment", a re-read
+  /// that detaches, a voided candidate). New links (a late SMS) only take
+  /// rows off the list, so they leave it as it is.
+  Future<String> statementNamesFingerprint() async {
+    final r = await _db
+        .customSelect(
+          "SELECT (SELECT COUNT(*) FROM observations WHERE decision = 'review' AND message_id LIKE 'stmt:%') AS n, "
+          "(SELECT MAX(message_id) FROM observations WHERE decision = 'review' AND message_id LIKE 'stmt:%') AS m, "
+          '(SELECT COUNT(*) FROM evidence WHERE removed_at IS NOT NULL) AS x',
+          readsFrom: {_db.observations, _db.evidenceRows},
+        )
+        .getSingle();
+    return '${r.read<int>('n')}|${r.read<String?>('m') ?? ''}|${r.read<int>('x')}';
+  }
+
   /// The names pass's display fields for statement row [messageId]: its
   /// reading keeps every other field and is decided again (the same
   /// payment, refreshed), and its stored readings carry them too. Null

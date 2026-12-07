@@ -111,6 +111,25 @@ enum StatementError {
 
   /// A saved mapping written by a newer build, or damaged.
   unknownMappingVersion,
+
+  /// The file is damaged or not what its first bytes say (a broken zip,
+  /// compound file, workbook or XML).
+  corrupt,
+
+  /// A kind of file this build does not read: Excel 5/95 or older
+  /// workbooks (BIFF5 and below), PDF until F4i.
+  unsupportedFormat,
+
+  /// The workbook is password-protected and no password was given.
+  passwordRequired,
+
+  /// The password does not open the workbook.
+  wrongPassword,
+
+  /// Password protection this build cannot open: standard (CryptoAPI)
+  /// encryption of an older Excel, or an RC4/XOR-protected `.xls`. "Save an
+  /// unprotected copy, or download it as CSV."
+  unsupportedEncryption,
 }
 
 final class StatementException implements Exception {
@@ -123,3 +142,46 @@ final class StatementException implements Exception {
 /// Reader limits (plan §3.3).
 const maxRows = 50000;
 const maxColumns = 200;
+
+/// Most non-empty cells a spreadsheet reader takes (a cell cap besides
+/// the row and column caps).
+const maxCells = 2000000;
+
+/// Most bytes a reader inflates from a zip (XLSX) in all.
+const maxUncompressedBytes = 100 * 1024 * 1024;
+
+/// Collects cells placed by (row, column), as spreadsheet readers find
+/// them, into a [Grid]; enforces [maxRows], [maxColumns] and [maxCells]
+/// (`tooLarge`). Empty cells are not stored.
+final class GridBuilder {
+  final Map<int, Map<int, Cell>> _rows = {};
+  int _cells = 0;
+  final int maxRowCount, maxColumnCount, maxCellCount;
+
+  GridBuilder({this.maxRowCount = maxRows, this.maxColumnCount = maxColumns, this.maxCellCount = maxCells});
+
+  int get cellCount => _cells;
+
+  void set(int row, int column, Cell cell) {
+    if (row < 0 || column < 0) throw const StatementException(StatementError.corrupt);
+    if (cell.isEmpty && cell is TextCell) return;
+    if (row >= maxRowCount || column >= maxColumnCount) throw const StatementException(StatementError.tooLarge);
+    final r = _rows.putIfAbsent(row, () => {});
+    if (!r.containsKey(column) && ++_cells > maxCellCount) throw const StatementException(StatementError.tooLarge);
+    r[column] = cell;
+  }
+
+  Grid build(StatementFileKind kind, {bool date1904 = false}) {
+    if (_rows.isEmpty) return Grid(kind, const [], date1904: date1904);
+    final last = _rows.keys.reduce((a, b) => a > b ? a : b);
+    return Grid(kind, [
+      for (var r = 0; r <= last; r++)
+        () {
+          final cells = _rows[r];
+          if (cells == null || cells.isEmpty) return const <Cell>[];
+          final width = cells.keys.reduce((a, b) => a > b ? a : b) + 1;
+          return [for (var c = 0; c < width; c++) cells[c] ?? Cell.empty];
+        }(),
+    ], date1904: date1904);
+  }
+}

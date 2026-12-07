@@ -546,7 +546,10 @@ int? _paymentAmount(Cell c) {
 /// A cell that tried to be a date (digits and separators, or a month
 /// name), as opposed to a footer label ("Total").
 bool _looksDateLike(Cell c) {
-  if (c is NumberCell || c is DateCell) return true;
+  // A bare number that is no plausible serial is an amount (a footer's),
+  // not a broken date.
+  if (c is DateCell) return true;
+  if (c is NumberCell) return false;
   final t = c.text;
   return RegExp(r'^\d{1,4}[-/. ]').hasMatch(t) || RegExp(r'^\d{1,2}[-/. ]?[A-Za-z]{3}').hasMatch(t);
 }

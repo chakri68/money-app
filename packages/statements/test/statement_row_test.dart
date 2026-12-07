@@ -77,10 +77,10 @@ void main() {
     expect(build(row('IMPS-612345678901-ACME PERSON')).$2.rail, PayRail.other);
     expect(build(row('POS 512345XXXXXX1111 ACME MART')).$2.rail, PayRail.other);
 
-    // A NACH debit: no mandate wording the region knows ("mandate",
-    // "AutoPay", "standing instruction"), so not marked a mandate today.
+    // A NACH/ACH debit: NACH, ACH and ECS are mandate words in the shared
+    // region list since F4c (Q1), for SMS and statements alike.
     final nach = build(row('ACH D- ACME MUTUAL FUND-ACMEMF00012345678')).$2;
-    expect(nach.viaMandate, isFalse);
+    expect(nach.viaMandate, isTrue);
     // A narration that says mandate is.
     expect(build(row('UPI MANDATE ACME STREAMING acme@okbank')).$2.viaMandate, isTrue);
 

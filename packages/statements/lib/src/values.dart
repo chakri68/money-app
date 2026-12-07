@@ -285,11 +285,16 @@ Day? dayFromSerial(num serial, {bool date1904 = false}) {
   return Day.of(d.year, d.month, d.day);
 }
 
-/// Any cell as a day: a [DateCell] as is, a [NumberCell] as a serial, text
-/// by [parseDateText].
+/// A bare number taken as a date serial only within 1980–2099: in a date
+/// column a number outside that is an amount (a footer's total), not a
+/// statement day. Date-styled cells are [DateCell]s and need no guess.
+Day? _plausibleSerial(Day? d) => d != null && d.year >= 1980 && d.year < 2100 ? d : null;
+
+/// Any cell as a day: a [DateCell] as is, a [NumberCell] as a serial
+/// (1980–2099 only), text by [parseDateText].
 Day? readDate(Cell c, {DateOrder order = DateOrder.dayFirst, bool date1904 = false, Region? region}) => switch (c) {
       DateCell(:final year, :final month, :final day) => Day.of(year, month, day),
-      NumberCell(:final value) => dayFromSerial(value, date1904: date1904),
+      NumberCell(:final value) => _plausibleSerial(dayFromSerial(value, date1904: date1904)),
       TextCell() => parseDateText(c.text, order: order, region: region),
     };
 

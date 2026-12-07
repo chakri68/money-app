@@ -4,12 +4,18 @@
 /// cell, narration or account digit is ever logged.
 library;
 
+export 'src/agile.dart' show decryptAgile, isEncryptedPackage, maxSpinCount;
+export 'src/biff.dart' show readBiffSheets, readXlsSheets;
+export 'src/cfb.dart' show CompoundFile, isCfb;
 export 'src/checks.dart';
 export 'src/csv.dart';
 export 'src/grid.dart';
 export 'src/header.dart';
+export 'src/html.dart' show readHtml, looksLikeHtml;
 export 'src/keys.dart';
 export 'src/mapping.dart';
 export 'src/rows.dart';
 export 'src/statement_row.dart';
 export 'src/values.dart';
+export 'src/workbook.dart';
+export 'src/xlsx.dart' show readXlsxSheets, ZipReader, isZip, cellRef;

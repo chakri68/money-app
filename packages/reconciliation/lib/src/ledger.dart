@@ -194,10 +194,19 @@ abstract interface class LedgerView {
 /// changed (see `LedgerStore` in `packages/storage`).
 final class MemoryLedger implements LedgerView {
   /// [newTxnId] names new transactions (default `txn:1`, `txn:2`, ...).
-  MemoryLedger({DateTime Function()? clock, String Function()? newTxnId})
+  ///
+  /// With [redecideRows] (the reference behaviour), when a message leaves a
+  /// transaction (a [Detach]) the statement rows still on it are decided
+  /// again at once: a match-only row left alone is unlinked and goes to
+  /// review (D3, review I4). A store that uses this ledger as a one-message
+  /// working set turns it off and re-decides those rows itself, so each
+  /// row's stored decision is written with it.
+  MemoryLedger({DateTime Function()? clock, String Function()? newTxnId, this.redecideRows = true})
     : _clock = clock ?? DateTime.now,
       _newTxnId = newTxnId;
 
+  /// See the constructor.
+  final bool redecideRows;
   final DateTime Function() _clock;
   final String Function()? _newTxnId;
   final _txns = <String, LedgerTxn>{};
@@ -252,7 +261,23 @@ final class MemoryLedger implements LedgerView {
     _upcoming.remove(messageId);
     _reviews.remove(messageId);
     _apply(messageId, o, reader, d);
+    if (redecideRows) {
+      for (Decision x = d; x is Detach; x = x.next) {
+        _redecideRowsOn(x.txnId, messageId);
+      }
+    }
     return d;
+  }
+
+  /// Statement rows still live on [txnId], other than [except], decided
+  /// again from their own stored reading and reader.
+  void _redecideRowsOn(String txnId, String except) {
+    for (final e in liveEvidenceOf(txnId).toList()) {
+      if (e.messageId == except || e.source != MessageSource.statement) continue;
+      // Still linked there (an earlier re-decide may have moved it).
+      if (liveEvidenceFor(e.messageId)?.txnId != txnId) continue;
+      _record(e.messageId, e.observation, e.reader);
+    }
   }
 
   /// Stores the user's decision [user] about [messageId] (null removes it:

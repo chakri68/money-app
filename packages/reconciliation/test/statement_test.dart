@@ -419,12 +419,13 @@ void main() {
       final r = row('a', day: 5, checked: false);
       recRow(l, r);
       final id = txnOf(l, 'sms:1');
-      // The SMS turns out not to be a payment (a re-read): the row stays alone.
+      // The SMS turns out not to be a payment (a re-read): the row, left
+      // alone, is decided again at once (review I4) and waits in Review.
       rec(l, 'sms:1', const Observation(status: ObservationStatus.ignored, parser: 'ai:g', kind: ObservationKind.other));
-      expect(l.txn(id)!.state, TxnState.posted);
-      expect(recRow(l, r), Detach(id, const Review([], reviewNotOnAnyMessage)));
       expect(l.txn(id)!.state, TxnState.void_);
       expect(l.posted, isEmpty);
+      expect(l.reviews[r.id], const Review([], reviewNotOnAnyMessage));
+      expect(recRow(l, r), const Review([], reviewNotOnAnyMessage));
     });
 
     test('a checked row left alone stays its payment', () {

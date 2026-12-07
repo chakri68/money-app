@@ -29,6 +29,14 @@ bool isStatementReader(String reader) =>
 /// A match-only import's reader (D3, owner answer 3).
 bool isUncheckedStatementReader(String reader) => reader.startsWith(uncheckedStatementReaderPrefix);
 
+/// A checked import's reader (D3).
+bool isCheckedStatementReader(String reader) => reader.startsWith(checkedStatementReaderPrefix);
+
+/// The window, in calendar days, within which a statement row and another
+/// piece of evidence may be one payment (rows are dated by day: 0, 1, 2 or
+/// 3 days apart, whatever the message's hour; review M1).
+const statementWindowDays = 3;
+
 /// A reference ties a statement row to a payment only when the two are at
 /// most this far apart (D6a): a NACH mandate's id (UMRN) repeats every
 /// month, and must never merge one month's debit into another's.
@@ -77,10 +85,21 @@ typedef AccountLink = ({String alias, String account});
 /// alias of the row's account, when both are known and differ. Null for
 /// anything else (not a statement row, no account on either side, or the
 /// same account).
+///
+/// A link is read only when a statement row is paired with a payment
+/// (D6e's question), never between messages: it never makes a credit card
+/// and a bank account one account for SMS or hand entries. None is offered
+/// when the two accounts' types are known and differ (a credit card is not
+/// a card on a bank account).
 AccountLink? proposedAccountLink(String messageId, Observation o, LedgerView view, String txnId) {
   if (o.source != MessageSource.statement && !messageId.startsWith(statementMessagePrefix)) return null;
   final row = accountOf(o);
   final theirs = view.txn(txnId)?.accountId;
   if (row == null || theirs == null || theirs == row.id) return null;
+  if (typesDiffer(view.account(row.id)?.type, view.account(theirs)?.type)) return null;
   return (alias: theirs, account: row.id);
 }
+
+/// Both types are known (not [AccountType.unknown]) and differ.
+bool typesDiffer(AccountType? a, AccountType? b) =>
+    a != null && b != null && a != AccountType.unknown && b != AccountType.unknown && a != b;

@@ -232,14 +232,17 @@ final class Observation {
 /// [body] says the money moved through a mandate, AutoPay or a standing
 /// instruction ([Region.mandatePhrases]), and is not an invitation to set
 /// one up ([Region.mandateSetupPhrases]: a card bill's "set up AutoPay"
-/// footer).
+/// footer), nor a bounced mandate debit or its charge
+/// ([Region.mandateFailedPhrases]).
 bool mandateIn(String body, {Region? region}) {
   final r = region ?? india;
-  final (phrases, setup) = _mandateRegExps[r] ??= (
+  final (phrases, not) = _mandateRegExps[r] ??= (
     [for (final p in r.mandatePhrases) RegExp(p, caseSensitive: false)],
-    [for (final p in r.mandateSetupPhrases) RegExp(p, caseSensitive: false)],
+    [
+      for (final p in [...r.mandateSetupPhrases, ...r.mandateFailedPhrases]) RegExp(p, caseSensitive: false),
+    ],
   );
-  return phrases.any((x) => x.hasMatch(body)) && !setup.any((x) => x.hasMatch(body));
+  return phrases.any((x) => x.hasMatch(body)) && !not.any((x) => x.hasMatch(body));
 }
 
 final _mandateRegExps = Expando<(List<RegExp>, List<RegExp>)>('mandate phrases');

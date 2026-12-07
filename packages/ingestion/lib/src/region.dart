@@ -41,6 +41,10 @@ final class Region {
   /// An invitation to set one up (a footer), which is not a mandate debit.
   final List<String> mandateSetupPhrases;
 
+  /// A mandate debit that bounced, or the bank's charge for it ("NACH RTN
+  /// CHGS"): not money the mandate moved.
+  final List<String> mandateFailedPhrases;
+
   /// A card bill (T11, `card_bill.dart`): the label before the bill's total
   /// ("Total amount due"), before its minimum ("Min. amt due"), and the
   /// wording before its due date ("due by", "pay by"). Read by code; the
@@ -99,6 +103,7 @@ final class Region {
     required this.reversalPhrases,
     this.mandatePhrases = const [],
     this.mandateSetupPhrases = const [],
+    this.mandateFailedPhrases = const [],
     this.billTotalPhrases = const [],
     this.billMinimumPhrases = const [],
     this.billDuePhrases = const [],
@@ -166,10 +171,21 @@ final india = Region(
     // "AutoPay (E-mandate) Successful!"
     r'\bauto ?pay\b[^\n]{0,30}?\bsuccess(?:ful)?\b',
     r'\bstanding instruction\b',
-    // NACH, ACH and ECS debits run on a registered mandate (a UMRN): "NACH
-    // DR ACME FINANCE", "ACH D- ACME MUTUAL FUND", "ECS/ACME INSURANCE".
-    // One list for SMS and statement narrations (F4c, Q1).
-    r'\b(?:nach|ach|ecs)\b',
+    // NACH, ACH and ECS debits run on a registered mandate (a UMRN). One
+    // list for SMS and statement narrations (F4c, Q1). NACH, with e-NACH,
+    // eNACH, ENACH and a glued or underscored DR ("NACH_DR", "NACHDR"):
+    // a word of its own, so names like "Nachiket" or "Ganache" are not.
+    r'(?<![a-z0-9])e?-?nach(?:_?(?:dr|db))?(?![a-z0-9])',
+    // ACH and ECS are also shop names ("ECS Computers", "ACH Store"): only
+    // with a debit marker after them ("ACH D-", "ECS DR", "ACH_DR",
+    // "ECS/ACME", "ECS debit") or "via/towards/through/by" before them.
+    r'(?<![a-z0-9])(?:ach|ecs)(?=\s?d-|\s?(?:dr|db|debit)\b|_|/)',
+    r'\b(?:via|towards|through|by)\s+(?:ach|ecs)\b',
+  ],
+  mandateFailedPhrases: const [
+    // "NACH RTN CHGS", "ACH DEBIT RETURN CHARGES", "ECS bounce charges",
+    // "NACH dishonoured", "returned unpaid".
+    r'\b(?:rtn|return(?:ed)?|bounced?|dishono(?:u)?red|unpaid)\b',
   ],
   mandateSetupPhrases: const [
     r'\b(?:set ?up|register|enable|activate)\b[^\n]{0,20}?\b(?:auto ?pay|e?-?mandate|standing instruction)\b',

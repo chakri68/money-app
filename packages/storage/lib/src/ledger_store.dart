@@ -330,7 +330,9 @@ final class LedgerStore {
       return 'txn:$n';
     }
 
-    final mem = MemoryLedger(clock: _clock, newTxnId: newTxnId);
+    // Rows left on a payment are re-decided by the store, each with its
+    // own observation row (F4d: generalise `_refreshManualLinks` to `stmt:`).
+    final mem = MemoryLedger(clock: _clock, newTxnId: newTxnId, redecideRows: false);
     mem.load(
       txns: ws.txns.values,
       evidence: ws.evidence,

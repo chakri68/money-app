@@ -27,6 +27,13 @@ void main() {
         'ACH D- ACME MUTUAL FUND-ACMEMF00012345678',
         'Rs 1500 debited via e-NACH to Acme Finance (sample)',
         'ECS/ACME INSURANCE/000123 (sample)',
+        'Rs 1500 debited via eNACH to Acme Finance (sample)',
+        'ENACH DR ACME FINANCE LTD (sample)',
+        'NACH_DR_ACME FINANCE_UMRN0001 (sample)',
+        'NACHDR ACME FINANCE (sample)',
+        'ACH DR ACME INSURANCE (sample)',
+        'ECS DEBIT ACME INSURANCE (sample)',
+        'Rs 800 debited from A/c XX1234 towards ECS for Acme Insurance (sample)',
       ]) {
         expect(reading.withMessage(msg(body)).viaMandate, isTrue, reason: body);
       }
@@ -38,6 +45,15 @@ void main() {
         // Words that only contain the letters.
         'Rs 199 spent at Each Day Mart, Beach Road; reach us at Tech Specs (sample)',
         'Rs 199 spent at NACHO HUT and ACHIEVERS ACADEMY (sample)',
+        'Rs 199 paid to Nachiket for Ganache cake (sample)',
+        // Shops called ECS or ACH.
+        'Rs 4999 spent on Card XX2391 at ECS COMPUTERS (sample)',
+        'Rs 250 paid to ACH Store via UPI (sample)',
+        // A bounced mandate debit and its charge.
+        'NACH RTN CHGS ACME FINANCE (sample)',
+        'Rs 590 debited for ACH debit return charges (sample)',
+        'Your ECS of Rs 1500 to Acme Finance bounced: insufficient funds (sample)',
+        'NACH debit of Rs 1500 dishonoured (sample)',
       ]) {
         expect(reading.withMessage(msg(body)).viaMandate, isFalse, reason: body);
       }

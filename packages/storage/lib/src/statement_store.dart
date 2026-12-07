@@ -209,6 +209,7 @@ extension StatementStore on LedgerStore {
     String checksJson = '{}',
     int? openingMinor,
     int? closingMinor,
+    bool unverifiedKeysForTests = false,
   }) => _db.transaction(() async {
     await _writeLock();
     final format = await statementFormat(formatId);
@@ -240,6 +241,28 @@ extension StatementStore on LedgerStore {
         final c = a.$2.$3.compareTo(b.$2.$3);
         return c != 0 ? c : a.$1.compareTo(b.$1);
       });
+    // Every row's key is made again here from its own fields and the
+    // format's account (D4: `v1|account|day|direction|paise|balance or -`
+    // and the ordinal of identical tuples before it, oldest first; F4e
+    // review M5): an id that does not match its row is refused.
+    // [unverifiedKeysForTests] skips this for tests with short ids only.
+    if (!unverifiedKeysForTests) {
+      final seen = <String, int>{};
+      for (final (_, (input, o, day)) in byDay) {
+        final t = [
+          'v1',
+          format.accountId,
+          day,
+          o.direction == Direction.debit ? 'debit' : 'credit',
+          '${o.amountMinor}',
+          input.balanceMinor == null ? '-' : '${input.balanceMinor}',
+        ].join('|');
+        final ordinal = seen[t] ?? 0;
+        seen[t] = ordinal + 1;
+        final key = sha256.convert(utf8.encode('$t|$ordinal')).toString().substring(0, 32);
+        if (input.message.id != '$statementMessagePrefix$key') throw ArgumentError("a row's id does not match it");
+      }
+    }
     final now = _clock().millisecondsSinceEpoch;
     final id = await _db
         .into(_db.statementImports)
@@ -315,6 +338,9 @@ extension StatementStore on LedgerStore {
             .get();
     final ranges = <(String, String)>[];
     final covering = <int>[];
+    // The earlier imports' last days: a statement downloaded mid-day ends
+    // with a partial day, so the next one adds rows there (F4e review M4).
+    final lastDays = <String>{};
     var differ = false;
     for (final i in imports) {
       var pf = i.periodFrom;
@@ -337,6 +363,7 @@ extension StatementStore on LedgerStore {
       if (lo.compareTo(hi) > 0) continue;
       ranges.add((lo, hi));
       covering.add(i.id);
+      lastDays.add(pt);
       final f = await statementFormat(i.formatId);
       if (f != null && f.dateColumn != format.dateColumn) differ = true;
     }
@@ -385,6 +412,9 @@ extension StatementStore on LedgerStore {
         otherKeys++;
       }
     }
+    // Rows only added, and only on an earlier import's last day: that day
+    // was partial; expected, not a difference.
+    if (missingMoves.isEmpty && changed == 0) addedMoves.removeWhere((m) => lastDays.contains(m.$1));
     if (addedMoves.isEmpty && missingMoves.isEmpty && changed == 0 && !differ) return null;
     final allDays = [for (final r in ranges) ...[r.$1, r.$2]]..sort();
     return StatementOverlap(
@@ -432,6 +462,23 @@ extension StatementStore on LedgerStore {
     ];
   }
 
+  /// [importRows], but a membership reading that cannot be read is null.
+  Future<List<(SourceMessage, Observation?)>> _importRowsLenient(int importId, {int from = 0, int? limit}) async {
+    final imp = await statementImport(importId);
+    if (imp == null) return const [];
+    final format = await statementFormat(imp.formatId);
+    final q = _db.select(_db.statementRowImports).join([
+      innerJoin(_db.statementRows, _db.statementRows.messageId.equalsExp(_db.statementRowImports.messageId)),
+    ])
+      ..where(_db.statementRowImports.importId.equals(importId) & _db.statementRowImports.position.isBiggerOrEqualValue(from))
+      ..orderBy([OrderingTerm(expression: _db.statementRowImports.position)]);
+    if (limit != null) q.limit(limit);
+    return [
+      for (final r in await q.get())
+        _rowMessageLenient(r.readTable(_db.statementRows), r.readTable(_db.statementRowImports), format),
+    ];
+  }
+
   /// Decides up to [max] more rows of import [importId] from its cursor
   /// (resumable: a row recorded again is a `Skip`), saving the cursor after
   /// each. When the last is decided, the import is `done` with its counts.
@@ -447,6 +494,8 @@ extension StatementStore on LedgerStore {
       return (done: imp.cursor, total: imp.rows);
     }
     if (imp.state == StatementImportState.done) return (done: imp.rows, total: imp.rows);
+    // A failed import is not decided again (Undo is what is left).
+    if (imp.state == StatementImportState.failed) return (done: imp.cursor, total: imp.rows);
     await _claimLane(importId, StatementImportState.deciding);
     var cursor = imp.cursor;
     // Nearby re-decides once per chunk, not once per row (F4d re-review).
@@ -463,7 +512,7 @@ extension StatementStore on LedgerStore {
     if (_deferNearby == 0) await _flushNearby();
     if (cursor >= imp.rows) {
       final counts = await statementCounts(importId);
-      await _setImport(importId, state: StatementImportState.done, counts: counts, finishedAt: _clock());
+      await _setImport(importId, state: StatementImportState.done, counts: counts, finishedAt: _clock(), failures: 0);
     }
     return (done: cursor, total: imp.rows);
   }
@@ -524,6 +573,20 @@ extension StatementStore on LedgerStore {
     if (imp.state == StatementImportState.undone || imp.state == StatementImportState.undoing) return;
     await _claimLane(importId, StatementImportState.undoing, cursor: 0);
   }
+
+  /// The decide run of import [importId] failed on an unexpected error: one
+  /// more failure; at [maxImportFailures] the import is `failed`, which
+  /// holds no lane and is not resumed (Undo still works). Returns the
+  /// import as it is now (F4e review I2).
+  Future<StatementImportRecord> noteImportFailure(int importId) => _db.transaction(() async {
+    await _writeLock();
+    final imp = await statementImport(importId);
+    if (imp == null) throw StateError('no such import');
+    final n = imp.failures + 1;
+    final fail = n >= maxImportFailures && imp.state != StatementImportState.undoing;
+    await _setImport(importId, failures: n, state: fail ? StatementImportState.failed : null);
+    return (await statementImport(importId))!;
+  });
 
   /// Imports not finished (staged, deciding, undoing), oldest first: what
   /// the job resumes, also after a restore (the job's own run record is
@@ -586,8 +649,14 @@ extension StatementStore on LedgerStore {
     if (imp.state != StatementImportState.undoing) throw StateError('the import is not being undone');
     final only = (await rowsOnlyIn(importId, from: imp.cursor, limit: max)).toSet();
     var cursor = imp.cursor;
-    for (final (m, o) in await importRows(importId, from: cursor, limit: max)) {
-      if (only.contains(m.id)) {
+    for (final (m, read) in await _importRowsLenient(importId, from: cursor, limit: max)) {
+      // A reading this import saved that cannot be read (a damaged row, the
+      // reason a decide failed): the row's stored reading instead; none
+      // (never recorded): nothing to withdraw.
+      final o = read ?? (await observation(m.id))?.observation;
+      if (o == null) {
+        // Nothing recorded for it.
+      } else if (only.contains(m.id)) {
         // Any of the row's readings will do: a withdrawn reading moves no
         // money and always replaces the kept one.
         await record(m, withdrawnStatementReading(o));
@@ -750,8 +819,10 @@ extension StatementStore on LedgerStore {
     StatementCounts? counts,
     DateTime? finishedAt,
     DateTime? undoneAt,
+    int? failures,
   }) => (_db.update(_db.statementImports)..where((i) => i.id.equals(id))).write(
     StatementImportsCompanion(
+      failures: failures == null ? const Value.absent() : Value(failures),
       state: state == null ? const Value.absent() : Value(state.name),
       cursor: cursor == null ? const Value.absent() : Value(cursor),
       counts: counts == null ? const Value.absent() : Value(jsonEncode(counts.toJson())),
@@ -843,10 +914,30 @@ StatementImportRecord _import(StatementImportRow r) => StatementImportRecord(
   state: StatementImportState.values.byName(r.state),
   cursor: r.cursor,
   counts: StatementCounts.fromJson(r.counts),
+  failures: r.failures,
   createdAt: DateTime.fromMillisecondsSinceEpoch(r.createdAt, isUtc: true),
   finishedAt: _time(r.finishedAt),
   undoneAt: _time(r.undoneAt),
 );
+
+(SourceMessage, Observation?) _rowMessageLenient(StatementRowRow row, StatementRowImportRow member, StatementFormatRecord? f) {
+  try {
+    return _rowMessage(row, member, f);
+  } on Object {
+    final at = statementNoon(row.day) ?? DateTime.fromMillisecondsSinceEpoch(0);
+    final m = SourceMessage(
+      id: row.messageId,
+      source: MessageSource.statement,
+      sender: f?.name ?? 'Statement',
+      senderKey: 'statement',
+      institutionId: f?.institutionId,
+      sentAt: at,
+      receivedAt: at,
+      body: row.narration,
+    );
+    return (m, null);
+  }
+}
 
 /// The message and reading the job records for a row of one import.
 (SourceMessage, Observation) _rowMessage(StatementRowRow row, StatementRowImportRow member, StatementFormatRecord? f) {

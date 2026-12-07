@@ -9309,6 +9309,18 @@ class $StatementImportsTable extends StatementImports
     type: DriftSqlType.string,
     requiredDuringInsert: true,
   );
+  static const VerificationMeta _failuresMeta = const VerificationMeta(
+    'failures',
+  );
+  @override
+  late final GeneratedColumn<int> failures = GeneratedColumn<int>(
+    'failures',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
   static const VerificationMeta _cursorMeta = const VerificationMeta('cursor');
   @override
   late final GeneratedColumn<int> cursor = GeneratedColumn<int>(
@@ -9375,6 +9387,7 @@ class $StatementImportsTable extends StatementImports
     openingMinor,
     closingMinor,
     state,
+    failures,
     cursor,
     counts,
     createdAt,
@@ -9482,6 +9495,12 @@ class $StatementImportsTable extends StatementImports
     } else if (isInserting) {
       context.missing(_stateMeta);
     }
+    if (data.containsKey('failures')) {
+      context.handle(
+        _failuresMeta,
+        failures.isAcceptableOrUnknown(data['failures']!, _failuresMeta),
+      );
+    }
     if (data.containsKey('cursor')) {
       context.handle(
         _cursorMeta,
@@ -9571,6 +9590,10 @@ class $StatementImportsTable extends StatementImports
         DriftSqlType.string,
         data['${effectivePrefix}state'],
       )!,
+      failures: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}failures'],
+      )!,
       cursor: attachedDatabase.typeMapping.read(
         DriftSqlType.int,
         data['${effectivePrefix}cursor'],
@@ -9622,8 +9645,13 @@ class StatementImportRow extends DataClass
   final int? openingMinor;
   final int? closingMinor;
 
-  /// `staged`, `deciding`, `done`, `undoing`, `undone`.
+  /// `staged`, `deciding`, `done`, `undoing`, `undone`, or `failed` (its
+  /// decide kept failing on an unexpected error: it holds no lane, Undo
+  /// still works; F4e review I2).
   final String state;
+
+  /// How many decide runs in a row failed on an unexpected error.
+  final int failures;
 
   /// The next position the job decides (import or undo).
   final int cursor;
@@ -9646,6 +9674,7 @@ class StatementImportRow extends DataClass
     this.openingMinor,
     this.closingMinor,
     required this.state,
+    required this.failures,
     required this.cursor,
     this.counts,
     required this.createdAt,
@@ -9675,6 +9704,7 @@ class StatementImportRow extends DataClass
       map['closing_minor'] = Variable<int>(closingMinor);
     }
     map['state'] = Variable<String>(state);
+    map['failures'] = Variable<int>(failures);
     map['cursor'] = Variable<int>(cursor);
     if (!nullToAbsent || counts != null) {
       map['counts'] = Variable<String>(counts);
@@ -9711,6 +9741,7 @@ class StatementImportRow extends DataClass
           ? const Value.absent()
           : Value(closingMinor),
       state: Value(state),
+      failures: Value(failures),
       cursor: Value(cursor),
       counts: counts == null && nullToAbsent
           ? const Value.absent()
@@ -9743,6 +9774,7 @@ class StatementImportRow extends DataClass
       openingMinor: serializer.fromJson<int?>(json['openingMinor']),
       closingMinor: serializer.fromJson<int?>(json['closingMinor']),
       state: serializer.fromJson<String>(json['state']),
+      failures: serializer.fromJson<int>(json['failures']),
       cursor: serializer.fromJson<int>(json['cursor']),
       counts: serializer.fromJson<String?>(json['counts']),
       createdAt: serializer.fromJson<int>(json['createdAt']),
@@ -9766,6 +9798,7 @@ class StatementImportRow extends DataClass
       'openingMinor': serializer.toJson<int?>(openingMinor),
       'closingMinor': serializer.toJson<int?>(closingMinor),
       'state': serializer.toJson<String>(state),
+      'failures': serializer.toJson<int>(failures),
       'cursor': serializer.toJson<int>(cursor),
       'counts': serializer.toJson<String?>(counts),
       'createdAt': serializer.toJson<int>(createdAt),
@@ -9787,6 +9820,7 @@ class StatementImportRow extends DataClass
     Value<int?> openingMinor = const Value.absent(),
     Value<int?> closingMinor = const Value.absent(),
     String? state,
+    int? failures,
     int? cursor,
     Value<String?> counts = const Value.absent(),
     int? createdAt,
@@ -9805,6 +9839,7 @@ class StatementImportRow extends DataClass
     openingMinor: openingMinor.present ? openingMinor.value : this.openingMinor,
     closingMinor: closingMinor.present ? closingMinor.value : this.closingMinor,
     state: state ?? this.state,
+    failures: failures ?? this.failures,
     cursor: cursor ?? this.cursor,
     counts: counts.present ? counts.value : this.counts,
     createdAt: createdAt ?? this.createdAt,
@@ -9831,6 +9866,7 @@ class StatementImportRow extends DataClass
           ? data.closingMinor.value
           : this.closingMinor,
       state: data.state.present ? data.state.value : this.state,
+      failures: data.failures.present ? data.failures.value : this.failures,
       cursor: data.cursor.present ? data.cursor.value : this.cursor,
       counts: data.counts.present ? data.counts.value : this.counts,
       createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
@@ -9856,6 +9892,7 @@ class StatementImportRow extends DataClass
           ..write('openingMinor: $openingMinor, ')
           ..write('closingMinor: $closingMinor, ')
           ..write('state: $state, ')
+          ..write('failures: $failures, ')
           ..write('cursor: $cursor, ')
           ..write('counts: $counts, ')
           ..write('createdAt: $createdAt, ')
@@ -9879,6 +9916,7 @@ class StatementImportRow extends DataClass
     openingMinor,
     closingMinor,
     state,
+    failures,
     cursor,
     counts,
     createdAt,
@@ -9901,6 +9939,7 @@ class StatementImportRow extends DataClass
           other.openingMinor == this.openingMinor &&
           other.closingMinor == this.closingMinor &&
           other.state == this.state &&
+          other.failures == this.failures &&
           other.cursor == this.cursor &&
           other.counts == this.counts &&
           other.createdAt == this.createdAt &&
@@ -9921,6 +9960,7 @@ class StatementImportsCompanion extends UpdateCompanion<StatementImportRow> {
   final Value<int?> openingMinor;
   final Value<int?> closingMinor;
   final Value<String> state;
+  final Value<int> failures;
   final Value<int> cursor;
   final Value<String?> counts;
   final Value<int> createdAt;
@@ -9939,6 +9979,7 @@ class StatementImportsCompanion extends UpdateCompanion<StatementImportRow> {
     this.openingMinor = const Value.absent(),
     this.closingMinor = const Value.absent(),
     this.state = const Value.absent(),
+    this.failures = const Value.absent(),
     this.cursor = const Value.absent(),
     this.counts = const Value.absent(),
     this.createdAt = const Value.absent(),
@@ -9958,6 +9999,7 @@ class StatementImportsCompanion extends UpdateCompanion<StatementImportRow> {
     this.openingMinor = const Value.absent(),
     this.closingMinor = const Value.absent(),
     required String state,
+    this.failures = const Value.absent(),
     this.cursor = const Value.absent(),
     this.counts = const Value.absent(),
     required int createdAt,
@@ -9984,6 +10026,7 @@ class StatementImportsCompanion extends UpdateCompanion<StatementImportRow> {
     Expression<int>? openingMinor,
     Expression<int>? closingMinor,
     Expression<String>? state,
+    Expression<int>? failures,
     Expression<int>? cursor,
     Expression<String>? counts,
     Expression<int>? createdAt,
@@ -10003,6 +10046,7 @@ class StatementImportsCompanion extends UpdateCompanion<StatementImportRow> {
       if (openingMinor != null) 'opening_minor': openingMinor,
       if (closingMinor != null) 'closing_minor': closingMinor,
       if (state != null) 'state': state,
+      if (failures != null) 'failures': failures,
       if (cursor != null) 'cursor': cursor,
       if (counts != null) 'counts': counts,
       if (createdAt != null) 'created_at': createdAt,
@@ -10024,6 +10068,7 @@ class StatementImportsCompanion extends UpdateCompanion<StatementImportRow> {
     Value<int?>? openingMinor,
     Value<int?>? closingMinor,
     Value<String>? state,
+    Value<int>? failures,
     Value<int>? cursor,
     Value<String?>? counts,
     Value<int>? createdAt,
@@ -10043,6 +10088,7 @@ class StatementImportsCompanion extends UpdateCompanion<StatementImportRow> {
       openingMinor: openingMinor ?? this.openingMinor,
       closingMinor: closingMinor ?? this.closingMinor,
       state: state ?? this.state,
+      failures: failures ?? this.failures,
       cursor: cursor ?? this.cursor,
       counts: counts ?? this.counts,
       createdAt: createdAt ?? this.createdAt,
@@ -10090,6 +10136,9 @@ class StatementImportsCompanion extends UpdateCompanion<StatementImportRow> {
     if (state.present) {
       map['state'] = Variable<String>(state.value);
     }
+    if (failures.present) {
+      map['failures'] = Variable<int>(failures.value);
+    }
     if (cursor.present) {
       map['cursor'] = Variable<int>(cursor.value);
     }
@@ -10123,6 +10172,7 @@ class StatementImportsCompanion extends UpdateCompanion<StatementImportRow> {
           ..write('openingMinor: $openingMinor, ')
           ..write('closingMinor: $closingMinor, ')
           ..write('state: $state, ')
+          ..write('failures: $failures, ')
           ..write('cursor: $cursor, ')
           ..write('counts: $counts, ')
           ..write('createdAt: $createdAt, ')
@@ -16455,6 +16505,7 @@ typedef $$StatementImportsTableCreateCompanionBuilder =
       Value<int?> openingMinor,
       Value<int?> closingMinor,
       required String state,
+      Value<int> failures,
       Value<int> cursor,
       Value<String?> counts,
       required int createdAt,
@@ -16475,6 +16526,7 @@ typedef $$StatementImportsTableUpdateCompanionBuilder =
       Value<int?> openingMinor,
       Value<int?> closingMinor,
       Value<String> state,
+      Value<int> failures,
       Value<int> cursor,
       Value<String?> counts,
       Value<int> createdAt,
@@ -16548,6 +16600,11 @@ class $$StatementImportsTableFilterComposer
 
   ColumnFilters<String> get state => $composableBuilder(
     column: $table.state,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get failures => $composableBuilder(
+    column: $table.failures,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -16646,6 +16703,11 @@ class $$StatementImportsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<int> get failures => $composableBuilder(
+    column: $table.failures,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<int> get cursor => $composableBuilder(
     column: $table.cursor,
     builder: (column) => ColumnOrderings(column),
@@ -16723,6 +16785,9 @@ class $$StatementImportsTableAnnotationComposer
   GeneratedColumn<String> get state =>
       $composableBuilder(column: $table.state, builder: (column) => column);
 
+  GeneratedColumn<int> get failures =>
+      $composableBuilder(column: $table.failures, builder: (column) => column);
+
   GeneratedColumn<int> get cursor =>
       $composableBuilder(column: $table.cursor, builder: (column) => column);
 
@@ -16790,6 +16855,7 @@ class $$StatementImportsTableTableManager
                 Value<int?> openingMinor = const Value.absent(),
                 Value<int?> closingMinor = const Value.absent(),
                 Value<String> state = const Value.absent(),
+                Value<int> failures = const Value.absent(),
                 Value<int> cursor = const Value.absent(),
                 Value<String?> counts = const Value.absent(),
                 Value<int> createdAt = const Value.absent(),
@@ -16808,6 +16874,7 @@ class $$StatementImportsTableTableManager
                 openingMinor: openingMinor,
                 closingMinor: closingMinor,
                 state: state,
+                failures: failures,
                 cursor: cursor,
                 counts: counts,
                 createdAt: createdAt,
@@ -16828,6 +16895,7 @@ class $$StatementImportsTableTableManager
                 Value<int?> openingMinor = const Value.absent(),
                 Value<int?> closingMinor = const Value.absent(),
                 required String state,
+                Value<int> failures = const Value.absent(),
                 Value<int> cursor = const Value.absent(),
                 Value<String?> counts = const Value.absent(),
                 required int createdAt,
@@ -16846,6 +16914,7 @@ class $$StatementImportsTableTableManager
                 openingMinor: openingMinor,
                 closingMinor: closingMinor,
                 state: state,
+                failures: failures,
                 cursor: cursor,
                 counts: counts,
                 createdAt: createdAt,

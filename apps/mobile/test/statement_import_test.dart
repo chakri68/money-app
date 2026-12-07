@@ -3,6 +3,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
@@ -42,6 +43,17 @@ class _Api extends CaptureApi {
   Future<void> jobProgress(int done, int total) async => progress.add((done, total));
   @override
   Future<void> jobStop(String kind) async => stopped.add(kind);
+}
+
+/// [_Api] with a real ledger file in [dir]: what `openLedger` asks the
+/// platform for (the target, the directory), as on the phone's worker.
+class _DeviceApi extends _Api {
+  _DeviceApi(this.dir);
+  final String dir;
+  @override
+  Future<String> ledgerDirectory() async => dir;
+  @override
+  Future<LedgerTarget> ledgerTarget() async => LedgerTarget(key: 'c3' * 32, name: 'ledger.db');
 }
 
 /// A synthetic savings statement: a preamble, the header, [n] rows from
@@ -158,14 +170,20 @@ void main() {
     }
   });
 
-  test('the job resumes after a kill mid-batch, and after a cancel', () async {
+  test('the job resumes after a kill mid-batch, and after the owner\'s pause', () async {
     await stageFile(statementCsv(n: 9));
-    // Cancelled after the first batch: progress saved, nothing rescheduled.
-    var calls = 0;
-    await runJob(batch: 3, cancelled: () async => ++calls >= 1);
+    // The owner pauses during the first batch: progress saved, not booked again.
+    await runJob(
+      batch: 3,
+      cancelled: () async {
+        await service.cancel();
+        return true;
+      },
+    );
     var imp = (await service.unfinished()).single;
     expect((imp.state, imp.cursor), (StatementImportState.deciding, 3));
     expect(jobs.scheduled[JobKind.statementImport], today, reason: 'only the stage booked it');
+    expect(api.stopped, ['statementImport']);
     // A kill between a row's record and its cursor: the row is recorded again (a Skip).
     final (m, o) = (await ledger.importRows(imp.id, from: 3, limit: 1)).single;
     await ledger.record(m, o);
@@ -175,8 +193,205 @@ void main() {
     expect(imp.counts!.added, 9);
     expect(await ledger.posted(), hasLength(9));
     expect(await service.unfinished(), isEmpty);
-    await service.cancel();
-    expect(api.stopped, ['statementImport']);
+    expect(api.kv.entries.containsKey(statementPauseKey), isFalse, reason: 'the next run cleared the pause');
+  });
+
+  group('F4e fix wave', () {
+    test('C1: an older staged import and a newer one being undone: both finish', () async {
+      final a = (await stageFile(statementCsv(n: 3))).importId!;
+      final b = (await stageFile(statementCsv(n: 3, startDay: 10))).importId!;
+      await service.undo(b);
+      await runJob();
+      final states = {for (final i in await service.imports()) i.id: i.state};
+      expect(states, {a: StatementImportState.done, b: StatementImportState.undone});
+      expect(await ledger.posted(), hasLength(3));
+      expect(jobs.scheduled[JobKind.statementImport], today, reason: 'never rebooked for a lane it holds itself');
+    });
+
+    test('C1 property: any order of stage, undo and cut or whole runs never locks the lane', () async {
+      final r = Random(3);
+      for (var round = 0; round < 40; round++) {
+        final store = LedgerStore.open(NativeDatabase.memory(), clock: () => today);
+        final s = StatementImportService(api, jobs: jobs, ledger: store, clock: () => today, perf: PerfLog(enabled: false));
+        final files = <int, int>{}; // import id -> rows
+        var nextDay = 1;
+        for (var op = 0; op < 8; op++) {
+          switch (r.nextInt(3)) {
+            case 0 when nextDay < 26:
+              // Two rows or more: a checked file (one row cannot be).
+              final n = 2 + r.nextInt(2);
+              final bytes = statementCsv(n: n, startDay: nextDay);
+              nextDay += n + 1;
+              final p = await s.preview(bytes, convention: BalanceConvention.held);
+              final st = await s.stage(requestFor(bytes, p));
+              files[st.importId!] = n;
+            case 1 when files.isNotEmpty:
+              final id = files.keys.elementAt(r.nextInt(files.length));
+              try {
+                await s.undo(id);
+              } on StatementLaneBusy {
+                // Another import holds the lane: the owner tries later.
+              }
+            default:
+              var budget = r.nextInt(3);
+              await runStatementImportJob(api, ledger: store, clock: () => today, scheduler: jobs, batch: 1, cancelled: () async => budget-- <= 0);
+          }
+        }
+        // Whatever was done: the job finishes everything, in a few runs.
+        for (var run = 0; run < 5 && (await store.unfinishedImports()).isNotEmpty; run++) {
+          await runStatementImportJob(api, ledger: store, clock: () => today, scheduler: jobs, cancelled: () async => false);
+        }
+        final imports = await store.statementImports();
+        expect(await store.unfinishedImports(), isEmpty, reason: 'round $round');
+        final done = [for (final i in imports) if (i.state == StatementImportState.done) i.id];
+        expect(imports.every((i) => i.state == StatementImportState.done || i.state == StatementImportState.undone), isTrue);
+        expect(await store.posted(), hasLength(done.fold<int>(0, (n, id) => n + files[id]!)), reason: 'round $round');
+        await store.close();
+      }
+    });
+
+    test('I1: a broken balance is checked before staging, refused, then staged match-only by choice', () async {
+      // The third row's balance does not follow.
+      final good = utf8.decode(statementCsv(n: 4));
+      final lines = good.split('\n');
+      final cells = lines[6].split(',');
+      cells[6] = '1.00';
+      lines[6] = cells.join(',');
+      final bytes = Uint8List.fromList(utf8.encode(lines.join('\n')));
+      final p = await service.preview(bytes, convention: BalanceConvention.held);
+      final r = requestFor(bytes, p);
+      final check = await service.check(r);
+      expect(check.failed, isTrue);
+      expect(check.continuity, -1);
+      expect(check.firstBadLine, isNotNull);
+      await expectLater(service.stage(r), throwsA(isA<StatementChecksFailed>()));
+      expect(await service.imports(), isEmpty);
+      final staged = await service.stage(
+        StatementImportRequest(
+          grid: p.grid,
+          headerRow: r.headerRow,
+          mappingJson: r.mappingJson,
+          institutionId: 'acme',
+          accountMask: '2222',
+          accountType: 'bank',
+          formatName: 'f',
+          asMatchOnly: true,
+        ),
+      );
+      expect(staged.mode, StatementImportMode.matchOnly);
+      final imp = (await service.imports()).single;
+      expect(imp.checksFailed, isTrue, reason: '"Add all" says the directions are unchecked');
+      // A good file's import is not.
+      final ok = await stageFile(statementCsv(n: 3, startDay: 20));
+      expect((await service.imports()).firstWhere((i) => i.id == ok.importId).checksFailed, isFalse);
+    });
+
+    test('I2: a run the system stopped books itself again; the owner\'s pause does not', () async {
+      await stageFile(statementCsv(n: 6));
+      await runJob(batch: 2, cancelled: () async => true);
+      expect(jobs.scheduled[JobKind.statementImport], today.add(statementCutRetry));
+      jobs.scheduled.clear();
+      await runJob(
+        batch: 2,
+        cancelled: () async {
+          await service.cancel();
+          return true;
+        },
+      );
+      expect(jobs.scheduled, isEmpty);
+    });
+
+    test('I2: an import whose decide keeps failing ends failed, frees the lane and can be undone', () async {
+      final dir = Directory.systemTemp.createTempSync('statement_failing');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/ledger.db');
+      var store = LedgerStore.open(NativeDatabase(file), clock: () => today);
+      var s = StatementImportService(api, jobs: jobs, ledger: store, clock: () => today, perf: PerfLog(enabled: false));
+      final p = await s.preview(statementCsv(n: 4), convention: BalanceConvention.held);
+      final bad = (await s.stage(requestFor(statementCsv(n: 4), p))).importId!;
+      await runJob(store: store, batch: 1, cancelled: () async => true);
+      final q = await s.preview(statementCsv(n: 2, startDay: 20), convention: BalanceConvention.held);
+      final good = (await s.stage(requestFor(statementCsv(n: 2, startDay: 20), q))).importId!;
+      final second = (await store.importRows(bad, from: 1, limit: 1)).single.$1.id;
+      await store.close();
+      final raw = sqlite3.open(file.path);
+      raw.execute('UPDATE statement_row_imports SET reading = ? WHERE message_id = ?', ['not json', second]);
+      raw.close();
+      store = LedgerStore.open(NativeDatabase(file), clock: () => today);
+      s = StatementImportService(api, jobs: jobs, ledger: store, clock: () => today, perf: PerfLog(enabled: false));
+      for (var i = 1; i < maxImportFailures; i++) {
+        jobs.scheduled.clear();
+        await runJob(store: store);
+        expect((await store.statementImport(bad))!.failures, i);
+        expect(jobs.scheduled[JobKind.statementImport], today.add(statementRetry * i), reason: 'backs off');
+      }
+      await runJob(store: store);
+      final states = {for (final i in await s.imports()) i.id: i.state};
+      expect(states, {bad: StatementImportState.failed, good: StatementImportState.done});
+      await s.undo(bad);
+      await runJob(store: store);
+      expect((await store.statementImport(bad))!.state, StatementImportState.undone);
+      expect(await store.posted(), hasLength(2));
+      await store.close();
+    });
+
+    test('M1: staging from the preview\'s grid needs neither the bytes nor the password again', () async {
+      final bytes = statementCsv();
+      final p = await service.preview(bytes, password: _password, convention: BalanceConvention.held);
+      expect(p.grid, isNotNull);
+      final staged = await service.stage(
+        StatementImportRequest(
+          grid: p.grid,
+          headerRow: p.headerRow!,
+          mappingJson: p.mappingJson!,
+          institutionId: 'acme',
+          accountMask: '2222',
+          accountType: 'bank',
+          formatName: 'f',
+        ),
+      );
+      expect((staged.staged, staged.rows), (true, 6));
+    });
+
+    test('M4: a file dated by its value date saves a value-date format (R4, from the mapping)', () async {
+      final csv = StringBuffer()
+        ..writeln('Value Date,Narration,Withdrawal Amt.,Deposit Amt.,Closing Balance')
+        ..writeln('01/12/26,UPI-ACME ONE,500.00,,9500.00')
+        ..writeln('02/12/26,UPI-ACME TWO,700.00,,8800.00');
+      final bytes = Uint8List.fromList(utf8.encode(csv.toString()));
+      // The owner maps the only date there is, the value date, as the date
+      // (the suggestion has no date role to offer).
+      final twin = Uint8List.fromList(utf8.encode(csv.toString().replaceFirst('Value Date', 'Date')));
+      final m = (await service.preview(twin, convention: BalanceConvention.held)).mappingJson!;
+      final p = await service.preview(bytes, convention: BalanceConvention.held);
+      final staged = await service.stage(
+        StatementImportRequest(
+          grid: p.grid,
+          headerRow: 0,
+          mappingJson: m,
+          institutionId: 'acme',
+          accountMask: '2222',
+          accountType: 'bank',
+          formatName: 'value-dated',
+        ),
+      );
+      expect((await ledger.statementFormat(staged.formatId))!.dateColumn, StatementDateColumn.value);
+      final t = await stageFile(statementCsv(n: 2, startDay: 20));
+      expect((await ledger.statementFormat(t.formatId))!.dateColumn, StatementDateColumn.transaction);
+    });
+
+    test('M2: the real staging path (the ledger opened from the platform, as on the worker) and the job', () async {
+      final dir = Directory.systemTemp.createTempSync('statement_real');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final a = _DeviceApi(dir.path);
+      final s = StatementImportService(a, jobs: jobs, clock: () => today, perf: PerfLog(enabled: false));
+      final bytes = statementCsv(n: 4);
+      final p = await s.preview(bytes, convention: BalanceConvention.held);
+      final staged = await s.stage(requestFor(bytes, p));
+      expect(staged.staged, isTrue);
+      await runStatementImportJob(a, clock: () => today, scheduler: jobs, cancelled: () async => false);
+      expect((await s.imports()).single.state, StatementImportState.done);
+    });
   });
 
   test('overlap: the same file again stages quietly; a differing one is stopped until imported anyway', () async {

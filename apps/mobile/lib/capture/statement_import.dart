@@ -33,7 +33,8 @@ import 'ledger.dart';
 import 'off_ui.dart';
 import 'statement_prepare.dart';
 
-export 'statement_prepare.dart' show StatementImportRequest, StatementPreview, StatementReadFailed;
+export 'statement_prepare.dart'
+    show StatementCheck, StatementChecksFailed, StatementImportRequest, StatementPreview, StatementReadFailed;
 
 /// The largest statement file read (Kotlin refuses more, too).
 const statementMaxBytes = 20 * 1024 * 1024;
@@ -43,8 +44,18 @@ const statementMaxBytes = 20 * 1024 * 1024;
 const statementBatch = 100;
 
 /// How long the job waits to try again when the ledger cannot be written
-/// now (a restore runs) or another engine holds the import lane.
+/// now (a restore runs) or another engine holds the import lane; after a
+/// failure, this times the failures so far.
 const statementRetry = Duration(minutes: 2);
+
+/// A run the system stopped (WorkManager's limit, not the owner) books the
+/// next one this soon (plan §8: "the next run is chained").
+const statementCutRetry = Duration(minutes: 1);
+
+/// Set by [StatementImportService.cancel] (the owner's pause): the run it
+/// stops does not book itself again. Device-only KV (`statement:`); the
+/// next run clears it.
+const statementPauseKey = 'statement:pause';
 
 /// A picked statement file: its uri (read once, at once), and for the
 /// screen only its name and size.
@@ -103,7 +114,7 @@ class StatementImportService {
   /// [pick]'s bytes, read by Kotlin off the main thread: at most
   /// [statementMaxBytes] (`PlatformException` `BAD_ARGS` `too large`), none
   /// is `gone`.
-  Future<Uint8List> read(String uri) => api.statementRead(uri);
+  Future<Uint8List> read(String uri, {int? size}) => api.statementRead(uri, size: size);
 
   /// The file for the mapping screen, read on a worker isolate.
   Future<StatementPreview> preview(
@@ -114,28 +125,35 @@ class StatementImportService {
   }) async {
     _checkSize(bytes);
     final sw = Stopwatch()..start();
-    final p = await runOffUi(
-      () => previewStatement(bytes, password: password, sheet: sheet, convention: convention),
-      debugName: 'money-statement',
-    );
+    final p = await runOffUi(_previewOn(bytes, password, sheet, convention), debugName: 'money-statement');
     _perf.statement('parse', rows: p.lines.length, ms: sw.elapsedMilliseconds);
     return p;
+  }
+
+  /// What the checks say about [r]'s file with its confirmed mapping, before
+  /// anything is staged (F4e review I1): read on a worker isolate (from the
+  /// preview's grid when the request has it: no second parse).
+  Future<StatementCheck> check(StatementImportRequest r) async {
+    if (r.bytes case final b?) _checkSize(b);
+    return runOffUi(_checkOn(r, _clock()), debugName: 'money-statement');
   }
 
   /// Reads, checks and keys [r]'s file, saves its format, compares it with
   /// earlier imports of the account, and stages it: all on a worker isolate
   /// with its own ledger connection, in one owner action. When the file
   /// differs from an earlier import's rows ([StatementStaged.overlap]) and
-  /// [StatementImportRequest.importAnyway] is false, nothing is staged.
+  /// [StatementImportRequest.importAnyway] is false, nothing is staged. A
+  /// file whose checks failed is refused ([StatementChecksFailed]) unless
+  /// the owner chose [StatementImportRequest.asMatchOnly].
   /// Once staged, the `statementImport` job decides the rows.
   Future<StatementStaged> stage(StatementImportRequest r) async {
-    _checkSize(r.bytes);
+    if (r.bytes case final b?) _checkSize(b);
     final today = _clock();
     final sw = Stopwatch()..start();
     final given = ledger;
     final out = given != null
         ? await stageStatement(given, r, today: today)
-        : await runOffUi(() => _stageOnWorker(api, r, today), debugName: 'money-statement');
+        : await runOffUi(_stageOn(api, r, today), debugName: 'money-statement');
     _perf.statement('stage', rows: out.rows, ms: sw.elapsedMilliseconds);
     if (out.staged) await jobs.schedule(JobKind.statementImport, _clock());
     return out;
@@ -145,7 +163,10 @@ class StatementImportService {
   /// unfinished (its progress saved) and goes on at the next app start, or
   /// when another import or undo starts the job. Undo is how an import is
   /// dropped.
-  Future<void> cancel() => api.jobStop(JobKind.statementImport.name);
+  Future<void> cancel() async {
+    await CaptureKeyValueStore(api).write(statementPauseKey, '{"at":${_clock().millisecondsSinceEpoch}}');
+    await api.jobStop(JobKind.statementImport.name);
+  }
 
   /// Imports not finished (staged, deciding, undoing), oldest first.
   Future<List<StatementImportRecord>> unfinished() => _with((s) => s.unfinishedImports());
@@ -194,8 +215,20 @@ class StatementImportService {
   }
 }
 
-/// On the worker: opens the ledger on this isolate and stages. Top-level,
-/// so the worker's closure carries only [api], [r] and [today].
+// The workers' bodies, made by top-level functions: each closure carries
+// only the plain values it is given (never the service, its scheduler or
+// its timing sink; F4e review M2).
+
+FutureOr<StatementPreview> Function() _previewOn(Uint8List bytes, String? password, int? sheet, BalanceConvention c) =>
+    () => previewStatement(bytes, password: password, sheet: sheet, convention: c);
+
+FutureOr<StatementCheck> Function() _checkOn(StatementImportRequest r, DateTime today) =>
+    () => readForImport(r, today: today).check;
+
+Future<StatementStaged> Function() _stageOn(CaptureApi api, StatementImportRequest r, DateTime today) =>
+    () => _stageOnWorker(api, r, today);
+
+/// On the worker: opens the ledger on this isolate and stages.
 Future<StatementStaged> _stageOnWorker(CaptureApi api, StatementImportRequest r, DateTime today) async {
   final store = await openLedger(api, sameIsolate: true);
   try {
@@ -209,6 +242,9 @@ Future<StatementStaged> _stageOnWorker(CaptureApi api, StatementImportRequest r,
 @visibleForTesting
 Future<StatementStaged> stageStatement(LedgerStore store, StatementImportRequest r, {required DateTime today}) async {
   final read = readForImport(r, today: today);
+  final check = read.check;
+  // A check that ran failed: never staged unasked (F4e review I1).
+  if (check.failed && !r.asMatchOnly) throw StatementChecksFailed(check);
   final type = AccountType.values.asNameMap()[r.accountType];
   if (type == null || type == AccountType.unknown) throw const StatementReadFailed('badAccountType');
   final format = await store.saveStatementFormat(
@@ -218,7 +254,7 @@ Future<StatementStaged> stageStatement(LedgerStore store, StatementImportRequest
     accountMask: r.accountMask,
     accountType: type,
     mappingJson: r.mappingJson,
-    dateColumn: r.dateColumn,
+    dateColumn: read.dateColumn,
   );
   final rows = rowsFor(
     read,
@@ -252,13 +288,23 @@ Future<StatementStaged> stageStatement(LedgerStore store, StatementImportRequest
 }
 
 /// The `statementImport` job (plan §8): decides and undoes the ledger's
-/// unfinished imports, oldest first (also after a restore: they are found
-/// in the ledger, not in KV), [statementBatch] rows at a time, saving the
-/// cursor as it goes and stopping between batches when cancelled. A run
-/// that finds an import cut mid-way first decides statement reviews again
-/// (a chunk's deferred re-decides were lost with it; F4d re-review 2).
-/// Another engine holding the lane, or a ledger that cannot be written
-/// now: it tries again in [statementRetry]. Insights are chained after.
+/// unfinished imports (also after a restore: they are found in the ledger,
+/// not in KV), [statementBatch] rows at a time, saving the cursor as it goes.
+/// - The import holding the lane (deciding or undoing) goes first, then the
+///   staged ones, oldest first within each (F4e review C1: an older staged
+///   import never waits on a newer one being undone).
+/// - A run that finds an import cut mid-way first decides statement reviews
+///   again (a chunk's deferred re-decides were lost with it).
+/// - Stopped between batches: by the owner (`cancel`, a pause) it ends; by
+///   the system (WorkManager's limit) it books itself again in
+///   [statementCutRetry] (F4e review I2).
+/// - An unexpected error: the type is logged, the import's failures counted
+///   ([LedgerStore.noteImportFailure]); it tries again after [statementRetry]
+///   times the failures, and at the limit the import is `failed`, releasing
+///   the lane for the others (Undo still works on it).
+/// - Another engine holding the lane, or a ledger that cannot be written
+///   now: it tries again in [statementRetry].
+/// Insights are chained after.
 Future<void> runStatementImportJob(
   CaptureApi api, {
   LedgerStore? ledger,
@@ -271,38 +317,74 @@ Future<void> runStatementImportJob(
   final jobs = scheduler ?? CaptureJobScheduler(api);
   final stop = cancelled ?? api.jobCancelled;
   final log = perf ?? PerfLog.instance;
-  var retry = false;
+  final kv = CaptureKeyValueStore(api);
+  // A new run: a pause asked for earlier is over.
+  await _quietly(() => kv.delete(statementPauseKey));
+  Duration? retry;
+  var stopped = false;
   var changed = false;
   await withLedger(api, ledger, (store) async {
     if (store == null) {
-      retry = true;
+      retry = statementRetry;
       return;
     }
-    try {
+    var healed = false;
+    // Each pass finishes, fails or stops one import; bounded all the same.
+    for (var pass = 0; pass < 10000; pass++) {
       final unfinished = await store.unfinishedImports();
       if (unfinished.isEmpty) return;
-      if (unfinished.any((i) => i.state != StatementImportState.staged)) await store.redecideStatementReviews();
-      for (final imp in unfinished) {
-        final undoing = imp.state == StatementImportState.undoing;
-        final sw = Stopwatch()..start();
+      final active = [
+        for (final i in unfinished)
+          if (i.state != StatementImportState.staged) i,
+      ];
+      if (active.isNotEmpty && !healed) {
+        await store.redecideStatementReviews();
+        healed = true;
+      }
+      final imp = active.isNotEmpty ? active.first : unfinished.first;
+      final undoing = imp.state == StatementImportState.undoing;
+      final sw = Stopwatch()..start();
+      try {
         while (true) {
           final p = undoing ? await store.undoImportRows(imp.id, max: batch) : await store.decideImportRows(imp.id, max: batch);
           changed = true;
           await _quietly(() => api.jobProgress(p.done, p.total));
           if (p.done >= p.total) break;
-          if (await stop()) return;
+          if (await stop()) {
+            stopped = true;
+            return;
+          }
         }
         log.statement(undoing ? 'undo' : 'decide', rows: imp.rows, ms: sw.elapsedMilliseconds);
-        if (await stop()) return;
+        if (await stop()) {
+          stopped = (await store.unfinishedImports()).isNotEmpty;
+          return;
+        }
+      } on StatementLaneBusy catch (e) {
+        // This ledger's own holder goes first on the next pass; another
+        // engine's: later.
+        if (unfinished.any((i) => i.id == e.importId) && e.importId != imp.id) continue;
+        retry = statementRetry;
+        return;
+      } on LedgerBusy {
+        retry = statementRetry;
+        return;
+      } on Object catch (e) {
+        debugPrint('Statement import step failed: ${e.runtimeType}');
+        final now = await store.noteImportFailure(imp.id);
+        if (now.state == StatementImportState.failed) continue;
+        retry = statementRetry * now.failures;
+        return;
       }
-    } on StatementLaneBusy {
-      retry = true;
-    } on LedgerBusy {
-      retry = true;
     }
   });
   if (changed) await ledgerChanged(api);
-  if (retry) await _quietly(() => jobs.schedule(JobKind.statementImport, clock().add(statementRetry)));
+  if (stopped) {
+    // The owner's pause ends here; the system's stop chains the next run.
+    final paused = (await _quietlyRead(() => kv.read(statementPauseKey)))?.isNotEmpty ?? false;
+    if (!paused) retry ??= statementCutRetry;
+  }
+  if (retry case final wait?) await _quietly(() => jobs.schedule(JobKind.statementImport, clock().add(wait)));
 }
 
 /// At app start: unfinished imports in the ledger (a run cut short, or a
@@ -316,6 +398,15 @@ Future<void> resumeStatementImports(CaptureApi api, {JobScheduler? scheduler, Le
     // No platform side (tests).
   } on Object catch (e) {
     debugPrint('Statement imports not resumed: ${e.runtimeType}');
+  }
+}
+
+Future<T?> _quietlyRead<T>(Future<T> Function() action) async {
+  try {
+    return await action();
+  } on Object catch (e) {
+    debugPrint('Statement step failed: ${e.runtimeType}');
+    return null;
   }
 }
 

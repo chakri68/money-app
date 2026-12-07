@@ -24,6 +24,9 @@ object Statements {
     /** The largest statement file read (plan §3.1). */
     const val MAX_BYTES = 20 * 1024 * 1024
 
+    /** The only error messages Dart ever sees from here (F4e review M3). */
+    val MESSAGES = setOf("bad uri", "gone", "too large", "uri")
+
     /**
      * What the picker offers: CSV and text, Excel (XLS, XLSX), HTML saved
      * as `.xls`, and `application/octet-stream` (some providers label XLS
@@ -105,7 +108,7 @@ object Statements {
      * `too large`, none or unreadable is `gone` ([IllegalArgumentException]s).
      * Read straight into memory; never copied to a file.
      */
-    fun read(context: Context, raw: String): ByteArray {
+    fun read(context: Context, raw: String, size: Long? = null): ByteArray {
         val input = try {
             context.contentResolver.openInputStream(contentUri(raw))
         } catch (e: SecurityException) {
@@ -114,12 +117,19 @@ object Statements {
             null
         }
         requireNotNull(input) { "gone" }
-        return input.use { readCapped(it, MAX_BYTES) }
+        return input.use { readCapped(it, MAX_BYTES, size) }
     }
 
-    /** At most [max] bytes of [input]: more is `too large`, none is `gone`. */
-    fun readCapped(input: InputStream, max: Int): ByteArray {
-        val out = ByteArrayOutputStream()
+    /**
+     * At most [max] bytes of [input]: more is `too large`, none is `gone`.
+     * [expected] (the provider's size, when it knows it) sizes the buffer
+     * once, so a large file is not copied as the buffer grows (F4e review M1).
+     */
+    fun readCapped(input: InputStream, max: Int, expected: Long? = null): ByteArray {
+        if (expected != null) require(expected <= max) { "too large" }
+        val out = ByteArrayOutputStream(
+            if (expected != null && expected > 0) (expected + 1).toInt() else 64 * 1024,
+        )
         val buf = ByteArray(64 * 1024)
         var total = 0
         while (true) {

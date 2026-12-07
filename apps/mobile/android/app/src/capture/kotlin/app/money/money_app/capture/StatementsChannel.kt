@@ -20,12 +20,33 @@ class StatementsChannel(private val context: Context) : MethodChannel.MethodCall
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
         ReceiptsChannel.answer(result) {
             when (call.method) {
-                "statementRead" -> Statements.read(
-                    context,
-                    call.argument<String>("uri") ?: throw IllegalArgumentException("uri"),
-                )
+                "statementRead" -> fixedErrors {
+                    Statements.read(
+                        context,
+                        call.argument<String>("uri") ?: throw IllegalArgumentException("uri"),
+                        call.argument<Number>("size")?.toLong(),
+                    )
+                }
                 else -> throw UnsupportedOperationException()
             }
         }
     }
+}
+
+/**
+ * [block] with only fixed error messages (F4e review M3): ours ("bad uri",
+ * "gone", "too large") pass; any other failure (a provider's own exception,
+ * whose message may quote the uri, a path or a file name) becomes "gone".
+ */
+internal fun <T> fixedErrors(block: () -> T): T = try {
+    block()
+} catch (e: IllegalArgumentException) {
+    if (e.message in Statements.MESSAGES) throw e
+    throw IllegalArgumentException("gone")
+} catch (e: SecurityException) {
+    throw IllegalArgumentException("gone")
+} catch (e: java.io.IOException) {
+    throw IllegalArgumentException("gone")
+} catch (e: IllegalStateException) {
+    throw IllegalArgumentException("gone")
 }

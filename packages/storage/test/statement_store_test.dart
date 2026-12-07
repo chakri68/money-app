@@ -1,9 +1,11 @@
 // F4d statement storage: formats, imports, rows, undo, "Add all", links,
 // account types, parity with MemoryLedger. All rows, narrations, accounts
 // and amounts here are synthetic test data.
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:money_ingestion/money_ingestion.dart';
@@ -102,7 +104,7 @@ Future<Decision> recSms(LedgerStore s, String id, DateTime at, Observation o) =>
 Future<int> importAll(LedgerStore s, StatementFormatRecord f, List<StatementRowInput> rows, {
   StatementImportMode mode = StatementImportMode.checked,
 }) async {
-  final id = await s.stageImport(formatId: f.id, mode: mode, fileKind: 'csv', rows: rows);
+  final id = await s.stageImport(unverifiedKeysForTests: true, formatId: f.id, mode: mode, fileKind: 'csv', rows: rows);
   while (true) {
     final p = await s.decideImportRows(id, max: 3);
     if (p.done >= p.total) break;
@@ -166,12 +168,12 @@ void main() {
       final otherFormat = rowOf(await saveFormat(store, mask: '9999'), 'd', day: 5);
       for (final bad in [otherBank, matchOnlyRow, otherFormat]) {
         expect(
-          () => store.stageImport(formatId: f.id, mode: StatementImportMode.checked, fileKind: 'csv', rows: [good, bad]),
+          () => store.stageImport(unverifiedKeysForTests: true, formatId: f.id, mode: StatementImportMode.checked, fileKind: 'csv', rows: [good, bad]),
           throwsArgumentError,
         );
       }
       expect(
-        () => store.stageImport(formatId: f.id, mode: StatementImportMode.checked, fileKind: 'csv', rows: [good, good]),
+        () => store.stageImport(unverifiedKeysForTests: true, formatId: f.id, mode: StatementImportMode.checked, fileKind: 'csv', rows: [good, good]),
         throwsArgumentError,
       );
       expect(await store.statementImports(), isEmpty);
@@ -188,8 +190,7 @@ void main() {
         rowOf(f, 'a', day: 5, balance: 200),
         rowOf(f, 'c', day: 7, amount: 1200),
       ];
-      final id = await store.stageImport(
-        formatId: f.id,
+      final id = await store.stageImport(unverifiedKeysForTests: true, formatId: f.id,
         mode: StatementImportMode.checked,
         fileKind: 'csv',
         rows: rows,
@@ -223,8 +224,7 @@ void main() {
 
     test('a run cut after a record, before its cursor was saved, resumes with a Skip', () async {
       final f = await saveFormat(store);
-      final id = await store.stageImport(
-        formatId: f.id,
+      final id = await store.stageImport(unverifiedKeysForTests: true, formatId: f.id,
         mode: StatementImportMode.checked,
         fileKind: 'csv',
         rows: [rowOf(f, 'a', day: 5), rowOf(f, 'b', day: 6, amount: 100)],
@@ -259,8 +259,7 @@ void main() {
       final f = await saveFormat(store);
       for (final bad in ['{"continuity":"passed"}', '[1]', '{"a":{"b":{"c":1}}}', 'not json']) {
         await expectLater(
-          store.stageImport(
-            formatId: f.id,
+          store.stageImport(unverifiedKeysForTests: true, formatId: f.id,
             mode: StatementImportMode.checked,
             fileKind: 'csv',
             rows: [rowOf(f, 'a', day: 5)],
@@ -271,8 +270,7 @@ void main() {
         );
       }
       expect(await store.statementImports(), isEmpty);
-      await store.stageImport(
-        formatId: f.id,
+      await store.stageImport(unverifiedKeysForTests: true, formatId: f.id,
         mode: StatementImportMode.checked,
         fileKind: 'csv',
         rows: [rowOf(f, 'a', day: 5)],
@@ -340,6 +338,104 @@ void main() {
       await store.beginUndo(first);
       await store.undoImportRows(first);
       expect(await store.statementOverlap(v.id, [rowOf(v, 'x', day: 5, amount: 3)]), isNull);
+    });
+  });
+
+  group('F4e fix wave', () {
+    /// A row whose id is its real key (D4), [ordinal] among identical ones.
+    StatementRowInput keyed(StatementFormatRecord f, {required int day, int amount = 50000, int? balance, int ordinal = 0}) {
+      final t = ['v1', f.accountId, '2026-12-${day.toString().padLeft(2, '0')}', 'debit', '$amount', balance == null ? '-' : '$balance']
+          .join('|');
+      final key = sha256.convert(utf8.encode('$t|$ordinal')).toString().substring(0, 32);
+      return rowOf(f, key, day: day, amount: amount, balance: balance);
+    }
+
+    test('M5: storage makes each key again from its row and refuses one that does not match', () async {
+      final f = await saveFormat(store);
+      final good = [keyed(f, day: 5, balance: 100), keyed(f, day: 5, balance: 100, ordinal: 1), keyed(f, day: 6)];
+      final id = await store.stageImport(formatId: f.id, mode: StatementImportMode.checked, fileKind: 'csv', rows: good);
+      expect(id, isPositive);
+      // A short id; an id made for another amount; the second of identical
+      // rows' id on a row alone (its ordinal is 0).
+      final other = keyed(f, day: 5, amount: 1);
+      final row = keyed(f, day: 5);
+      for (final bad in [
+        rowOf(f, 'a', day: 5),
+        StatementRowInput(message: other.message, reading: row.reading.withMessage(other.message)),
+        keyed(f, day: 8, ordinal: 1),
+      ]) {
+        await expectLater(
+          store.stageImport(formatId: f.id, mode: StatementImportMode.checked, fileKind: 'csv', rows: [bad]),
+          throwsArgumentError,
+        );
+      }
+      expect(await store.statementImports(), hasLength(1));
+    });
+
+    test('I2: a decide that keeps failing ends failed, releases the lane, and can still be undone', () async {
+      final f = await saveFormat(store);
+      final a = await store.stageImport(
+        unverifiedKeysForTests: true,
+        formatId: f.id,
+        mode: StatementImportMode.checked,
+        fileKind: 'csv',
+        rows: [rowOf(f, 'a', day: 5), rowOf(f, 'b', day: 6, amount: 7)],
+      );
+      expect(await store.decideImportRows(a, max: 1), (done: 1, total: 2));
+      final other = await store.stageImport(
+        unverifiedKeysForTests: true,
+        formatId: f.id,
+        mode: StatementImportMode.checked,
+        fileKind: 'csv',
+        rows: [rowOf(f, 'c', day: 9, amount: 9)],
+      );
+      await expectLater(store.decideImportRows(other), throwsA(isA<StatementLaneBusy>()));
+      for (var i = 1; i < maxImportFailures; i++) {
+        expect((await store.noteImportFailure(a)).state, StatementImportState.deciding);
+      }
+      final failed = await store.noteImportFailure(a);
+      expect((failed.state, failed.failures), (StatementImportState.failed, maxImportFailures));
+      expect([for (final i in await store.unfinishedImports()) i.id], [other]);
+      expect(await store.decideImportRows(a), (done: 1, total: 2), reason: 'never decided again');
+      expect(await store.decideImportRows(other), (done: 1, total: 1));
+      await store.beginUndo(a);
+      expect((await store.undoImportRows(a)).done, 2);
+      expect((await store.statementImport(a))!.state, StatementImportState.undone);
+      expect(await store.posted(), hasLength(1));
+    });
+
+    test('I2: undo of an import whose saved reading cannot be read still withdraws its rows', () async {
+      final dir = Directory.systemTemp.createTempSync('damaged_reading');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/l.db');
+      var s = LedgerStore.open(NativeDatabase(file), clock: () => fixedClock);
+      final f = await saveFormat(s);
+      final id = await importAll(s, f, [rowOf(f, 'a', day: 5), rowOf(f, 'b', day: 6, amount: 7)]);
+      await s.close();
+      final raw = sqlite3.open(file.path);
+      raw.execute("UPDATE statement_row_imports SET reading = 'not json' WHERE message_id = 'stmt:a'");
+      raw.close();
+      s = LedgerStore.open(NativeDatabase(file), clock: () => fixedClock);
+      await s.beginUndo(id);
+      await s.undoImportRows(id);
+      expect(await s.posted(), isEmpty);
+      await s.close();
+    });
+
+    test('M4: rows added only on an earlier import\'s last day (a partial day) are expected', () async {
+      final f = await saveFormat(store);
+      await importAll(store, f, [rowOf(f, 'a', day: 5), rowOf(f, 'b', day: 6, amount: 700)]);
+      // The next statement: day 6 complete (one more row), then days 7–9.
+      final next = [
+        rowOf(f, 'b', day: 6, amount: 700),
+        rowOf(f, 'b2', day: 6, amount: 701),
+        rowOf(f, 'c', day: 7, amount: 1),
+        rowOf(f, 'd', day: 9, amount: 2),
+      ];
+      expect(await store.statementOverlap(f.id, next), isNull);
+      // A row added inside the earlier period (not its last day) still counts.
+      final inside = [rowOf(f, 'a', day: 5), rowOf(f, 'a2', day: 5, amount: 3), rowOf(f, 'b', day: 6, amount: 700)];
+      expect((await store.statementOverlap(f.id, inside))!.added, 1);
     });
   });
 
@@ -620,8 +716,7 @@ void main() {
     test('one lane: an import and an undo never run at once; unfinished imports are listed', () async {
       final f = await saveFormat(store);
       final done = await importAll(store, f, [rowOf(f, 'a', day: 5)]);
-      final next = await store.stageImport(
-        formatId: f.id,
+      final next = await store.stageImport(unverifiedKeysForTests: true, formatId: f.id,
         mode: StatementImportMode.checked,
         fileKind: 'csv',
         rows: [rowOf(f, 'b', day: 6, amount: 1), rowOf(f, 'c', day: 7, amount: 2)],
@@ -632,8 +727,7 @@ void main() {
       expect((await store.statementImport(done))!.state, StatementImportState.done);
       expect(await store.decideImportRows(next), (done: 2, total: 2));
       await store.beginUndo(done);
-      final third = await store.stageImport(
-        formatId: f.id,
+      final third = await store.stageImport(unverifiedKeysForTests: true, formatId: f.id,
         mode: StatementImportMode.checked,
         fileKind: 'csv',
         rows: [rowOf(f, 'd', day: 8, amount: 3)],

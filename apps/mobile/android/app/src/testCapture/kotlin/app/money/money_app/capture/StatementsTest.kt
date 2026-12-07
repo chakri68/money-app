@@ -37,4 +37,22 @@ class StatementsTest {
         assertTrue("application/octet-stream" in types)
         assertFalse("application/pdf" in types)
     }
+
+    @Test
+    fun `a known size over the cap is refused at once, a wrong one still reads`() {
+        val max = Statements.MAX_BYTES
+        assertEquals("too large", refused { Statements.readCapped(ByteArrayInputStream(ByteArray(10)), max, max + 1L) })
+        val bytes = ByteArray(1000) { it.toByte() }
+        assertArrayEquals(bytes, Statements.readCapped(ByteArrayInputStream(bytes), max, 10L))
+        assertArrayEquals(bytes, Statements.readCapped(ByteArrayInputStream(bytes), max, 5_000_000L))
+    }
+
+    @Test
+    fun `errors carry fixed messages only, never a provider's`() {
+        assertEquals("gone", refused { fixedErrors { throw IllegalArgumentException("content://acme/Downloads/statement.csv") } })
+        assertEquals("gone", refused { fixedErrors { throw SecurityException("no access to content://acme/x") } })
+        assertEquals("gone", refused { fixedErrors { throw java.io.FileNotFoundException("/storage/emulated/0/Download/a.csv") } })
+        assertEquals("too large", refused { fixedErrors { throw IllegalArgumentException("too large") } })
+        assertEquals(7, fixedErrors { 7 })
+    }
 }

@@ -1899,6 +1899,16 @@
             "dsl_features": []
           },
           {
+            "name": "failures",
+            "getter_name": "failures",
+            "moor_type": "int",
+            "nullable": false,
+            "customConstraints": null,
+            "default_dart": "const CustomExpression('0')",
+            "default_client_dart": null,
+            "dsl_features": []
+          },
+          {
             "name": "cursor",
             "getter_name": "cursor",
             "moor_type": "int",
@@ -2660,7 +2670,7 @@
       "sql": [
         {
           "dialect": "sqlite",
-          "sql": "CREATE TABLE IF NOT EXISTS \"statement_imports\" (\"id\" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, \"format_id\" INTEGER NOT NULL, \"account_id\" TEXT NOT NULL, \"file_kind\" TEXT NOT NULL, \"period_from\" TEXT NULL, \"period_to\" TEXT NULL, \"rows\" INTEGER NOT NULL, \"mode\" TEXT NOT NULL, \"checks\" TEXT NOT NULL, \"opening_minor\" INTEGER NULL, \"closing_minor\" INTEGER NULL, \"state\" TEXT NOT NULL, \"cursor\" INTEGER NOT NULL DEFAULT 0, \"counts\" TEXT NULL, \"created_at\" INTEGER NOT NULL, \"finished_at\" INTEGER NULL, \"undone_at\" INTEGER NULL);"
+          "sql": "CREATE TABLE IF NOT EXISTS \"statement_imports\" (\"id\" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, \"format_id\" INTEGER NOT NULL, \"account_id\" TEXT NOT NULL, \"file_kind\" TEXT NOT NULL, \"period_from\" TEXT NULL, \"period_to\" TEXT NULL, \"rows\" INTEGER NOT NULL, \"mode\" TEXT NOT NULL, \"checks\" TEXT NOT NULL, \"opening_minor\" INTEGER NULL, \"closing_minor\" INTEGER NULL, \"state\" TEXT NOT NULL, \"failures\" INTEGER NOT NULL DEFAULT 0, \"cursor\" INTEGER NOT NULL DEFAULT 0, \"counts\" TEXT NULL, \"created_at\" INTEGER NOT NULL, \"finished_at\" INTEGER NULL, \"undone_at\" INTEGER NULL);"
         }
       ]
     },

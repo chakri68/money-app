@@ -10,7 +10,7 @@ import 'dart:typed_data';
 
 import 'package:money_ingestion/money_ingestion.dart' show Region, accountIdFor;
 import 'package:money_statements/money_statements.dart';
-import 'package:money_storage/money_storage.dart' show StatementImportMode, StatementRowInput, StatementDateColumn;
+import 'package:money_storage/money_storage.dart' show StatementDateColumn, StatementImportMode, StatementRowInput;
 
 /// How many lines a preview shows (the mapping screen's table, F4f).
 const statementPreviewLines = 30;
@@ -41,7 +41,13 @@ final class StatementPreview {
     this.directionNeedsConfirm = false,
     this.suggestedLast4,
     this.lines = const [],
+    this.grid,
   });
+
+  /// The file read (in memory only): handed to staging with the request, so
+  /// the file is parsed once per owner action (F4e review M1), and the
+  /// password is needed no more.
+  final Grid? grid;
 
   /// `StatementFileKind.name`.
   final String kind;
@@ -101,6 +107,7 @@ StatementPreview previewStatement(
     lines: [
       for (var r = 0; r < grid.length && r < statementPreviewLines; r++) [for (final c in grid.rows[r]) c.text],
     ],
+    grid: grid,
   );
 }
 
@@ -111,7 +118,8 @@ StatementPreview previewStatement(
 /// which date column dates the rows (R4).
 final class StatementImportRequest {
   const StatementImportRequest({
-    required this.bytes,
+    this.bytes,
+    this.grid,
     this.password,
     this.sheet,
     required this.headerRow,
@@ -120,11 +128,16 @@ final class StatementImportRequest {
     required this.accountMask,
     required this.accountType,
     required this.formatName,
-    this.dateColumn = StatementDateColumn.transaction,
+    this.asMatchOnly = false,
     this.importAnyway = false,
-  });
+  }) : assert(bytes != null || grid != null);
 
-  final Uint8List bytes;
+  /// The file, read again here when [grid] is not given.
+  final Uint8List? bytes;
+
+  /// The file as the preview read it ([StatementPreview.grid]): no second
+  /// parse, no password needed.
+  final Grid? grid;
   final String? password;
   final int? sheet;
   final int headerRow;
@@ -135,14 +148,70 @@ final class StatementImportRequest {
   /// `AccountType.name`: bank, card or wallet.
   final String accountType;
   final String formatName;
-  final StatementDateColumn dateColumn;
+
+  /// The owner chose to import a file whose checks failed as match-only
+  /// ("Import as match-only" rather than "Fix the mapping"; F4e review I1):
+  /// without it such a file is refused ([StatementChecksFailed]).
+  final bool asMatchOnly;
 
   /// The owner saw the overlap with earlier imports and imports anyway.
   final bool importAnyway;
 
-  /// Never prints the password, the bytes or the account.
+  /// Never prints the password, the bytes, the cells or the account.
   @override
-  String toString() => 'StatementImportRequest(${bytes.length} bytes)';
+  String toString() => 'StatementImportRequest(${bytes?.length ?? grid?.length ?? 0})';
+}
+
+/// What the checks said about a file read with a confirmed mapping (F4e
+/// review I1: shown before staging): numbers and flags only, never a cell.
+final class StatementCheck {
+  const StatementCheck({
+    required this.mode,
+    required this.rows,
+    required this.issues,
+    required this.continuity,
+    required this.totals,
+    required this.shapeProblems,
+    required this.directionUnconfirmed,
+    this.firstBadLine,
+  });
+
+  /// What it would import as, unasked.
+  final StatementImportMode mode;
+  final int rows;
+
+  /// Lines that could not be read (`RowIssue`s).
+  final int issues;
+
+  /// 1 passed, -1 failed, 0 not run (no balance column, or too few rows).
+  final int continuity;
+  final int totals;
+  final int shapeProblems;
+
+  /// The direction rests on a convention the owner has not confirmed.
+  final bool directionUnconfirmed;
+
+  /// The grid line (0-based) where the balance first does not follow, when
+  /// continuity failed ("Row 37: the balance does not follow").
+  final int? firstBadLine;
+
+  /// A check that ran failed: the owner fixes the mapping or imports as
+  /// match-only explicitly.
+  bool get failed => continuity < 0 || totals < 0 || shapeProblems > 0;
+
+  @override
+  String toString() =>
+      'StatementCheck(${mode.name}, $rows rows, continuity $continuity, totals $totals, shape $shapeProblems)';
+}
+
+/// A file whose checks failed, staged without the owner's choice
+/// ([StatementImportRequest.asMatchOnly]).
+final class StatementChecksFailed implements Exception {
+  const StatementChecksFailed(this.check);
+  final StatementCheck check;
+
+  @override
+  String toString() => 'StatementChecksFailed($check)';
 }
 
 /// A file read and checked with a confirmed mapping, before its rows are
@@ -156,7 +225,24 @@ final class ReadStatement {
     required this.checks,
     required this.order,
     required this.period,
+    required this.dateColumn,
   });
+
+  /// Which date dates the rows, from the mapping (R4, F4e review M4): the
+  /// date column the header calls a value date makes it `value`.
+  final StatementDateColumn dateColumn;
+
+  /// The checks as the owner sees them before staging.
+  StatementCheck get check => StatementCheck(
+    mode: importMode,
+    rows: table.rows.length,
+    issues: table.issues.length,
+    continuity: checks.continuity.passed ? 1 : (checks.continuity.failed ? -1 : 0),
+    totals: checks.totals == null ? 0 : (checks.totals!.passed ? 1 : (checks.totals!.failed ? -1 : 0)),
+    shapeProblems: checks.shape.problems.length,
+    directionUnconfirmed: checks.directionUnconfirmed,
+    firstBadLine: checks.continuity.firstBadLine,
+  );
 
   /// The file shape's signature (`formatSignature`): header cells and kind.
   final String signature;
@@ -183,6 +269,9 @@ final class ReadStatement {
     'totals': checks.totals == null ? 0 : (checks.totals!.passed ? 1 : (checks.totals!.failed ? -1 : 0)),
     'shapeProblems': checks.shape.problems.length,
     'directionUnconfirmed': checks.directionUnconfirmed,
+    // Read by storage (`StatementImportRecord.checksFailed`): "Add all"
+    // says the directions are unchecked.
+    'failed': check.failed,
   });
 }
 
@@ -192,8 +281,7 @@ final class ReadStatement {
 ReadStatement readForImport(StatementImportRequest r, {required DateTime today, Region? region}) {
   if (r.institutionId.trim().isEmpty) throw const StatementReadFailed('institutionRequired');
   if (r.accountMask.trim().isEmpty) throw const StatementReadFailed('accountRequired');
-  final file = _read(r.bytes, password: r.password, sheet: r.sheet);
-  final grid = file.grid;
+  final grid = r.grid ?? _read(r.bytes!, password: r.password, sheet: r.sheet).grid;
   if (r.headerRow < 0 || r.headerRow >= grid.length) throw const StatementReadFailed('badHeaderRow');
   final StatementMapping mapping;
   try {
@@ -209,6 +297,12 @@ ReadStatement readForImport(StatementImportRequest r, {required DateTime today, 
   }
   final checks = checkStatement(table, mapping: mapping, today: Day(today.year, today.month, today.day));
   final days = [for (final x in table.rows) x.day]..sort();
+  // R4: the column mapped as the date, read by the header's own words.
+  final dateCol = mapping.columnOf(ColumnRole.date);
+  final named = suggestRoles(grid.rows[r.headerRow], region: region);
+  final dateColumn = dateCol != null && dateCol < named.length && named[dateCol] == ColumnRole.valueDate
+      ? StatementDateColumn.value
+      : StatementDateColumn.transaction;
   return ReadStatement(
     signature: formatSignature(grid.kind, grid.rows[r.headerRow]),
     kind: grid.kind,
@@ -217,6 +311,7 @@ ReadStatement readForImport(StatementImportRequest r, {required DateTime today, 
     checks: checks,
     order: checks.continuity.order,
     period: days.isEmpty ? null : (days.first, days.last),
+    dateColumn: dateColumn,
   );
 }
 

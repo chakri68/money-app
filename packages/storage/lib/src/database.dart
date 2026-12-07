@@ -486,8 +486,13 @@ class StatementImports extends Table {
   IntColumn get openingMinor => integer().nullable()();
   IntColumn get closingMinor => integer().nullable()();
 
-  /// `staged`, `deciding`, `done`, `undoing`, `undone`.
+  /// `staged`, `deciding`, `done`, `undoing`, `undone`, or `failed` (its
+  /// decide kept failing on an unexpected error: it holds no lane, Undo
+  /// still works; F4e review I2).
   TextColumn get state => text()();
+
+  /// How many decide runs in a row failed on an unexpected error.
+  IntColumn get failures => integer().withDefault(const Constant(0))();
 
   /// The next position the job decides (import or undo).
   IntColumn get cursor => integer().withDefault(const Constant(0))();

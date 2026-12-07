@@ -356,8 +356,11 @@ class CaptureApi {
 
   /// A picked statement's bytes (at most 20 MB: `BAD_ARGS` `too large`;
   /// unreadable: `gone`). Read once, never copied to storage.
-  Future<Uint8List> statementRead(String uri) async =>
-      (await _statements.invokeMethod<Uint8List>('statementRead', {'uri': uri})) ??
+  ///
+  /// [size] (from the pick, when the provider gave it) sizes Kotlin's
+  /// buffer once. The uri is like the name: never in a route, KV or a log.
+  Future<Uint8List> statementRead(String uri, {int? size}) async =>
+      (await _statements.invokeMethod<Uint8List>('statementRead', {'uri': uri, 'size': ?size})) ??
       (throw PlatformException(code: 'BAD_ARGS', message: 'gone'));
 
   Future<({String uri, String mime})?> receiptPick(String source) async {

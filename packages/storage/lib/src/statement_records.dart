@@ -20,7 +20,20 @@ enum StatementImportMode {
 }
 
 /// Where an import is (plan §7).
-enum StatementImportState { staged, deciding, done, undoing, undone }
+enum StatementImportState {
+  staged,
+  deciding,
+  done,
+  undoing,
+  undone,
+
+  /// Its decide failed [maxImportFailures] times on an unexpected error:
+  /// it holds no lane and is not resumed; Undo still works (F4e review I2).
+  failed,
+}
+
+/// Decide runs in a row an import may fail before it is [StatementImportState.failed].
+const maxImportFailures = 3;
 
 /// A saved statement format: one file shape of one account (F4c R1: the
 /// institution and the last 4 are fixed per format, so every import of it
@@ -178,6 +191,9 @@ final class StatementImportRecord {
 
   /// The result, once done.
   final StatementCounts? counts;
+
+  /// Decide runs in a row that failed on an unexpected error.
+  final int failures;
   final DateTime createdAt;
   final DateTime? finishedAt;
   final DateTime? undoneAt;
@@ -197,10 +213,23 @@ final class StatementImportRecord {
     required this.state,
     required this.cursor,
     this.counts,
+    this.failures = 0,
     required this.createdAt,
     this.finishedAt,
     this.undoneAt,
   });
+
+  /// A check that ran failed (continuity, totals or the shape), so the owner
+  /// chose match-only and the rows' directions are unchecked: "Add all"
+  /// must say so (F4e review I1). From the saved checks' `failed` flag.
+  bool get checksFailed {
+    try {
+      final j = jsonDecode(checksJson);
+      return j is Map && j['failed'] == true;
+    } on FormatException {
+      return false;
+    }
+  }
 
   @override
   String toString() => 'StatementImportRecord($id, ${state.name}, $cursor/$rows)';

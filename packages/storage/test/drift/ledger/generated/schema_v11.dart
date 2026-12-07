@@ -1922,6 +1922,15 @@ class StatementImports extends Table with TableInfo {
     requiredDuringInsert: true,
     $customConstraints: 'NOT NULL',
   );
+  late final GeneratedColumn<int> failures = GeneratedColumn<int>(
+    'failures',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    $customConstraints: 'NOT NULL DEFAULT 0',
+    defaultValue: const CustomExpression('0'),
+  );
   late final GeneratedColumn<int> cursor = GeneratedColumn<int>(
     'cursor',
     aliasedName,
@@ -1977,6 +1986,7 @@ class StatementImports extends Table with TableInfo {
     openingMinor,
     closingMinor,
     state,
+    failures,
     cursor,
     counts,
     createdAt,

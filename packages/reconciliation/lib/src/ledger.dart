@@ -200,7 +200,9 @@ final class MemoryLedger implements LedgerView {
   /// message leaves a transaction (a [Detach]), the rows still on it (a
   /// match-only row left alone is unlinked and goes to review: D3, review
   /// I4); and when a transaction is voided, the rows waiting in review with
-  /// it as a candidate (as the store does for hand entries and rows). The
+  /// it as a candidate (as the store does for hand entries and rows); and
+  /// when a payment posts or gains evidence, the rows waiting in review
+  /// with its amount and direction within 3 days (F4d review C1). The
   /// store (`LedgerStore`) keeps it on in its working set and also
   /// re-decides those rows from their own observation rows, so each row's
   /// stored decision is written.
@@ -291,8 +293,48 @@ final class MemoryLedger implements LedgerView {
           if (_txns[id]?.state == TxnState.void_) id,
       };
       if (voided.isNotEmpty) _redecideRowReviews(voided);
+      if (_finalOf(d) is NewTxn || _finalOf(d) is Attach) _redecideNearbyRowReviews(messageId, o);
     }
     return d;
+  }
+
+  static Decision _finalOf(Decision d) => d is Detach ? _finalOf(d.next) : d;
+
+  /// Statement rows waiting in review with [o]'s amount and direction, at
+  /// most [statementWindowDays] calendar days from it, decided again: a
+  /// payment just posted or gained evidence there may be theirs (F4d review
+  /// C1: a late SMS, or a checked import of the same movement, must not
+  /// leave a stale "add it?" question that would post it twice).
+  void _redecideNearbyRowReviews(String except, Observation o) {
+    final amount = o.amountMinor;
+    final at = o.occurredAt;
+    if (amount == null || at == null) return;
+    final waiting = [
+      for (final id in _reviews.keys)
+        if (id != except && id.startsWith(statementMessagePrefix))
+          if (_rowReadings[id]?.reading case final r?)
+            if (r.amountMinor == amount &&
+                r.direction == o.direction &&
+                r.occurredAt != null &&
+                _calendarDays(at, r.occurredAt!) <= statementWindowDays)
+              id,
+    ];
+    // Oldest first, then by id, as the store does.
+    waiting.sort((a, b) {
+      final c = _rowReadings[a]!.reading.occurredAt!.compareTo(_rowReadings[b]!.reading.occurredAt!);
+      return c != 0 ? c : a.compareTo(b);
+    });
+    for (final id in waiting) {
+      final kept = _rowReadings[id];
+      if (kept == null || !_reviews.containsKey(id)) continue;
+      _record(id, kept.reading, kept.reader);
+    }
+  }
+
+  static int _calendarDays(DateTime a, DateTime b) {
+    final x = a.toLocal();
+    final y = b.toLocal();
+    return DateTime.utc(x.year, x.month, x.day).difference(DateTime.utc(y.year, y.month, y.day)).inDays.abs();
   }
 
   /// Statement rows waiting in review with a candidate in [voided], decided
@@ -301,7 +343,7 @@ final class MemoryLedger implements LedgerView {
     final waiting = [
       for (final MapEntry(:key, :value) in _reviews.entries)
         if (key.startsWith(statementMessagePrefix) && value.candidateTxnIds.any(voided.contains)) key,
-    ];
+    ]..sort();
     for (final id in waiting) {
       final kept = _rowReadings[id];
       if (kept == null || !_reviews.containsKey(id)) continue;
@@ -312,7 +354,8 @@ final class MemoryLedger implements LedgerView {
   /// Statement rows still live on [txnId], other than [except], decided
   /// again from their own stored reading and reader.
   void _redecideRowsOn(String txnId, String except) {
-    for (final e in liveEvidenceOf(txnId).toList()) {
+    // In message id order, as the store does.
+    for (final e in liveEvidenceOf(txnId).toList()..sort((a, b) => a.messageId.compareTo(b.messageId))) {
       if (e.messageId == except || e.source != MessageSource.statement) continue;
       // Still linked there (an earlier re-decide may have moved it).
       if (liveEvidenceFor(e.messageId)?.txnId != txnId) continue;

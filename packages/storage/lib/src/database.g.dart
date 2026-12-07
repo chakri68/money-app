@@ -11344,6 +11344,14 @@ abstract class _$LedgerDatabase extends GeneratedDatabase {
   late final $StatementRowImportsTable statementRowImports =
       $StatementRowImportsTable(this);
   late final $AccountLinksTable accountLinks = $AccountLinksTable(this);
+  late final Index observationsTxn = Index(
+    'observations_txn',
+    'CREATE INDEX observations_txn ON observations (txn_id)',
+  );
+  late final Index observationsReview = Index(
+    'observations_review',
+    'CREATE INDEX observations_review ON observations (amount_minor, occurred_at) WHERE decision = \'review\'',
+  );
   late final Index evidenceMessage = Index(
     'evidence_message',
     'CREATE INDEX evidence_message ON evidence (message_id)',
@@ -11425,6 +11433,8 @@ abstract class _$LedgerDatabase extends GeneratedDatabase {
     statementRows,
     statementRowImports,
     accountLinks,
+    observationsTxn,
+    observationsReview,
     evidenceMessage,
     evidenceTxn,
     evidenceReference,

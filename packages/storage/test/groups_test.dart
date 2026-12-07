@@ -19,6 +19,8 @@ const v8Splits =
 
 /// Takes a current ledger file back to schema 10 (before statements, F4d).
 void undoSchema11(Database raw) {
+  raw.execute('DROP INDEX IF EXISTS observations_review');
+  raw.execute('DROP INDEX IF EXISTS observations_txn');
   raw.execute('DROP TABLE IF EXISTS account_links');
   raw.execute('DROP INDEX IF EXISTS statement_row_imports_import');
   raw.execute('DROP TABLE IF EXISTS statement_row_imports');

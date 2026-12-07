@@ -61,8 +61,35 @@ extension StatementStore on LedgerStore {
         updatedAt: Value(now),
       ),
     );
+    // The owner changed the account's type on its format: their word, so
+    // the account's type follows (F4d review M2), whatever it was.
+    if (had.accountType != accountType.name) {
+      await _forceAccountType(accountIdFor(inst, mask), inst, mask, accountType);
+    }
     return (await statementFormat(had.id))!;
   });
+
+  /// The owner corrects account [accountId]'s type (F4d review M2: the
+  /// type set from an import or a card bill is never changed otherwise).
+  /// Then the messages waiting as "recorded on another account?" are
+  /// decided again (whether two accounts may be one depends on their
+  /// types). Throws [ArgumentError] for `unknown`, [StateError] for an
+  /// account the ledger does not have.
+  Future<void> setAccountType(String accountId, AccountType type) async {
+    if (type == AccountType.unknown) throw ArgumentError.value(type, 'type');
+    await _db.transaction(() async {
+      await _writeLock();
+      final a = await (_db.select(_db.accounts)..where((x) => x.id.equals(accountId))).getSingleOrNull();
+      if (a == null) throw StateError('no such account');
+      await _forceAccountType(accountId, a.institutionId, a.mask ?? '', type);
+    });
+    await _rerecordReviews(reviewOtherAccount);
+  }
+
+  Future<void> _forceAccountType(String id, String? institutionId, String mask, AccountType type) async {
+    await _setAccountType(id, institutionId, mask, type);
+    await (_db.update(_db.accounts)..where((a) => a.id.equals(id))).write(AccountsCompanion(type: Value(type.name)));
+  }
 
   Future<StatementFormatRecord?> statementFormat(int id) async {
     final r = await (_db.select(_db.statementFormats)..where((f) => f.id.equals(id))).getSingleOrNull();
@@ -224,6 +251,10 @@ extension StatementStore on LedgerStore {
   /// (resumable: a row recorded again is a `Skip`), saving the cursor after
   /// each. When the last is decided, the import is `done` with its counts.
   /// An import being undone or undone is left alone.
+  ///
+  /// Imports and undos run in one lane (F4d review M1): while another
+  /// import is deciding or undoing, this throws [StatementLaneBusy] and
+  /// changes nothing. [unfinishedImports] lists what to resume.
   Future<StatementProgress> decideImportRows(int importId, {int max = 100}) async {
     final imp = await statementImport(importId);
     if (imp == null) throw StateError('no such import');
@@ -231,7 +262,7 @@ extension StatementStore on LedgerStore {
       return (done: imp.cursor, total: imp.rows);
     }
     if (imp.state == StatementImportState.done) return (done: imp.rows, total: imp.rows);
-    await _setImport(importId, state: StatementImportState.deciding);
+    await _claimLane(importId, StatementImportState.deciding);
     var cursor = imp.cursor;
     for (final (m, o) in await importRows(importId, from: cursor, limit: max)) {
       await record(m, o);
@@ -292,24 +323,58 @@ extension StatementStore on LedgerStore {
   // --- Undo (a revision, plan D11) ---------------------------------------------
 
   /// Starts undoing import [importId]: its state is `undoing` and its cursor
-  /// starts again; [undoImportRows] then withdraws its rows.
+  /// starts again; [undoImportRows] then withdraws its rows. In the one
+  /// lane with imports: [StatementLaneBusy] while another import is
+  /// deciding or undoing.
   Future<void> beginUndo(int importId) async {
     final imp = await statementImport(importId);
     if (imp == null) throw StateError('no such import');
     if (imp.state == StatementImportState.undone || imp.state == StatementImportState.undoing) return;
-    await _setImport(importId, state: StatementImportState.undoing, cursor: 0);
+    await _claimLane(importId, StatementImportState.undoing, cursor: 0);
   }
 
+  /// Imports not finished (staged, deciding, undoing), oldest first: what
+  /// the job resumes, also after a restore (the job's own run record is
+  /// device-only KV and does not travel; F4d review M4).
+  Future<List<StatementImportRecord>> unfinishedImports() async => [
+    for (final r
+        in await (_db.select(_db.statementImports)
+              ..where((i) => i.state.isIn([for (final s in ['staged', 'deciding', 'undoing']) s]))
+              ..orderBy([(i) => OrderingTerm(expression: i.id)]))
+            .get())
+      _import(r),
+  ];
+
+  /// Moves import [importId] to [state] unless another import is deciding
+  /// or undoing ([StatementLaneBusy]); one write, so two engines cannot
+  /// both claim the lane.
+  Future<void> _claimLane(int importId, StatementImportState state, {int? cursor}) => _db.transaction(() async {
+    await _writeLock();
+    final other =
+        await (_db.select(_db.statementImports)
+              ..where((i) => i.state.isIn(const ['deciding', 'undoing']) & i.id.equals(importId).not())
+              ..limit(1))
+            .getSingleOrNull();
+    if (other != null) throw StatementLaneBusy(other.id);
+    await _setImport(importId, state: state, cursor: cursor);
+  });
+
   /// The rows of import [importId] that no other live import (not undoing
-  /// or undone) has, in order: the ones its undo withdraws.
-  Future<List<String>> rowsOnlyIn(int importId) async {
+  /// or undone) has, in order: the ones its undo withdraws. [from] and
+  /// [limit] bound the positions looked at (one batch of an undo).
+  Future<List<String>> rowsOnlyIn(int importId, {int from = 0, int? limit}) async {
     final rows = await _db
         .customSelect(
           'SELECT ri.message_id FROM statement_row_imports ri WHERE ri.import_id = ?1 '
+          'AND ri.position >= ?2 AND ri.position < ?3 '
           'AND NOT EXISTS (SELECT 1 FROM statement_row_imports o JOIN statement_imports i ON i.id = o.import_id '
           "WHERE o.message_id = ri.message_id AND o.import_id <> ?1 AND i.state NOT IN ('undoing', 'undone')) "
           'ORDER BY ri.position',
-          variables: [Variable.withInt(importId)],
+          variables: [
+            Variable.withInt(importId),
+            Variable.withInt(from),
+            Variable.withInt(limit == null ? 1 << 62 : from + limit),
+          ],
           readsFrom: {_db.statementRowImports, _db.statementImports},
         )
         .get();
@@ -327,12 +392,15 @@ extension StatementStore on LedgerStore {
     if (imp == null) throw StateError('no such import');
     if (imp.state == StatementImportState.undone) return (done: imp.rows, total: imp.rows);
     if (imp.state != StatementImportState.undoing) throw StateError('the import is not being undone');
-    final only = (await rowsOnlyIn(importId)).toSet();
+    final only = (await rowsOnlyIn(importId, from: imp.cursor, limit: max)).toSet();
     var cursor = imp.cursor;
     for (final (m, o) in await importRows(importId, from: cursor, limit: max)) {
       if (only.contains(m.id)) {
-        final stored = (await observation(m.id))?.observation ?? o;
-        await record(m, withdrawnStatementReading(stored));
+        // Any of the row's readings will do: a withdrawn reading moves no
+        // money and always replaces the kept one.
+        await record(m, withdrawnStatementReading(o));
+      } else {
+        await _yieldTrust(m, importId, o.parser);
       }
       cursor++;
       await _setImport(importId, cursor: cursor);
@@ -341,6 +409,34 @@ extension StatementStore on LedgerStore {
       await _setImport(importId, state: StatementImportState.undone, undoneAt: _clock());
     }
     return (done: cursor, total: imp.rows);
+  }
+
+  /// A row import [importId] (reader [reader]) shares with live imports:
+  /// when its kept reading is this import's and no live import reads it so,
+  /// it takes a live import's reading (F4d review I1: the undone import's
+  /// trust goes with it). A checked one replaces it directly; a match-only
+  /// one only after the kept reading is withdrawn (R6 would keep the
+  /// checked one), so the row then attaches or waits, never posts alone.
+  Future<void> _yieldTrust(SourceMessage m, int importId, String reader) async {
+    final stored = await observation(m.id);
+    if (stored == null || stored.reader != reader) return;
+    final live = [
+      for (final r
+          in await _db
+              .customSelect(
+                'SELECT ri.reading FROM statement_row_imports ri JOIN statement_imports i ON i.id = ri.import_id '
+                "WHERE ri.message_id = ?1 AND ri.import_id <> ?2 AND i.state NOT IN ('undoing', 'undone') "
+                'ORDER BY ri.import_id',
+                variables: [Variable.withString(m.id), Variable.withInt(importId)],
+                readsFrom: {_db.statementRowImports, _db.statementImports},
+              )
+              .get())
+        Observation.fromJson(jsonDecode(r.read<String>('reading')) as Map<String, Object?>),
+    ];
+    if (live.isEmpty || live.any((x) => x.parser == reader)) return;
+    final best = live.firstWhere((x) => isCheckedStatementReader(x.parser), orElse: () => live.first);
+    if (!isCheckedStatementReader(best.parser)) await record(m, withdrawnStatementReading(stored.observation));
+    await record(m, best);
   }
 
   // --- Rows, reviews and links -------------------------------------------------
@@ -394,6 +490,17 @@ extension StatementStore on LedgerStore {
     if (link.alias == link.account) throw ArgumentError('an account is not linked to itself');
     await _db.transaction(() async {
       await _writeLock();
+      // As `proposedAccountLink`: never two accounts whose known types
+      // differ (a credit card is no card on a bank account; F4d review M3).
+      final types = {
+        for (final a in await (_db.select(
+          _db.accounts,
+        )..where((a) => a.id.isIn([link.alias, link.account]))).get())
+          a.id: AccountType.values.byName(a.type),
+      };
+      if (typesDiffer(types[link.alias], types[link.account])) {
+        throw ArgumentError('accounts of different types are not one account');
+      }
       await _db
           .into(_db.accountLinks)
           .insertOnConflictUpdate(
@@ -405,9 +512,14 @@ extension StatementStore on LedgerStore {
             ),
           );
     });
+    await _rerecordReviews(reviewOtherAccount);
+  }
+
+  /// Every message waiting in Review for [reason], decided again.
+  Future<void> _rerecordReviews(String reason) async {
     for (final r in await (_db.select(
       _db.observations,
-    )..where((o) => o.decision.equals('review') & o.reason.equals(reviewOtherAccount))).get()) {
+    )..where((o) => o.decision.equals('review') & o.reason.equals(reason))).get()) {
       await _rerecord(r.messageId);
     }
   }

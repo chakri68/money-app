@@ -1,6 +1,7 @@
 // F4d statement storage: formats, imports, rows, undo, "Add all", links,
 // account types, parity with MemoryLedger. All rows, narrations, accounts
 // and amounts here are synthetic test data.
+import 'dart:io';
 import 'dart:math';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
@@ -8,6 +9,7 @@ import 'package:drift/native.dart';
 import 'package:money_ingestion/money_ingestion.dart';
 import 'package:money_reconciliation/money_reconciliation.dart';
 import 'package:money_storage/money_storage.dart';
+import 'package:sqlite3/sqlite3.dart' show sqlite3;
 import 'package:test/test.dart' hide Skip;
 
 import 'ledger_store_test.dart' show fixedClock;
@@ -311,13 +313,37 @@ void main() {
       expect((await store.observation('stmt:m1'))!.txnId, (await store.observation('stmt:k1'))!.txnId);
     });
 
-    test('the reconcile pass re-decides statement reviews: a late SMS takes its row', () async {
+    test('a late SMS takes the row waiting "add it?" at once (C1)', () async {
       final f = await saveFormat(store);
       await importAll(store, f, [rowOf(f, 'm', day: 5, mode: StatementImportMode.matchOnly)], mode: StatementImportMode.matchOnly);
-      await recSms(store, 'sms:1', DateTime(2026, 12, 5, 9), smsReading());
       expect((await store.observation('stmt:m'))!.decision, 'review');
-      expect(await store.redecideStatementReviews(), 1);
+      await recSms(store, 'sms:1', DateTime(2026, 12, 6, 9), smsReading());
       expect((await store.observation('stmt:m'))!.txnId, (await store.observation('sms:1'))!.txnId);
+      expect(await store.redecideStatementReviews(), 0);
+    });
+
+    test('the reconcile pass re-decides a stale statement review (left by an older build)', () async {
+      final dir = Directory.systemTemp.createTempSync('stale_review');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/l.db');
+      var s = LedgerStore.open(NativeDatabase(file), clock: () => fixedClock);
+      final f = await saveFormat(s);
+      await importAll(s, f, [rowOf(f, 'm', day: 5, mode: StatementImportMode.matchOnly)], mode: StatementImportMode.matchOnly);
+      await recSms(s, 'sms:1', DateTime(2026, 12, 6, 9), smsReading());
+      await s.close();
+      // As an older build left it: the row waiting, unlinked, beside the SMS payment.
+      final raw = sqlite3.open(file.path);
+      raw.execute("DELETE FROM evidence WHERE message_id = 'stmt:m'");
+      raw.execute(
+        "UPDATE observations SET decision = 'review', txn_id = NULL, reason = ?, candidates = '[]' "
+        "WHERE message_id = 'stmt:m'",
+        [reviewNotOnAnyMessage],
+      );
+      raw.close();
+      s = LedgerStore.open(NativeDatabase(file), clock: () => fixedClock);
+      expect(await s.redecideStatementReviews(), 1);
+      expect((await s.observation('stmt:m'))!.txnId, (await s.observation('sms:1'))!.txnId);
+      await s.close();
     });
   });
 
@@ -401,27 +427,169 @@ void main() {
     });
   });
 
-  test('parity with MemoryLedger: random arrival orders of SMS, rows, Not a payment and undo', () async {
+  group('F4d fix wave', () {
+    test('C1 S2: a match-only row, then a checked import of it: "It\'s a payment" says already recorded', () async {
+      final f = await saveFormat(store);
+      await importAll(store, f, [rowOf(f, 'm', day: 5, mode: StatementImportMode.matchOnly)], mode: StatementImportMode.matchOnly);
+      // A balance-less row waits; the checked export (other key) posts it.
+      final g = await saveFormat(store, signature: 'shape-2');
+      await importAll(store, g, [rowOf(g, 'k', day: 5)]);
+      expect(await store.posted(), hasLength(1));
+      // The stale question was decided again when the payment posted.
+      expect((await store.observation('stmt:m'))!.txnId, (await store.observation('stmt:k'))!.txnId);
+      await expectLater(
+        store.settle('stmt:m', const ItsPayment()),
+        throwsA(isA<StatementRowNotWaiting>().having((e) => e.txnId, 'txnId', isNotNull)),
+      );
+      expect(await store.posted(), hasLength(1));
+    });
+
+    test('C1 S3: the settle guard re-decides a stale review first and refuses', () async {
+      final dir = Directory.systemTemp.createTempSync('settle_guard');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/l.db');
+      var s = LedgerStore.open(NativeDatabase(file), clock: () => fixedClock);
+      final f = await saveFormat(s);
+      await importAll(s, f, [rowOf(f, 'm', day: 5, mode: StatementImportMode.matchOnly)], mode: StatementImportMode.matchOnly);
+      await recSms(s, 'sms:1', DateTime(2026, 12, 5, 9), smsReading());
+      await s.close();
+      // A review left stale (an older build, or a write cut short).
+      final raw = sqlite3.open(file.path);
+      raw.execute("DELETE FROM evidence WHERE message_id = 'stmt:m'");
+      raw.execute(
+        "UPDATE observations SET decision = 'review', txn_id = NULL, reason = ?, candidates = '[]' "
+        "WHERE message_id = 'stmt:m'",
+        [reviewNotOnAnyMessage],
+      );
+      raw.close();
+      s = LedgerStore.open(NativeDatabase(file), clock: () => fixedClock);
+      await expectLater(s.settle('stmt:m', const ItsPayment()), throwsA(isA<StatementRowNotWaiting>()));
+      expect(await s.posted(), hasLength(1), reason: 'never posted twice');
+      expect((await s.observation('stmt:m'))!.txnId, (await s.observation('sms:1'))!.txnId);
+      expect(await s.userDecision('stmt:m'), isNull);
+      await s.close();
+    });
+
+    test('C1: a row still waiting is settled as before; Same as on a D6e question too', () async {
+      final f = await saveFormat(store);
+      await importAll(store, f, [rowOf(f, 'm', day: 5, mode: StatementImportMode.matchOnly)], mode: StatementImportMode.matchOnly);
+      expect(await store.settle('stmt:m', const ItsPayment()), const NewTxn());
+      await recSms(store, 'sms:1', DateTime(2026, 12, 9, 19), smsReading(account: '1111', amount: 600));
+      await importAll(store, f, [rowOf(f, 'b', day: 9, amount: 600)]);
+      final card = (await store.observation('sms:1'))!.txnId!;
+      expect(await store.settle('stmt:b', SameAs(card)), Attach(card));
+    });
+
+    test('I1 S8: undoing a checked import leaves a shared row match-only: it waits, it does not post', () async {
+      final f = await saveFormat(store);
+      final a = await importAll(store, f, [rowOf(f, 'r', day: 5), rowOf(f, 's', day: 6, amount: 900)]);
+      await recSms(store, 'sms:1', DateTime(2026, 12, 6, 9), smsReading(amount: 900));
+      final b = await importAll(store, f, [
+        rowOf(f, 'r', day: 5, mode: StatementImportMode.matchOnly),
+        rowOf(f, 's', day: 6, amount: 900, mode: StatementImportMode.matchOnly),
+      ], mode: StatementImportMode.matchOnly);
+      expect((await store.observation('stmt:r'))!.reader, 'statement:${f.id}', reason: 'R6 while A stands');
+      await store.beginUndo(a);
+      await store.undoImportRows(a);
+      final r = (await store.observation('stmt:r'))!;
+      expect((r.reader, r.decision, r.reason), ('statement-unchecked:${f.id}', 'review', reviewNotOnAnyMessage));
+      final s2 = (await store.observation('stmt:s'))!;
+      expect(s2.txnId, (await store.observation('sms:1'))!.txnId, reason: 'still on its SMS payment');
+      expect([for (final t in await store.posted()) (t.amountMinor, t.verified)], [(900, true)]);
+      expect((await store.statementImport(b))!.state, StatementImportState.done);
+      expect((await store.statementRow('stmt:r'))!.importIds, [a, b], reason: 'a revision, not a delete');
+    });
+
+    test('I1: a row a live checked import also has stays checked', () async {
+      final f = await saveFormat(store);
+      final g = await saveFormat(store, signature: 'shape-2');
+      final a = await importAll(store, f, [rowOf(f, 'r', day: 5)]);
+      await importAll(store, g, [rowOf(g, 'r', day: 5)]);
+      await store.beginUndo(a);
+      await store.undoImportRows(a);
+      expect((await store.posted()).single.verified, isTrue);
+    });
+
+    test('one lane: an import and an undo never run at once; unfinished imports are listed', () async {
+      final f = await saveFormat(store);
+      final done = await importAll(store, f, [rowOf(f, 'a', day: 5)]);
+      final next = await store.stageImport(
+        formatId: f.id,
+        mode: StatementImportMode.checked,
+        fileKind: 'csv',
+        rows: [rowOf(f, 'b', day: 6, amount: 1), rowOf(f, 'c', day: 7, amount: 2)],
+      );
+      expect([for (final i in await store.unfinishedImports()) i.id], [next]);
+      expect(await store.decideImportRows(next, max: 1), (done: 1, total: 2));
+      await expectLater(store.beginUndo(done), throwsA(isA<StatementLaneBusy>()));
+      expect((await store.statementImport(done))!.state, StatementImportState.done);
+      expect(await store.decideImportRows(next), (done: 2, total: 2));
+      await store.beginUndo(done);
+      final third = await store.stageImport(
+        formatId: f.id,
+        mode: StatementImportMode.checked,
+        fileKind: 'csv',
+        rows: [rowOf(f, 'd', day: 8, amount: 3)],
+      );
+      await expectLater(store.decideImportRows(third), throwsA(isA<StatementLaneBusy>()));
+      expect([for (final i in await store.unfinishedImports()) (i.id, i.state)], [
+        (done, StatementImportState.undoing),
+        (third, StatementImportState.staged),
+      ]);
+      await store.undoImportRows(done);
+      expect(await store.decideImportRows(third), (done: 1, total: 1));
+      expect(await store.unfinishedImports(), isEmpty);
+    });
+
+    test('the owner corrects an account\'s type; a format\'s new type is the owner\'s word', () async {
+      final f = await saveFormat(store, type: AccountType.card);
+      await importAll(store, f, [rowOf(f, 'a', day: 5, amount: 77)]);
+      Future<AccountType> type() async => (await store.accounts()).singleWhere((a) => a.id == f.accountId).type;
+      expect(await type(), AccountType.card);
+      await store.setAccountType(f.accountId, AccountType.bank);
+      expect(await type(), AccountType.bank);
+      await saveFormat(store, type: AccountType.wallet);
+      expect(await type(), AccountType.wallet);
+      expect(() => store.setAccountType(f.accountId, AccountType.unknown), throwsArgumentError);
+      expect(() => store.setAccountType('acct:acme:0000', AccountType.bank), throwsStateError);
+    });
+
+    test('a link between accounts whose known types differ is refused', () async {
+      await recSms(
+        store,
+        'sms:0',
+        DateTime(2026, 11, 1, 9),
+        smsReading(account: '2391', bill: CardBill(card: '2391', totalMinor: 1000, dueOn: DateTime(2026, 11, 20))),
+      );
+      final f = await saveFormat(store);
+      await importAll(store, f, [rowOf(f, 'a', day: 5, amount: 5)]);
+      expect(
+        () => store.addAccountLink((alias: accountIdFor(bank, '2391'), account: f.accountId)),
+        throwsArgumentError,
+      );
+      expect(await store.accountLinks(), isEmpty);
+    });
+  });
+
+  test('parity with MemoryLedger: repeated amounts, two formats, card SMS, settles, Not a payment, undo', () async {
     final r = Random(5);
-    for (var round = 0; round < 60; round++) {
+    for (var round = 0; round < 150; round++) {
       final s = LedgerStore.open(NativeDatabase.memory(), clock: () => fixedClock);
       final mem = MemoryLedger(clock: () => fixedClock);
-      final f = await saveFormat(s);
+      // Two formats of one account (another file shape of it).
+      final formats = [await saveFormat(s), await saveFormat(s, signature: 'shape-2')];
       final ops = <Future<void> Function()>[];
       final memOps = <void Function()>[];
-      // A follow-up (Not a payment, a withdrawal) runs after its parent.
+      // A follow-up (Not a payment, a withdrawal, It's a payment) runs after its parent.
       final parent = <int, int>{};
-      final used = <int>{};
-      for (var k = 0; k < 6; k++) {
-        int amount;
-        do {
-          amount = (1 + r.nextInt(40)) * 100;
-        } while (!used.add(amount));
-        final day = 1 + r.nextInt(28);
-        final card = r.nextInt(4) == 0;
-        if (r.nextInt(4) != 0) {
+      // The last reading each row was recorded with in the reference.
+      final last = <String, Observation>{};
+      for (var k = 0; k < 8; k++) {
+        final amount = r.nextBool() ? 50000 : 70000;
+        final day = 1 + r.nextInt(5);
+        if (r.nextInt(3) != 0) {
           final at = DateTime(2026, 12, day, 8 + r.nextInt(12));
-          final o = smsReading(amount: amount, account: card ? '1111' : '2222');
+          final o = smsReading(amount: amount, account: r.nextInt(3) == 0 ? '1111' : '2222');
           final m = smsMessage('sms:$k', at);
           ops.add(() async => s.record(m, o));
           memOps.add(() => mem.record(m.id, o.withMessage(m), reader: o.parser));
@@ -431,15 +599,41 @@ void main() {
             memOps.add(() => mem.settle(m.id, const NotPayment(), o.withMessage(m), reader: o.parser));
           }
         }
+        final f = formats[r.nextInt(2)];
         final mode = r.nextBool() ? StatementImportMode.checked : StatementImportMode.matchOnly;
         final row = rowOf(f, 'k$k', day: day, amount: amount, mode: mode);
+        final id = row.message.id;
+        final rowAt = ops.length;
         ops.add(() async => s.record(row.message, row.reading));
-        memOps.add(() => mem.record(row.message.id, row.reading, reader: row.reading.parser));
+        memOps.add(() {
+          last[id] = row.reading;
+          mem.record(id, row.reading, reader: row.reading.parser);
+        });
         if (r.nextInt(5) == 0) {
           final w = withdrawnStatementReading(row.reading);
-          parent[ops.length] = ops.length - 1;
+          parent[ops.length] = rowAt;
           ops.add(() async => s.record(row.message, w));
-          memOps.add(() => mem.record(row.message.id, w, reader: w.parser));
+          memOps.add(() {
+            last[id] = w;
+            mem.record(id, w, reader: w.parser);
+          });
+        }
+        if (r.nextInt(4) == 0) {
+          // "It's a payment" through the store's guard; the reference does
+          // what the guard does: decide again, settle only if still waiting.
+          parent[ops.length] = rowAt;
+          ops.add(() async {
+            try {
+              await s.settle(id, const ItsPayment());
+            } on StatementRowNotWaiting {
+              // Already recorded.
+            }
+          });
+          memOps.add(() {
+            final o = last[id]!;
+            mem.record(id, o, reader: o.parser);
+            if (mem.reviews.containsKey(id)) mem.settle(id, const ItsPayment(), o, reader: o.parser);
+          });
         }
       }
       // One shuffled order applied to both (same operation, same position);
@@ -458,11 +652,15 @@ void main() {
       }
       final why = 'round $round';
       expect(
-        [for (final t in await s.posted()) (t.id, t.amountMinor, t.verified)],
-        [for (final t in mem.posted) (t.id, t.amountMinor, t.verified)],
+        [for (final t in await s.posted()) (t.id, t.amountMinor, t.verified, t.occurredAt.toUtc(), t.accountId)],
+        [for (final t in mem.posted) (t.id, t.amountMinor, t.verified, t.occurredAt.toUtc(), t.accountId)],
         reason: why,
       );
-      expect((await s.reviews()).keys.toSet(), mem.reviews.keys.toSet(), reason: why);
+      expect(
+        {for (final MapEntry(:key, :value) in (await s.reviews()).entries) key: (value.reason, value.candidateTxnIds.join(','))},
+        {for (final MapEntry(:key, :value) in mem.reviews.entries) key: (value.reason, value.candidateTxnIds.join(','))},
+        reason: why,
+      );
       for (final e in mem.evidence.where((e) => e.isLive)) {
         expect((await s.observation(e.messageId))!.txnId, e.txnId, reason: '$why ${e.messageId}');
       }

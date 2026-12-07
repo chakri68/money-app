@@ -255,3 +255,26 @@ DateTime? statementNoon(String day) {
   final t = DateTime(int.parse(m[1]!), int.parse(m[2]!), int.parse(m[3]!), 12);
   return statementDay(t) == day ? t : null;
 }
+
+/// The owner settled a statement row that no longer waits in Review: it was
+/// decided again first (a late SMS or another import recorded it), and is
+/// now [decision] (`attach`, `newTxn`, …) on [txnId]. Nothing was settled;
+/// the screen says "Already recorded".
+final class StatementRowNotWaiting implements Exception {
+  final String decision;
+  final String? txnId;
+  const StatementRowNotWaiting(this.decision, this.txnId);
+
+  @override
+  String toString() => 'StatementRowNotWaiting($decision)';
+}
+
+/// Another import is being decided or undone: imports and undos run one at
+/// a time, in one lane (F4d review M1). [importId] is the one running.
+final class StatementLaneBusy implements Exception {
+  final int importId;
+  const StatementLaneBusy(this.importId);
+
+  @override
+  String toString() => 'StatementLaneBusy($importId)';
+}

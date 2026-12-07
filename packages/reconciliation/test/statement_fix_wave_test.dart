@@ -182,7 +182,10 @@ void main() {
       final l = MemoryLedger();
       expect(recRow(l, row('mo', day: 5, checked: false)), const Review([], reviewNotOnAnyMessage));
       expect(recRow(l, row('ck', day: 5, format: 'f2')), const NewTxn());
-      expect(recRow(l, row('mo', day: 5, checked: false)), Attach(txnOf(l, 'stmt:ck')));
+      // The waiting row is decided again at once (F4d review C1).
+      expect(txnOf(l, 'stmt:mo'), txnOf(l, 'stmt:ck'));
+      expect(l.reviews, isEmpty);
+      expect(recRow(l, row('mo', day: 5, checked: false)), const Skip());
       expect(l.posted, hasLength(1));
     });
 
@@ -271,6 +274,18 @@ void main() {
       expect(statementReadingToKeep(stored: w, storedReader: w.parser, o: u, reader: u.parser).reading, same(u));
       expect(statementReadingToKeep(o: u, reader: u.parser).reading, same(u));
     });
+  });
+
+  test('F4d C1: a late SMS takes the row waiting "add it?" at once; a far or other amount does not', () {
+    final l = MemoryLedger();
+    final r = row('m', day: 5, checked: false);
+    expect(recRow(l, r), const Review([], reviewNotOnAnyMessage));
+    rec(l, 'sms:far', sms(at: DateTime(2026, 12, 9, 9)));
+    rec(l, 'sms:other', sms(at: DateTime(2026, 12, 5, 9), amount: 49900));
+    expect(l.reviews.keys, [r.id]);
+    rec(l, 'sms:1', sms(at: DateTime(2026, 12, 6, 9)));
+    expect(l.reviews, isEmpty);
+    expect(txnOf(l, r.id), txnOf(l, 'sms:1'));
   });
 
   test('I3: a match-only reading of a checked row changes nothing', () {

@@ -3494,6 +3494,8 @@ final class Schema11 extends i0.VersionedSchema {
     statementRows,
     statementRowImports,
     accountLinks,
+    observationsTxn,
+    observationsReview,
     evidenceMessage,
     evidenceTxn,
     evidenceReference,
@@ -3900,6 +3902,14 @@ final class Schema11 extends i0.VersionedSchema {
       attachedDatabase: database,
     ),
     alias: null,
+  );
+  final i1.Index observationsTxn = i1.Index(
+    'observations_txn',
+    'CREATE INDEX observations_txn ON observations (txn_id)',
+  );
+  final i1.Index observationsReview = i1.Index(
+    'observations_review',
+    'CREATE INDEX observations_review ON observations (amount_minor, occurred_at) WHERE decision = \'review\'',
   );
   final i1.Index evidenceMessage = i1.Index(
     'evidence_message',

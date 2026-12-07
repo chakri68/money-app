@@ -9,8 +9,14 @@ import 'database.steps.dart';
 part 'database.g.dart';
 
 /// The current reading of each message (one row per message id) and what the
-/// ledger did with it.
+/// ledger did with it. Since schema 11: indexed by transaction (the
+/// re-decides of rows a message left) and, partially, by review (the
+/// re-decides of waiting rows and hand entries).
 @DataClassName('ObservationRow')
+@TableIndex(name: 'observations_txn', columns: {#txnId})
+@TableIndex.sql(
+  "CREATE INDEX observations_review ON observations (amount_minor, occurred_at) WHERE decision = 'review'",
+)
 class Observations extends Table {
   TextColumn get messageId => text()();
   TextColumn get reader => text()();
@@ -601,7 +607,8 @@ class LedgerDatabase extends _$LedgerDatabase {
   /// (unique index `statement_formats_shape`), `statement_imports`,
   /// `statement_rows` (index `statement_rows_account_day`),
   /// `statement_row_imports` (index `statement_row_imports_import`) and
-  /// `account_links`: statement import (F4).
+  /// `account_links`: statement import (F4); indexes `observations_txn` and
+  /// `observations_review` (partial: reviews by amount and time).
   @override
   int get schemaVersion => ledgerSchemaVersion;
 
@@ -681,6 +688,8 @@ class LedgerDatabase extends _$LedgerDatabase {
         await m.create(schema.statementRowImports);
         await m.createIndex(_ifNotExists(schema.statementRowImportsImport));
         await m.create(schema.accountLinks);
+        await m.createIndex(_ifNotExists(schema.observationsTxn));
+        await m.createIndex(_ifNotExists(schema.observationsReview));
       },
     ),
   );

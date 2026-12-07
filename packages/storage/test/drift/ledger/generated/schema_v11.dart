@@ -2272,6 +2272,14 @@ class DatabaseAtV11 extends GeneratedDatabase {
     this,
   );
   late final AccountLinks accountLinks = AccountLinks(this);
+  late final Index observationsTxn = Index(
+    'observations_txn',
+    'CREATE INDEX observations_txn ON observations (txn_id)',
+  );
+  late final Index observationsReview = Index(
+    'observations_review',
+    'CREATE INDEX observations_review ON observations (amount_minor, occurred_at) WHERE decision = \'review\'',
+  );
   late final Index evidenceMessage = Index(
     'evidence_message',
     'CREATE INDEX evidence_message ON evidence (message_id)',
@@ -2353,6 +2361,8 @@ class DatabaseAtV11 extends GeneratedDatabase {
     statementRows,
     statementRowImports,
     accountLinks,
+    observationsTxn,
+    observationsReview,
     evidenceMessage,
     evidenceTxn,
     evidenceReference,

@@ -227,7 +227,9 @@ final class LedgerStore {
   Future<Decision> record(SourceMessage m, Observation reading) => _db.transaction(() async {
     var o = reading.withMessage(m);
     final now = _clock();
-    final stored = m.id.startsWith(statementMessagePrefix) ? await observation(m.id) : null;
+    // R6 matters only for a reading of money that moved (a withdrawn one
+    // always replaces the kept reading).
+    final stored = m.id.startsWith(statementMessagePrefix) && o.movesMoney ? await observation(m.id) : null;
     // A write first, so the transaction holds the write lock (waiting out
     // another engine's write with busy_timeout) before anything is read.
     await _db.into(_db.observations).insertOnConflictUpdate(_observationRow(m.id, o, now, decision: 'pending'));
@@ -265,7 +267,28 @@ final class LedgerStore {
   /// one database transaction. A link made under an earlier decision is
   /// dropped first (`MemoryLedger.settle`). Throws [StateError] when the
   /// message was never recorded (there is no reading to decide).
-  Future<Decision> settle(String messageId, UserDecision? decision) => _db.transaction(() async {
+  ///
+  /// A statement row the owner settles **It's a payment** or **Same as**
+  /// (with no earlier decision of theirs) is decided again first (F4d
+  /// review C1): a late SMS or another import may have recorded it since
+  /// the question was shown. If it no longer waits in Review, nothing is
+  /// settled and [StatementRowNotWaiting] says what it is now ("Already
+  /// recorded").
+  Future<Decision> settle(String messageId, UserDecision? decision) async {
+    if (messageId.startsWith(statementMessagePrefix) &&
+        (decision is ItsPayment || decision is SameAs) &&
+        await userDecision(messageId) == null) {
+      // A question shown from an older snapshot may be gone already.
+      if (await observation(messageId) != null) {
+        await StatementStore(this)._rerecord(messageId);
+        final now = (await observation(messageId))!;
+        if (now.decision != 'review') throw StatementRowNotWaiting(now.decision, now.txnId);
+      }
+    }
+    return _settle(messageId, decision);
+  }
+
+  Future<Decision> _settle(String messageId, UserDecision? decision) => _db.transaction(() async {
     final now = _clock();
     // A write first (the write lock), as in [record].
     final touched = await (_db.update(_db.observations)..where((r) => r.messageId.equals(messageId))).write(
@@ -370,11 +393,13 @@ final class LedgerStore {
       return 'txn:$n';
     }
 
-    // The reference behaviour: statement rows left on a payment a message
-    // left are re-decided in the working set too; the store then re-decides
-    // them from their observation rows ([_refreshRows]), which writes each
-    // row's own decision.
-    final mem = MemoryLedger(clock: _clock, newTxnId: newTxnId);
+    // The working set holds one message's user decision only, so it must not
+    // decide other messages: the store re-decides the rows a message left,
+    // rows waiting on a voided candidate and rows waiting near a payment
+    // itself ([_refreshLeft], [_refreshReviews], [_refreshNearbyRowReviews]),
+    // each with its own decision and observation row, as `MemoryLedger`
+    // does in one ledger (F4d review parity test).
+    final mem = MemoryLedger(clock: _clock, newTxnId: newTxnId, redecideRows: false);
     mem.load(
       txns: ws.txns.values,
       evidence: ws.evidence,
@@ -408,28 +433,77 @@ final class LedgerStore {
     if (mem.liveEvidenceFor(messageId)?.txnId case final live?) await _followMessage(messageId, live);
     if (voided.isNotEmpty) await _refreshReviews(voided, now);
     final left = {for (Decision x = d; x is Detach; x = x.next) x.txnId};
-    final detached = left.difference(voided);
-    if (detached.isNotEmpty) await _refreshManualLinks(messageId, detached, now);
-    // Statement rows the working set re-decided off a payment (voided or
-    // not): their own observation rows are decided again here.
-    if (left.isNotEmpty) await _refreshRows(messageId, left, now);
+    if (left.isNotEmpty) await _refreshLeft(messageId, left, left.difference(voided), now);
+    final last = _finalDecision(d);
+    if (last is NewTxn || last is Attach) await _refreshNearbyRowReviews(messageId, o, now);
     return d;
   }
 
-  /// Hand entries still on a transaction in [detached] (which [messageId]
-  /// just left) are decided again: no reconcile pass re-reads them, and an
-  /// entry the user put "Same as" that message's payment no longer matches
-  /// it (it goes to review rather than count the payment twice).
-  Future<void> _refreshManualLinks(String messageId, Set<String> detached, DateTime now) async {
+  /// Statement rows waiting in Review with [o]'s amount and direction, at
+  /// most [statementWindowDays] calendar days from it, decided again: a
+  /// payment just posted or joined there (an SMS, a hand entry, a row of
+  /// another import) may be theirs (F4d review C1; `MemoryLedger` does the
+  /// same). Rows are dated local noon, so the range is noon of the days 3
+  /// before and after; served by the partial index `observations_review`.
+  Future<void> _refreshNearbyRowReviews(String messageId, Observation o, DateTime now) async {
+    final amount = o.amountMinor;
+    final at = o.occurredAt?.toLocal();
+    final direction = o.direction;
+    if (amount == null || at == null || direction == null) return;
+    final from = DateTime(at.year, at.month, at.day - statementWindowDays, 12);
+    final to = DateTime(at.year, at.month, at.day + statementWindowDays, 12);
+    final rows = await _db
+        .customSelect(
+          "SELECT message_id FROM observations WHERE decision = 'review' AND amount_minor = ?1 "
+          "AND occurred_at BETWEEN ?2 AND ?3 AND message_id LIKE 'stmt:%' AND message_id <> ?4 "
+          'ORDER BY occurred_at, message_id',
+          variables: [
+            Variable.withInt(amount),
+            Variable.withInt(from.millisecondsSinceEpoch),
+            Variable.withInt(to.millisecondsSinceEpoch),
+            Variable.withString(messageId),
+          ],
+          readsFrom: {_db.observations},
+        )
+        .get();
+    for (final r in rows) {
+      final id = r.read<String>('message_id');
+      final row = await (_db.select(_db.observations)..where((x) => x.messageId.equals(id))).getSingleOrNull();
+      if (row == null || row.decision != 'review') continue;
+      final kept = _record(row).observation;
+      if (kept.direction != direction) continue;
+      await _decideAndApply(id, kept, now, (mem) => mem.record(id, kept, reader: row.reader));
+    }
+  }
+
+  /// What stays on the transactions [left] that [messageId] just left
+  /// (one indexed query, `observations_txn`):
+  /// - hand entries still on one of them that is not void ([detached]) are
+  ///   decided again: no reconcile pass re-reads them, and an entry the user
+  ///   put "Same as" that message's payment no longer matches it (it goes
+  ///   to review rather than count the payment twice);
+  /// - statement rows on any of them are decided again from their stored
+  ///   reading and reader: a match-only row left alone is unlinked and
+  ///   asked about (F4c D3, I4), as `MemoryLedger` does; a checked row
+  ///   stays.
+  /// In message id order, hand entries first.
+  Future<void> _refreshLeft(String messageId, Set<String> left, Set<String> detached, DateTime now) async {
     final rows =
         await (_db.select(_db.observations)
-              ..where((o) => o.messageId.like('manual:%') & o.txnId.isIn(detached))
-              ..where((o) => o.messageId.equals(messageId).not()))
-            .get();
+              ..where((o) => o.txnId.isIn(left) & o.messageId.equals(messageId).not())
+              ..where((o) => o.messageId.like('manual:%') | o.messageId.like('stmt:%')))
+            .get()
+          ..sort((a, b) => a.messageId.compareTo(b.messageId));
     for (final r in rows) {
+      if (!r.messageId.startsWith('manual:') || !detached.contains(r.txnId)) continue;
       final o = _record(r).observation;
       await _decideAndApply(r.messageId, o, now, (mem) => mem.record(r.messageId, o, reader: manualReader));
       if (manualEntryId(r.messageId) case final id?) await _followEntry(id);
+    }
+    for (final r in rows) {
+      if (!r.messageId.startsWith(statementMessagePrefix)) continue;
+      final o = _record(r).observation;
+      await _decideAndApply(r.messageId, o, now, (mem) => mem.record(r.messageId, o, reader: r.reader));
     }
   }
 
@@ -437,31 +511,17 @@ final class LedgerStore {
   /// [voided] are decided again (no reconcile pass re-reads them from a
   /// capture queue), each with its stored reader.
   Future<void> _refreshReviews(Set<String> voided, DateTime now) async {
-    final rows = await (_db.select(_db.observations)..where(
-          (o) => o.decision.equals('review') & (o.messageId.like('manual:%') | o.messageId.like('stmt:%')),
-        ))
-        .get();
+    // Through the partial index `observations_review` (reviews only); in
+    // message id order, sorted here so the query keeps to that index.
+    final rows = await (_db.select(
+      _db.observations,
+    )..where((o) => o.decision.equals('review') & (o.messageId.like('manual:%') | o.messageId.like('stmt:%')))).get()
+      ..sort((a, b) => a.messageId.compareTo(b.messageId));
     for (final r in rows) {
       if (!_candidates(r.candidates).any(voided.contains)) continue;
       final o = _record(r).observation;
       await _decideAndApply(r.messageId, o, now, (mem) => mem.record(r.messageId, o, reader: r.reader));
       if (manualEntryId(r.messageId) case final id?) await _followEntry(id);
-    }
-  }
-
-  /// Statement rows whose observation row names a transaction in [txnIds]
-  /// (which [messageId] just left) are decided again from their stored
-  /// reading and reader: a match-only row left alone is unlinked and asked
-  /// about (F4c D3, I4), as `MemoryLedger` does; a checked row stays.
-  Future<void> _refreshRows(String messageId, Set<String> txnIds, DateTime now) async {
-    final rows =
-        await (_db.select(_db.observations)
-              ..where((o) => o.messageId.like('stmt:%') & o.txnId.isIn(txnIds))
-              ..where((o) => o.messageId.equals(messageId).not()))
-            .get();
-    for (final r in rows) {
-      final o = _record(r).observation;
-      await _decideAndApply(r.messageId, o, now, (mem) => mem.record(r.messageId, o, reader: r.reader));
     }
   }
 

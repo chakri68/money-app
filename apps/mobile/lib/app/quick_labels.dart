@@ -132,6 +132,8 @@ bool quickLabelable(
   String? ownUpiId,
 }) {
   if (t.id == null || t.credit || t.transfer || t.mandate || t.entry != null || t.label != null) return false;
+  // Added by a statement only: no quick-label nudge (owner answer 4, D12).
+  if (t.statementOnly) return false;
   if (t.categoryChosen || t.category == Category.investments || !isUpiPayment(t)) return false;
   if (looksLikeBusiness(t.payee, merchant: t.merchant)) return false;
   if (stored?.category != null) return false;
@@ -163,6 +165,7 @@ bool leftAsOther(Txn t, Iterable<PersonHandles> people, {Iterable<String> names 
   if (t.id == null || t.credit || t.transfer || t.paysCard != null || t.entry != null || t.label != null) {
     return false;
   }
+  if (t.statementOnly) return false;
   if (t.categoryChosen || t.category != Category.other) return false;
   if (!t.verified || t.source == TxnSource.parser || t.source == TxnSource.manual) return false;
   return !_toOwnOrKnown(t, people, names, ownUpiId);

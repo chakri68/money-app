@@ -70,7 +70,15 @@ class LinkedMessage {
     this.at,
     this.body,
     this.institution,
+    this.messageId,
   });
+
+  /// The ledger's message id (`sms:12`, `stmt:<key>`), when known: the
+  /// payment sheet's row actions on a statement row use it (F4f).
+  final String? messageId;
+
+  /// A statement row (its text is the row's narration).
+  bool get statementRow => messageId?.startsWith('stmt:') ?? kind == MessageKind.statement;
 
   /// When it was sent.
   final DateTime? at;

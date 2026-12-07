@@ -70,7 +70,8 @@ UnusualRules unusualRulesOf(PrefValues values) => UnusualRules(
 /// skew), and not entered or changed by hand (the owner knows about it:
 /// cash, an entry merged with a message).
 bool unusualCandidate(Txn t, DateTime now) {
-  if (t.id == null || t.credit || t.transfer || t.entry != null) return false;
+  // A statement-only payment never alerts (owner answer 4, D12).
+  if (t.id == null || t.credit || t.transfer || t.entry != null || t.statementOnly) return false;
   final age = now.difference(t.at);
   return age < unusualWindow && age > const Duration(minutes: -10);
 }

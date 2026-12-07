@@ -1,3 +1,6 @@
+import '../app/statements.dart';
+import '../features/statements/statements_page.dart' show StatementsSettingsSection;
+
 import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
@@ -36,7 +39,11 @@ class SampleSettingsPage extends StatefulWidget {
     this.lock,
     this.backup,
     this.modelNotes,
+    this.statements,
   });
+
+  /// The preview's statement imports (Settings → Statements, F4f).
+  final StatementActions? statements;
 
   /// The preview's notes for the model (Settings → Reading, F3).
   final ModelNotes? modelNotes;
@@ -110,7 +117,10 @@ class _SampleSettingsPageState extends State<SampleSettingsPage> {
           'Messages',
           children: [
             Text('SMS allowed · notifications on · 412 captured · 268 parsed · 0 pending', style: t.bodySmall),
-            Text('231 transactions · 260 messages linked · 2 to review · 4 upcoming · 12 unverified', style: t.bodySmall),
+            Text(
+              '231 transactions · 260 messages linked · 2 to review · 4 upcoming · 12 unverified',
+              style: t.bodySmall,
+            ),
             const SizedBox(height: 12),
             Align(
               alignment: Alignment.centerLeft,
@@ -131,6 +141,7 @@ class _SampleSettingsPageState extends State<SampleSettingsPage> {
         PayToSettingsSection(prefs: widget.prefs),
         if (widget.lock case final lock?) SecuritySection(key: _security, prefs: widget.prefs, lock: lock),
         if (widget.backup case final backup?) BackupSection(key: _backup, service: backup),
+        if (widget.statements case final s?) StatementsSettingsSection(actions: s),
         NotificationsSection(key: _notifications, prefs: widget.prefs, nudges: widget.nudges, jobs: widget.jobs),
         SettingsSection(
           'Reading',
@@ -142,7 +153,10 @@ class _SampleSettingsPageState extends State<SampleSettingsPage> {
             Text('248 of 268 messages read · waiting for the charger', style: t.bodySmall),
             if (widget.modelNotes case final notes?) ...[
               const Divider(height: 24),
-              ModelNotesRow(notes: notes, onOpen: () => showModelNotes(context, notes: notes)),
+              ModelNotesRow(
+                notes: notes,
+                onOpen: () => showModelNotes(context, notes: notes),
+              ),
             ],
           ],
         ),

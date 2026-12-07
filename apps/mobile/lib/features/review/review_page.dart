@@ -5,6 +5,7 @@ import '../../app/controls.dart';
 import '../../app/money_view.dart';
 import '../../app/review_actions.dart';
 import '../../app/snapshot.dart';
+import '../../app/statements.dart';
 import '../../app/surfaces.dart';
 import '../../app/theme.dart';
 import '../../app/txn_detail.dart';
@@ -29,8 +30,14 @@ class ReviewPage extends StatelessWidget {
     this.actions,
     this.messages,
     this.onCheck,
+    this.statements,
   });
   final List<ReviewItem> items;
+
+  /// Statement import (F4f): rows of a statement are grouped by import
+  /// with "Add all as payments"; "Same as" on another account's payment
+  /// can remember the two accounts as one.
+  final StatementActions? statements;
   final List<SettledItem> settled;
   final ReviewActions? actions;
   final MessageReader? messages;
@@ -42,7 +49,16 @@ class ReviewPage extends StatelessWidget {
     final c = AppColors.of(context);
     final count = items.where(toCheck).length;
     // Format items are listed with them but not counted (see toCheck).
-    final todo = items.where((i) => toCheck(i) || i.kind == ReviewKind.format).toList();
+    final todo = items
+        .where((i) => (toCheck(i) || i.kind == ReviewKind.format) && i.statementImportId == null)
+        .toList();
+    // Statement rows, by import, newest import first (F4f).
+    final byImport = <int, List<ReviewItem>>{};
+    for (final i in items) {
+      final id = i.statementImportId;
+      if (toCheck(i) && id != null) (byImport[id] ??= []).add(i);
+    }
+    final importIds = byImport.keys.toList()..sort((a, b) => b.compareTo(a));
     final waiting = items.where((i) => i.kind == ReviewKind.waiting).toList();
     final held = items.where((i) => i.kind == ReviewKind.held).toList();
     Widget card(ReviewItem i) => _ReviewCard(
@@ -52,6 +68,7 @@ class ReviewPage extends StatelessWidget {
       // A payment entered by hand has no message to show.
       messages: i.id == null || i.byHand ? null : messages,
       onCheck: onCheck == null ? null : () => onCheck!(i),
+      statements: statements,
     );
     return ListView(
       padding: pagePadding(context),
@@ -81,6 +98,15 @@ class ReviewPage extends StatelessWidget {
             detail: 'Payments the app is unsure about wait here for you.',
           ),
         for (final i in todo) ...[card(i), const SizedBox(height: Space.md)],
+        for (final id in importIds) ...[
+          StatementReviewHeader(
+            key: ValueKey('review-statement-$id'),
+            importId: id,
+            rows: byImport[id]!,
+            statements: statements,
+          ),
+          for (final i in byImport[id]!) ...[card(i), const SizedBox(height: Space.md)],
+        ],
         if (waiting.isNotEmpty) ...[
           const SectionHeading('Waiting for the model'),
           Padding(
@@ -139,6 +165,11 @@ Future<bool> _save(
       ),
     );
     return true;
+  } on StatementAlreadyRecorded {
+    messenger?.showSnackBar(
+      const SnackBar(content: Text('Already recorded: this row joined a payment since. Nothing to add.')),
+    );
+    return false;
   } on Object catch (e) {
     debugPrint('Review write failed: ${e.runtimeType}');
     messenger?.showSnackBar(const SnackBar(content: Text("Couldn't save. Try again.")));
@@ -147,8 +178,9 @@ Future<bool> _save(
 }
 
 class _ReviewCard extends StatefulWidget {
-  const _ReviewCard(this.item, {super.key, this.actions, this.messages, this.onCheck});
+  const _ReviewCard(this.item, {super.key, this.actions, this.messages, this.onCheck, this.statements});
   final ReviewItem item;
+  final StatementActions? statements;
   final ReviewActions? actions;
   final MessageReader? messages;
   final VoidCallback? onCheck;
@@ -163,6 +195,19 @@ class _ReviewCardState extends State<_ReviewCard> {
   Future<void> _settle(Settlement s, String done) async {
     final actions = widget.actions!;
     final id = widget.item.id!;
+    final statements = widget.statements;
+    // "Recorded on another account?" (D6e): Same as can remember the two
+    // accounts as one, so later rows of them match without asking.
+    if (s.kind == SettleKind.sameAs && widget.item.otherAccount && statements != null) {
+      final label = await statements.rememberLabel(id, s.txnId!);
+      if (!mounted) return;
+      final remember = label == null ? false : await _askRemember(label);
+      if (remember == null || !mounted) return;
+      setState(() => _busy = true);
+      await _save(context, () => statements.sameAs(id, s.txnId!, remember: remember), done: done);
+      if (mounted) setState(() => _busy = false);
+      return;
+    }
     setState(() => _busy = true);
     await _save(
       context,
@@ -173,6 +218,24 @@ class _ReviewCardState extends State<_ReviewCard> {
     // On success the item leaves the list when the screens reload.
     if (mounted) setState(() => _busy = false);
   }
+
+  /// "Remember that ••1111 is on account ••2222?": true to remember, false
+  /// for this payment only, null to cancel.
+  Future<bool?> _askRemember(String label) => showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('The same payment'),
+      content: Text('$label? Its later rows then match without asking.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Just this one')),
+        TextButton(
+          key: const ValueKey('review-remember'),
+          onPressed: () => Navigator.pop(context, true),
+          child: const Text('Remember'),
+        ),
+      ],
+    ),
+  );
 
   Future<void> _undo() async {
     final actions = widget.actions!;
@@ -393,6 +456,98 @@ class _SettledRowState extends State<_SettledRow> {
           if (widget.actions != null) TextButton(onPressed: _busy ? null : _undo, child: const Text('Undo')),
         ],
       ),
+    );
+  }
+}
+
+
+/// The heading of one statement import's rows on Review (F4f): its account
+/// and period, and "Add all as payments" for its rows no message has. When
+/// its checks failed, adding them says the directions are unchecked first.
+class StatementReviewHeader extends StatefulWidget {
+  const StatementReviewHeader({super.key, required this.importId, required this.rows, this.statements});
+  final int importId;
+  final List<ReviewItem> rows;
+  final StatementActions? statements;
+
+  @override
+  State<StatementReviewHeader> createState() => _StatementReviewHeaderState();
+}
+
+class _StatementReviewHeaderState extends State<StatementReviewHeader> {
+  var _busy = false;
+
+  Future<void> _addAll(StatementImportView? view) async {
+    final statements = widget.statements!;
+    final unchecked = view?.checksFailed ?? widget.rows.any((r) => r.statementUnchecked);
+    if (unchecked) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('Add them unchecked?'),
+          content: const Text(
+            "This statement's balances didn't add up, so whether each row is money in or out wasn't checked. "
+            'Add them only if the rows look right.',
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+            TextButton(
+              key: const ValueKey('review-addall-confirm'),
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Add all'),
+            ),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+    }
+    setState(() => _busy = true);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    try {
+      final n = await statements.addAll(widget.importId);
+      messenger?.showSnackBar(
+        SnackBar(content: Text(n == 0 ? 'Nothing left to add.' : 'Added $n ${n == 1 ? 'payment' : 'payments'}.')),
+      );
+    } on Object catch (e) {
+      debugPrint('Add all failed: ${e.runtimeType}');
+      messenger?.showSnackBar(const SnackBar(content: Text("Couldn't add them. Try again.")));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = AppColors.of(context);
+    final view = widget.statements?.imports.where((i) => i.id == widget.importId).firstOrNull;
+    final adding = widget.rows.where((r) => r.canPost && r.candidates.isEmpty && !r.otherAccount).length;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SectionHeading(
+          'From your statement',
+          action: widget.statements == null || adding < 2
+              ? null
+              : TextButton(
+                  key: ValueKey('review-addall-${widget.importId}'),
+                  onPressed: _busy ? null : () => _addAll(view),
+                  child: const Text('Add all'),
+                ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(Space.xs, 0, Space.xs, Space.md),
+          child: Text(
+            [
+              ?view?.account,
+              if (view != null) statementPeriod(view.from, view.to),
+              '${widget.rows.length} to check',
+              if (view?.checksFailed ?? false) "checks didn't pass",
+            ].where((s) => s.isNotEmpty).join(' · '),
+            style: t.bodySmall?.copyWith(color: c.muted),
+          ),
+        ),
+      ],
     );
   }
 }

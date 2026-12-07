@@ -29,6 +29,7 @@ import '../app/reminders.dart';
 import '../app/review_actions.dart';
 import '../app/share.dart';
 import '../app/snapshot.dart';
+import '../app/statements.dart' show StatementAlreadyRecorded;
 import '../app/split_actions.dart';
 import '../app/subscriptions.dart' show SnapshotSubscriptions;
 import '../app/txn_detail.dart';
@@ -168,6 +169,8 @@ Future<MoneySnapshot> snapshotFromLedger(
       category: category,
       categoryChosen: chosen,
       account: accountLabel(p.account) ?? (entry?.accountId == cashAccountId ? 'Cash' : null),
+      accountId: p.account?.id,
+      statementOnly: p.statementOnly,
       source: sourceOf(p.readers),
       verified: t.verified,
       modelRead: p.readers.any((r) => r.startsWith('ai:')),
@@ -270,9 +273,21 @@ Future<MoneySnapshot> snapshotFromLedger(
   final inReview = await ledger.inReview(since: trackFrom);
   final accounts = {for (final a in known) a.id: a};
   final decided = await ledger.userDecisionsOf(inReview.map((r) => r.messageId));
+  // Statement rows: the import each came in (its latest), and whether it
+  // is unchecked (F4f).
+  final imports = <int, StatementImportRecord?>{};
+  final statementOf = <String, ({int id, bool unchecked})>{};
+  for (final r in inReview) {
+    if (!r.messageId.startsWith(statementMessagePrefix)) continue;
+    final id = (await ledger.statementRow(r.messageId))?.importIds.lastOrNull;
+    if (id == null) continue;
+    final imp = imports[id] ??= await ledger.statementImport(id);
+    if (imp == null) continue;
+    statementOf[r.messageId] = (id: id, unchecked: imp.mode != StatementImportMode.checked || imp.checksFailed);
+  }
   final review = [
     for (final r in inReview)
-      _reviewItem(r, decided: decided.containsKey(r.messageId), [
+      _reviewItem(r, decided: decided.containsKey(r.messageId), statement: statementOf[r.messageId], [
         for (final id in r.candidateTxnIds)
           // Only payments "Same as" can attach to (decide() refuses others).
           if (await ledger.txn(id) case final t?
@@ -618,7 +633,12 @@ TxnSource sourceOf(List<String> readers) {
   return TxnSource.parser;
 }
 
-ReviewItem _reviewItem(ObservationRecord r, List<ReviewCandidate> candidates, {bool decided = false}) {
+ReviewItem _reviewItem(
+  ObservationRecord r,
+  List<ReviewCandidate> candidates, {
+  bool decided = false,
+  ({int id, bool unchecked})? statement,
+}) {
   final o = r.observation;
   final n = candidates.length;
   // A checked amount with no direction: the amount is not the problem.
@@ -652,6 +672,14 @@ ReviewItem _reviewItem(ObservationRecord r, List<ReviewCandidate> candidates, {b
       'Is this the payment you added by hand?',
       'A message names a payment like one you entered, but they do not name the same account.',
     ),
+    reviewNotOnAnyMessage => (
+      'Only on your statement',
+      'No message has this payment. Add it?',
+    ),
+    reviewOtherAccount => (
+      'Recorded on another account?',
+      'A payment like this is recorded on another account at this bank, such as its debit card. Is it the same one?',
+    ),
     _ => ('Needs a look', 'The app could not decide what this message is.'),
   };
   return ReviewItem(
@@ -667,6 +695,9 @@ ReviewItem _reviewItem(ObservationRecord r, List<ReviewCandidate> candidates, {b
     decided: decided,
     byHand: manualEntryId(r.messageId) != null,
     maybeByHand: r.reason == reviewMaybeEnteredByHand,
+    statementImportId: statement?.id,
+    statementUnchecked: statement?.unchecked ?? false,
+    otherAccount: r.reason == reviewOtherAccount,
   );
 }
 
@@ -1168,21 +1199,35 @@ class LedgerMoneySource extends ChangeNotifier
         debugPrint('Message read failed: ${e.runtimeType}');
       }
     }
+    final narration = messageId.startsWith(statementMessagePrefix)
+        ? (await _read((store) => store.statementRow(messageId)))?.narration
+        : null;
     return LinkedMessage(
       institution: institutionName(o.institutionId),
       at: q?.sentAt ?? o.occurredAt?.toLocal(),
-      sender: q?.sender ?? institutionName(o.institutionId) ?? 'Unknown sender',
+      sender: q?.sender ?? (narration != null ? 'Statement' : null) ?? institutionName(o.institutionId) ?? 'Unknown sender',
       kind: messageKindOf(o.source ?? MessageSource.sms),
       reader: sourceOf([record.reader]),
-      body: q?.body,
+      body: q?.body ?? narration,
+      messageId: messageId,
     );
   }
 
   /// Writes the user's decision to the ledger (one small write, on a tap)
   /// and reloads the screens.
   @override
+  ///
+  /// A statement row no longer waiting (a late SMS or another import
+  /// recorded it since Review was drawn) is refused by the ledger: that is
+  /// [StatementAlreadyRecorded] here ("Already recorded"), and the screens
+  /// reload.
   Future<void> settle(String messageId, Settlement settlement) async {
-    await _read((store) => store.settle(messageId, userDecisionOf(settlement)));
+    try {
+      await _read((store) => store.settle(messageId, userDecisionOf(settlement)));
+    } on StatementRowNotWaiting catch (e) {
+      await _paymentsChanged();
+      throw StatementAlreadyRecorded(e.txnId);
+    }
     await _paymentsChanged();
   }
 
@@ -1731,7 +1776,12 @@ class LedgerMoneySource extends ChangeNotifier
   /// The notes of the payments entered by hand among [evidence], by message id.
   static Future<Map<String, String>> _notes(LedgerStore store, List<Evidence> evidence) async => {
     for (final e in evidence)
-      if (manualEntryId(e.messageId) case final id?) e.messageId: ?(await store.manualEntry(id))?.note,
+      if (manualEntryId(e.messageId) case final id?)
+        e.messageId: ?(await store.manualEntry(id))?.note
+      // A statement row's text is its narration (F4f), shown where a
+      // message's text is.
+      else if (e.messageId.startsWith(statementMessagePrefix))
+        e.messageId: ?(await store.statementRow(e.messageId))?.narration,
   };
 
   /// Runs [body] on the given ledger, or on one opened for it and closed
@@ -1791,17 +1841,22 @@ Future<List<LinkedMessage>> linkedMessages(
           body: notes[e.messageId],
         )
       else
-        _linked(e, stored[smsEventId(e.messageId)]),
+        _linked(e, stored[smsEventId(e.messageId)], text: notes[e.messageId]),
   ];
 }
 
-LinkedMessage _linked(Evidence e, QueuedMessage? q) => LinkedMessage(
+LinkedMessage _linked(Evidence e, QueuedMessage? q, {String? text}) => LinkedMessage(
   institution: institutionName(e.observation.institutionId),
   at: q?.sentAt ?? e.observation.occurredAt?.toLocal(),
-  sender: q?.sender ?? institutionName(e.observation.institutionId) ?? 'Unknown sender',
+  sender:
+      q?.sender ??
+      (e.source == MessageSource.statement ? 'Statement' : null) ??
+      institutionName(e.observation.institutionId) ??
+      'Unknown sender',
   kind: messageKindOf(e.source),
   reader: sourceOf([e.reader]),
-  body: q?.body,
+  body: q?.body ?? text,
+  messageId: e.messageId,
 );
 
 MessageKind messageKindOf(MessageSource s) => switch (s) {

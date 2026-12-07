@@ -153,6 +153,8 @@ List<AskCandidate> askCandidates(List<Txn> txns, Map<PayeeRef, PayeeChoices> sto
           // Labelled by the owner (T20): their answer already.
           t.label != null ||
           t.transfer ||
+          // Added by a statement only: no nudges (owner answer 4, D12).
+          t.statementOnly ||
           t.category == Category.transfers ||
           t.category == Category.investments,
     )) {

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../capture/session.dart';
+import 'statements.dart' show activeStatements;
 import '../capture/setup.dart';
 import '../features/activity/transactions_page.dart';
 import '../features/overview/overview_page.dart';
@@ -79,6 +80,8 @@ class _DeviceShellState extends State<DeviceShell> {
   @override
   void initState() {
     super.initState();
+    // The payment sheet's statement-row actions (F4f) find these.
+    activeStatements = _session.statements;
     final state = WidgetsBinding.instance.lifecycleState;
     _session.foreground = state == null || state == AppLifecycleState.resumed;
     _lifecycle = AppLifecycleListener(
@@ -218,7 +221,13 @@ class _DeviceShellState extends State<DeviceShell> {
         model: _money,
         title: 'Review',
         builder: (_, data) =>
-            ReviewPage(items: data.review, settled: data.settled, actions: _session.source, messages: _session.source),
+            ReviewPage(
+              items: data.review,
+              settled: data.settled,
+              actions: _session.source,
+              messages: _session.source,
+              statements: _session.statements,
+            ),
       ),
     ],
   );

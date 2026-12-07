@@ -535,6 +535,8 @@ final class Paybacks {
         if (t.id != null &&
             t.credit &&
             !t.transfer &&
+            // Added by a statement only: never auto-settled (owner answer 4).
+            !t.statementOnly &&
             t.split == null &&
             t.payee != null &&
             !t.at.isBefore(since) &&

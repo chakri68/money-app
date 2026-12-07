@@ -1,3 +1,5 @@
+import '../../app/statements.dart' show activeStatements;
+import '../statements/txn_statement_actions.dart';
 import 'dart:ui' show ImageFilter;
 
 import 'package:material_ui/material_ui.dart';
@@ -698,7 +700,11 @@ class _TxnSheetState extends State<TxnSheet> {
                     child: Center(child: CircularProgressIndicator()),
                   );
                 }
-                final actions = widget.actions?.call(context, detail) ?? const <Widget>[];
+                final statements = activeStatements;
+                final actions = [
+                  ...?widget.actions?.call(context, detail),
+                  if (statements != null) ...statementTxnActions(context, widget.txn, detail, statements),
+                ];
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [

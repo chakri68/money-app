@@ -25,6 +25,7 @@ import '../../capture/session.dart';
 import '../../capture/setup.dart' show requestSmsAndNotifications;
 import '../../capture/track_from.dart';
 import '../budgets/budgets_page.dart' show BudgetsSettingsSection;
+import '../statements/statements_page.dart' show StatementsSettingsSection;
 import '../model_notes/model_notes_page.dart';
 import '../splits/remind.dart' show PayToSettingsSection;
 import '../subscriptions/subscriptions_page.dart' show SubscriptionsSettingsSection;
@@ -238,6 +239,7 @@ class _SettingsPageState extends State<SettingsPage> {
         PayToSettingsSection(prefs: widget.session.prefs),
         if (widget.lock case final lock?) SecuritySection(key: _security, prefs: widget.session.prefs, lock: lock),
         BackupSection(key: _backup, service: widget.session.backup, onRestored: widget.session.restored),
+        StatementsSettingsSection(actions: widget.session.statements),
         NotificationsSection(
           key: _notifications,
           prefs: widget.session.prefs,

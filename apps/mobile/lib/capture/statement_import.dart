@@ -34,7 +34,7 @@ import 'off_ui.dart';
 import 'statement_prepare.dart';
 
 export 'statement_prepare.dart'
-    show StatementCheck, StatementChecksFailed, StatementImportRequest, StatementPreview, StatementReadFailed;
+    show PreviewedFile, StatementCheck, StatementChecksFailed, StatementImportRequest, StatementPreview, StatementReadFailed;
 
 /// The largest statement file read (Kotlin refuses more, too).
 const statementMaxBytes = 20 * 1024 * 1024;

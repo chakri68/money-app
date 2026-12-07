@@ -58,6 +58,8 @@ class Txn {
     required this.category,
     this.credit = false,
     this.account,
+    this.accountId,
+    this.statementOnly = false,
     this.source = TxnSource.ai,
     this.split,
     this.verified = true,
@@ -94,6 +96,14 @@ class Txn {
   final bool credit;
   final Category category;
   final String? account; // e.g. "Card ••1287"
+
+  /// The ledger's account id (`acct:<institution>:<last 4>`), for the
+  /// account-type correction on the payment sheet (F4f).
+  final String? accountId;
+
+  /// Only statement rows back it (no message, no hand entry): kept out of
+  /// nudges and notifications (plan D12, owner answer 4).
+  final bool statementOnly;
   final TxnSource source;
 
   /// How the user split it with people, if they did.
@@ -216,6 +226,8 @@ class Txn {
     category: category ?? this.category,
     credit: credit,
     account: account,
+    accountId: accountId,
+    statementOnly: statementOnly,
     source: source,
     split: split == null ? this.split : split(),
     verified: verified,
@@ -742,7 +754,22 @@ class ReviewItem {
     this.byHand = false,
     this.maybeByHand = false,
     bool? canPost,
+    this.statementImportId,
+    this.statementUnchecked = false,
+    this.otherAccount = false,
   }) : canPost = canPost ?? amountMinor != null;
+
+  /// A statement row (F4f): the import it came in, grouped under it on
+  /// Review ("From your statement", with "Add all as payments").
+  final int? statementImportId;
+
+  /// Its import is unchecked: whether it is money in or out was not
+  /// checked ("Add all" says so).
+  final bool statementUnchecked;
+
+  /// "Recorded on another account?" (D6e): Same as can remember the two
+  /// accounts as one.
+  final bool otherAccount;
 
   /// A message that may be a payment the user entered by hand (which names
   /// no account, or another): "Same as" it, or "Not the same" (its own).

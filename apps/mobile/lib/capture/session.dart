@@ -23,6 +23,7 @@ import 'model_notes_job.dart';
 import 'off_ui.dart';
 import 'process_queue.dart';
 import 'receipt_jobs.dart';
+import 'statement_device.dart';
 import 'statement_import.dart' show resumeStatementImports;
 import 'receipt_read_job.dart';
 
@@ -89,6 +90,10 @@ class DeviceSession {
 
   /// The light jobs' last runs (Settings shows them).
   late final JobLog jobLog = JobLog(CaptureKeyValueStore(api));
+
+  /// Statement import for Settings → Statements, Review and the payment
+  /// sheet (F4f).
+  late final DeviceStatements statements = DeviceStatements(api);
   late final JobPlanner _planner = JobPlanner(CaptureJobScheduler(api), log: jobLog);
   VoidCallback? _unwatchPrefs;
 

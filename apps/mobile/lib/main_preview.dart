@@ -51,6 +51,10 @@ import 'preview/sample_item_split.dart';
 import 'preview/sample_model_notes.dart';
 import 'preview/sample_nudge.dart';
 import 'preview/sample_receipts.dart';
+import 'preview/sample_statements.dart';
+import 'app/statements.dart';
+import 'features/statements/import_flow.dart';
+import 'features/statements/statements_page.dart';
 import 'preview/sample_security.dart';
 import 'preview/sample_settings.dart';
 import 'preview/sample_setup.dart';
@@ -148,6 +152,7 @@ class _PreviewAppState extends State<PreviewApp> {
   // one done (else backups three and ten days ago in files A and B, weekly on).
   late final _backup = SampleBackup(Uri.base.queryParameters['backup'], now: _sampleNow);
   late final _receipts = SampleReceipts(items: _items);
+  final _statements = SampleStatements();
 
   /// Splitting by items (F2) with a faked reading job (two seconds; never
   /// for `?open=itemsplit-reading`).
@@ -209,6 +214,9 @@ class _PreviewAppState extends State<PreviewApp> {
   @override
   void initState() {
     super.initState();
+    activeStatements = _statements;
+    // ?open=statements|stmtrunning|stmtfailed|stmtresults|stmtresults-unchecked|stmtpassword|stmtpassword-wrong
+    // |stmtsheet|stmtmap|stmtconfirm|stmtambiguous|stmtchecks|stmtchecksfailed|stmtoverlap (F4f; ?review=statements on tab 3)
     // ?open=settings|security|notifications|backup|restore|restoreconfirm|passphrase|txn|unusual|message|split|splitask|person|payback|nudge|remind|add|entry|category|budget|budgetsheet|subscriptions|bill|billpaid
     // |group|groupsettle|groupadd|groupexpense|newgroup|ask|askunknown|askfresh|label|labelled|quicklabels|receipt|receiptadd
     // |itemsplit|itemsplit-summary|itemsplit-mismatch|itemsplit-reading (F2)
@@ -382,6 +390,57 @@ class _PreviewAppState extends State<PreviewApp> {
           trackedFrom: data.trackedFrom,
           groups: data.groups,
         );
+      // Statement import (F4f).
+      case 'statements' || 'stmtrunning' || 'stmtfailed':
+        if (what == 'stmtrunning') _statements.showRunning();
+        if (what == 'stmtfailed') _statements.showFailed();
+        unawaited(showStatements(context, actions: _statements));
+      case 'stmtresults' || 'stmtresults-unchecked':
+        unawaited(showStatements(context, actions: _statements));
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        if (_nav.currentContext case final c? when c.mounted) {
+          unawaited(showStatementResult(c, actions: _statements, importId: what == 'stmtresults' ? 4 : 3));
+        }
+      case 'stmtpassword' || 'stmtpassword-wrong':
+        unawaited(showStatementPasswordSheet(context, wrong: what == 'stmtpassword-wrong'));
+      case 'stmtsheet':
+        unawaited(showStatementSheetPicker(context, _statements.draft(sheets: const ['Summary', 'Statement', 'Notes'])));
+      case 'stmtmap' || 'stmtconfirm' || 'stmtambiguous':
+        unawaited(
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (_) => StatementMappingPage(
+                actions: _statements,
+                draft: _statements.draft(needsConfirm: what == 'stmtconfirm', ambiguous: what == 'stmtambiguous'),
+                account: _statements.recentAccounts.first,
+              ),
+            ),
+          ),
+        );
+      case 'stmtchecks' || 'stmtchecksfailed':
+        unawaited(
+          showStatementChecks(
+            context,
+            period: '1–30 Nov 2026',
+            checks: what == 'stmtchecks'
+                ? const StatementChecksView(rows: 212, checked: true, continuity: 1)
+                : const StatementChecksView(rows: 212, checked: false, continuity: -1, firstBadRow: 37),
+          ),
+        );
+      case 'stmtoverlap':
+        unawaited(
+          showStatementOverlap(
+            context,
+            overlap: StatementOverlapView(
+              from: DateTime(2026, 11, 1),
+              to: DateTime(2026, 11, 15),
+              added: 4,
+              missing: 2,
+              changed: 1,
+              otherKeys: 2,
+            ),
+          ),
+        );
       case 'quicklabels':
         unawaited(showQuickLabels(context, prefs: _prefs));
       case 'modelnotes' || 'modelnotes-edit' || 'modelnotes-try':
@@ -551,6 +610,7 @@ class _PreviewAppState extends State<PreviewApp> {
         onBudgets: () => _opener(context, const BudgetRoute()),
         onSubscriptions: () => _opener(context, const SubscriptionsRoute()),
         modelNotes: _modelNotes,
+        statements: _statements,
       ),
     ),
   );
@@ -691,7 +751,16 @@ class _PreviewAppState extends State<PreviewApp> {
                   model: _money,
                   title: 'Review',
                   builder: (_, data) =>
-                      ReviewPage(items: data.review, settled: data.settled, actions: _source, messages: _source),
+                      ReviewPage(
+                        items: [
+                          ...data.review,
+                          if (Uri.base.queryParameters['review'] == 'statements') ...sampleStatementReview(data.txns),
+                        ],
+                        settled: data.settled,
+                        actions: _source,
+                        messages: _source,
+                        statements: _statements,
+                      ),
                 ),
               ],
             ),

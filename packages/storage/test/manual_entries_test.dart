@@ -448,7 +448,7 @@ void main() {
       }
       File(path).deleteSync();
     }
-  });
+  }, timeout: const Timeout(Duration(minutes: 3)));
 
   test('migrations 3 → 4, 2 → 4 and 1 → 4 give exactly the version-4 schema', () async {
     final verifier = SchemaVerifier(GeneratedHelper());

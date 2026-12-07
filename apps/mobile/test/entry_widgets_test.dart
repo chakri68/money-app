@@ -61,7 +61,13 @@ class FakeEntries implements EntryActions {
   final notes = <(String, String?)>[];
 
   @override
-  Future<void> setPaymentNote(String txnId, String? note) async => notes.add((txnId, note));
+  Future<void> setPaymentNote(String txnId, String? note, {bool restoring = false}) async {
+    notes.add((txnId, note));
+    if (restoring) restored.add((txnId, note));
+  }
+
+  /// Notes put back by Undo (F5 R1).
+  final restored = <(String, String?)>[];
 
   final labelled = <(String?, String)>[];
   final unlabelled = <String?>[];

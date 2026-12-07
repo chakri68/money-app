@@ -59,7 +59,8 @@ class _EditRecorder extends FakeEntries {
 /// Entries whose note write fails (the note's text in the error).
 class _FailingEntries extends FakeEntries {
   @override
-  Future<void> setPaymentNote(String txnId, String? note) async => throw StateError('failed: $note');
+  Future<void> setPaymentNote(String txnId, String? note, {bool restoring = false}) async =>
+      throw StateError('failed: $note');
 }
 
 Txn _txn({String? note, String? id = 'txn:1', TxnSource source = TxnSource.ai}) => Txn(
@@ -178,6 +179,27 @@ void main() {
       final keyboardTop = screen.height - 900 / t.view.devicePixelRatio;
       expect(t.getRect(save).bottom, lessThanOrEqualTo(keyboardTop));
       expect(t.getSize(save).height, greaterThanOrEqualTo(48));
+    });
+
+    testWidgets('R1: removing a note over 500, then Undo, puts the whole note back', (t) async {
+      phone(t);
+      final entries = FakeEntries();
+      final long = 'N' * 600;
+      await openSheet(t, _txn(note: long), entries: entries);
+      await t.scrollUntilVisible(
+        find.byKey(const ValueKey('txn-note')),
+        200,
+        scrollable: find.descendant(of: find.byKey(const ValueKey('txn-sheet-list')), matching: find.byType(Scrollable)).first,
+      );
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('txn-note')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('note-remove')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('txn-note-undo')));
+      await t.pumpAndSettle();
+      expect(entries.restored, [('txn:1', long)]);
+      expect(find.text(long), findsOneWidget);
     });
 
     testWidgets('a hand entry shows one note: the payment\'s, not again as the entry\'s text', (t) async {
@@ -407,6 +429,11 @@ void main() {
       expect((await source.load()).txns.single.note, 'Team dinner');
       await source.setPaymentNote(id, null);
       expect((await source.load()).txns.single.note, isNull);
+      // R1: Undo of a removal restores stored text of any length.
+      final long = 'Q' * 600;
+      expect(() => source.setPaymentNote(id, long), throwsArgumentError);
+      await source.setPaymentNote(id, long, restoring: true);
+      expect((await source.load()).txns.single.note, long);
     });
 
     test('a hand entry\'s note is its payment\'s; the sheet\'s edit and the entry\'s edit are one note', () async {

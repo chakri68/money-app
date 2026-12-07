@@ -399,9 +399,12 @@ void main() {
     });
 
     test('two engines opening a v4 ledger at once both upgrade it', () async {
+      final file = path; // a body outliving its timeout never touches the next test's file
+      final folder = dir;
       for (var round = 0; round < 5; round++) {
+        if (path != file) return;
         await v4File();
-        QueryExecutor connect() => NativeDatabase.createInBackground(File(path), setup: _plainForTests);
+        QueryExecutor connect() => NativeDatabase.createInBackground(File(file), setup: _plainForTests);
         final stores = await Future.wait([LedgerStore.openReady(connect), LedgerStore.openReady(connect)]);
         await Future.wait([
           stores[0].setPayeeUsualAmount(const PayeeKey(Direction.debit, 'corner shop'), 100),
@@ -412,12 +415,12 @@ void main() {
         for (final x in stores) {
           await x.close();
         }
-        File(path).deleteSync();
-        for (final f in dir.listSync()) {
+        File(file).deleteSync();
+        for (final f in folder.listSync()) {
           f.deleteSync();
         }
       }
-    });
+    }, timeout: const Timeout(Duration(minutes: 3)));
   });
 
   test('migrations 4 → 5 (and from 1, 2, 3) give exactly the version-5 schema', () async {

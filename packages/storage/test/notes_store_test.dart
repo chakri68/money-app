@@ -133,6 +133,19 @@ void main() {
       expect(await store.paymentNote(old), isNull);
     });
 
+    test('R1: a removed note over 500 comes back whole on Undo (restoring), never as new text', () async {
+      final id = await post(store, 'sms:1', reading());
+      await store.setPaymentNote(id, 'A' * 300);
+      final saved = await store.addManual(input(account: null, note: 'B' * 300));
+      await store.settle(saved.entry.messageId, SameAs(id));
+      final long = (await store.paymentNote(id))!;
+      expect(long.length, 602);
+      await store.setPaymentNote(id, null);
+      expect(() => store.setPaymentNote(id, long), throwsArgumentError, reason: 'as typed text it is over');
+      await store.setPaymentNote(id, long, restoring: true);
+      expect(await store.paymentNote(id), long);
+    });
+
     test('the long-note error counts characters as the limit does (code points)', () {
       try {
         cleanPaymentNote('🍵' * 501);
@@ -404,7 +417,77 @@ void main() {
     });
 
     for (final encrypted in [false, true]) {
+      test(
+        'two engines on a${encrypted ? 'n encrypted' : ''} v11 ledger under contention: the upgrade runs once, '
+        'the version never goes back',
+        () async {
+          final file = path;
+          final key = encrypted ? _key : null;
+          void setup(Database db) {
+            if (encrypted) {
+              prepareLedgerConnection(db, hexKey: _key);
+            } else {
+              db.execute('PRAGMA busy_timeout = 5000');
+              db.execute('PRAGMA journal_mode = WAL');
+            }
+          }
+
+          final runs = <(int, int)>[];
+          onUpgradeStepsForTesting = (from, to) => runs.add((from, to));
+          addTearDown(() => onUpgradeStepsForTesting = null);
+          for (var round = 0; round < 3; round++) {
+            if (path != file) return; // timed out: never touch another test's file
+            runs.clear();
+            final ids = await v11File(key: key);
+            // Induced contention: another connection holds the write lock
+            // while both engines read the old version and queue behind it.
+            final holder = openRaw(key: key);
+            setup(holder); // WAL, as the app's connections are: readers go on
+            holder.execute('BEGIN IMMEDIATE');
+            // A third connection watches the version as the engines go.
+            final watcher = openRaw(key: key);
+            setup(watcher);
+            final seen = <int>[];
+            var watching = true;
+            Future<void> watch() async {
+              while (watching) {
+                seen.add(watcher.select('PRAGMA user_version').single.values.single as int);
+                await Future<void>.delayed(const Duration(milliseconds: 2));
+              }
+            }
+
+            final watched = watch();
+            QueryExecutor connect() => NativeDatabase.createInBackground(File(file), setup: setup);
+            final opening = Future.wait([LedgerStore.openReady(connect), LedgerStore.openReady(connect)]);
+            await Future<void>.delayed(const Duration(milliseconds: 300));
+            holder.execute('COMMIT');
+            holder.close();
+            final stores = await opening;
+            final notes = await Future.wait([stores[0].paymentNotes(), stores[1].paymentNotes()]);
+            for (final x in stores) {
+              await x.close();
+            }
+            watching = false;
+            await watched;
+            watcher.close();
+            expect(runs, [(11, 12)], reason: 'one engine upgraded, the other found it done: round $round');
+            expect(notes[0], {ids[0]!: 'Synthetic A', ids[1]!: 'Synthetic B'}, reason: 'moved once, never joined twice');
+            expect(notes[1], notes[0]);
+            for (var k = 1; k < seen.length; k++) {
+              expect(seen[k], greaterThanOrEqualTo(seen[k - 1]), reason: 'version went back: $seen');
+            }
+            expect(seen.toSet().difference({11, 12}), isEmpty, reason: 'one step from 11 to 12: $seen');
+            expect(version(key: key), 12);
+            for (final f in dir.listSync()) {
+              f.deleteSync(recursive: true);
+            }
+          }
+        },
+        timeout: const Timeout(Duration(minutes: 3)),
+      );
       test('two engines opening a${encrypted ? 'n encrypted' : ''} v11 ledger at once both upgrade it', () async {
+        final file = path; // a body outliving its timeout never touches the next test's file
+        final folder = dir;
         void setup(Database db) {
           if (encrypted) {
             prepareLedgerConnection(db, hexKey: _key);
@@ -415,9 +498,10 @@ void main() {
         }
 
         for (var round = 0; round < 5; round++) {
+          if (path != file) return;
           final ids = await v11File(key: encrypted ? _key : null);
           final before = dump(key: encrypted ? _key : null);
-          QueryExecutor connect() => NativeDatabase.createInBackground(File(path), setup: setup);
+          QueryExecutor connect() => NativeDatabase.createInBackground(File(file), setup: setup);
           final stores = await Future.wait([LedgerStore.openReady(connect), LedgerStore.openReady(connect)]);
           final notes = await Future.wait([stores[0].paymentNotes(), stores[1].paymentNotes()]);
           expect(notes[0], {ids[0]!: 'Synthetic A', ids[1]!: 'Synthetic B'}, reason: 'round $round');
@@ -427,11 +511,11 @@ void main() {
           }
           expect(version(key: encrypted ? _key : null), 12);
           expect(dump(key: encrypted ? _key : null), before, reason: 'round $round');
-          for (final f in dir.listSync()) {
+          for (final f in folder.listSync()) {
             f.deleteSync(recursive: true);
           }
         }
-      });
+      }, timeout: const Timeout(Duration(minutes: 3)));
     }
 
     test('a v5 ledger upgrades to 12 in one go: entries\' notes moved, every row kept', () async {

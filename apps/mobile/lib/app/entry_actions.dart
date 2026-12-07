@@ -55,7 +55,9 @@ abstract interface class EntryActions {
   /// a message or a statement, entered by hand, a move); null or blank
   /// clears it. At most [maxNoteLength] characters. The note follows the
   /// payment when the ledger re-posts it under a new id. Never logged.
-  Future<void> setPaymentNote(String txnId, String? note);
+  /// With [restoring] (Undo of "Remove note": text that was stored), any
+  /// length is taken.
+  Future<void> setPaymentNote(String txnId, String? note, {bool restoring = false});
 }
 
 /// What the user entered for a payment.

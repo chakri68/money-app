@@ -22,12 +22,13 @@ extension PaymentNotesStore on LedgerStore {
   /// [paymentNoteMaxLength] that is longer than the note it replaces (a
   /// note from before F5, or one joined from two, may be longer: it can be
   /// kept or shortened), and [PaymentGone] when the payment is missing or
-  /// void.
-  Future<void> setPaymentNote(String txnId, String? note) => _db.transaction(() async {
+  /// void. With [restoring] (Undo of a removal: the owner's own stored
+  /// text coming back), any length is taken.
+  Future<void> setPaymentNote(String txnId, String? note, {bool restoring = false}) => _db.transaction(() async {
     await _writeLock();
     final payment = await txn(txnId);
     if (payment == null || payment.state == TxnState.void_) throw PaymentGone(txnId);
-    await _setNote(txnId, cleanPaymentNote(note, current: await paymentNote(txnId)));
+    await _setNote(txnId, restoring ? note : cleanPaymentNote(note, current: await paymentNote(txnId)));
   });
 
   /// Writes [text] (already cleaned; null deletes) as the note of [txnId].

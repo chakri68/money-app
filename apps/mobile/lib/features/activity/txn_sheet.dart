@@ -302,7 +302,8 @@ class _TxnSheetState extends State<TxnSheet> {
     if (entries == null || id == null || removed == null) return;
     final messenger = ScaffoldMessenger.maybeOf(context);
     try {
-      await entries.setPaymentNote(id, removed);
+      // The text was stored: it comes back whatever its length.
+      await entries.setPaymentNote(id, removed, restoring: true);
     } on Object catch (e) {
       debugPrint('Note undo failed: ${e.runtimeType}');
       messenger?.showSnackBar(const SnackBar(content: Text("Couldn't undo that. Try again.")));

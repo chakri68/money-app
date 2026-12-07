@@ -555,11 +555,14 @@ void main() {
     });
 
     test('two engines opening an encrypted v5 ledger at once both upgrade it, rows kept', () async {
+      final file = path; // a body outliving its timeout never touches the next test's file
+      final folder = dir;
       const key = 'd4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4';
       void setup(Database db) => prepareLedgerConnection(db, hexKey: key);
       for (var round = 0; round < 5; round++) {
+        if (path != file) return;
         final txn = await v5File(key: key);
-        QueryExecutor connect() => NativeDatabase.createInBackground(File(path), setup: setup);
+        QueryExecutor connect() => NativeDatabase.createInBackground(File(file), setup: setup);
         final stores = await Future.wait([LedgerStore.openReady(connect), LedgerStore.openReady(connect)]);
         await Future.wait([stores[0].personWithPhone('9123456789', name: 'Ravi'), stores[1].people()]);
         expect((await stores[1].people()).last.phone, '+919123456789', reason: 'round $round');
@@ -571,19 +574,19 @@ void main() {
         for (final x in stores) {
           await x.close();
         }
-        final raw = sqlite3.open(path);
+        final raw = sqlite3.open(file);
         setup(raw);
         expect(raw.select('PRAGMA user_version').single.values.single, ledgerSchemaVersion);
         expect(raw.select('PRAGMA integrity_check').single.values.single, 'ok');
         raw.close();
-        final plain = sqlite3.open(path);
+        final plain = sqlite3.open(file);
         expect(() => plain.select('SELECT count(*) FROM people'), throwsA(anything), reason: 'still encrypted');
         plain.close();
-        for (final f in dir.listSync()) {
+        for (final f in folder.listSync()) {
           f.deleteSync();
         }
       }
-    });
+    }, timeout: const Timeout(Duration(minutes: 3)));
 
     /// A ledger with people (a phone, UPI ids), splits and a settled share
     /// at schema 6, encrypted with [key] when given.
@@ -641,10 +644,13 @@ void main() {
     });
 
     test('two engines opening a v6 ledger at once both upgrade it', () async {
+      final file = path; // a body outliving its timeout never touches the next test's file
+      final folder = dir;
       for (var round = 0; round < 5; round++) {
+        if (path != file) return;
         final txn = await v6File();
-        final before = dump(path);
-        QueryExecutor connect() => NativeDatabase.createInBackground(File(path), setup: _plainForTests);
+        final before = dump(file);
+        QueryExecutor connect() => NativeDatabase.createInBackground(File(file), setup: _plainForTests);
         final stores = await Future.wait([LedgerStore.openReady(connect), LedgerStore.openReady(connect)]);
         final asha = (await stores[0].people()).firstWhere((p) => p.name == 'Asha');
         await Future.wait([stores[0].removePersonVpa(asha.id, '9876543210@ybl'), stores[1].people()]);
@@ -654,15 +660,15 @@ void main() {
           await x.close();
         }
         expect(version(), ledgerSchemaVersion);
-        final after = dump(path);
+        final after = dump(file);
         for (final t in tables) {
           if (t != 'people') expect(after[t], before[t], reason: '$t, round $round');
         }
-        for (final f in dir.listSync()) {
+        for (final f in folder.listSync()) {
           f.deleteSync();
         }
       }
-    });
+    }, timeout: const Timeout(Duration(minutes: 3)));
 
     test('a v6 ledger gains the not-theirs table (6 → 7), every row kept', () async {
       final txn = await v5File();
@@ -688,9 +694,12 @@ void main() {
     });
 
     test('two engines opening a v5 ledger at once both upgrade it', () async {
+      final file = path; // a body outliving its timeout never touches the next test's file
+      final folder = dir;
       for (var round = 0; round < 5; round++) {
+        if (path != file) return;
         final txn = await v5File();
-        QueryExecutor connect() => NativeDatabase.createInBackground(File(path), setup: _plainForTests);
+        QueryExecutor connect() => NativeDatabase.createInBackground(File(file), setup: _plainForTests);
         final stores = await Future.wait([LedgerStore.openReady(connect), LedgerStore.openReady(connect)]);
         await Future.wait([stores[0].personWithPhone('9123456789', name: 'Ravi'), stores[1].people()]);
         expect((await stores[1].people()).last.phone, '+919123456789', reason: 'round $round');
@@ -698,11 +707,11 @@ void main() {
         for (final x in stores) {
           await x.close();
         }
-        for (final f in dir.listSync()) {
+        for (final f in folder.listSync()) {
           f.deleteSync();
         }
       }
-    });
+    }, timeout: const Timeout(Duration(minutes: 3)));
   });
 
   test('migrations from every version (1 to 8) give exactly the version-9 schema', () async {

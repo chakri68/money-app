@@ -1824,8 +1824,8 @@ class LedgerMoneySource extends ChangeNotifier
   // Notes (F5): the owner's text on one payment; no figure changes.
 
   @override
-  Future<void> setPaymentNote(String txnId, String? note) async {
-    await _read((store) => store.setPaymentNote(txnId, note));
+  Future<void> setPaymentNote(String txnId, String? note, {bool restoring = false}) async {
+    await _read((store) => store.setPaymentNote(txnId, note, restoring: restoring));
     changed();
   }
 

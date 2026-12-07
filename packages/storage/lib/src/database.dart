@@ -3,6 +3,7 @@
 library;
 
 import 'package:drift/drift.dart';
+import 'package:meta/meta.dart' show visibleForTesting;
 
 import 'database.steps.dart';
 
@@ -678,9 +679,14 @@ class LedgerDatabase extends _$LedgerDatabase {
         }
       }
     },
-    // Each step is idempotent (`IF NOT EXISTS`), like onCreate: two engines
-    // may open an old file at the same moment and both upgrade it.
-    onUpgrade: stepByStep(
+    // Two engines may open an old file at the same moment (the phone does
+    // at start): the upgrade runs once, under the write lock, from the
+    // version read under it ([upgradeOnce]). Each step stays idempotent
+    // (`IF NOT EXISTS`), like onCreate, for an upgrade cut short.
+    onUpgrade: (m, from, to) => upgradeOnce(m, from, to, _steps),
+  );
+
+  static final OnUpgrade _steps = stepByStep(
       from1To2: (m, schema) async {
         await m.create(schema.userDecisions);
       },
@@ -749,8 +755,42 @@ class LedgerDatabase extends _$LedgerDatabase {
         await m.create(schema.paymentNotes);
         await moveEntryNotes(m.database);
       },
-    ),
   );
+}
+
+/// Called with the versions each time an engine runs the upgrade steps
+/// itself (tests: two engines upgrade once between them).
+@visibleForTesting
+void Function(int from, int to)? onUpgradeStepsForTesting;
+
+/// Runs [steps] from the file's version to [to] in one write transaction
+/// that takes the write lock first (`BEGIN IMMEDIATE`, waiting on the busy
+/// timeout) and reads `user_version` under it: a second engine that read
+/// the old version before the first finished waits, finds the file at [to]
+/// and does nothing. So steps never run twice at once, a data step never
+/// reads rows another engine is changing, and the version never goes back
+/// (a slower engine can no longer write an older step's version after a
+/// faster one reached [to]). Steps write `user_version` as they go, inside
+/// the transaction; a failure rolls back the whole upgrade.
+Future<void> upgradeOnce(Migrator m, int from, int to, OnUpgrade steps) async {
+  final db = m.database;
+  await db.customStatement('BEGIN IMMEDIATE');
+  try {
+    final now = (await db.customSelect('PRAGMA user_version').getSingle()).read<int>('user_version');
+    if (now < to) {
+      final start = now < from ? from : now;
+      onUpgradeStepsForTesting?.call(start, to);
+      await steps(m, start, to);
+    }
+    await db.customStatement('COMMIT');
+  } on Object {
+    try {
+      await db.customStatement('ROLLBACK');
+    } on Object {
+      // Already rolled back by SQLite.
+    }
+    rethrow;
+  }
 }
 
 /// Copies the payee choices of `category_choices` (schema 4) into

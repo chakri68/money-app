@@ -87,9 +87,27 @@ final class Grid {
   /// far to the right), counted so the preview can say so.
   final int droppedCells;
 
-  const Grid(this.kind, this.rows, {this.date1904 = false, this.droppedCells = 0});
+  /// The lines (grid rows) that lost a cell past [maxColumns], ascending.
+  /// A line under the header among them is a shape problem: a value of
+  /// the table may be gone (F4b re-review Minor 1).
+  final List<int> droppedLines;
+
+  /// The sheet row (0-based) of each grid line, when they differ (a long
+  /// run of blank rows collapsed to one); null when line = sheet row.
+  final List<int>? _sheetRows;
+
+  const Grid(this.kind, this.rows,
+      {this.date1904 = false, this.droppedCells = 0, this.droppedLines = const [], List<int>? sheetRows})
+      : _sheetRows = sheetRows;
 
   int get length => rows.length;
+
+  /// The sheet row (0-based) grid [line] came from, for messages such as
+  /// "Row 37" (add 1 for the spreadsheet's own numbering).
+  int sheetRowOf(int line) {
+    final m = _sheetRows;
+    return m != null && line >= 0 && line < m.length ? m[line] : line;
+  }
 
   Cell cell(int row, int column) {
     if (row < 0 || row >= rows.length) return Cell.empty;
@@ -182,6 +200,7 @@ const _maxSheetRow = 1048576;
 /// cells are not stored.
 final class GridBuilder {
   final Map<int, Map<int, Cell>> _rows = {};
+  final Set<int> _droppedRows = {};
   int _cells = 0, _dropped = 0;
   final int maxRowCount, maxColumnCount, maxCellCount;
 
@@ -192,32 +211,63 @@ final class GridBuilder {
   void set(int row, int column, Cell cell) {
     if (row < 0 || column < 0 || row >= _maxSheetRow) throw const StatementException(StatementError.corrupt);
     if (cell.isEmpty && cell is TextCell) return;
+    final r = _rows[row] ?? (_rows.length >= maxRowCount ? throw const StatementException(StatementError.tooLarge) : (_rows[row] = {}));
     if (column >= maxColumnCount) {
+      // Kept as a (possibly empty) row so its line can be reported.
       _dropped++;
+      _droppedRows.add(row);
       return;
     }
-    final r = _rows[row] ?? (_rows.length >= maxRowCount ? throw const StatementException(StatementError.tooLarge) : (_rows[row] = {}));
     if (!r.containsKey(column) && ++_cells > maxCellCount) throw const StatementException(StatementError.tooLarge);
     r[column] = cell;
+  }
+
+  /// Cells dropped so far past the column cap.
+  int get droppedCount => _dropped;
+
+  /// [n] more cells dropped on sheet [row] (a reader that stops placing a
+  /// row's cells at the column cap).
+  void dropped(int row, int n) {
+    if (n <= 0) return;
+    if (!_rows.containsKey(row)) {
+      if (_rows.length >= maxRowCount) throw const StatementException(StatementError.tooLarge);
+      _rows[row] = {};
+    }
+    _dropped += n;
+    _droppedRows.add(row);
   }
 
   Grid build(StatementFileKind kind, {bool date1904 = false}) {
     if (_rows.isEmpty) return Grid(kind, const [], date1904: date1904, droppedCells: _dropped);
     final keys = _rows.keys.toList()..sort();
     final out = <List<Cell>>[];
+    final sheetRows = <int>[];
+    final droppedLines = <int>[];
+    var collapsed = false;
     var next = 0;
     for (final r in keys) {
       final gap = r - next;
       // Keep short gaps as they are (line numbers stay the sheet's); a long
-      // one collapses to a single blank row.
-      for (var i = 0; i < (gap > 100 ? 1 : gap); i++) {
+      // one collapses to a single blank row, and the line map remembers
+      // where each line came from.
+      if (gap > 100) {
+        collapsed = true;
         out.add(const <Cell>[]);
+        sheetRows.add(next);
+      } else {
+        for (var i = 0; i < gap; i++) {
+          out.add(const <Cell>[]);
+          sheetRows.add(next + i);
+        }
       }
       final cells = _rows[r]!;
-      final width = cells.keys.reduce((a, b) => a > b ? a : b) + 1;
+      if (_droppedRows.contains(r)) droppedLines.add(out.length);
+      final width = cells.isEmpty ? 0 : cells.keys.reduce((a, b) => a > b ? a : b) + 1;
       out.add([for (var c = 0; c < width; c++) cells[c] ?? Cell.empty]);
+      sheetRows.add(r);
       next = r + 1;
     }
-    return Grid(kind, out, date1904: date1904, droppedCells: _dropped);
+    return Grid(kind, out,
+        date1904: date1904, droppedCells: _dropped, droppedLines: droppedLines, sheetRows: collapsed ? sheetRows : null);
   }
 }

@@ -298,7 +298,15 @@ void main() {
         ]),
       ])).grid;
       expect(wide.droppedCells, 1);
-      expect(keysOf(buildXlsx([XSheet('S', [...monthRows(), List<Object?>.generate(maxColumns + 2, (i) => i == maxColumns + 1 ? 'x' : null)])])), csvKeys);
+      // Under the header, a dropped cell means a value may be gone: the
+      // file reads, but it is never checked (F4b re-review Minor 1).
+      final h = detectHeaderRow(wide)!;
+      final m = suggestMapping(wide, h, convention: BalanceConvention.held)!.mapping;
+      final t = readRows(wide, h, m);
+      expect(t.droppedCellLines, [wide.length - 1]);
+      final c = checkStatement(t, mapping: m, today: today);
+      expect(c.shape.problems.map((p) => p.$2), [ShapeProblem.cellsDropped]);
+      expect(c.mode, ImportMode.matchOnly);
       // Too many rows holding something, too many cells.
       final rows = GridBuilder(maxRowCount: 2);
       rows

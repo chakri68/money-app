@@ -276,6 +276,11 @@ enum ShapeProblem {
 
   /// No rows at all.
   noRows,
+
+  /// Cells of the table past the column cap were ignored ("N cells beyond
+  /// column 200 were ignored"): a value may be missing, so the import is
+  /// never checked.
+  cellsDropped,
 }
 
 final class ShapeCheck {
@@ -289,6 +294,7 @@ final class ShapeCheck {
 ShapeCheck checkShape(StatementTable table, {required Day today, (Day, Day)? period}) {
   final out = <(int, ShapeProblem)>[
     for (final i in table.issues) (i.line, ShapeProblem.unreadRow),
+    for (final l in table.droppedCellLines) (l, ShapeProblem.cellsDropped),
   ];
   final rows = table.rows;
   if (rows.isEmpty) out.add((table.endLine, ShapeProblem.noRows));

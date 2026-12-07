@@ -86,6 +86,10 @@ final class ZipReader {
   final Map<String, _ZipEntry> _entries;
   int _budget;
 
+  /// What previews of sheets may inflate in all; past it a sheet's
+  /// preview is empty (it scores 0 but can still be asked for).
+  int _previewBudget = maxPreviewBytes;
+
   /// Bytes inflated so far, failed attempts included (how much work a
   /// file made us do; a size that lies stops one byte past its claim).
   int inflatedBytes = 0;
@@ -94,7 +98,7 @@ final class ZipReader {
 
   /// Throws [StatementException]: `corrupt` for a damaged or encrypted
   /// zip (zip-level encryption; protected workbooks are compound files),
-  /// `tooLarge` when the entries claim more than [budget] bytes.
+  /// `tooLarge` when an entry claims more than [budget] bytes.
   factory ZipReader(List<int> bytes, {int budget = maxUncompressedBytes}) {
     final b = bytes is Uint8List ? bytes : Uint8List.fromList(bytes);
     final d = ByteData.sublistView(b);
@@ -112,7 +116,6 @@ final class ZipReader {
     if (cdOffset >= b.length) throw _corrupt;
     final entries = <String, _ZipEntry>{};
     var p = cdOffset;
-    var claimed = 0;
     for (var k = 0; k < count; k++) {
       if (p + 46 > b.length || d.getUint32(p, Endian.little) != 0x02014b50)
         throw _corrupt;
@@ -132,8 +135,11 @@ final class ZipReader {
         Uint8List.sublistView(b, p + 46, p + 46 + nameLen),
         allowMalformed: true,
       );
-      claimed += size;
-      if (claimed > budget) throw _tooLarge;
+      // Each entry must fit the budget at open; what is actually inflated
+      // in full (the parts read and the chosen sheet) is charged as it is
+      // read, so a workbook of many small sheets opens, previews them all
+      // and reads one.
+      if (size > budget) throw _tooLarge;
       entries[name] = _ZipEntry(method, compressed, size, local, flags, crc);
       p += 46 + nameLen + extraLen + commentLen;
     }
@@ -225,15 +231,19 @@ final class ZipReader {
         } on _CapReached {
           // Enough for a preview.
         } catch (_) {
-          throw _corrupt;
+          // Damaged deflate data in a preview: score what was read, like
+          // damaged XML (the sheet, if chosen, is read in full and fails
+          // there).
         }
         out = sink.getBytes();
         inflatedBytes += out.length;
       default:
-        throw _corrupt;
+        return Uint8List(0);
     }
-    if (out.length > _budget) throw _tooLarge;
-    _budget -= out.length;
+    // Previews have their own budget, apart from the full reads': many
+    // small sheets must not use up the 32 MB (F4b re-review Minor 4).
+    if (out.length > _previewBudget) return Uint8List(0);
+    _previewBudget -= out.length;
     return out;
   }
 }
@@ -503,7 +513,10 @@ Grid _sheet(
 }
 
 /// Bytes of a sheet's XML read to score it: about its first 100 rows.
-const _previewBytes = 512 * 1024;
+const _previewBytes = 128 * 1024;
+
+/// What all previews of one workbook may inflate together.
+const maxPreviewBytes = 8 * 1024 * 1024;
 
 /// Rows of a sheet read to score it.
 const previewRows = 100;

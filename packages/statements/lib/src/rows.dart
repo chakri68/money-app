@@ -123,6 +123,10 @@ final class StatementTable {
   /// Lines that repeated the header (a page break): skipped.
   final int repeatedHeaders;
 
+  /// Lines of the table (under the header, before its end) that lost a
+  /// cell past the column cap: a value of the table may be gone.
+  final List<int> droppedCellLines;
+
   /// Rows whose direction came from a bare sign (a signed amount with no
   /// Dr/Cr marker): their direction rests on the balance convention.
   final int bareSignRows;
@@ -147,6 +151,7 @@ final class StatementTable {
     this.continuationLines = 0,
     this.repeatedHeaders = 0,
     this.bareSignRows = 0,
+    this.droppedCellLines = const [],
     this.moneyFromHeaders = true,
     this.issues = const [],
     required this.endLine,
@@ -523,6 +528,10 @@ StatementTable readRows(Grid grid, int headerRow, StatementMapping mapping, {Reg
     continuationLines: continuation,
     repeatedHeaders: repeated,
     bareSignRows: bareSigns,
+    droppedCellLines: [
+      for (final l in grid.droppedLines)
+        if (l > headerRow && l < end) l,
+    ],
     // Only a real header row counts: one a caller picks that fails the
     // detection rule (a money-word row above the table) never makes the
     // columns "from the headers" (F4a re-review 3).

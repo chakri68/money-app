@@ -51,7 +51,7 @@ typedef _Tag = ({String name, bool closing, String attrs, int start, int end});
 /// are skipped; a `<` with no `>` after it ends the scan (the rest is
 /// text).
 Iterable<_Tag> _tags(String text) sync* {
-  var i = 0;
+  var i = 0, gt = -1;
   final n = text.length;
   while (i < n) {
     final lt = text.indexOf('<', i);
@@ -63,19 +63,28 @@ Iterable<_Tag> _tags(String text) sync* {
       i = close + 3;
       continue;
     }
-    final gt = text.indexOf('>', lt + 1);
-    if (gt < 0) return;
+    // The next `>` is found once and reused by every `<` before it, and a
+    // `<` with another `<` before that `>` is text: the scan moves on to
+    // the second one. Each character is looked at a bounded number of
+    // times, so a file of stray `<5` cannot make it quadratic.
+    if (gt <= lt) {
+      gt = text.indexOf('>', lt + 1);
+      if (gt < 0) return;
+    }
+    final nextLt = text.indexOf('<', lt + 1);
+    if (nextLt >= 0 && nextLt < gt) {
+      i = nextLt;
+      continue;
+    }
     final inner = text.substring(lt + 1, gt);
     final m = _tagName.firstMatch(inner);
     if (m == null) {
       // `<!DOCTYPE …>`, `<?xml …?>`: skipped. A stray `<` in text: kept as
-      // text (the next tag's scan starts after it).
+      // text.
       if (inner.startsWith('!') || inner.startsWith('?')) {
         yield (name: '', closing: false, attrs: '', start: lt, end: gt + 1);
-        i = gt + 1;
-      } else {
-        i = lt + 1;
       }
+      i = gt + 1;
       continue;
     }
     yield (name: m.group(2)!.toLowerCase(), closing: m.group(1) == '/', attrs: inner.substring(m.end), start: lt, end: gt + 1);
@@ -185,19 +194,31 @@ Grid readHtml(List<int> bytes) {
     if (t.rows.length > best.rows.length) best = t;
   }
   final b = GridBuilder();
-  // Rows each column is still covered for by a rowspan from above.
+  // Rows each column is still covered for by a rowspan from above: only
+  // columns under the cap are ever recorded, so the map holds at most
+  // [maxColumns] entries and each row's bookkeeping is bounded (F4b
+  // re-review R1: unbounded coverage let a 99 KB file stall the reader).
   final covered = <int, int>{};
   for (var r = 0; r < best.rows.length; r++) {
     var c = 0;
     bool taken(int col) => (covered[col] ?? 0) > 0;
-    for (final (text, colspan, rowspan) in best.rows[r]) {
-      while (taken(c)) {
+    final cellsOfRow = best.rows[r];
+    for (var k = 0; k < cellsOfRow.length; k++) {
+      final (text, colspan, rowspan) = cellsOfRow[k];
+      while (c < maxColumns && taken(c)) {
         c++;
       }
+      if (c >= maxColumns) {
+        // Past the column cap: this cell and the rest of the row dropped
+        // (counted; a shape problem if under the header).
+        b.dropped(r, cellsOfRow.skip(k).where((x) => x.$1.isNotEmpty).length);
+        break;
+      }
       b.set(r, c, TextCell(text));
-      for (var k = 0; k < colspan; k++) {
-        // Slots this cell covers in the rows below.
-        if (rowspan > 1) covered[c + k] = rowspan;
+      if (rowspan > 1) {
+        for (var j = c; j < c + colspan && j < maxColumns; j++) {
+          covered[j] = rowspan;
+        }
       }
       c += colspan;
     }
@@ -215,7 +236,7 @@ Grid readHtml(List<int> bytes) {
   final g = b.build(StatementFileKind.html);
   if (g.length < best.rows.length) {
     return Grid(StatementFileKind.html, [...g.rows, for (var i = g.length; i < best.rows.length; i++) const <Cell>[]],
-        droppedCells: g.droppedCells);
+        droppedCells: g.droppedCells, droppedLines: g.droppedLines);
   }
   return g;
 }

@@ -71,10 +71,19 @@ extension StatementStore on LedgerStore {
 
   /// The owner corrects account [accountId]'s type (F4d review M2: the
   /// type set from an import or a card bill is never changed otherwise).
-  /// Then the messages waiting as "recorded on another account?" are
-  /// decided again (whether two accounts may be one depends on their
-  /// types). Throws [ArgumentError] for `unknown`, [StateError] for an
-  /// account the ledger does not have.
+  /// Whether two accounts may be one depends on their types, so:
+  /// - links between this account and one whose known type now differs are
+  ///   **dropped** (marked removed, as [removeAccountLink]; `addAccountLink`
+  ///   would have refused them; re-review G4);
+  /// - the messages waiting as "recorded on another account?" are decided
+  ///   again;
+  /// - statement rows that are a payment by themselves near this account's
+  ///   payments (same amount and direction, within 3 days, on another
+  ///   account) are decided again from scratch (withdrawn, then their kept
+  ///   reading), so a second payment the wrong type caused goes back to
+  ///   the question (re-review G3). A row the owner decided keeps it.
+  /// Throws [ArgumentError] for `unknown`, [StateError] for an account the
+  /// ledger does not have.
   Future<void> setAccountType(String accountId, AccountType type) async {
     if (type == AccountType.unknown) throw ArgumentError.value(type, 'type');
     await _db.transaction(() async {
@@ -82,8 +91,66 @@ extension StatementStore on LedgerStore {
       final a = await (_db.select(_db.accounts)..where((x) => x.id.equals(accountId))).getSingleOrNull();
       if (a == null) throw StateError('no such account');
       await _forceAccountType(accountId, a.institutionId, a.mask ?? '', type);
+      final links = await (_db.select(_db.accountLinks)..where(
+            (l) => l.removedAt.isNull() & (l.aliasAccountId.equals(accountId) | l.accountId.equals(accountId)),
+          ))
+          .get();
+      for (final l in links) {
+        final other = l.aliasAccountId == accountId ? l.accountId : l.aliasAccountId;
+        final o = await (_db.select(_db.accounts)..where((x) => x.id.equals(other))).getSingleOrNull();
+        if (o == null || !typesDiffer(type, AccountType.values.byName(o.type))) continue;
+        await (_db.update(_db.accountLinks)..where(
+              (x) => x.aliasAccountId.equals(l.aliasAccountId) & x.accountId.equals(l.accountId),
+            ))
+            .write(AccountLinksCompanion(removedAt: Value(_clock().millisecondsSinceEpoch)));
+      }
     });
     await _rerecordReviews(reviewOtherAccount);
+    await _repairRowsNear(accountId);
+  }
+
+  /// Statement rows that are their payment's only evidence, with no
+  /// decision of the owner's, on another account than [accountId], near
+  /// one of [accountId]'s posted payments (same amount and direction,
+  /// within [statementWindowDays] calendar days): each decided again from
+  /// scratch. One scan of the rows' observations (an owner action, rare).
+  Future<void> _repairRowsNear(String accountId) async {
+    final payments = await (_db.select(
+      _db.txns,
+    )..where((t) => t.accountId.equals(accountId) & t.state.equals(TxnState.posted.name))).get();
+    if (payments.isEmpty) return;
+    final byAmount = <int, List<TxnRow>>{};
+    for (final t in payments) {
+      (byAmount[t.amountMinor] ??= []).add(t);
+    }
+    final rows =
+        await (_db.select(_db.observations)
+              ..where((o) => o.messageId.like('stmt:%') & o.txnId.isNotNull() & o.amountMinor.isIn(byAmount.keys))
+              ..orderBy([(o) => OrderingTerm(expression: o.messageId)]))
+            .get();
+    for (final r in rows) {
+      final o = _record(r).observation;
+      final at = o.occurredAt;
+      if (at == null || accountOf(o)?.id == accountId) continue;
+      final near = byAmount[r.amountMinor]!.any(
+        (t) =>
+            t.direction == o.direction?.name &&
+            t.id != r.txnId &&
+            _calendarDayGap(DateTime.fromMillisecondsSinceEpoch(t.occurredAt, isUtc: true), at) <= statementWindowDays,
+      );
+      if (!near || await userDecision(r.messageId) != null) continue;
+      final others = await (_db.select(
+        _db.evidenceRows,
+      )..where((e) => e.txnId.equals(r.txnId!) & e.removedAt.isNull() & e.messageId.equals(r.messageId).not())).get();
+      if (others.isNotEmpty) continue;
+      await _db.transaction(() async {
+        await _writeLock();
+        final now = _clock();
+        final w = withdrawnStatementReading(o);
+        await _decideAndApply(r.messageId, w, now, (mem) => mem.record(r.messageId, w, reader: r.reader));
+        await _decideAndApply(r.messageId, o, now, (mem) => mem.record(r.messageId, o, reader: r.reader));
+      });
+    }
   }
 
   Future<void> _forceAccountType(String id, String? institutionId, String mask, AccountType type) async {
@@ -264,11 +331,18 @@ extension StatementStore on LedgerStore {
     if (imp.state == StatementImportState.done) return (done: imp.rows, total: imp.rows);
     await _claimLane(importId, StatementImportState.deciding);
     var cursor = imp.cursor;
-    for (final (m, o) in await importRows(importId, from: cursor, limit: max)) {
-      await record(m, o);
-      cursor++;
-      await _setImport(importId, cursor: cursor);
+    // Nearby re-decides once per chunk, not once per row (F4d re-review).
+    _deferNearby++;
+    try {
+      for (final (m, o) in await importRows(importId, from: cursor, limit: max)) {
+        await record(m, o);
+        cursor++;
+        await _setImport(importId, cursor: cursor);
+      }
+    } finally {
+      _deferNearby--;
     }
+    if (_deferNearby == 0) await _flushNearby();
     if (cursor >= imp.rows) {
       final counts = await statementCounts(importId);
       await _setImport(importId, state: StatementImportState.done, counts: counts, finishedAt: _clock());
@@ -567,6 +641,12 @@ extension StatementStore on LedgerStore {
       undoneAt: undoneAt == null ? const Value.absent() : Value(undoneAt.millisecondsSinceEpoch),
     ),
   );
+}
+
+int _calendarDayGap(DateTime a, DateTime b) {
+  final x = a.toLocal();
+  final y = b.toLocal();
+  return DateTime.utc(x.year, x.month, x.day).difference(DateTime.utc(y.year, y.month, y.day)).inDays.abs();
 }
 
 void _checkMapping(String json) {

@@ -257,9 +257,10 @@ DateTime? statementNoon(String day) {
 }
 
 /// The owner settled a statement row that no longer waits in Review: it was
-/// decided again first (a late SMS or another import recorded it), and is
-/// now [decision] (`attach`, `newTxn`, …) on [txnId]. Nothing was settled;
-/// the screen says "Already recorded".
+/// decided again first (a late SMS or another import recorded it). Nothing
+/// was settled. [txnId] is the payment it is on now ("Already recorded"
+/// when not null: key on it, not on [decision], the last decision's name,
+/// which reads `skip` for a row kept where it was).
 final class StatementRowNotWaiting implements Exception {
   final String decision;
   final String? txnId;

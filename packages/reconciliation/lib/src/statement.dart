@@ -37,6 +37,12 @@ bool isCheckedStatementReader(String reader) => reader.startsWith(checkedStateme
 /// 3 days apart, whatever the message's hour; review M1).
 const statementWindowDays = 3;
 
+/// At most this many statement rows waiting in review are decided again
+/// when a payment posts or gains evidence near them (oldest first): keeps
+/// the re-decide bounded when many rows share an amount and a week; the
+/// reconcile pass (`redecideStatementReviews`) catches up with the rest.
+const nearbyRowReviewsCap = 50;
+
 /// A reference ties a statement row to a payment only when the two are at
 /// most this far apart (D6a): a NACH mandate's id (UMRN) repeats every
 /// month, and must never merge one month's debit into another's.

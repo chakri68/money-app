@@ -428,7 +428,7 @@ void main() {
   });
 
   group('F4d fix wave', () {
-    test('C1 S2: a match-only row, then a checked import of it: "It\'s a payment" says already recorded', () async {
+    test('C1 S2: a match-only row, then a checked import of it: the question is gone; the Review list is refused', () async {
       final f = await saveFormat(store);
       await importAll(store, f, [rowOf(f, 'm', day: 5, mode: StatementImportMode.matchOnly)], mode: StatementImportMode.matchOnly);
       // A balance-less row waits; the checked export (other key) posts it.
@@ -436,12 +436,26 @@ void main() {
       await importAll(store, g, [rowOf(g, 'k', day: 5)]);
       expect(await store.posted(), hasLength(1));
       // The stale question was decided again when the payment posted.
-      expect((await store.observation('stmt:m'))!.txnId, (await store.observation('stmt:k'))!.txnId);
+      final k = (await store.observation('stmt:k'))!.txnId;
+      expect((await store.observation('stmt:m'))!.txnId, k);
+      expect(await store.reviews(), isEmpty);
+      // "Add it" tapped on a Review list from before: refused, with its payment.
       await expectLater(
-        store.settle('stmt:m', const ItsPayment()),
-        throwsA(isA<StatementRowNotWaiting>().having((e) => e.txnId, 'txnId', isNotNull)),
+        store.settle('stmt:m', const ItsPayment(), ifWaiting: true),
+        throwsA(isA<StatementRowNotWaiting>().having((e) => e.txnId, 'txnId', k)),
       );
       expect(await store.posted(), hasLength(1));
+    });
+
+    test('G1: a row the matcher attached can still be separated ("Not the same payment")', () async {
+      final f = await saveFormat(store);
+      await recSms(store, 'sms:1', DateTime(2026, 12, 6, 9), smsReading());
+      await importAll(store, f, [rowOf(f, 'a', day: 5)]);
+      final t = (await store.observation('sms:1'))!.txnId;
+      expect((await store.observation('stmt:a'))!.txnId, t);
+      expect(await store.settle('stmt:a', const ItsPayment()), Detach(t!, const NewTxn()));
+      expect(await store.posted(), hasLength(2));
+      expect((await store.observation('stmt:a'))!.txnId, isNot(t));
     });
 
     test('C1 S3: the settle guard re-decides a stale review first and refuses', () async {
@@ -554,6 +568,65 @@ void main() {
       expect(() => store.setAccountType('acct:acme:0000', AccountType.bank), throwsStateError);
     });
 
+    test('nearby re-decides run once per import chunk: 20 same-amount rows imported twice count once', () async {
+      final f = await saveFormat(store);
+      final g = await saveFormat(store, signature: 'shape-2');
+      await importAll(store, f, [
+        for (var i = 0; i < 20; i++) rowOf(f, 'm$i', day: 1 + i % 7, amount: 500, mode: StatementImportMode.matchOnly),
+      ], mode: StatementImportMode.matchOnly);
+      expect(await store.reviews(), hasLength(20));
+      await importAll(store, g, [for (var i = 0; i < 20; i++) rowOf(g, 'k$i', day: 1 + i % 7, amount: 500)]);
+      expect(await store.posted(), hasLength(20));
+      expect(await store.reviews(), isEmpty, reason: 'every waiting row joined a payment at the chunk ends');
+    });
+
+    test('G3: correcting a wrong type repairs the second payment it caused (2 → 1)', () async {
+      // The debit card's SMS, then the owner wrongly calls its account a card.
+      await recSms(store, 'sms:1', DateTime(2026, 12, 5, 19), smsReading(account: '1111'));
+      final card = accountIdFor(bank, '1111');
+      await store.setAccountType(card, AccountType.card);
+      final f = await saveFormat(store);
+      await importAll(store, f, [rowOf(f, 'a', day: 5)]);
+      expect(await store.posted(), hasLength(2), reason: 'a credit card is never asked about');
+      // Corrected: the row goes back to the question; one payment.
+      await store.setAccountType(card, AccountType.bank);
+      expect(await store.posted(), hasLength(1));
+      final row = (await store.observation('stmt:a'))!;
+      expect((row.decision, row.reason), ('review', reviewOtherAccount));
+      expect(row.candidateTxnIds, [(await store.observation('sms:1'))!.txnId]);
+    });
+
+    test('G3: a row the owner decided keeps its decision through a correction', () async {
+      await recSms(store, 'sms:1', DateTime(2026, 12, 5, 19), smsReading(account: '1111'));
+      final card = accountIdFor(bank, '1111');
+      final f = await saveFormat(store);
+      await importAll(store, f, [rowOf(f, 'a', day: 5)]);
+      expect((await store.observation('stmt:a'))!.reason, reviewOtherAccount);
+      await store.settle('stmt:a', const ItsPayment());
+      await store.setAccountType(card, AccountType.bank);
+      expect(await store.posted(), hasLength(2), reason: 'the owner said it is its own payment');
+    });
+
+    test('G4: a link whose accounts\' known types come to differ is dropped', () async {
+      final f = await saveFormat(store);
+      await importAll(store, f, [rowOf(f, 'a', day: 3, amount: 11)]);
+      await recSms(store, 'sms:1', DateTime(2026, 12, 4, 19), smsReading(account: '1111', amount: 12));
+      final card = accountIdFor(bank, '1111');
+      await store.addAccountLink((alias: card, account: f.accountId));
+      expect(await store.accountLinks(), hasLength(1));
+      await store.setAccountType(card, AccountType.card);
+      expect(await store.accountLinks(), isEmpty, reason: 'marked removed');
+      // A later row is not merged across it.
+      await recSms(store, 'sms:2', DateTime(2026, 12, 9, 19), smsReading(account: '1111', amount: 600));
+      await importAll(store, f, [rowOf(f, 'b', day: 9, amount: 600)]);
+      expect((await store.observation('stmt:b'))!.decision, 'newTxn');
+      // A link to an account of the same known type stays.
+      await store.setAccountType(card, AccountType.bank);
+      await store.addAccountLink((alias: card, account: f.accountId));
+      await store.setAccountType(card, AccountType.bank);
+      expect(await store.accountLinks(), hasLength(1));
+    });
+
     test('a link between accounts whose known types differ is refused', () async {
       await recSms(
         store,
@@ -631,6 +704,10 @@ void main() {
           });
           memOps.add(() {
             final o = last[id]!;
+            if (!mem.reviews.containsKey(id)) {
+              mem.settle(id, const ItsPayment(), o, reader: o.parser);
+              return;
+            }
             mem.record(id, o, reader: o.parser);
             if (mem.reviews.containsKey(id)) mem.settle(id, const ItsPayment(), o, reader: o.parser);
           });

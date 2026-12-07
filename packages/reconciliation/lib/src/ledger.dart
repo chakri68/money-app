@@ -293,7 +293,7 @@ final class MemoryLedger implements LedgerView {
           if (_txns[id]?.state == TxnState.void_) id,
       };
       if (voided.isNotEmpty) _redecideRowReviews(voided);
-      if (_finalOf(d) is NewTxn || _finalOf(d) is Attach) _redecideNearbyRowReviews(messageId, o);
+      if (_finalOf(d) is NewTxn || _finalOf(d) is Attach) _redecideNearbyRowReviews(messageId, o, reader);
     }
     return d;
   }
@@ -305,25 +305,34 @@ final class MemoryLedger implements LedgerView {
   /// payment just posted or gained evidence there may be theirs (F4d review
   /// C1: a late SMS, or a checked import of the same movement, must not
   /// leave a stale "add it?" question that would post it twice).
-  void _redecideNearbyRowReviews(String except, Observation o) {
+  ///
+  /// A waiting row read by [reader] itself (a row of the same import) can
+  /// never share that payment, so it is left alone; at most
+  /// [nearbyRowReviewsCap] are decided again per payment (oldest first; the
+  /// reconcile pass catches up with the rest).
+  void _redecideNearbyRowReviews(String except, Observation o, String reader) {
     final amount = o.amountMinor;
     final at = o.occurredAt;
     if (amount == null || at == null) return;
+    final rowTrigger = sourceOf(except, o) == MessageSource.statement;
     final waiting = [
       for (final id in _reviews.keys)
         if (id != except && id.startsWith(statementMessagePrefix))
-          if (_rowReadings[id]?.reading case final r?)
-            if (r.amountMinor == amount &&
-                r.direction == o.direction &&
-                r.occurredAt != null &&
-                _calendarDays(at, r.occurredAt!) <= statementWindowDays)
-              id,
+          if (_rowReadings[id] case final kept?)
+            if (kept.reading case final r)
+              if ((!rowTrigger || kept.reader != reader) &&
+                  r.amountMinor == amount &&
+                  r.direction == o.direction &&
+                  r.occurredAt != null &&
+                  _calendarDays(at, r.occurredAt!) <= statementWindowDays)
+                id,
     ];
     // Oldest first, then by id, as the store does.
     waiting.sort((a, b) {
       final c = _rowReadings[a]!.reading.occurredAt!.compareTo(_rowReadings[b]!.reading.occurredAt!);
       return c != 0 ? c : a.compareTo(b);
     });
+    if (waiting.length > nearbyRowReviewsCap) waiting.removeRange(nearbyRowReviewsCap, waiting.length);
     for (final id in waiting) {
       final kept = _rowReadings[id];
       if (kept == null || !_reviews.containsKey(id)) continue;

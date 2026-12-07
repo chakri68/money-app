@@ -181,6 +181,13 @@ final class LedgerStore {
   final LedgerDatabase _db;
   final DateTime Function() _clock;
 
+  /// While above 0 (an import's chunk being decided), the nearby re-decide
+  /// of a statement row that posts or joins a payment waits in
+  /// [_nearbyLater] and runs once per distinct (amount, direction, day,
+  /// reader) at the end of the chunk (F4d re-review: cost).
+  int _deferNearby = 0;
+  final _nearbyLater = <(String, Observation)>[];
+
   /// The ledger on [e] (the app passes an encrypted file executor; tests an
   /// in-memory one). Tables are created on first use.
   static LedgerStore open(QueryExecutor e, {DateTime Function()? clock}) =>
@@ -268,19 +275,23 @@ final class LedgerStore {
   /// dropped first (`MemoryLedger.settle`). Throws [StateError] when the
   /// message was never recorded (there is no reading to decide).
   ///
-  /// A statement row the owner settles **It's a payment** or **Same as**
-  /// (with no earlier decision of theirs) is decided again first (F4d
-  /// review C1): a late SMS or another import may have recorded it since
-  /// the question was shown. If it no longer waits in Review, nothing is
-  /// settled and [StatementRowNotWaiting] says what it is now ("Already
-  /// recorded").
-  Future<Decision> settle(String messageId, UserDecision? decision) async {
+  /// A statement row waiting in Review that the owner settles **It's a
+  /// payment** or **Same as** (with no earlier decision of theirs) is
+  /// decided again first (F4d review C1): a late SMS or another import may
+  /// have recorded it since. If it was waiting and no longer is, nothing is
+  /// settled and [StatementRowNotWaiting] gives the payment it is on now
+  /// (`txnId`: "Already recorded"). A row the matcher attached (not
+  /// waiting) is settled as asked: **It's a payment** separates it ("Not
+  /// the same payment", re-review G1). With [ifWaiting] (the Review list,
+  /// whose question may be older than the ledger), a row not waiting is
+  /// refused too.
+  Future<Decision> settle(String messageId, UserDecision? decision, {bool ifWaiting = false}) async {
     if (messageId.startsWith(statementMessagePrefix) &&
         (decision is ItsPayment || decision is SameAs) &&
         await userDecision(messageId) == null) {
-      // A question shown from an older snapshot may be gone already.
-      if (await observation(messageId) != null) {
-        await StatementStore(this)._rerecord(messageId);
+      final before = await observation(messageId);
+      if (before != null && (before.decision == 'review' || ifWaiting)) {
+        if (before.decision == 'review') await StatementStore(this)._rerecord(messageId);
         final now = (await observation(messageId))!;
         if (now.decision != 'review') throw StatementRowNotWaiting(now.decision, now.txnId);
       }
@@ -435,7 +446,13 @@ final class LedgerStore {
     final left = {for (Decision x = d; x is Detach; x = x.next) x.txnId};
     if (left.isNotEmpty) await _refreshLeft(messageId, left, left.difference(voided), now);
     final last = _finalDecision(d);
-    if (last is NewTxn || last is Attach) await _refreshNearbyRowReviews(messageId, o, now);
+    if (last is NewTxn || last is Attach) {
+      if (_deferNearby > 0 && messageId.startsWith(statementMessagePrefix)) {
+        _nearbyLater.add((messageId, o));
+      } else {
+        await _refreshNearbyRowReviews(messageId, o, now);
+      }
+    }
     return d;
   }
 
@@ -452,9 +469,13 @@ final class LedgerStore {
     if (amount == null || at == null || direction == null) return;
     final from = DateTime(at.year, at.month, at.day - statementWindowDays, 12);
     final to = DateTime(at.year, at.month, at.day + statementWindowDays, 12);
+    // A waiting row of the same import (the trigger's reader) can never
+    // share that payment; at most `nearbyRowReviewsCap` are decided again
+    // (oldest first), as `MemoryLedger` does.
+    final skipReader = messageId.startsWith(statementMessagePrefix) ? o.parser : null;
     final rows = await _db
         .customSelect(
-          "SELECT message_id FROM observations WHERE decision = 'review' AND amount_minor = ?1 "
+          "SELECT message_id, reader FROM observations WHERE decision = 'review' AND amount_minor = ?1 "
           "AND occurred_at BETWEEN ?2 AND ?3 AND message_id LIKE 'stmt:%' AND message_id <> ?4 "
           'ORDER BY occurred_at, message_id',
           variables: [
@@ -466,14 +487,53 @@ final class LedgerStore {
           readsFrom: {_db.observations},
         )
         .get();
+    final waiting = <String>[];
     for (final r in rows) {
+      if (waiting.length >= nearbyRowReviewsCap) break;
+      if (r.read<String>('reader') == skipReader) continue;
       final id = r.read<String>('message_id');
+      final row = await (_db.select(_db.observations)..where((x) => x.messageId.equals(id))).getSingleOrNull();
+      if (row == null || _record(row).observation.direction != direction) continue;
+      waiting.add(id);
+    }
+    for (final id in waiting) {
       final row = await (_db.select(_db.observations)..where((x) => x.messageId.equals(id))).getSingleOrNull();
       if (row == null || row.decision != 'review') continue;
       final kept = _record(row).observation;
-      if (kept.direction != direction) continue;
       await _decideAndApply(id, kept, now, (mem) => mem.record(id, kept, reader: row.reader));
     }
+  }
+
+  /// Runs the nearby re-decides [_deferNearby] held back, once per
+  /// distinct (amount, direction, local day, reader).
+  Future<void> _flushNearby() async {
+    final later = [..._nearbyLater];
+    _nearbyLater.clear();
+    final amounts = {
+      for (final (_, o) in later) ?o.amountMinor,
+    };
+    if (amounts.isEmpty) return;
+    // Usually nothing waits at those amounts: one query on the partial
+    // index, and done.
+    final waiting = await _db
+        .customSelect(
+          "SELECT 1 FROM observations WHERE decision = 'review' AND message_id LIKE 'stmt:%' "
+          'AND amount_minor IN (${List.filled(amounts.length, '?').join(', ')}) LIMIT 1',
+          variables: [for (final a in amounts) Variable.withInt(a)],
+          readsFrom: {_db.observations},
+        )
+        .get();
+    if (waiting.isEmpty) return;
+    final seen = <(int?, Direction?, String, String)>{};
+    final now = _clock();
+    await _db.transaction(() async {
+      await _writeLock();
+      for (final (id, o) in later) {
+        final at = o.occurredAt;
+        if (at == null || !seen.add((o.amountMinor, o.direction, statementDay(at), o.parser))) continue;
+        await _refreshNearbyRowReviews(id, o, now);
+      }
+    });
   }
 
   /// What stays on the transactions [left] that [messageId] just left

@@ -7,6 +7,7 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:drift/drift.dart';
+import 'package:meta/meta.dart' show visibleForTesting;
 import 'package:money_domain/money_domain.dart';
 import 'package:money_ingestion/money_ingestion.dart';
 import 'package:money_reconciliation/money_reconciliation.dart';

@@ -8,6 +8,8 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart' show sha256;
+
 import 'package:money_ingestion/money_ingestion.dart' show Region, accountIdFor;
 import 'package:money_statements/money_statements.dart';
 import 'package:money_storage/money_storage.dart' show StatementDateColumn, StatementImportMode, StatementRowInput;
@@ -25,6 +27,25 @@ final class StatementReadFailed implements Exception {
   String toString() => 'StatementReadFailed($error)';
 }
 
+/// A file as a preview read it: its grid (one sheet), tied to that sheet and
+/// to the file's bytes by a hash, so staging uses exactly what was
+/// previewed, read once (F4e reviews M1 and re-review). In memory only.
+final class PreviewedFile {
+  const PreviewedFile({required this.grid, required this.sheet, required this.fileHash});
+  final Grid grid;
+  final int sheet;
+
+  /// SHA-256 (hex) of the file's bytes and the sheet.
+  final String fileHash;
+
+  @override
+  String toString() => 'PreviewedFile(sheet $sheet, ${grid.length} lines)';
+}
+
+/// The identity of [bytes] read at [sheet].
+String previewedFileHash(Uint8List bytes, int sheet) =>
+    sha256.convert([...utf8.encode('v1|$sheet|'), ...bytes]).toString();
+
 /// What a picked file looks like, for the mapping screen (F4f): its kind,
 /// sheets, the header row found and the mapping suggested, and the first
 /// lines as text (in memory only: shown, never stored or logged).
@@ -41,13 +62,13 @@ final class StatementPreview {
     this.directionNeedsConfirm = false,
     this.suggestedLast4,
     this.lines = const [],
-    this.grid,
+    this.file,
   });
 
-  /// The file read (in memory only): handed to staging with the request, so
-  /// the file is parsed once per owner action (F4e review M1), and the
-  /// password is needed no more.
-  final Grid? grid;
+  /// The file read (in memory only): handed to staging with the request
+  /// ([StatementImportRequest.file]), so it is parsed once per owner action
+  /// and the password is needed no more.
+  final PreviewedFile? file;
 
   /// `StatementFileKind.name`.
   final String kind;
@@ -107,7 +128,7 @@ StatementPreview previewStatement(
     lines: [
       for (var r = 0; r < grid.length && r < statementPreviewLines; r++) [for (final c in grid.rows[r]) c.text],
     ],
-    grid: grid,
+    file: PreviewedFile(grid: grid, sheet: file.sheet, fileHash: previewedFileHash(bytes, file.sheet)),
   );
 }
 
@@ -119,7 +140,7 @@ StatementPreview previewStatement(
 final class StatementImportRequest {
   const StatementImportRequest({
     this.bytes,
-    this.grid,
+    this.file,
     this.password,
     this.sheet,
     required this.headerRow,
@@ -130,14 +151,14 @@ final class StatementImportRequest {
     required this.formatName,
     this.asMatchOnly = false,
     this.importAnyway = false,
-  }) : assert(bytes != null || grid != null);
+  }) : assert((bytes == null) != (file == null), 'bytes or a previewed file, not both');
 
-  /// The file, read again here when [grid] is not given.
+  /// The file, read here. Exactly one of [bytes] and [file].
   final Uint8List? bytes;
 
-  /// The file as the preview read it ([StatementPreview.grid]): no second
-  /// parse, no password needed.
-  final Grid? grid;
+  /// The file as the preview read it ([StatementPreview.file]): no second
+  /// parse, no password; [sheet], if given, must be its sheet.
+  final PreviewedFile? file;
   final String? password;
   final int? sheet;
   final int headerRow;
@@ -159,7 +180,7 @@ final class StatementImportRequest {
 
   /// Never prints the password, the bytes, the cells or the account.
   @override
-  String toString() => 'StatementImportRequest(${bytes?.length ?? grid?.length ?? 0})';
+  String toString() => 'StatementImportRequest(${bytes?.length ?? file?.grid.length ?? 0})';
 }
 
 /// What the checks said about a file read with a confirmed mapping (F4e
@@ -281,7 +302,13 @@ final class ReadStatement {
 ReadStatement readForImport(StatementImportRequest r, {required DateTime today, Region? region}) {
   if (r.institutionId.trim().isEmpty) throw const StatementReadFailed('institutionRequired');
   if (r.accountMask.trim().isEmpty) throw const StatementReadFailed('accountRequired');
-  final grid = r.grid ?? _read(r.bytes!, password: r.password, sheet: r.sheet).grid;
+  // Exactly one source, checked in release too (an assert is not enough):
+  // a previewed file whose sheet is not the one asked for is refused.
+  if ((r.bytes == null) == (r.file == null)) throw const StatementReadFailed('badRequest');
+  if (r.file case final f? when r.sheet != null && r.sheet != f.sheet) {
+    throw const StatementReadFailed('badRequest');
+  }
+  final grid = r.file?.grid ?? _read(r.bytes!, password: r.password, sheet: r.sheet).grid;
   if (r.headerRow < 0 || r.headerRow >= grid.length) throw const StatementReadFailed('badHeaderRow');
   final StatementMapping mapping;
   try {

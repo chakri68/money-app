@@ -268,7 +268,7 @@ void main() {
       expect(await service.imports(), isEmpty);
       final staged = await service.stage(
         StatementImportRequest(
-          grid: p.grid,
+          file: p.file,
           headerRow: r.headerRow,
           mappingJson: r.mappingJson,
           institutionId: 'acme',
@@ -338,10 +338,10 @@ void main() {
     test('M1: staging from the preview\'s grid needs neither the bytes nor the password again', () async {
       final bytes = statementCsv();
       final p = await service.preview(bytes, password: _password, convention: BalanceConvention.held);
-      expect(p.grid, isNotNull);
+      expect(p.file, isNotNull);
       final staged = await service.stage(
         StatementImportRequest(
-          grid: p.grid,
+          file: p.file,
           headerRow: p.headerRow!,
           mappingJson: p.mappingJson!,
           institutionId: 'acme',
@@ -351,6 +351,46 @@ void main() {
         ),
       );
       expect((staged.staged, staged.rows), (true, 6));
+    });
+
+    test('re-review: a previewed file is tied to its sheet and bytes; bytes or file, never both', () async {
+      final x = statementCsv(n: 3);
+      final y = statementCsv(n: 3, startDay: 20);
+      final px = await service.preview(x, convention: BalanceConvention.held);
+      final py = await service.preview(y, convention: BalanceConvention.held);
+      expect(px.file!.fileHash, isNot(py.file!.fileHash));
+      expect(previewedFileHash(x, 0), px.file!.fileHash);
+      expect(previewedFileHash(x, 1), isNot(px.file!.fileHash));
+      // The sheet asked for is not the previewed one: refused.
+      final wrongSheet = StatementImportRequest(
+        file: px.file,
+        sheet: 1,
+        headerRow: px.headerRow!,
+        mappingJson: px.mappingJson!,
+        institutionId: 'acme',
+        accountMask: '2222',
+        accountType: 'bank',
+        formatName: 'f',
+      );
+      await expectLater(
+        service.stage(wrongSheet),
+        throwsA(isA<StatementReadFailed>().having((e) => e.error, 'error', 'badRequest')),
+      );
+      // Both at once is a programming error (asserted in debug, refused in release).
+      expect(
+        () => StatementImportRequest(
+          bytes: y,
+          file: px.file,
+          headerRow: 3,
+          mappingJson: '{}',
+          institutionId: 'acme',
+          accountMask: '2222',
+          accountType: 'bank',
+          formatName: 'f',
+        ),
+        throwsA(isA<AssertionError>()),
+      );
+      expect(await service.imports(), isEmpty);
     });
 
     test('M4: a file dated by its value date saves a value-date format (R4, from the mapping)', () async {
@@ -366,7 +406,7 @@ void main() {
       final p = await service.preview(bytes, convention: BalanceConvention.held);
       final staged = await service.stage(
         StatementImportRequest(
-          grid: p.grid,
+          file: p.file,
           headerRow: 0,
           mappingJson: m,
           institutionId: 'acme',

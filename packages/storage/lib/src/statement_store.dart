@@ -209,7 +209,57 @@ extension StatementStore on LedgerStore {
     String checksJson = '{}',
     int? openingMinor,
     int? closingMinor,
-    bool unverifiedKeysForTests = false,
+  }) => _stageImport(
+    formatId: formatId,
+    mode: mode,
+    fileKind: fileKind,
+    rows: rows,
+    periodFrom: periodFrom,
+    periodTo: periodTo,
+    checksJson: checksJson,
+    openingMinor: openingMinor,
+    closingMinor: closingMinor,
+    verifyKeys: true,
+  );
+
+  /// [stageImport] without the key check: for tests whose rows have short,
+  /// readable ids (`stmt:a`) only. Never called from `lib/` (the analyzer
+  /// flags any use outside tests; F4e re-review M5).
+  @visibleForTesting
+  Future<int> stageImportUnverified({
+    required int formatId,
+    required StatementImportMode mode,
+    required String fileKind,
+    required List<StatementRowInput> rows,
+    DateTime? periodFrom,
+    DateTime? periodTo,
+    String checksJson = '{}',
+    int? openingMinor,
+    int? closingMinor,
+  }) => _stageImport(
+    formatId: formatId,
+    mode: mode,
+    fileKind: fileKind,
+    rows: rows,
+    periodFrom: periodFrom,
+    periodTo: periodTo,
+    checksJson: checksJson,
+    openingMinor: openingMinor,
+    closingMinor: closingMinor,
+    verifyKeys: false,
+  );
+
+  Future<int> _stageImport({
+    required int formatId,
+    required StatementImportMode mode,
+    required String fileKind,
+    required List<StatementRowInput> rows,
+    DateTime? periodFrom,
+    DateTime? periodTo,
+    required String checksJson,
+    int? openingMinor,
+    int? closingMinor,
+    required bool verifyKeys,
   }) => _db.transaction(() async {
     await _writeLock();
     final format = await statementFormat(formatId);
@@ -245,8 +295,7 @@ extension StatementStore on LedgerStore {
     // format's account (D4: `v1|account|day|direction|paise|balance or -`
     // and the ordinal of identical tuples before it, oldest first; F4e
     // review M5): an id that does not match its row is refused.
-    // [unverifiedKeysForTests] skips this for tests with short ids only.
-    if (!unverifiedKeysForTests) {
+    if (verifyKeys) {
       final seen = <String, int>{};
       for (final (_, (input, o, day)) in byDay) {
         final t = [
@@ -510,6 +559,8 @@ extension StatementStore on LedgerStore {
       _deferNearby--;
     }
     if (_deferNearby == 0) await _flushNearby();
+    // A batch done: the failures counted so far were passing (F4e re-review).
+    if (imp.failures > 0) await _setImport(importId, failures: 0);
     if (cursor >= imp.rows) {
       final counts = await statementCounts(importId);
       await _setImport(importId, state: StatementImportState.done, counts: counts, finishedAt: _clock(), failures: 0);
@@ -572,6 +623,8 @@ extension StatementStore on LedgerStore {
     if (imp == null) throw StateError('no such import');
     if (imp.state == StatementImportState.undone || imp.state == StatementImportState.undoing) return;
     await _claimLane(importId, StatementImportState.undoing, cursor: 0);
+    // Undo again after a failed import or a failed undo: a fresh count.
+    if (imp.failures > 0) await _setImport(importId, failures: 0);
   }
 
   /// The decide run of import [importId] failed on an unexpected error: one
@@ -583,7 +636,10 @@ extension StatementStore on LedgerStore {
     final imp = await statementImport(importId);
     if (imp == null) throw StateError('no such import');
     final n = imp.failures + 1;
-    final fail = n >= maxImportFailures && imp.state != StatementImportState.undoing;
+    // An undo that keeps failing ends failed too: the lane is released, the
+    // rows withdrawn so far stay withdrawn, and Undo starts it again (F4e
+    // re-review).
+    final fail = n >= maxImportFailures;
     await _setImport(importId, failures: n, state: fail ? StatementImportState.failed : null);
     return (await statementImport(importId))!;
   });
@@ -666,6 +722,7 @@ extension StatementStore on LedgerStore {
       cursor++;
       await _setImport(importId, cursor: cursor);
     }
+    if (imp.failures > 0) await _setImport(importId, failures: 0);
     if (cursor >= imp.rows) {
       await _setImport(importId, state: StatementImportState.undone, undoneAt: _clock());
     }

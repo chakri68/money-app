@@ -104,7 +104,7 @@ Future<Decision> recSms(LedgerStore s, String id, DateTime at, Observation o) =>
 Future<int> importAll(LedgerStore s, StatementFormatRecord f, List<StatementRowInput> rows, {
   StatementImportMode mode = StatementImportMode.checked,
 }) async {
-  final id = await s.stageImport(unverifiedKeysForTests: true, formatId: f.id, mode: mode, fileKind: 'csv', rows: rows);
+  final id = await s.stageImportUnverified(formatId: f.id, mode: mode, fileKind: 'csv', rows: rows);
   while (true) {
     final p = await s.decideImportRows(id, max: 3);
     if (p.done >= p.total) break;
@@ -168,12 +168,12 @@ void main() {
       final otherFormat = rowOf(await saveFormat(store, mask: '9999'), 'd', day: 5);
       for (final bad in [otherBank, matchOnlyRow, otherFormat]) {
         expect(
-          () => store.stageImport(unverifiedKeysForTests: true, formatId: f.id, mode: StatementImportMode.checked, fileKind: 'csv', rows: [good, bad]),
+          () => store.stageImportUnverified(formatId: f.id, mode: StatementImportMode.checked, fileKind: 'csv', rows: [good, bad]),
           throwsArgumentError,
         );
       }
       expect(
-        () => store.stageImport(unverifiedKeysForTests: true, formatId: f.id, mode: StatementImportMode.checked, fileKind: 'csv', rows: [good, good]),
+        () => store.stageImportUnverified(formatId: f.id, mode: StatementImportMode.checked, fileKind: 'csv', rows: [good, good]),
         throwsArgumentError,
       );
       expect(await store.statementImports(), isEmpty);
@@ -190,7 +190,7 @@ void main() {
         rowOf(f, 'a', day: 5, balance: 200),
         rowOf(f, 'c', day: 7, amount: 1200),
       ];
-      final id = await store.stageImport(unverifiedKeysForTests: true, formatId: f.id,
+      final id = await store.stageImportUnverified(formatId: f.id,
         mode: StatementImportMode.checked,
         fileKind: 'csv',
         rows: rows,
@@ -224,7 +224,7 @@ void main() {
 
     test('a run cut after a record, before its cursor was saved, resumes with a Skip', () async {
       final f = await saveFormat(store);
-      final id = await store.stageImport(unverifiedKeysForTests: true, formatId: f.id,
+      final id = await store.stageImportUnverified(formatId: f.id,
         mode: StatementImportMode.checked,
         fileKind: 'csv',
         rows: [rowOf(f, 'a', day: 5), rowOf(f, 'b', day: 6, amount: 100)],
@@ -259,7 +259,7 @@ void main() {
       final f = await saveFormat(store);
       for (final bad in ['{"continuity":"passed"}', '[1]', '{"a":{"b":{"c":1}}}', 'not json']) {
         await expectLater(
-          store.stageImport(unverifiedKeysForTests: true, formatId: f.id,
+          store.stageImportUnverified(formatId: f.id,
             mode: StatementImportMode.checked,
             fileKind: 'csv',
             rows: [rowOf(f, 'a', day: 5)],
@@ -270,7 +270,7 @@ void main() {
         );
       }
       expect(await store.statementImports(), isEmpty);
-      await store.stageImport(unverifiedKeysForTests: true, formatId: f.id,
+      await store.stageImportUnverified(formatId: f.id,
         mode: StatementImportMode.checked,
         fileKind: 'csv',
         rows: [rowOf(f, 'a', day: 5)],
@@ -374,16 +374,14 @@ void main() {
 
     test('I2: a decide that keeps failing ends failed, releases the lane, and can still be undone', () async {
       final f = await saveFormat(store);
-      final a = await store.stageImport(
-        unverifiedKeysForTests: true,
+      final a = await store.stageImportUnverified(
         formatId: f.id,
         mode: StatementImportMode.checked,
         fileKind: 'csv',
         rows: [rowOf(f, 'a', day: 5), rowOf(f, 'b', day: 6, amount: 7)],
       );
       expect(await store.decideImportRows(a, max: 1), (done: 1, total: 2));
-      final other = await store.stageImport(
-        unverifiedKeysForTests: true,
+      final other = await store.stageImportUnverified(
         formatId: f.id,
         mode: StatementImportMode.checked,
         fileKind: 'csv',
@@ -420,6 +418,51 @@ void main() {
       await s.undoImportRows(id);
       expect(await s.posted(), isEmpty);
       await s.close();
+    });
+
+    test('re-review: an undo that keeps failing ends failed, frees the lane, and Undo starts it again', () async {
+      final f = await saveFormat(store);
+      final a = await importAll(store, f, [rowOf(f, 'a', day: 5), rowOf(f, 'b', day: 6, amount: 7)]);
+      await store.beginUndo(a);
+      for (var i = 0; i < maxImportFailures; i++) {
+        await store.noteImportFailure(a);
+      }
+      expect((await store.statementImport(a))!.state, StatementImportState.failed);
+      // The lane is free: another import is decided.
+      final b = await store.stageImportUnverified(
+        formatId: f.id,
+        mode: StatementImportMode.checked,
+        fileKind: 'csv',
+        rows: [rowOf(f, 'c', day: 9, amount: 9)],
+      );
+      expect(await store.decideImportRows(b), (done: 1, total: 1));
+      await store.beginUndo(a);
+      final again = (await store.statementImport(a))!;
+      expect((again.state, again.failures, again.cursor), (StatementImportState.undoing, 0, 0));
+      await store.undoImportRows(a);
+      expect((await store.statementImport(a))!.state, StatementImportState.undone);
+      expect(await store.posted(), hasLength(1));
+    });
+
+    test('re-review: a batch decided resets the failures counted before it', () async {
+      final f = await saveFormat(store);
+      final a = await store.stageImportUnverified(
+        formatId: f.id,
+        mode: StatementImportMode.checked,
+        fileKind: 'csv',
+        rows: [rowOf(f, 'a', day: 5), rowOf(f, 'b', day: 6, amount: 7), rowOf(f, 'c', day: 7, amount: 8)],
+      );
+      await store.decideImportRows(a, max: 1);
+      await store.noteImportFailure(a);
+      await store.noteImportFailure(a);
+      expect((await store.statementImport(a))!.failures, 2);
+      await store.decideImportRows(a, max: 1);
+      expect((await store.statementImport(a))!.failures, 0);
+      // Two more failures, then progress: never failed for good.
+      await store.noteImportFailure(a);
+      await store.noteImportFailure(a);
+      await store.decideImportRows(a, max: 1);
+      expect((await store.statementImport(a))!.state, StatementImportState.done);
     });
 
     test('M4: rows added only on an earlier import\'s last day (a partial day) are expected', () async {
@@ -716,7 +759,7 @@ void main() {
     test('one lane: an import and an undo never run at once; unfinished imports are listed', () async {
       final f = await saveFormat(store);
       final done = await importAll(store, f, [rowOf(f, 'a', day: 5)]);
-      final next = await store.stageImport(unverifiedKeysForTests: true, formatId: f.id,
+      final next = await store.stageImportUnverified(formatId: f.id,
         mode: StatementImportMode.checked,
         fileKind: 'csv',
         rows: [rowOf(f, 'b', day: 6, amount: 1), rowOf(f, 'c', day: 7, amount: 2)],
@@ -727,7 +770,7 @@ void main() {
       expect((await store.statementImport(done))!.state, StatementImportState.done);
       expect(await store.decideImportRows(next), (done: 2, total: 2));
       await store.beginUndo(done);
-      final third = await store.stageImport(unverifiedKeysForTests: true, formatId: f.id,
+      final third = await store.stageImportUnverified(formatId: f.id,
         mode: StatementImportMode.checked,
         fileKind: 'csv',
         rows: [rowOf(f, 'd', day: 8, amount: 3)],

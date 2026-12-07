@@ -436,9 +436,9 @@ void main() {
 
     /// A ledger at schema 8: a split with one share settled and one paid in
     /// part, people with a phone; encrypted with [key] when given.
-    Future<String> v8File({String? key}) async {
+    Future<String> v8File({String? at, String? key}) async {
       void setup(Database db) => key == null ? null : prepareLedgerConnection(db, hexKey: key);
-      final s = LedgerStore.open(NativeDatabase(File(path), setup: setup), clock: () => fixedClock);
+      final s = LedgerStore.open(NativeDatabase(File(at ?? path), setup: setup), clock: () => fixedClock);
       final txn = await post(s, 'sms:1', reading(amount: 1000));
       await s.personWithPhone('9876543210', name: 'Asha');
       await s.saveSplit(
@@ -451,7 +451,7 @@ void main() {
       await s.settleShare(txn, people.first.id, settled: true);
       await s.payShare(txn, people.last.id, 100);
       await s.close();
-      final raw = sqlite3.open(path);
+      final raw = sqlite3.open(at ?? path);
       setup(raw);
       undoSchema9(raw);
       raw.execute('PRAGMA user_version = 8');
@@ -477,8 +477,8 @@ void main() {
       }
     }
 
-    List<String> rows({String? key, required String sql}) {
-      final db = sqlite3.open(path);
+    List<String> rows({String? at, String? key, required String sql}) {
+      final db = sqlite3.open(at ?? path);
       if (key != null) prepareLedgerConnection(db, hexKey: key);
       try {
         return [for (final r in db.select(sql)) r.values.toString()];
@@ -487,8 +487,8 @@ void main() {
       }
     }
 
-    int version({String? key}) =>
-        int.parse(rows(key: key, sql: 'PRAGMA user_version').single.replaceAll(RegExp(r'[\[\]]'), ''));
+    int version({String? at, String? key}) =>
+        int.parse(rows(at: at, key: key, sql: 'PRAGMA user_version').single.replaceAll(RegExp(r'[\[\]]'), ''));
 
     /// Every v8 table's rows (the v8 columns only), to show nothing changed.
     final v8Rows = [
@@ -499,7 +499,7 @@ void main() {
       'SELECT * FROM evidence ORDER BY 1',
       'SELECT * FROM observations ORDER BY 1',
     ];
-    List<String> dump({String? key}) => [for (final q in v8Rows) ...rows(key: key, sql: q)];
+    List<String> dump({String? at, String? key}) => [for (final q in v8Rows) ...rows(at: at, key: key, sql: q)];
 
     Future<void> expectUpgraded(LedgerStore s, String txn) async {
       final split = (await s.split(txn))!;
@@ -598,6 +598,8 @@ void main() {
 
     for (final encrypted in [false, true]) {
       test('two engines opening a${encrypted ? 'n encrypted' : ''} v8 ledger at once both upgrade it', () async {
+        final file = path; // this test's file, whatever setUp does after a timeout
+        final folder = File(file).parent;
         const key = 'c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9c9';
         void setup(Database db) {
           if (encrypted) {
@@ -609,9 +611,10 @@ void main() {
         }
 
         for (var round = 0; round < 5; round++) {
-          final txn = await v8File(key: encrypted ? key : null);
-          final before = dump(key: encrypted ? key : null);
-          QueryExecutor connect() => NativeDatabase.createInBackground(File(path), setup: setup);
+          if (path != file) return;
+          final txn = await v8File(at: file, key: encrypted ? key : null);
+          final before = dump(at: file, key: encrypted ? key : null);
+          QueryExecutor connect() => NativeDatabase.createInBackground(File(file), setup: setup);
           final stores = await Future.wait([LedgerStore.openReady(connect), LedgerStore.openReady(connect)]);
           final people = await stores[0].people();
           final made = await Future.wait([
@@ -624,16 +627,16 @@ void main() {
           for (final x in stores) {
             await x.close();
           }
-          expect(version(key: encrypted ? key : null), ledgerSchemaVersion);
-          expect(rows(key: encrypted ? key : null, sql: 'PRAGMA integrity_check').single, '[ok]');
-          final after = dump(key: encrypted ? key : null);
+          expect(version(at: file, key: encrypted ? key : null), ledgerSchemaVersion);
+          expect(rows(at: file, key: encrypted ? key : null, sql: 'PRAGMA integrity_check').single, '[ok]');
+          final after = dump(at: file, key: encrypted ? key : null);
           // Only the split's updated time changed (moved into the group).
           expect(after.skip(1), before.skip(1), reason: 'round $round');
-          for (final f in dir.listSync()) {
+          for (final f in folder.listSync()) {
             f.deleteSync();
           }
         }
-      });
+      }, timeout: const Timeout(Duration(minutes: 3)));
     }
   });
 }

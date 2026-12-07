@@ -763,6 +763,18 @@ class LedgerDatabase extends _$LedgerDatabase {
 @visibleForTesting
 void Function(int from, int to)? onUpgradeStepsForTesting;
 
+/// Called with the version drift read each time an engine enters
+/// [upgradeOnce] (tests: both engines contended).
+@visibleForTesting
+void Function(int from)? onUpgradeEnteredForTesting;
+
+/// A ledger written by a newer app than this one: refused, never opened or
+/// relabelled (T16: a later schema is never read as this one).
+final class LedgerTooNew extends StateError {
+  LedgerTooNew(int found, int supported)
+    : super('the ledger is at schema $found; this app reads up to $supported');
+}
+
 /// Runs [steps] from the file's version to [to] in one write transaction
 /// that takes the write lock first (`BEGIN IMMEDIATE`, waiting on the busy
 /// timeout) and reads `user_version` under it: a second engine that read
@@ -772,11 +784,25 @@ void Function(int from, int to)? onUpgradeStepsForTesting;
 /// (a slower engine can no longer write an older step's version after a
 /// faster one reached [to]). Steps write `user_version` as they go, inside
 /// the transaction; a failure rolls back the whole upgrade.
+///
+/// A file newer than [to] (drift calls `onUpgrade` for a downgrade too) is
+/// refused with [LedgerTooNew] and left as it is: drift writes the version
+/// only after `onUpgrade` returns, so the file keeps its own.
+///
+/// Steps run inside this lock, so a future step must not open its own
+/// transaction (`transaction()`, a raw `BEGIN`: "cannot start a transaction
+/// within a transaction"), must not use drift's `alterTable` (it begins a
+/// transaction and sets `foreign_keys`), and must not change
+/// `PRAGMA foreign_keys` (ignored inside a transaction). Rebuild a table
+/// with plain statements instead.
 Future<void> upgradeOnce(Migrator m, int from, int to, OnUpgrade steps) async {
+  onUpgradeEnteredForTesting?.call(from);
+  if (from > to) throw LedgerTooNew(from, to);
   final db = m.database;
   await db.customStatement('BEGIN IMMEDIATE');
   try {
     final now = (await db.customSelect('PRAGMA user_version').getSingle()).read<int>('user_version');
+    if (now > to) throw LedgerTooNew(now, to);
     if (now < to) {
       final start = now < from ? from : now;
       onUpgradeStepsForTesting?.call(start, to);

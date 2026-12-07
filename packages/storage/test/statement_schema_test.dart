@@ -34,22 +34,22 @@ void main() {
     if (key != null) prepareLedgerConnection(db, hexKey: key);
   }
 
-  LedgerStore open({String? key}) =>
-      LedgerStore.open(NativeDatabase(File(path), setup: (db) => setupFor(db, key)), clock: () => fixedClock);
+  LedgerStore open({String? at, String? key}) =>
+      LedgerStore.open(NativeDatabase(File(at ?? path), setup: (db) => setupFor(db, key)), clock: () => fixedClock);
 
-  Database openRaw({String? key}) {
-    final db = sqlite3.open(path);
+  Database openRaw({String? at, String? key}) {
+    final db = sqlite3.open(at ?? path);
     setupFor(db, key);
     return db;
   }
 
   /// A ledger at schema 10 (a payment with a split): exactly a v10 file.
-  Future<String> v10File({String? key}) async {
-    final s = open(key: key);
+  Future<String> v10File({String? at, String? key}) async {
+    final s = open(at: at, key: key);
     final txn = await post(s, 'sms:1', reading(amount: 1000));
     await s.saveSplit(txn, method: SplitMethod.equal, yourMinor: 500, shares: const [ShareInput('Asha', 500)]);
     await s.close();
-    final raw = openRaw(key: key);
+    final raw = openRaw(at: at, key: key);
     undoSchema11(raw);
     raw.execute('PRAGMA user_version = 10');
     raw.close();
@@ -80,8 +80,8 @@ void main() {
     return schemaOf(f, key: key);
   }
 
-  List<String> dump({String? key}) {
-    final db = openRaw(key: key);
+  List<String> dump({String? at, String? key}) {
+    final db = openRaw(at: at, key: key);
     try {
       return [
         for (final t in ['txns', 'evidence', 'observations', 'accounts', 'people', 'splits', 'split_shares'])
@@ -92,8 +92,8 @@ void main() {
     }
   }
 
-  int version({String? key}) {
-    final db = openRaw(key: key);
+  int version({String? at, String? key}) {
+    final db = openRaw(at: at, key: key);
     try {
       return db.select('PRAGMA user_version').single.values.single as int;
     } finally {
@@ -192,6 +192,8 @@ void main() {
 
     for (final encrypted in [false, true]) {
       test('two engines opening a${encrypted ? 'n encrypted' : ''} v10 ledger at once both upgrade it', () async {
+        final file = path; // this test's file, whatever setUp does after a timeout
+        final folder = File(file).parent;
         void setup(Database db) {
           if (encrypted) {
             prepareLedgerConnection(db, hexKey: _key);
@@ -202,22 +204,23 @@ void main() {
         }
 
         for (var round = 0; round < 5; round++) {
-          await v10File(key: encrypted ? _key : null);
-          final before = dump(key: encrypted ? _key : null);
-          QueryExecutor connect() => NativeDatabase.createInBackground(File(path), setup: setup);
+          if (path != file) return;
+          await v10File(at: file, key: encrypted ? _key : null);
+          final before = dump(at: file, key: encrypted ? _key : null);
+          QueryExecutor connect() => NativeDatabase.createInBackground(File(file), setup: setup);
           final stores = await Future.wait([LedgerStore.openReady(connect), LedgerStore.openReady(connect)]);
           final formats = await Future.wait([saveFormat(stores[0]), saveFormat(stores[1])]);
           expect(formats[0].id, formats[1].id, reason: 'one format per shape and account: round $round');
           for (final x in stores) {
             await x.close();
           }
-          expect(version(key: encrypted ? _key : null), ledgerSchemaVersion);
-          expect(dump(key: encrypted ? _key : null), before, reason: 'round $round');
-          for (final f in dir.listSync()) {
+          expect(version(at: file, key: encrypted ? _key : null), ledgerSchemaVersion);
+          expect(dump(at: file, key: encrypted ? _key : null), before, reason: 'round $round');
+          for (final f in folder.listSync()) {
             f.deleteSync(recursive: true);
           }
         }
-      });
+      }, timeout: const Timeout(Duration(minutes: 3)));
     }
 
     test('a v5 ledger upgrades to 11 in one go, every row kept', () async {

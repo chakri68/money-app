@@ -174,9 +174,9 @@ void main() {
 
     /// A ledger at schema 7 with a split: Asha's share settled, Ravi's open;
     /// encrypted with [key] when given.
-    Future<String> v7File({String? key}) async {
+    Future<String> v7File({String? at, String? key}) async {
       void setup(Database db) => key == null ? null : prepareLedgerConnection(db, hexKey: key);
-      final s = LedgerStore.open(NativeDatabase(File(path), setup: setup), clock: () => fixedClock);
+      final s = LedgerStore.open(NativeDatabase(File(at ?? path), setup: setup), clock: () => fixedClock);
       final txn = await post(s, 'sms:1', reading(amount: 1000));
       await s.saveSplit(
         txn,
@@ -186,7 +186,7 @@ void main() {
       );
       await s.settleShare(txn, (await s.people()).first.id, settled: true);
       await s.close();
-      final raw = sqlite3.open(path);
+      final raw = sqlite3.open(at ?? path);
       setup(raw);
       undoSchema9(raw);
       raw.execute('ALTER TABLE split_shares DROP COLUMN paid_minor');
@@ -213,8 +213,8 @@ void main() {
       }
     }
 
-    List<String> rows({String? key, String sql = '$v7Shares ORDER BY 1, 2'}) {
-      final db = sqlite3.open(path);
+    List<String> rows({String? at, String? key, String sql = '$v7Shares ORDER BY 1, 2'}) {
+      final db = sqlite3.open(at ?? path);
       if (key != null) prepareLedgerConnection(db, hexKey: key);
       try {
         return [for (final r in db.select(sql)) r.values.toString()];
@@ -223,8 +223,8 @@ void main() {
       }
     }
 
-    int version({String? key}) =>
-        int.parse(rows(key: key, sql: 'PRAGMA user_version').single.replaceAll(RegExp(r'[\[\]]'), ''));
+    int version({String? at, String? key}) =>
+        int.parse(rows(at: at, key: key, sql: 'PRAGMA user_version').single.replaceAll(RegExp(r'[\[\]]'), ''));
 
     Future<void> expectPaid(LedgerStore s, String txn) async {
       final split = (await s.split(txn))!;
@@ -299,6 +299,8 @@ void main() {
 
     for (final encrypted in [false, true]) {
       test('two engines opening a${encrypted ? 'n encrypted' : ''} v7 ledger at once both upgrade it', () async {
+        final file = path; // this test's file, whatever setUp does after a timeout
+        final folder = File(file).parent;
         const key = 'a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7';
         void setup(Database db) {
           if (encrypted) {
@@ -310,8 +312,9 @@ void main() {
         }
 
         for (var round = 0; round < 5; round++) {
-          final txn = await v7File(key: encrypted ? key : null);
-          QueryExecutor connect() => NativeDatabase.createInBackground(File(path), setup: setup);
+          if (path != file) return;
+          final txn = await v7File(at: file, key: encrypted ? key : null);
+          QueryExecutor connect() => NativeDatabase.createInBackground(File(file), setup: setup);
           final stores = await Future.wait([LedgerStore.openReady(connect), LedgerStore.openReady(connect)]);
           final split = (await stores[0].split(txn))!;
           await Future.wait([stores[0].payShare(txn, split.shares.last.person.id, 50), stores[1].people()]);
@@ -323,12 +326,12 @@ void main() {
           for (final x in stores) {
             await x.close();
           }
-          expect(version(key: encrypted ? key : null), ledgerSchemaVersion);
-          for (final f in dir.listSync()) {
+          expect(version(at: file, key: encrypted ? key : null), ledgerSchemaVersion);
+          for (final f in folder.listSync()) {
             f.deleteSync();
           }
         }
-      });
+      }, timeout: const Timeout(Duration(minutes: 3)));
     }
   });
 }

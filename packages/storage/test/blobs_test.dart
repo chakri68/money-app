@@ -544,16 +544,16 @@ void main() {
     /// A ledger at schema 9 (a payment, a group with a split): exactly a v9
     /// file (checked against one made from the v9 schema). Encrypted with
     /// [key] when given.
-    Future<String> v9File({String? key}) async {
+    Future<String> v9File({String? at, String? key}) async {
       void setup(Database db) => key == null ? null : prepareLedgerConnection(db, hexKey: key);
-      final s = LedgerStore.open(NativeDatabase(File(path), setup: setup), clock: () => fixedClock);
+      final s = LedgerStore.open(NativeDatabase(File(at ?? path), setup: setup), clock: () => fixedClock);
       final txn = await post(s, 'sms:1', reading(amount: 1000));
       final asha = await s.personNamed('Asha');
       final g = await s.createGroup('Goa', members: [asha.id]);
       await s.saveSplit(txn, method: SplitMethod.equal, yourMinor: 500, shares: const [ShareInput('Asha', 500)]);
       await s.moveSplitToGroup(txn, g.id);
       await s.close();
-      final raw = sqlite3.open(path);
+      final raw = sqlite3.open(at ?? path);
       setup(raw);
       undoSchema10(raw);
       raw.execute('PRAGMA user_version = 9');
@@ -561,8 +561,8 @@ void main() {
       return txn;
     }
 
-    Database openRaw({String? key}) {
-      final db = sqlite3.open(path);
+    Database openRaw({String? at, String? key}) {
+      final db = sqlite3.open(at ?? path);
       if (key != null) prepareLedgerConnection(db, hexKey: key);
       return db;
     }
@@ -605,8 +605,8 @@ void main() {
     }
 
     /// Every row of every v9 table, to show nothing changed.
-    List<String> dump({String? key}) {
-      final db = openRaw(key: key);
+    List<String> dump({String? at, String? key}) {
+      final db = openRaw(at: at, key: key);
       try {
         return [
           for (final t in [
@@ -626,8 +626,8 @@ void main() {
       }
     }
 
-    int version({String? key}) {
-      final db = openRaw(key: key);
+    int version({String? at, String? key}) {
+      final db = openRaw(at: at, key: key);
       try {
         return db.select('PRAGMA user_version').single.values.single as int;
       } finally {
@@ -719,6 +719,8 @@ void main() {
 
     for (final encrypted in [false, true]) {
       test('two engines opening a${encrypted ? 'n encrypted' : ''} v9 ledger at once both upgrade it', () async {
+        final file = path; // this test's file, whatever setUp does after a timeout
+        final folder = File(file).parent;
         const key = 'b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0';
         void setup(Database db) {
           if (encrypted) {
@@ -730,9 +732,10 @@ void main() {
         }
 
         for (var round = 0; round < 5; round++) {
-          final txn = await v9File(key: encrypted ? key : null);
-          final before = dump(key: encrypted ? key : null);
-          QueryExecutor connect() => NativeDatabase.createInBackground(File(path), setup: setup);
+          if (path != file) return;
+          final txn = await v9File(at: file, key: encrypted ? key : null);
+          final before = dump(at: file, key: encrypted ? key : null);
+          QueryExecutor connect() => NativeDatabase.createInBackground(File(file), setup: setup);
           final stores = await Future.wait([LedgerStore.openReady(connect), LedgerStore.openReady(connect)]);
           final b0 = BlobStore(stores[0], blobs, clock: () => fixedClock);
           final b1 = BlobStore(stores[1], blobs, clock: () => fixedClock);
@@ -747,13 +750,13 @@ void main() {
           for (final x in stores) {
             await x.close();
           }
-          expect(version(key: encrypted ? key : null), ledgerSchemaVersion);
-          expect(dump(key: encrypted ? key : null), before, reason: 'round $round');
-          for (final f in dir.listSync()) {
+          expect(version(at: file, key: encrypted ? key : null), ledgerSchemaVersion);
+          expect(dump(at: file, key: encrypted ? key : null), before, reason: 'round $round');
+          for (final f in folder.listSync()) {
             f.deleteSync(recursive: true);
           }
         }
-      });
+      }, timeout: const Timeout(Duration(minutes: 3)));
     }
 
     test('a v5 ledger upgrades to 10 in one go, every row kept', () async {

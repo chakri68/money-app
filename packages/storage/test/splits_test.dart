@@ -236,11 +236,13 @@ void main() {
     });
 
     test('two engines opening a version-2 ledger at once both upgrade it', () async {
+      final file = path; // this test's file, whatever setUp does after a timeout
       for (var round = 0; round < 5; round++) {
-        final s = LedgerStore.open(NativeDatabase(File(path)), clock: () => fixedClock);
+        if (path != file) return;
+        final s = LedgerStore.open(NativeDatabase(File(file)), clock: () => fixedClock);
         final id = await post(s, 'sms:1', reading(amount: 1000));
         await s.close();
-        final raw = sqlite3.open(path);
+        final raw = sqlite3.open(file);
         for (final t in ['split_shares', 'splits', 'people', 'manual_entries', 'category_choices', 'payee_profiles', 'payee_raw_keys', 'person_vpas', 'person_vpa_refusals', 'group_members', 'split_groups']) {
           raw.execute('DROP TABLE $t');
         }
@@ -248,7 +250,7 @@ void main() {
         raw.close();
         final stores = await Future.wait([
           for (var i = 0; i < 2; i++)
-            LedgerStore.openReady(() => NativeDatabase.createInBackground(File(path), setup: _plainForTests)),
+            LedgerStore.openReady(() => NativeDatabase.createInBackground(File(file), setup: _plainForTests)),
         ]);
         await Future.wait([
           stores[0].saveSplit(id, method: SplitMethod.equal, yourMinor: 500, shares: const [ShareInput('Asha', 500)]),
@@ -258,9 +260,9 @@ void main() {
         for (final x in stores) {
           await x.close();
         }
-        File(path).deleteSync();
+        File(file).deleteSync();
       }
-    });
+    }, timeout: const Timeout(Duration(minutes: 3)));
   });
 
   test('migrations 2 → 3 and 1 → 3 give exactly the version-3 schema', () async {

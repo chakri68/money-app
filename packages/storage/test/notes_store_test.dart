@@ -9,6 +9,7 @@ import 'package:drift/native.dart';
 import 'package:drift_dev/api/migrations_native.dart';
 import 'package:money_reconciliation/money_reconciliation.dart';
 import 'package:money_storage/money_storage.dart';
+import 'package:money_storage/src/database.dart' show onUpgradeEnteredForTesting, onUpgradeStepsForTesting;
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart' hide Skip;
 
@@ -262,11 +263,11 @@ void main() {
       if (key != null) prepareLedgerConnection(db, hexKey: key);
     }
 
-    LedgerStore open({String? key}) =>
-        LedgerStore.open(NativeDatabase(File(path), setup: (db) => setupFor(db, key)), clock: () => fixedClock);
+    LedgerStore open({String? at, String? key}) =>
+        LedgerStore.open(NativeDatabase(File(at ?? path), setup: (db) => setupFor(db, key)), clock: () => fixedClock);
 
-    Database openRaw({String? key}) {
-      final db = sqlite3.open(path);
+    Database openRaw({String? at, String? key}) {
+      final db = sqlite3.open(at ?? path);
       setupFor(db, key);
       return db;
     }
@@ -274,15 +275,15 @@ void main() {
     /// A ledger at schema 11 with three hand entries as v11 stored them:
     /// two posted with notes (on their row), one on Review with a note, and
     /// an SMS payment. Returns the entries' payments (null: on Review).
-    Future<List<String?>> v11File({String? key}) async {
-      final s = open(key: key);
+    Future<List<String?>> v11File({String? at, String? key}) async {
+      final s = open(at: at, key: key);
       final sms = await post(s, 'sms:1', reading());
       final a = await s.addManual(input(note: null, amount: 1100));
       final b = await s.addManual(input(note: null, amount: 2200));
       final c = await s.addManual(input(account: null, note: null)); // looks like sms:1: on Review
       expect(c.txnId, isNull);
       await s.close();
-      final raw = openRaw(key: key);
+      final raw = openRaw(at: at, key: key);
       undoSchema12(raw);
       raw.execute("UPDATE manual_entries SET note = 'Synthetic A' WHERE id = ${a.entry.id}");
       raw.execute("UPDATE manual_entries SET note = 'Synthetic B' WHERE id = ${b.entry.id}");
@@ -317,8 +318,8 @@ void main() {
     }
 
     /// Every row of the tables a v11 file has, but the entries' notes.
-    List<String> dump({String? key}) {
-      final db = openRaw(key: key);
+    List<String> dump({String? at, String? key}) {
+      final db = openRaw(at: at, key: key);
       try {
         return [
           for (final t in ['txns', 'evidence', 'observations', 'accounts'])
@@ -331,8 +332,8 @@ void main() {
       }
     }
 
-    int version({String? key}) {
-      final db = openRaw(key: key);
+    int version({String? at, String? key}) {
+      final db = openRaw(at: at, key: key);
       try {
         return db.select('PRAGMA user_version').single.values.single as int;
       } finally {
@@ -340,8 +341,8 @@ void main() {
       }
     }
 
-    Map<int, String?> entryNotes({String? key}) {
-      final db = openRaw(key: key);
+    Map<int, String?> entryNotes({String? at, String? key}) {
+      final db = openRaw(at: at, key: key);
       try {
         return {for (final r in db.select('SELECT id, note FROM manual_entries')) r['id'] as int: r['note'] as String?};
       } finally {
@@ -433,19 +434,25 @@ void main() {
           }
 
           final runs = <(int, int)>[];
+          final entered = <int>[];
           onUpgradeStepsForTesting = (from, to) => runs.add((from, to));
-          addTearDown(() => onUpgradeStepsForTesting = null);
+          onUpgradeEnteredForTesting = entered.add;
+          addTearDown(() {
+            onUpgradeStepsForTesting = null;
+            onUpgradeEnteredForTesting = null;
+          });
           for (var round = 0; round < 3; round++) {
             if (path != file) return; // timed out: never touch another test's file
             runs.clear();
-            final ids = await v11File(key: key);
+            entered.clear();
+            final ids = await v11File(at: file, key: key);
             // Induced contention: another connection holds the write lock
             // while both engines read the old version and queue behind it.
-            final holder = openRaw(key: key);
+            final holder = openRaw(at: file, key: key);
             setup(holder); // WAL, as the app's connections are: readers go on
             holder.execute('BEGIN IMMEDIATE');
             // A third connection watches the version as the engines go.
-            final watcher = openRaw(key: key);
+            final watcher = openRaw(at: file, key: key);
             setup(watcher);
             final seen = <int>[];
             var watching = true;
@@ -470,6 +477,9 @@ void main() {
             watching = false;
             await watched;
             watcher.close();
+            // Both engines read 11 and came to upgrade (they contended); the
+            // steps ran once.
+            expect(entered, [11, 11], reason: 'both engines entered the upgrade: round $round');
             expect(runs, [(11, 12)], reason: 'one engine upgraded, the other found it done: round $round');
             expect(notes[0], {ids[0]!: 'Synthetic A', ids[1]!: 'Synthetic B'}, reason: 'moved once, never joined twice');
             expect(notes[1], notes[0]);
@@ -477,8 +487,8 @@ void main() {
               expect(seen[k], greaterThanOrEqualTo(seen[k - 1]), reason: 'version went back: $seen');
             }
             expect(seen.toSet().difference({11, 12}), isEmpty, reason: 'one step from 11 to 12: $seen');
-            expect(version(key: key), 12);
-            for (final f in dir.listSync()) {
+            expect(version(at: file, key: key), 12);
+            for (final f in File(file).parent.listSync()) {
               f.deleteSync(recursive: true);
             }
           }
@@ -499,8 +509,8 @@ void main() {
 
         for (var round = 0; round < 5; round++) {
           if (path != file) return;
-          final ids = await v11File(key: encrypted ? _key : null);
-          final before = dump(key: encrypted ? _key : null);
+          final ids = await v11File(at: file, key: encrypted ? _key : null);
+          final before = dump(at: file, key: encrypted ? _key : null);
           QueryExecutor connect() => NativeDatabase.createInBackground(File(file), setup: setup);
           final stores = await Future.wait([LedgerStore.openReady(connect), LedgerStore.openReady(connect)]);
           final notes = await Future.wait([stores[0].paymentNotes(), stores[1].paymentNotes()]);
@@ -509,8 +519,8 @@ void main() {
           for (final x in stores) {
             await x.close();
           }
-          expect(version(key: encrypted ? _key : null), 12);
-          expect(dump(key: encrypted ? _key : null), before, reason: 'round $round');
+          expect(version(at: file, key: encrypted ? _key : null), 12);
+          expect(dump(at: file, key: encrypted ? _key : null), before, reason: 'round $round');
           for (final f in folder.listSync()) {
             f.deleteSync(recursive: true);
           }
@@ -632,6 +642,39 @@ void main() {
       expect(where, 'Synthetic merged');
       await up.close();
     });
+
+    for (final encrypted in [false, true]) {
+      test('N1: a${encrypted ? 'n encrypted' : ''} ledger from a newer app is refused and keeps its version', () async {
+        final key = encrypted ? _key : null;
+        final ids = await v11File(key: key);
+        var s = open(key: key);
+        await s.paymentNotes(); // upgraded to this app's version
+        await s.close();
+        final raw = openRaw(key: key);
+        raw.execute('PRAGMA user_version = ${ledgerSchemaVersion + 1}');
+        raw.close();
+        s = open(key: key);
+        await expectLater(s.paymentNotes(), throwsA(isA<LedgerTooNew>()));
+        await s.close();
+        expect(version(key: key), ledgerSchemaVersion + 1, reason: 'never relabelled');
+        // Through openReady (the app's open) too.
+        await expectLater(
+          LedgerStore.openReady(
+            () => NativeDatabase(File(path), setup: key == null ? null : (db) => prepareLedgerConnection(db, hexKey: key)),
+            attempts: 1,
+          ),
+          throwsA(isA<LedgerTooNew>()),
+        );
+        expect(version(key: key), ledgerSchemaVersion + 1);
+        // Back at this app's version, it opens with its notes.
+        final back = openRaw(key: key);
+        back.execute('PRAGMA user_version = $ledgerSchemaVersion');
+        back.close();
+        s = open(key: key);
+        expect(await s.paymentNotes(), {ids[0]!: 'Synthetic A', ids[1]!: 'Synthetic B'});
+        await s.close();
+      });
+    }
 
     test('migrations from every version (1 to 11) give exactly the version-12 schema', () async {
       final verifier = SchemaVerifier(GeneratedHelper());

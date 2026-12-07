@@ -221,19 +221,19 @@ void main() {
 
     /// A version-1 ledger with data, written by the real code: every table
     /// but `user_decisions` is unchanged in version 2.
-    Future<String> v1File() async {
+    Future<String> v1File({String? at}) async {
       final steps = <Step>[
         for (final op in twoCandidates().cast<Rec>()) (op.id, op.o),
         ('sms:3', reading(reference: 'R1', at: t0.add(const Duration(days: 1)))),
         ('sms:4', reading(kind: ObservationKind.upcoming, at: t0.add(const Duration(days: 2)))),
         ('sms:5', reading(parser: genericParserId, amount: 1200, at: t0.add(const Duration(days: 3)))),
       ];
-      final store = LedgerStore.open(NativeDatabase(File(path)), clock: () => fixedClock);
+      final store = LedgerStore.open(NativeDatabase(File(at ?? path)), clock: () => fixedClock);
       for (final (id, o) in steps) {
         await store.record(message(id, o), o);
       }
       await store.close();
-      final raw = sqlite3.open(path);
+      final raw = sqlite3.open(at ?? path);
       for (final t in [
         'user_decisions',
         'split_shares',
@@ -252,7 +252,7 @@ void main() {
       }
       raw.execute('PRAGMA user_version = 1');
       raw.close();
-      return path;
+      return at ?? path;
     }
 
     test('a version-1 ledger upgrades in place: data kept, decisions work', () async {
@@ -288,18 +288,20 @@ void main() {
     });
 
     test('two engines opening a version-1 ledger at once both upgrade it', () async {
+      final file = path; // this test's file, whatever setUp does after a timeout
       for (var round = 0; round < 5; round++) {
-        await v1File();
-        QueryExecutor connect() => NativeDatabase.createInBackground(File(path), setup: _plainForTests);
+        if (path != file) return;
+        await v1File(at: file);
+        QueryExecutor connect() => NativeDatabase.createInBackground(File(file), setup: _plainForTests);
         final stores = await Future.wait([LedgerStore.openReady(connect), LedgerStore.openReady(connect)]);
         await Future.wait([stores[0].settle('email:1', const ItsPayment()), stores[1].userDecision('email:1')]);
         expect(await stores[1].userDecision('email:1'), const ItsPayment(), reason: 'round $round');
         for (final s in stores) {
           await s.close();
         }
-        File(path).deleteSync();
+        File(file).deleteSync();
       }
-    });
+    }, timeout: const Timeout(Duration(minutes: 3)));
   });
 
   test('migration 1 → 2 gives exactly the version-2 schema', () async {

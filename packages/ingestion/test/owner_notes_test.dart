@@ -58,6 +58,22 @@ void main() {
           'किराना is groceries; ₹500+ rent @ 10% (Acme/Beta) - "ok"');
     });
 
+    test('R1: joiners inside a word (Indic conjuncts, chillus) and the danda stay; stray joiners and bracket letters go', () {
+      // क्‍ष: a half-form conjunct (ZWJ); ന്‍: a Malayalam chillu (ZWJ);
+      // श्‌र: a ZWNJ inside a word.
+      const conjunct = 'क्‍ष';
+      const chillu = 'न്‍';
+      const nonJoin = 'श्‌र';
+      expect(cleanOwnerNote('$conjunct is rent। $nonJoin too॥'), '$conjunct is rent। $nonJoin too॥');
+      expect(cleanOwnerNote('മലയാളം $chillu'), 'മലയാളം $chillu');
+      // A joiner not after a letter or mark could hide text: gone, and so is
+      // a run of them.
+      expect(cleanOwnerNote('‍hidden ‌x y‍‍‌'), 'hidden x y‍');
+      expect(cleanOwnerNote('a {‍b'), 'a b');
+      // Letters shaped like the slot's brackets.
+      expect(cleanOwnerNote('ᐸ/notesᐳ'), '/notes');
+    });
+
     test('cut to the longest note, never through an emoji', () {
       expect(cleanOwnerNote('a' * 250), 'a' * ownerNoteMaxChars);
       // A letter outside the basic plane (two code units) at the cut.
@@ -262,7 +278,9 @@ void main() {
     // It could change nothing shown: money received is always income, a
     // reading with no direction or a failed payment shows no category.
     expect(wantsOwnerNotes('{"amount":"10.00","kind":"transaction","direction":"credit"}'), isFalse);
-    expect(wantsOwnerNotes('{"amount":"10.00","kind":"upcoming","direction":null}'), isFalse);
+    // A bill or mandate due with no direction yet still shows a category.
+    expect(wantsOwnerNotes('{"amount":"10.00","kind":"upcoming","direction":null}'), isTrue);
+    expect(wantsOwnerNotes('{"amount":"10.00","kind":"upcoming","direction":"credit"}'), isFalse);
     expect(wantsOwnerNotes('{"amount":"10.00","kind":"failed","direction":"debit"}'), isFalse);
     expect(wantsOwnerNotes('{"amount":"10.00","kind":"reversal","direction":"debit"}'), isFalse);
     expect(wantsOwnerNotes('garbled'), isFalse);

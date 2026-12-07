@@ -208,6 +208,10 @@ class DeviceSession {
     if (const {'read', 'formats', 'selftest', questionJob, receiptReadJob}.contains(kind)) {
       unawaited(modelNotes.resume());
     }
+    // A re-read with the owner's notes that found the model busy starts now.
+    if (const {'read', 'formats', 'selftest', questionJob, receiptReadJob, notesTryJob}.contains(kind)) {
+      unawaited(modelNotes.resumeReread());
+    }
     if (!foreground) return;
     // These jobs change stored readings and the ledger; the insights job
     // saves what Upcoming and Subscriptions show.

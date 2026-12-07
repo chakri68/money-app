@@ -85,21 +85,15 @@ void main() {
     }
   }
 
-  testWidgets('no notes: examples, what notes can and cannot do and cost, nothing to try; re-read undoes', (t) async {
+  testWidgets('no notes: examples, what notes can and cannot do and cost, nothing to try or re-read', (t) async {
     await open(t);
     expect(find.byKey(const ValueKey('model-notes-empty')), findsOneWidget);
     expect(find.text('“Payments to Zepto are groceries”'), findsOneWidget);
     expect(find.text('0 of 20 notes · 0 of 2,000 characters'), findsOneWidget);
     await scrollTo(t, find.byKey(const ValueKey('model-notes-try')));
     expect(t.widget<TonalButton>(find.byKey(const ValueKey('model-notes-try'))).onPressed, isNull);
-    // With no notes, Re-read undoes what earlier notes did (no model call).
-    await scrollTo(t, find.byKey(const ValueKey('model-notes-reread')));
-    expect(t.widget<TonalButton>(find.byKey(const ValueKey('model-notes-reread'))).onPressed, isNotNull);
-    expect(find.text('Re-read the last 30 days without notes'), findsOneWidget);
-    await t.tap(find.byKey(const ValueKey('model-notes-reread')));
-    await t.pumpAndSettle();
-    expect(jobs.rereads, 1);
-    expect((await model.rereads.current(''))!.notes, '');
+    // Never had notes: nothing to undo, no re-read offered.
+    expect(find.byKey(const ValueKey('model-notes-reread'), skipOffstage: false), findsNothing);
     await scrollTo(t, find.byKey(const ValueKey('model-notes-rules')));
     expect(find.textContaining("They can't change amounts"), findsOneWidget);
     expect(
@@ -111,6 +105,18 @@ void main() {
     );
     expect(find.textContaining('Money you receive always shows as Income'), findsOneWidget);
     expect(find.textContaining('Your own choices win'), findsOneWidget);
+  });
+
+  testWidgets('notes removed: a re-read without notes undoes what they did', (t) async {
+    await model.save(_notes);
+    await model.save(const []);
+    await open(t);
+    await scrollTo(t, find.byKey(const ValueKey('model-notes-reread')));
+    expect(find.text('Re-read the last 30 days without notes'), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('model-notes-reread')));
+    await t.pumpAndSettle();
+    expect(jobs.rereads, 1);
+    expect((await model.rereads.current(''))!.notes, '');
   });
 
   testWidgets('add a note in the sheet, cleaned; it is a draft until saved', (t) async {

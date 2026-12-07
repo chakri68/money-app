@@ -93,6 +93,10 @@ class ModelNotesPage extends StatefulWidget {
 
 class _ModelNotesPageState extends State<ModelNotesPage> {
   List<String>? _saved;
+
+  /// Notes were saved on this phone before: a re-read without them can
+  /// undo what they changed (else it is not offered).
+  bool _had = false;
   List<String> _draft = const [];
   NotesTryRun? _run;
   String? _message;
@@ -125,11 +129,13 @@ class _ModelNotesPageState extends State<ModelNotesPage> {
     try {
       final saved = await _notes.saved();
       final run = first ? await _notes.lastTry() : await _notes.tries.current();
+      final had = await _notes.hadNotes();
       if (!mounted) return;
       setState(() {
         // The draft follows the saved notes unless the owner is editing.
         if (_saved == null || !_dirty) _draft = saved;
         _saved = saved;
+        _had = had;
         _run = run;
       });
       _watch();
@@ -358,35 +364,37 @@ class _ModelNotesPageState extends State<ModelNotesPage> {
                 onTry: _try,
                 onStop: _stop,
               ),
-              SectionHeading('Payments already read'),
-              Surface(
-                padding: const EdgeInsets.all(Space.lg),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      saved.isEmpty
-                          ? 'Removed notes stop applying to new payments. To undo what they changed on the last '
-                                '$notesRereadDays days, read those payments again without notes (no model needed).'
-                          : 'Saved notes apply to new payments. Payments of the last $notesRereadDays days can be read '
-                                'again with them; names and categories you chose yourself stay.',
-                      style: muted,
-                    ),
-                    const SizedBox(height: Space.md),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: TonalButton(
-                        key: const ValueKey('model-notes-reread'),
-                        onPressed: _busy || _dirty ? null : _reread,
-                        icon: Icons.refresh,
-                        label: saved.isEmpty
-                            ? 'Re-read the last $notesRereadDays days without notes'
-                            : 'Re-read the last $notesRereadDays days',
+              if (saved.isNotEmpty || _had) ...[
+                SectionHeading('Payments already read'),
+                Surface(
+                  padding: const EdgeInsets.all(Space.lg),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text(
+                        saved.isEmpty
+                            ? 'Removed notes stop applying to new payments. To undo what they changed on the last '
+                                  '$notesRereadDays days, read those payments again without notes (no model needed).'
+                            : 'Saved notes apply to new payments. Payments of the last $notesRereadDays days can be read '
+                                  'again with them; names and categories you chose yourself stay.',
+                        style: muted,
                       ),
-                    ),
-                  ],
+                      const SizedBox(height: Space.md),
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TonalButton(
+                          key: const ValueKey('model-notes-reread'),
+                          onPressed: _busy || _dirty ? null : _reread,
+                          icon: Icons.refresh,
+                          label: saved.isEmpty
+                              ? 'Re-read the last $notesRereadDays days without notes'
+                              : 'Re-read the last $notesRereadDays days',
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
+              ],
             ],
             SectionHeading('What notes can do'),
             Surface(

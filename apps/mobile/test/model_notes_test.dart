@@ -13,7 +13,7 @@ import 'package:money_app/app/model_notes.dart';
 import 'package:money_app/app/payee.dart';
 import 'package:money_app/app/payee_memory.dart';
 import 'package:money_app/app/prefs.dart';
-import 'package:money_app/app/snapshot.dart' show Category;
+import 'package:money_app/app/snapshot.dart' show Category, Txn;
 import 'package:money_app/capture/ai_read.dart';
 import 'package:money_app/capture/capture_api.dart';
 import 'package:money_app/capture/formats.dart';
@@ -621,6 +621,47 @@ void main() {
       expect(promptVersion, 'fda4763a8');
     });
 
+    test('R2: a request stays when one of its payments failed for another reason', () async {
+      final api = NotesApi([
+        event(1, acmeMart, at: DateTime(2026, 12, 5)),
+        event(2, acmeMart, at: DateTime(2026, 12, 6)),
+      ]);
+      await runReadJob(api);
+      final flaky = _FlakyCompleteApi(api.base, failOnce: 2)..store.addAll(api.store);
+      await flaky.saveNotes(notes);
+      await NotesRereadLog(KvOf(flaky)).save(since1Nov(notes));
+      await runReadJob(flaky);
+      expect(flaky.store.containsKey(NotesRereadLog.key), isTrue);
+      await runReadJob(flaky);
+      expect(flaky.store.containsKey(NotesRereadLog.key), isFalse, reason: 'done once every payment was read');
+      expect(AiRead.fromJson(flaky.store[readKey(2)]!)!.notes, ownerNotesSignature(notes));
+    });
+
+    test('R3: a re-read that found the model busy starts when a model job ends', () async {
+      final kv = MemoryKeyValueStore();
+      final jobs = FakeNotesJobs()..busy = true;
+      final model = ModelNotes(prefs: Prefs(kv), store: kv, jobs: jobs);
+      await model.save(notes);
+      expect(await model.rereadRecent(), NotesStart.busy);
+      jobs.busy = false;
+      await model.resumeReread();
+      expect(jobs.rereads, 2);
+      await model.resumeReread();
+      expect(jobs.rereads, 2, reason: 'once');
+    });
+
+    test('R4: the undo is offered only on a phone that had notes', () async {
+      final kv = MemoryKeyValueStore();
+      final model = ModelNotes(prefs: Prefs(kv), store: kv, jobs: FakeNotesJobs());
+      expect(await model.hadNotes(), isFalse);
+      await model.save(const []);
+      expect(await model.hadNotes(), isFalse);
+      await model.save(notes);
+      await model.save(const []);
+      expect(await model.hadNotes(), isTrue);
+      expect(BackupScope.includes(ModelNotes.hadKey), isFalse);
+    });
+
     group('with the ledger', () {
       late LedgerStore store;
       setUp(() {
@@ -647,6 +688,54 @@ void main() {
         expect((await observationOf(api, 1)).categorySuggestion, 'groceries', reason: 'the model changed its pick');
         expect(await shown(), Category.food, reason: "the owner's choice wins");
       });
+
+      test(
+        "R6: notes renamed the payee, the owner chose a category under the new name; undoing the notes keeps it",
+        () async {
+          final api = NotesApi([event(1, acmeMart, at: DateTime(2026, 12, 5))])
+            ..notesAnswer = (_) => '{"merchant_name":"Acme","category":"groceries"}';
+          await api.saveNotes(const ['acmemart is just Acme']);
+          await runReadJob(api, ledger: store);
+          Future<Txn> txn() async =>
+              (await snapshotFromLedger(store, trackFrom: DateTime(2026), now: DateTime(2026, 12, 7))).txns.single;
+          expect(((await txn()).title, (await txn()).category), ('Acme', Category.groceries));
+          // The owner picks Food for the payee as the screen names it now.
+          const cp = 'acmemart.40961234@okicici';
+          final ref = PayeeRef.named('Acme', credit: false, raw: cp)!;
+          await store.setPayeeCategory(PayeeKey(Direction.debit, ref.key), 'food');
+          expect((await txn()).category, Category.food);
+          // The notes go, and the last 30 days are read again without them.
+          await api.saveNotes(const []);
+          api.calls.clear();
+          await NotesRereadLog(KvOf(api)).save(since1Nov(const []));
+          await runReadJob(api, ledger: store);
+          expect(api.calls, isEmpty);
+          final after = await txn();
+          expect(after.title, 'Acme Mart', reason: "the model's own name is back");
+          expect(after.category, Category.food, reason: "the owner's choice is still found (by the payee's raw key)");
+        },
+      );
+
+      test(
+        'R4: a re-read request reads its own payments now; a big unread backlog still waits for the charger',
+        () async {
+          final api = NotesApi([event(1, acmeMart, at: DateTime(2026, 12, 5))]);
+          await runReadJob(api);
+          // Eight new messages arrive unread (a backlog), the phone on battery.
+          final more = NotesApi([
+            event(1, acmeMart, at: DateTime(2026, 12, 5)),
+            for (var i = 2; i <= 9; i++) event(i, acmeMart, at: DateTime(2026, 12, 6, i)),
+          ])..store.addAll(api.store);
+          await more.saveNotes(notes);
+          await NotesRereadLog(KvOf(more)).save(since1Nov(notes));
+          await runReadJob(more);
+          expect(more.notesCalls, greaterThanOrEqualTo(1), reason: 'the re-read ran');
+          expect(AiRead.fromJson(more.store[readKey(1)]!)!.notes, ownerNotesSignature(notes));
+          expect(more.firstCalls, lessThanOrEqualTo(backlogThreshold), reason: 'only live captures, not the backlog');
+          expect(more.defers, 1, reason: 'the backlog waits for the charger');
+          expect(more.store.containsKey(NotesRereadLog.key), isTrue, reason: 'the run did not complete');
+        },
+      );
     });
   });
 
@@ -722,5 +811,20 @@ class FakeNotesJobs implements NotesJobs {
   Future<bool> startReread() async {
     rereads++;
     return !busy;
+  }
+}
+
+/// A store whose `complete` throws once for [failOnce] (a ledger or store
+/// error, not the notes pass).
+class _FlakyCompleteApi extends NotesApi {
+  _FlakyCompleteApi(super.base, {required this.failOnce});
+  int? failOnce;
+  @override
+  Future<void> complete(int id, {required String status, required String resultJson}) async {
+    if (id == failOnce) {
+      failOnce = null;
+      throw StateError('store');
+    }
+    return super.complete(id, status: status, resultJson: resultJson);
   }
 }

@@ -383,6 +383,7 @@ class ModelNotes extends ChangeNotifier {
   ModelNotes({required this.prefs, required KeyValueStore store, this.jobs, DateTime Function()? clock})
     : tries = NotesTryLog(store),
       rereads = NotesRereadLog(store),
+      _store = store,
       clock = clock ?? DateTime.now;
 
   final Prefs prefs;
@@ -396,9 +397,19 @@ class ModelNotes extends ChangeNotifier {
 
   Future<List<String>> saved() => prefs.read(Prefs.modelNotes);
 
+  /// Set once notes were first saved on this phone (device-only): only
+  /// then can readings carry their effect, so only then is a re-read
+  /// without notes offered.
+  static const hadKey = 'modelNotes:had';
+  final KeyValueStore _store;
+
+  /// Whether notes were ever saved on this phone.
+  Future<bool> hadNotes() async => (await _store.read(hadKey)).containsKey(hadKey);
+
   /// Saves [notes] (cleaned) for new readings; returns what was saved.
   Future<List<String>> save(List<String> notes) async {
     final kept = await prefs.setModelNotes(notes);
+    if (kept.isNotEmpty) await _store.write(hadKey, '{"v":true}');
     notifyListeners();
     return kept;
   }
@@ -513,12 +524,29 @@ class ModelNotes extends ChangeNotifier {
     final sig = ownerNotesSignature(await saved());
     final now = clock();
     await rereads.save(NotesReread(since: DateTime(now.year, now.month, now.day - notesRereadDays), notes: sig));
+    return _startReread(j);
+  }
+
+  Future<NotesStart> _startReread(NotesJobs j) async {
     try {
-      return await j.startReread() ? NotesStart.started : NotesStart.busy;
+      final started = await j.startReread();
+      _rereadWaiting = !started;
+      return started ? NotesStart.started : NotesStart.busy;
     } on Object catch (e) {
       debugPrint('Notes re-read: job not started: ${e.runtimeType}');
       return NotesStart.unavailable;
     }
+  }
+
+  /// A re-read asked for while the model was busy: started when a model
+  /// job ends (while the app is open; else the next read honours it).
+  var _rereadWaiting = false;
+
+  /// A model job ended: a re-read that found the model busy starts now.
+  Future<void> resumeReread() async {
+    final j = jobs;
+    if (!_rereadWaiting || j == null) return;
+    await _startReread(j);
   }
 
   /// Something changed outside (a job, the app came back).

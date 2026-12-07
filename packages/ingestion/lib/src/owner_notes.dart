@@ -48,9 +48,20 @@ const ownerNotesClose = '</notes>';
 /// letters and their marks (any script), digits, spaces and common
 /// punctuation. Anything else becomes a space.
 final _disallowed = RegExp(
-  r"[^\p{L}\p{M}\p{N} .,;:!?'\u0022\u2018\u2019\u201C\u201D\-\u2013\u2014()/&@#%+*=_\u20B9$]",
+  r"[^\p{L}\p{M}\p{N} .,;:!?'\u0022\u2018\u2019\u201C\u201D\-\u2013\u2014()/&@#%+*=_\u20B9$\u0964\u0965\u200C\u200D]",
   unicode: true,
 );
+
+/// Zero-width joiners and non-joiners that do not follow a letter or mark:
+/// one right after a letter or mark is kept (Indic conjuncts need them
+/// inside a word, Malayalam chillus at its end); one at a word's start,
+/// after a space or punctuation, or after another joiner goes, so they
+/// cannot pile up into hidden text.
+final _strayJoiner = RegExp(r'(?<![\p{L}\p{M}])[‌‍]', unicode: true);
+
+/// Letters shaped like angle brackets (Canadian syllabics ᐸ ᐳ and their
+/// kin), which a model could read as the slot's delimiters.
+final _bracketLetters = RegExp(r'[\u1433\u1438\u1440\u1441\u1449\u144A]');
 
 /// [raw] as it may go into the prompt: only letters, digits, spaces and
 /// common punctuation are kept (`{ } [ ] < >`, backticks, backslashes and
@@ -58,7 +69,9 @@ final _disallowed = RegExp(
 /// become one, ends trimmed, cut to [ownerNoteMaxChars]. Empty when
 /// nothing is left.
 String cleanOwnerNote(String raw) {
-  var s = raw.replaceAll(_disallowed, ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+  var s = raw.replaceAll(_disallowed, ' ').replaceAll(_bracketLetters, ' ');
+  // Joiners next to a removed character (now a space) go too.
+  s = s.replaceAll(_strayJoiner, ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
   if (s.length > ownerNoteMaxChars) {
     s = s.substring(0, ownerNoteMaxChars);
     // Never half of a surrogate pair (an emoji cut in two).
@@ -173,7 +186,10 @@ bool wantsOwnerNotes(String raw) {
   final j = parseModelJson(raw);
   if (j == null) return false;
   final p = FieldProposal.fromJson(j);
-  return p.amount != null && (p.kind == null || p.kind == 'transaction' || p.kind == 'upcoming') && p.direction == 'debit';
+  if (p.amount == null) return false;
+  // A bill or mandate due often has no direction yet; it shows a category.
+  if (p.kind == 'upcoming') return p.direction != 'credit';
+  return (p.kind == null || p.kind == 'transaction') && p.direction == 'debit';
 }
 
 /// The first reading [raw] with the display fields of the notes pass's

@@ -150,9 +150,9 @@ List<StoredEvent> toRead(
           book.match(e.body)?.$1.kind != RuleKind.ignore)
         e,
   ]..sort((a, b) {
-      final k = (known[a.id]! ? 0 : 1).compareTo(known[b.id]! ? 0 : 1);
-      return k != 0 ? k : b.receivedAt.compareTo(a.receivedAt);
-    });
+    final k = (known[a.id]! ? 0 : 1).compareTo(known[b.id]! ? 0 : 1);
+    return k != 0 ? k : b.receivedAt.compareTo(a.receivedAt);
+  });
 }
 
 class ReadStats {
@@ -194,18 +194,21 @@ ReadStats readStats(
   NotesReread? reread,
   String notes = '',
 }) {
-  final money = events.where((e) =>
-      isTracked(e.message, from) && needsAiReading(e.body) && book.match(e.body)?.$1.kind != RuleKind.ignore);
+  final money = events.where(
+    (e) => isTracked(e.message, from) && needsAiReading(e.body) && book.match(e.body)?.$1.kind != RuleKind.ignore,
+  );
   if (model == null) return ReadStats(0, money.length);
   // A reading waiting for a re-read with the owner's notes is still to read.
   final current = [
     for (final e in money)
-      if ((reads[e.id]?.isCurrent(model) ?? false) &&
-          !notesStale(e, reads[e.id]!, reread: reread, notes: notes))
+      if ((reads[e.id]?.isCurrent(model) ?? false) && !notesStale(e, reads[e.id]!, reread: reread, notes: notes))
         (e, reads[e.id]!),
   ];
-  return ReadStats(current.length, money.length,
-      unusable: countUnusable ? current.where((c) => unusableReading(c.$1.body, c.$2)).length : 0);
+  return ReadStats(
+    current.length,
+    money.length,
+    unusable: countUnusable ? current.where((c) => unusableReading(c.$1.body, c.$2)).length : 0,
+  );
 }
 
 /// The owner's saved notes (F3) as a read sees them, and the re-read
@@ -319,8 +322,15 @@ Future<void> _readFresh(
   for (var n = 0; n < backlogThreshold; n++) {
     if (await api.jobCancelled()) return;
     final since = clock().subtract(liveWindow);
-    final todo = toRead(await api.events(), await loadReads(api), await loadRuleBook(api), model,
-        from: await loadTrackFrom(api), reread: (await loadNotes(api)).reread, notes: (await loadNotes(api)).signature);
+    final todo = toRead(
+      await api.events(),
+      await loadReads(api),
+      await loadRuleBook(api),
+      model,
+      from: await loadTrackFrom(api),
+      reread: (await loadNotes(api)).reread,
+      notes: (await loadNotes(api)).signature,
+    );
     final next = todo
         .where((e) => !skipped.contains(e.id) && e.source == 'sms-live' && e.receivedAt.isAfter(since))
         .firstOrNull;
@@ -341,8 +351,12 @@ Future<bool> _read(
   var failures = 0;
   var readAny = false;
   var payeesNoted = false;
-  // The re-read request this run honoured (F3): done once the run is.
+  // The re-read request this run honoured (F3): done once the run is,
+  // unless one of its messages failed for another reason than its notes
+  // pass (it is tried again on the next run).
   NotesReread? reread;
+  final errored = <int>{};
+  final covered = <int>{};
   while (true) {
     final events = await api.events();
     final reads = await loadReads(api);
@@ -352,9 +366,15 @@ Future<bool> _read(
     // And the owner's notes (F3), which may change too.
     final notes = await loadNotes(api);
     reread = notes.reread;
-    final todo = toRead(events, reads, book, model, from: from, reread: notes.reread, notes: notes.signature)
-        .where((e) => !skipped.contains(e.id))
-        .toList();
+    final todo = toRead(
+      events,
+      reads,
+      book,
+      model,
+      from: from,
+      reread: notes.reread,
+      notes: notes.signature,
+    ).where((e) => !skipped.contains(e.id)).toList();
     if (todo.isEmpty) break;
     // A re-read may rename payees: note their raw keys first (once a run).
     if (ledger != null && !payeesNoted && todo.any((e) => reads.containsKey(e.id))) {
@@ -363,9 +383,20 @@ Future<bool> _read(
     }
     final total = readStats(events, reads, book, model, from: from).total;
     var done = total - todo.length;
-    // A re-read the owner asked for is "Read now" too, however it was
+    // Messages read already that need only their notes pass (a re-read the
+    // owner asked for, or a pass a stop cut): read now, however the run was
     // started (a read chained after another model job is an auto read).
-    final backlog = readPace(todo.length, now: now || notes.reread != null) == ReadPace.backlog;
+    // Everything else keeps its pace: a big unread backlog still waits for
+    // the charger.
+    bool notesOnly(StoredEvent e) {
+      final r = reads[e.id];
+      return r != null && r.isCurrent(model) && notesStale(e, r, reread: notes.reread, notes: notes.signature);
+    }
+
+    final again = todo.where(notesOnly).toList();
+    covered.addAll(again.map((e) => e.id));
+    final rest = todo.where((e) => !notesOnly(e)).toList();
+    final backlog = readPace(rest.length, now: now) == ReadPace.backlog;
 
     /// Reads [e]; false when [maxReadFailures] in a row failed.
     Future<bool> readOne(StoredEvent e) async {
@@ -400,13 +431,18 @@ Future<bool> _read(
         // Never the message: only the kind of error.
         debugPrint('MoneyLlm read failed: ${err.runtimeType}');
         skipped.add(e.id);
+        errored.add(e.id);
         failures++;
       }
       return failures < maxReadFailures;
     }
 
+    for (final e in again) {
+      if (await api.jobCancelled()) return readAny;
+      if (!await readOne(e)) return readAny;
+    }
     // A backlog reads [backlogRound] messages, then plans again.
-    final round = backlog ? todo.take(backlogRound) : todo;
+    final round = backlog ? rest.take(backlogRound) : rest;
     for (final e in round) {
       if (await api.jobCancelled()) return readAny;
       // In use or off the charger (now, or since the last message): read only
@@ -427,7 +463,7 @@ Future<bool> _read(
   }
   // Every message the request covers was read (or failed this run): it is
   // done, so a pass that keeps failing is not made on every later run.
-  if (reread != null) await NotesRereadLog(CaptureKeyValueStore(api)).done(reread);
+  if (reread != null && !errored.any(covered.contains)) await NotesRereadLog(CaptureKeyValueStore(api)).done(reread);
   final events = await api.events();
   final s = readStats(events, await loadReads(api), await loadRuleBook(api), model, from: await loadTrackFrom(api));
   await api.jobProgress(s.total, s.total);

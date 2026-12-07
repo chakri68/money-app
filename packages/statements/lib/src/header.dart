@@ -82,6 +82,25 @@ List<ColumnRole> suggestRoles(List<Cell> header, {Region? region}) {
   return roles;
 }
 
+/// Whether [m]'s money columns are the ones [header]'s own words name
+/// (F4a fix wave 3, N3): money out and money in under headers that say so,
+/// or the amount under a money header (and a Dr/Cr column under a Dr/Cr
+/// header). Derived from the file every time, never declared by a caller,
+/// so a mapping rebuilt from a proved one, or columns picked by hand that
+/// the headers do not name, still count as resting on the convention.
+bool moneyRolesFromHeaders(List<Cell> header, StatementMapping m, {Region? region}) {
+  final named = suggestRoles(header, region: region);
+  ColumnRole at(int? c) => c != null && c < named.length ? named[c] : ColumnRole.ignore;
+  bool money(int? c) => const {ColumnRole.amount, ColumnRole.moneyOut, ColumnRole.moneyIn}.contains(at(c));
+  return switch (m.shape) {
+    DirectionShape.twoColumns =>
+      at(m.columnOf(ColumnRole.moneyOut)) == ColumnRole.moneyOut && at(m.columnOf(ColumnRole.moneyIn)) == ColumnRole.moneyIn,
+    DirectionShape.amountWithDrCrColumn =>
+      money(m.columnOf(ColumnRole.amount)) && at(m.columnOf(ColumnRole.drCr)) == ColumnRole.drCr,
+    DirectionShape.amountWithSuffix || DirectionShape.signed => money(m.columnOf(ColumnRole.amount)),
+  };
+}
+
 /// A suggested mapping and what the owner must look at before confirming.
 final class MappingSuggestion {
   final StatementMapping mapping;
@@ -135,7 +154,10 @@ MappingSuggestion? suggestMapping(
         m,
         proved: proved,
         dateOrderAmbiguous: ambiguousOrder,
-        directionNeedsConfirm: m.needsDirectionConfirm(bareSigns: readRows(grid, headerRow, m, region: r).bareSignRows > 0),
+        directionNeedsConfirm: () {
+          final t = readRows(grid, headerRow, m, region: r);
+          return m.needsDirectionConfirm(bareSigns: t.bareSignRows > 0, moneyFromHeaders: t.moneyFromHeaders);
+        }(),
       );
 
   var roles = suggestRoles(grid.rows[headerRow], region: r);
@@ -332,7 +354,6 @@ StatementMapping? proveMapping(Grid grid, int headerRow, StatementMapping base, 
         tryMapping(base.copyWith(
           roles: rolesWith({...balRole, o: ColumnRole.moneyOut, i: ColumnRole.moneyIn}),
           shape: DirectionShape.twoColumns,
-          moneyFromHeaders: false,
         ));
       }
       final amountRoles = rolesWith({...balRole, o: ColumnRole.amount});
@@ -342,7 +363,7 @@ StatementMapping? proveMapping(Grid grid, int headerRow, StatementMapping base, 
         tryMapping(base.copyWith(roles: amountRoles, shape: DirectionShape.amountWithSuffix));
       } else {
         for (final neg in [true, false]) {
-          tryMapping(base.copyWith(roles: amountRoles, shape: DirectionShape.signed, negativeIsOut: neg, moneyFromHeaders: false));
+          tryMapping(base.copyWith(roles: amountRoles, shape: DirectionShape.signed, negativeIsOut: neg));
         }
       }
     }

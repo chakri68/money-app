@@ -6,6 +6,7 @@ library;
 import 'package:money_ingestion/money_ingestion.dart' show Direction, Region, india;
 
 import 'grid.dart';
+import 'header.dart' show moneyRolesFromHeaders;
 import 'mapping.dart';
 import 'values.dart';
 
@@ -125,6 +126,12 @@ final class StatementTable {
   /// Rows whose direction came from a bare sign (a signed amount with no
   /// Dr/Cr marker): their direction rests on the balance convention.
   final int bareSignRows;
+
+  /// The mapping's money columns are the ones the header row's own words
+  /// name (`moneyRolesFromHeaders`), worked out here from the file, never
+  /// taken from the caller. When false, directions rest on the balance
+  /// convention and need the owner's confirmation.
+  final bool moneyFromHeaders;
   final List<RowIssue> issues;
 
   /// The grid row that ended the table (a footer), or the grid's length.
@@ -140,6 +147,7 @@ final class StatementTable {
     this.continuationLines = 0,
     this.repeatedHeaders = 0,
     this.bareSignRows = 0,
+    this.moneyFromHeaders = true,
     this.issues = const [],
     required this.endLine,
   });
@@ -340,15 +348,17 @@ StatementTable readRows(Grid grid, int headerRow, StatementMapping mapping, {Reg
         continue;
       }
       // An amount without a date: never dropped. It takes the date above
-      // only when the mapping says so and it looks like a row of that day:
-      // right under a good row, with a narration, and a balance when the
-      // file has a balance column.
+      // only when the mapping says so, a balance column is mapped (nothing
+      // else could tell a row from an unknown footer), and it looks like a
+      // row of that day: right under a good row, with a narration and a
+      // balance.
       final inherits = dateCell.isEmpty &&
           mapping.inheritDate &&
+          balCol != null &&
           lastDay != null &&
           prevWasRow &&
           narration.isNotEmpty &&
-          (balCol == null || readAmount(grid.cell(line, balCol)) is AmountOk);
+          readAmount(grid.cell(line, balCol)) is AmountOk;
       if (inherits) {
         day = lastDay;
       } else if (!dateCell.isEmpty && _looksDateLike(dateCell)) {
@@ -505,6 +515,7 @@ StatementTable readRows(Grid grid, int headerRow, StatementMapping mapping, {Reg
     continuationLines: continuation,
     repeatedHeaders: repeated,
     bareSignRows: bareSigns,
+    moneyFromHeaders: headerRow < grid.length && moneyRolesFromHeaders(grid.rows[headerRow], mapping, region: r),
     issues: issues,
     endLine: end,
   );

@@ -372,6 +372,6 @@ StatementChecks checkStatement(
     ),
     totals: hasTotals ? checkTotals(table.rows, totals, convention: convention) : null,
     shape: checkShape(table, today: today, period: period),
-    directionUnconfirmed: mapping.needsDirectionConfirm(bareSigns: table.bareSignRows > 0),
+    directionUnconfirmed: mapping.needsDirectionConfirm(bareSigns: table.bareSignRows > 0, moneyFromHeaders: table.moneyFromHeaders),
   );
 }

@@ -87,7 +87,7 @@ void main() {
           '04/11/26,Thing three,50.00,,800.00\n';
       final p = run(unnamed, held);
       expect(p.s.proved, isTrue);
-      expect(p.s.mapping.moneyFromHeaders, isFalse);
+      expect(p.t.moneyFromHeaders, isFalse);
       expect(p.s.directionNeedsConfirm, isTrue);
       expect(p.c.mode, ImportMode.matchOnly);
 
@@ -116,8 +116,10 @@ void main() {
           ',Total debits,25250.00,\n'
           ',Total credits,,0.00\n');
       final t = readRows(g, 0, m);
-      expect(signedOf(t), [-25000, -1000000, -1500000]);
-      expect(t.issues, isEmpty);
+      // Fix wave 3: with no balance column nothing inherits (the undated
+      // "Food" line is an issue); the totals still end the table.
+      expect(signedOf(t), [-25000, -1500000]);
+      expect(t.issues, [const RowIssue(2, RowProblem.noDate)]);
       expect(t.endLine, 4);
     });
 

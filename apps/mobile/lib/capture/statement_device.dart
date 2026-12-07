@@ -438,6 +438,9 @@ class DeviceStatements extends StatementActions {
   Future<int> addAll(int importId) => _busy(() => service.addAll(importId));
 
   @override
+  Future<({int moneyOut, int moneyIn})> addAllSummary(int importId) => service.addAllSummary(importId);
+
+  @override
   Future<String?> countFrom(DateTime day) async {
     await changeTrackFrom(api, day, now: _clock);
     await refresh();

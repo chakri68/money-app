@@ -598,6 +598,24 @@ extension StatementStore on LedgerStore {
   /// checked import or a message may have posted it since: F4c R2), and
   /// only a row still waiting so is settled **It's a payment**. Returns how
   /// many were settled.
+  /// What "Add all" would post for import [importId], by direction: its
+  /// rows waiting as "not on any message" now (the dialog's one line, so a
+  /// swapped mapping shows before it posts; F4f re-review). Counts only.
+  Future<({int moneyOut, int moneyIn})> addAllSummary(int importId) async {
+    var out = 0;
+    var into = 0;
+    for (final (m, _) in await importRows(importId)) {
+      final o = await observation(m.id);
+      if (o == null || o.decision != 'review' || o.reason != reviewNotOnAnyMessage) continue;
+      if (o.observation.direction == Direction.debit) {
+        out++;
+      } else if (o.observation.direction == Direction.credit) {
+        into++;
+      }
+    }
+    return (moneyOut: out, moneyIn: into);
+  }
+
   Future<int> addAllStatementRows(int importId) async {
     var settled = 0;
     for (final (m, _) in await importRows(importId)) {

@@ -270,28 +270,14 @@ class _StatementResultSheetState extends State<StatementResultSheet> {
   }
 
   Future<void> _addAll(StatementImportView i) async {
-    if (i.checksFailed) {
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('Add them unchecked?'),
-          content: const Text(
-            "This statement didn't pass its checks (its balances, or which way the money went), so whether "
-            "each row is money in or out wasn't checked. "
-            'Add them only if the rows look right.',
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-            TextButton(
-              key: const ValueKey('statement-addall-confirm'),
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('Add all'),
-            ),
-          ],
-        ),
-      );
-      if (ok != true) return;
-    }
+    final ok = await confirmStatementAddAll(
+      context,
+      widget.actions,
+      i.id,
+      checksFailed: i.checksFailed,
+      confirmKey: const ValueKey('statement-addall-confirm'),
+    );
+    if (!ok || !mounted) return;
     await _run(() async {
       final n = await widget.actions.addAll(i.id);
       _say(n == 0 ? 'Nothing left to add.' : 'Added $n ${n == 1 ? 'payment' : 'payments'}.');
@@ -429,6 +415,62 @@ class _StatementResultSheetState extends State<StatementResultSheet> {
       ),
     );
   }
+}
+
+/// Before "Add all" posts an unchecked import's rows: how many go each way
+/// ("20 money out, 5 money in"), so a swapped mapping shows before it
+/// posts (F4f re-review), with the warning when its checks failed. True to
+/// go on.
+Future<bool> confirmStatementAddAll(
+  BuildContext context,
+  StatementActions actions,
+  int importId, {
+  required bool checksFailed,
+  required Key confirmKey,
+}) async {
+  final ({int moneyOut, int moneyIn}) split;
+  try {
+    split = await actions.addAllSummary(importId);
+  } on Object catch (e) {
+    debugPrint('Add all summary not read: ${e.runtimeType}');
+    return false;
+  }
+  final n = split.moneyOut + split.moneyIn;
+  if (!context.mounted) return false;
+  if (n == 0) {
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(content: Text('Nothing left to add.')));
+    return false;
+  }
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text(checksFailed ? 'Add them unchecked?' : 'Add $n as payments?'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '${split.moneyOut} money out, ${split.moneyIn} money in.',
+            key: const ValueKey('statement-addall-split'),
+            style: Theme.of(context).textTheme.titleSmall,
+          ),
+          const SizedBox(height: Space.sm),
+          Text(
+            checksFailed
+                ? "This statement didn't pass its checks (its balances, or which way the money went), so whether "
+                      "each row is money in or out wasn't checked. Add them only if the rows look right."
+                : "This statement had no balance to check them against. If that's the wrong way round, undo the "
+                      'import and fix its columns.',
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+        TextButton(key: confirmKey, onPressed: () => Navigator.pop(context, true), child: const Text('Add all')),
+      ],
+    ),
+  );
+  return ok == true;
 }
 
 class _Count extends StatelessWidget {

@@ -418,6 +418,9 @@ abstract class StatementActions extends ChangeNotifier {
   /// "Add all as payments": the import's rows still waiting. Returns how many.
   Future<int> addAll(int importId);
 
+  /// What [addAll] would post, by direction: shown before it posts.
+  Future<({int moneyOut, int moneyIn})> addAllSummary(int importId);
+
   /// Counts from [day]: moves Track-from (the owner's tap only); returns a
   /// message for the screen.
   Future<String?> countFrom(DateTime day);

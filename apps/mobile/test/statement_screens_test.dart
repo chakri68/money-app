@@ -235,6 +235,8 @@ void main() {
       await t.tap(find.byKey(const ValueKey('statement-addall')));
       await t.pumpAndSettle();
       expect(find.text('Add them unchecked?'), findsOneWidget);
+      // The F4f re-review: which way they go, before they post.
+      expect(find.text('6 money out, 2 money in.'), findsOneWidget);
       expect(fake.calls.where((c) => c.startsWith('addAll')), isEmpty);
       await t.tap(find.byKey(const ValueKey('statement-addall-confirm')));
       await t.pumpAndSettle();
@@ -459,6 +461,22 @@ void main() {
       expect(t.widget<FilledButton>(find.byKey(const ValueKey('statement-continue'))).onPressed, isNotNull);
     });
 
+    testWidgets('It\'s the other way flips the convention and the kind with it', (t) async {
+      await page(t, fake.draft(needsConfirm: true), account: fake.recentAccounts.first);
+      SegmentedControl<StatementAccountKind?> kind() =>
+          t.widget<SegmentedControl<StatementAccountKind?>>(find.byKey(const ValueKey('statement-kind')));
+      expect(kind().selected, StatementAccountKind.bank);
+      await t.scrollUntilVisible(scrollable: _vertical, find.byKey(const ValueKey('statement-direction-other')), 200);
+      await t.ensureVisible(find.byKey(const ValueKey('statement-direction-other')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('statement-direction-other')));
+      await t.pumpAndSettle();
+      expect(fake.calls, contains('update true'));
+      expect(find.text('Read as a card: its balance is what you owe.'), findsOneWidget);
+      await t.scrollUntilVisible(scrollable: _vertical, find.byKey(const ValueKey('statement-kind')), -300);
+      expect(kind().selected, StatementAccountKind.card);
+    });
+
     testWidgets('an unconfirmed direction asks one row, and confirms only that mapping', (t) async {
       await page(t, fake.draft(needsConfirm: true), account: fake.recentAccounts.first);
       await t.scrollUntilVisible(scrollable: _vertical, find.byKey(const ValueKey('statement-direction-right')), 200);
@@ -584,6 +602,13 @@ void main() {
       expect(find.text('From your statement'), findsWidgets);
       expect(find.textContaining('Acme Bank ••2222 · 1–30 Nov 2026'), findsOneWidget);
       await t.tap(find.byKey(const ValueKey('review-addall-4')));
+      await t.pumpAndSettle();
+      // An import that passed or could not run its checks: no warning, but
+      // the directions show before anything posts.
+      expect(find.text('Add 7 as payments?'), findsOneWidget);
+      expect(find.text('6 money out, 1 money in.'), findsOneWidget);
+      expect(fake.calls.where((c) => c.startsWith('addAll')), isEmpty);
+      await t.tap(find.byKey(const ValueKey('review-addall-confirm')));
       await t.pumpAndSettle();
       expect(fake.calls, contains('addAll 4'));
     });

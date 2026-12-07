@@ -185,6 +185,9 @@ class StatementImportService {
   /// "not on any message" after being decided again. Returns how many.
   Future<int> addAll(int importId) => _with((s) => s.addAllStatementRows(importId));
 
+  /// What [addAll] would post, by direction (counts only).
+  Future<({int moneyOut, int moneyIn})> addAllSummary(int importId) => _with((s) => s.addAllSummary(importId));
+
   /// The owner's "It's a payment" or "Same as" on a statement row from
   /// Review: refused ([StatementRowNotWaiting]) when the row no longer
   /// waits. [separate]: the payment sheet's "Not the same payment".

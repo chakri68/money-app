@@ -550,10 +550,16 @@ void main() {
         rowOf(f, 'm2', day: 9, amount: 800, mode: StatementImportMode.matchOnly),
       ], mode: StatementImportMode.matchOnly);
       expect((await store.statementImport(mo))!.counts!.review, 2);
+      final mi = await importAll(store, f, [
+        rowOf(f, 'i1', day: 7, amount: 900, direction: Direction.credit, mode: StatementImportMode.matchOnly),
+      ], mode: StatementImportMode.matchOnly);
+      expect(await store.addAllSummary(mi), (moneyOut: 0, moneyIn: 1));
+      expect(await store.addAllSummary(mo), (moneyOut: 2, moneyIn: 0));
       // A checked export of the same period, with other keys (a balance).
       await importAll(store, f, [rowOf(f, 'k1', day: 5)]);
       expect(await store.posted(), hasLength(1));
       expect(await store.addAllStatementRows(mo), 1, reason: 'only m2 is still not on anything');
+      expect(await store.addAllSummary(mo), (moneyOut: 0, moneyIn: 0), reason: 'nothing left to add');
       expect(await store.posted(), hasLength(2));
       expect((await store.observation('stmt:m1'))!.txnId, (await store.observation('stmt:k1'))!.txnId);
     });

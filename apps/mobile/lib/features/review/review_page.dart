@@ -10,6 +10,7 @@ import '../../app/surfaces.dart';
 import '../../app/theme.dart';
 import '../../app/txn_detail.dart';
 import '../activity/txn_sheet.dart' show shortDateTime, showMessageSheet;
+import '../statements/statements_page.dart' show confirmStatementAddAll;
 
 /// Review (spec §7): things that need a person, designed to be cleared in
 /// one sitting. Held-back items are shown apart: nothing to do there.
@@ -552,28 +553,14 @@ class _StatementReviewHeaderState extends State<StatementReviewHeader> {
   Future<void> _addAll(StatementImportView? view) async {
     final statements = widget.statements!;
     final unchecked = view?.checksFailed ?? widget.rows.any((r) => r.statementUnchecked);
-    if (unchecked) {
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('Add them unchecked?'),
-          content: const Text(
-            "This statement didn't pass its checks (its balances, or which way the money went), so whether "
-            "each row is money in or out wasn't checked. "
-            'Add them only if the rows look right.',
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-            TextButton(
-              key: const ValueKey('review-addall-confirm'),
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('Add all'),
-            ),
-          ],
-        ),
-      );
-      if (ok != true || !mounted) return;
-    }
+    final ok = await confirmStatementAddAll(
+      context,
+      statements,
+      widget.importId,
+      checksFailed: unchecked,
+      confirmKey: const ValueKey('review-addall-confirm'),
+    );
+    if (!ok || !mounted) return;
     setState(() => _busy = true);
     final messenger = ScaffoldMessenger.maybeOf(context);
     try {

@@ -317,6 +317,12 @@ class SampleStatements extends StatementActions {
   Future<int> addAll(int importId) async => _imports.where((i) => i.id == importId).firstOrNull?.review ?? 0;
 
   @override
+  Future<({int moneyOut, int moneyIn})> addAllSummary(int importId) async {
+    final n = _imports.where((i) => i.id == importId).firstOrNull?.review ?? 0;
+    return (moneyOut: n - n ~/ 4, moneyIn: n ~/ 4);
+  }
+
+  @override
   Future<String?> countFrom(DateTime day) async => 'Counting from ${statementDay(day)}.';
 
   @override

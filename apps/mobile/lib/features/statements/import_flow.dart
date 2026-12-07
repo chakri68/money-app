@@ -433,6 +433,29 @@ class _StatementMappingPageState extends State<StatementMappingPage> {
     if (kind.owed != _draft.owed) await _apply(() => widget.actions.update(_draft, owed: kind.owed));
   }
 
+  /// "It's the other way": a signed column's sign flips; else the balance
+  /// convention flips, and the kind follows it so the two never disagree
+  /// (owed is a card; held is a bank or a wallet: F4f re-review).
+  Future<void> _otherWay(StatementDraft d) async {
+    if (d.signed) {
+      await _apply(() => widget.actions.update(d, negativeIsOut: !d.negativeIsOut));
+      return;
+    }
+    final owed = !d.owed;
+    final kind = owed
+        ? StatementAccountKind.card
+        : (_kind == StatementAccountKind.card ? StatementAccountKind.bank : _kind);
+    if (kind != _kind) {
+      setState(() => _kind = kind);
+      _say(
+        owed
+            ? 'Read as a card: its balance is what you owe.'
+            : 'Read as a bank account: its balance is what you have. Change it above if it is a wallet.',
+      );
+    }
+    await _apply(() => widget.actions.update(d, owed: owed));
+  }
+
   Future<void> _continue() async {
     final account = _account;
     if (account == null) return;
@@ -683,13 +706,7 @@ class _StatementMappingPageState extends State<StatementMappingPage> {
                       child: TonalButton(
                         key: const ValueKey('statement-direction-other'),
                         label: "It's the other way",
-                        onPressed: _busy
-                            ? null
-                            : () => _apply(
-                                () => d.signed
-                                    ? widget.actions.update(d, negativeIsOut: !d.negativeIsOut)
-                                    : widget.actions.update(d, owed: !d.owed),
-                              ),
+                        onPressed: _busy ? null : () => _otherWay(d),
                       ),
                     ),
                     const SizedBox(width: Space.sm),

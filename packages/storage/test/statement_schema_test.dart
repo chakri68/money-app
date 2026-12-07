@@ -291,7 +291,7 @@ void main() {
       await s.close();
       final meta = write('${dir.path}/out.moneybackup');
       expect(meta.schemaVersion, 11);
-      for (final t in ['statement_formats', 'statement_imports', 'statement_rows', 'statement_row_imports', 'account_links']) {
+      for (final t in ['statement_formats', 'statement_imports', 'statement_rows', 'statement_row_imports', 'account_links', 'own_moves']) {
         expect(meta.hashes.containsKey(t), isTrue, reason: t);
       }
       final reader = BackupReader.open('${dir.path}/out.moneybackup', pass, currentSchema: ledgerSchemaVersion);

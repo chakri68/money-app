@@ -263,6 +263,7 @@ void main() {
         title: 'HDFC Credit Card',
         amountMinor: 1234000,
         category: Category.transfers,
+        paysCard: '2391',
         transfer: true,
       );
       final spend = Txn(at: DateTime(2026, 11, 24, 7), title: 'Shop', amountMinor: 46000, category: Category.food);

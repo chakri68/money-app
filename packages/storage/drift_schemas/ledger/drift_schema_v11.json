@@ -2189,6 +2189,68 @@
     },
     {
       "id": 24,
+      "references": [],
+      "type": "table",
+      "data": {
+        "name": "own_moves",
+        "was_declared_in_moor": false,
+        "columns": [
+          {
+            "name": "debit_txn_id",
+            "getter_name": "debitTxnId",
+            "moor_type": "string",
+            "nullable": false,
+            "customConstraints": null,
+            "default_dart": null,
+            "default_client_dart": null,
+            "dsl_features": []
+          },
+          {
+            "name": "credit_txn_id",
+            "getter_name": "creditTxnId",
+            "moor_type": "string",
+            "nullable": false,
+            "customConstraints": null,
+            "default_dart": null,
+            "default_client_dart": null,
+            "dsl_features": []
+          },
+          {
+            "name": "paired",
+            "getter_name": "paired",
+            "moor_type": "bool",
+            "nullable": false,
+            "customConstraints": null,
+            "defaultConstraints": "CHECK (\"paired\" IN (0, 1))",
+            "dialectAwareDefaultConstraints": {
+              "sqlite": "CHECK (\"paired\" IN (0, 1))"
+            },
+            "default_dart": null,
+            "default_client_dart": null,
+            "dsl_features": []
+          },
+          {
+            "name": "decided_at",
+            "getter_name": "decidedAt",
+            "moor_type": "int",
+            "nullable": false,
+            "customConstraints": null,
+            "default_dart": null,
+            "default_client_dart": null,
+            "dsl_features": []
+          }
+        ],
+        "is_virtual": false,
+        "without_rowid": false,
+        "constraints": [],
+        "explicit_pk": [
+          "debit_txn_id",
+          "credit_txn_id"
+        ]
+      }
+    },
+    {
+      "id": 25,
       "references": [
         0
       ],
@@ -2207,7 +2269,7 @@
       }
     },
     {
-      "id": 25,
+      "id": 26,
       "references": [
         0
       ],
@@ -2221,7 +2283,7 @@
       }
     },
     {
-      "id": 26,
+      "id": 27,
       "references": [
         3
       ],
@@ -2240,7 +2302,7 @@
       }
     },
     {
-      "id": 27,
+      "id": 28,
       "references": [
         3
       ],
@@ -2259,7 +2321,7 @@
       }
     },
     {
-      "id": 28,
+      "id": 29,
       "references": [
         3
       ],
@@ -2278,7 +2340,7 @@
       }
     },
     {
-      "id": 29,
+      "id": 30,
       "references": [
         3
       ],
@@ -2297,7 +2359,7 @@
       }
     },
     {
-      "id": 30,
+      "id": 31,
       "references": [
         6
       ],
@@ -2316,7 +2378,7 @@
       }
     },
     {
-      "id": 31,
+      "id": 32,
       "references": [
         7
       ],
@@ -2335,7 +2397,7 @@
       }
     },
     {
-      "id": 32,
+      "id": 33,
       "references": [
         8
       ],
@@ -2354,7 +2416,7 @@
       }
     },
     {
-      "id": 33,
+      "id": 34,
       "references": [
         13
       ],
@@ -2373,7 +2435,7 @@
       }
     },
     {
-      "id": 34,
+      "id": 35,
       "references": [
         16
       ],
@@ -2392,7 +2454,7 @@
       }
     },
     {
-      "id": 35,
+      "id": 36,
       "references": [
         18
       ],
@@ -2411,7 +2473,7 @@
       }
     },
     {
-      "id": 36,
+      "id": 37,
       "references": [
         19
       ],
@@ -2438,7 +2500,7 @@
       }
     },
     {
-      "id": 37,
+      "id": 38,
       "references": [
         21
       ],
@@ -2461,7 +2523,7 @@
       }
     },
     {
-      "id": 38,
+      "id": 39,
       "references": [
         22
       ],
@@ -2698,6 +2760,15 @@
         {
           "dialect": "sqlite",
           "sql": "CREATE TABLE IF NOT EXISTS \"account_links\" (\"alias_account_id\" TEXT NOT NULL, \"account_id\" TEXT NOT NULL, \"created_at\" INTEGER NOT NULL, \"removed_at\" INTEGER NULL, PRIMARY KEY (\"alias_account_id\", \"account_id\"));"
+        }
+      ]
+    },
+    {
+      "name": "own_moves",
+      "sql": [
+        {
+          "dialect": "sqlite",
+          "sql": "CREATE TABLE IF NOT EXISTS \"own_moves\" (\"debit_txn_id\" TEXT NOT NULL, \"credit_txn_id\" TEXT NOT NULL, \"paired\" INTEGER NOT NULL CHECK (\"paired\" IN (0, 1)), \"decided_at\" INTEGER NOT NULL, PRIMARY KEY (\"debit_txn_id\", \"credit_txn_id\"));"
         }
       ]
     },

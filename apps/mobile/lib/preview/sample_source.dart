@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:money_domain/money_domain.dart' show PersonHandles, checkSplit, splitEqually;
 
+import '../app/own_moves.dart';
 import '../app/budgets.dart';
 import '../app/card_bills.dart';
 import '../app/categories.dart';
@@ -48,7 +49,8 @@ class SampleMoneySource extends ChangeNotifier
         PayeeActions,
         BudgetActions,
         CardBillActions,
-        GroupActions {
+        GroupActions,
+        MoveActions {
   /// Budgets live in [prefs] (the preview's in-memory settings, as on the
   /// phone); without it, in this source only.
   SampleMoneySource([this.state = SampleState.data, this.prefs]) {
@@ -653,6 +655,30 @@ class SampleMoneySource extends ChangeNotifier
   @override
   Future<void> undo(String messageId) async {
     _decisions.remove(messageId);
+    notifyListeners();
+  }
+
+  /// Moves (F4h): the owner's word, in memory only. The sample data has
+  /// none of its own; the preview's move questions are `?review=moves`.
+  final moveDecisions = <(String, String), bool>{};
+
+  @override
+  Future<void> pairMove(String debitTxnId, String creditTxnId) async {
+    moveDecisions[(debitTxnId, creditTxnId)] = true;
+    notifyListeners();
+  }
+
+  @override
+  Future<void> notMove(String debitTxnId, List<String> creditTxnIds) async {
+    for (final c in creditTxnIds) {
+      moveDecisions[(debitTxnId, c)] = false;
+    }
+    notifyListeners();
+  }
+
+  @override
+  Future<void> forgetMove(String debitTxnId, String creditTxnId) async {
+    moveDecisions.remove((debitTxnId, creditTxnId));
     notifyListeners();
   }
 

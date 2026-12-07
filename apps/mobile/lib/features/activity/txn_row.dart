@@ -73,7 +73,7 @@ class TxnRow extends StatelessWidget {
     final c = AppColors.of(context);
     // What it is and when first, then the markers (split, how it was read),
     // then the details a long line may cut: a payback's note, the account.
-    final lead = '${txn.transfer ? 'Card bill' : txn.category.label} · ${hhmm(txn.at)}';
+    final lead = '${txn.transfer ? txn.transferKind : txn.category.label} · ${hhmm(txn.at)}';
     final tail = [
       // A friend's payment that settled their split (T13): still income.
       if (txn.payback case final p?) 'Paid back · ${p.about}',
@@ -136,7 +136,7 @@ class TxnRow extends StatelessWidget {
             if (txn.transfer)
               // Neither spend nor income: muted, "⇄" (T11 review M6).
               Semantics(
-                label: 'Card bill payment, not counted as spend',
+                label: '${txn.transferKind}, not counted as spend or income',
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [

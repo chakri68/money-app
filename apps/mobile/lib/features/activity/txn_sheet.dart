@@ -1,5 +1,7 @@
 import '../../app/statements.dart' show activeStatements;
 import '../statements/txn_statement_actions.dart';
+import '../../app/own_moves.dart' show activeMoves;
+import 'move_actions.dart';
 import 'dart:ui' show ImageFilter;
 
 import 'package:material_ui/material_ui.dart';
@@ -548,7 +550,12 @@ class _TxnSheetState extends State<TxnSheet> {
                     ),
                   Text(
                     txn.transfer
-                        ? 'Card bill ••${txn.paysCard ?? ''} · not counted as spend or income'
+                        ? switch (txn) {
+                            Txn(:final paysCard?) => 'Card bill ••$paysCard · not counted as spend or income',
+                            Txn(cash: true) => 'Cash withdrawal · moved to your cash, not spend',
+                            Txn(move: _?) => 'Moved between your accounts · not spend or income',
+                            _ => 'Transfer · not counted as spend or income',
+                          }
                         : txn.credit
                         ? 'Received'
                         : 'Paid',
@@ -704,6 +711,7 @@ class _TxnSheetState extends State<TxnSheet> {
                 final actions = [
                   ...?widget.actions?.call(context, detail),
                   if (statements != null) ...statementTxnActions(context, widget.txn, detail, statements),
+                  ...moveTxnActions(context, widget.txn, activeMoves),
                 ];
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,

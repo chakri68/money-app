@@ -10,7 +10,8 @@ import '../app/budgets.dart' show BudgetActions;
 import '../app/card_bills.dart';
 import '../app/entry_actions.dart';
 import '../app/groups.dart';
-import '../app/insights.dart' show AnomalyReason, MonthlyBudget, coverageShare, monthToDate, paymentsOf;
+import '../app/insights.dart'
+    show AnomalyReason, MonthlyBudget, MoveDecision, MoveLeg, OwnMoves, coverageShare, monthToDate, pairOwnMoves, paymentsOf;
 import '../app/insights.dart' as app show personKey;
 import '../app/jobs/job_kind.dart';
 import '../app/jobs/job_runner.dart' show JobLog;
@@ -18,6 +19,7 @@ import '../app/jobs/saved_insights.dart';
 import '../app/money_source.dart';
 import '../app/nudges/nudge_actions.dart';
 import '../app/nudges/nudge_center.dart';
+import '../app/own_moves.dart';
 import '../app/paybacks.dart';
 import '../app/perf/perf_log.dart';
 import '../app/payee.dart';
@@ -178,7 +180,10 @@ Future<MoneySnapshot> snapshotFromLedger(
       upi: upiByReading(rail: p.rail, reference: t.reference, counterparty: t.counterparty),
       mandate: p.mandate || isMandateCounterparty(t.counterparty),
       paysCard: paysCard,
-      transfer: paysCard != null,
+      // A card bill payment (T11) or a cash withdrawal (F4h: money moved
+      // to Cash) is a transfer: neither spend nor income.
+      transfer: paysCard != null || p.cashWithdrawal,
+      cash: p.cashWithdrawal,
       split: txnSplitOf(stored[t.id]),
       payback: paid.paidBack[t.id],
       unusual: unusualMarkOf(
@@ -193,6 +198,16 @@ Future<MoneySnapshot> snapshotFromLedger(
     );
     txns.add(label == null ? txn : txn.labelledAs(label));
   }
+  // Moves between the owner's accounts (F4h): both legs are transfers;
+  // ambiguous ones are questions on Review.
+  final ownMoves = pairOwnMoves(
+    [for (final p in posted) ?moveLegOf(p, ownCards)],
+    decisions: [
+      for (final d in await ledger.ownMoveDecisions())
+        MoveDecision(debitId: d.debitTxnId, creditId: d.creditTxnId, paired: d.paired),
+    ],
+  );
+  txns = withMoves(txns, ownMoves, accounts: {for (final p in posted) p.txn.id: ?accountLabel(p.account)});
   // The quick labels each person-like payment's sheet offers (T20).
   txns = withLabelOptions(
     txns,
@@ -300,6 +315,17 @@ Future<MoneySnapshot> snapshotFromLedger(
             _candidate(t, accounts),
       ]),
   ];
+  final postedById = {for (final p in posted) p.txn.id: p};
+  for (final q in ownMoves.questions) {
+    final debit = postedById[q.debitId];
+    if (debit == null) continue;
+    review.add(
+      moveQuestionItem(debit, [
+        for (final id in q.creditIds)
+          if (postedById[id] case final c?) _candidate(c.txn, accounts),
+      ], accounts),
+    );
+  }
   for (final r in await ledger.heldForReview(since: trackFrom)) {
     final o = r.observation;
     final checked = o.amountChecked && o.amountMinor != null;
@@ -706,6 +732,63 @@ ReviewItem _reviewItem(
   );
 }
 
+/// [p] as a possible leg of a move between the owner's accounts (F4h): a
+/// posted payment on an account the ledger knows (every account in the
+/// ledger is the owner's: messages, statements and entries are about their
+/// own accounts), but not Cash (a withdrawal is its own move) and not a
+/// withdrawal.
+MoveLeg? moveLegOf(PostedTxn p, Set<String> ownCards) {
+  final a = p.account;
+  if (a == null || a.id == cashAccountId || p.cashWithdrawal) return null;
+  final t = p.txn;
+  return MoveLeg(
+    id: t.id,
+    at: t.occurredAt,
+    amountMinor: t.amountMinor,
+    out: t.direction == Direction.debit,
+    account: a.id,
+    accountMask: a.mask,
+    reference: t.reference,
+    text: [?t.counterparty, ?p.merchant].join(' '),
+    paysCard: ownCardPaid(p, ownCards),
+  );
+}
+
+/// [txns] with [moves]' legs marked: each a transfer, with its other leg
+/// (named by [accounts], txn id → account label).
+List<Txn> withMoves(List<Txn> txns, OwnMoves moves, {Map<String, String> accounts = const {}}) {
+  if (moves.moves.isEmpty) return txns;
+  final other = <String, TxnMove>{};
+  for (final m in moves.moves) {
+    other[m.debitId] = TxnMove(otherTxnId: m.creditId, out: true, confirmed: m.confirmed, otherAccount: accounts[m.creditId]);
+    other[m.creditId] = TxnMove(otherTxnId: m.debitId, out: false, confirmed: m.confirmed, otherAccount: accounts[m.debitId]);
+  }
+  return [
+    for (final t in txns)
+      if (other[t.id] case final move?) t.copyWith(transfer: true, move: () => move) else t,
+  ];
+}
+
+/// "Moved between your accounts?" (F4h): [debit] and the credits of the
+/// same amount on the owner's other accounts it may have gone to.
+ReviewItem moveQuestionItem(PostedTxn debit, List<ReviewCandidate> credits, Map<String, Account> accounts) {
+  final t = debit.txn;
+  final from = accountLabel(debit.account) ?? 'one of your accounts';
+  return ReviewItem(
+    id: 'move:${t.id}',
+    kind: ReviewKind.check,
+    title: 'Moved between your accounts?',
+    detail:
+        'Out of $from · ${dayLabel(t.occurredAt.toLocal())}, '
+        '${credits.length == 1 ? 'and the same amount into another of your accounts' : 'and the same amount into ${credits.length} of your accounts'}. '
+        'A move between your own accounts is neither spend nor income.',
+    amountMinor: t.amountMinor,
+    candidates: credits,
+    canPost: false,
+    moveDebitId: t.id,
+  );
+}
+
 ReviewCandidate _candidate(LedgerTxn t, Map<String, Account> accounts) {
   final credit = t.direction == Direction.credit;
   return ReviewCandidate(
@@ -831,7 +914,8 @@ class LedgerMoneySource extends ChangeNotifier
         PayeeActions,
         BudgetActions,
         CardBillActions,
-        GroupActions {
+        GroupActions,
+        MoveActions {
   LedgerMoneySource(
     this.api, {
     this.now = DateTime.now,
@@ -1239,6 +1323,30 @@ class LedgerMoneySource extends ChangeNotifier
   @override
   Future<void> undo(String messageId) async {
     await _read((store) => store.settle(messageId, null));
+    await _paymentsChanged();
+  }
+
+  // --- Moves between the owner's accounts (F4h) ---------------------------
+
+  @override
+  Future<void> pairMove(String debitTxnId, String creditTxnId) async {
+    await _read((store) => store.decideOwnMove(debitTxnId, creditTxnId, paired: true));
+    await _paymentsChanged();
+  }
+
+  @override
+  Future<void> notMove(String debitTxnId, List<String> creditTxnIds) async {
+    await _read((store) async {
+      for (final c in creditTxnIds) {
+        await store.decideOwnMove(debitTxnId, c, paired: false);
+      }
+    });
+    await _paymentsChanged();
+  }
+
+  @override
+  Future<void> forgetMove(String debitTxnId, String creditTxnId) async {
+    await _read((store) => store.forgetOwnMove(debitTxnId, creditTxnId));
     await _paymentsChanged();
   }
 

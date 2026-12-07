@@ -2264,6 +2264,75 @@ class AccountLinks extends Table with TableInfo {
   bool get dontWriteConstraints => true;
 }
 
+class OwnMoves extends Table with TableInfo {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  OwnMoves(this.attachedDatabase, [this._alias]);
+  late final GeneratedColumn<String> debitTxnId = GeneratedColumn<String>(
+    'debit_txn_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL',
+  );
+  late final GeneratedColumn<String> creditTxnId = GeneratedColumn<String>(
+    'credit_txn_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL',
+  );
+  late final GeneratedColumn<int> paired = GeneratedColumn<int>(
+    'paired',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL CHECK (paired IN (0, 1))',
+  );
+  late final GeneratedColumn<int> decidedAt = GeneratedColumn<int>(
+    'decided_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+    $customConstraints: 'NOT NULL',
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    debitTxnId,
+    creditTxnId,
+    paired,
+    decidedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'own_moves';
+  @override
+  Set<GeneratedColumn> get $primaryKey => {debitTxnId, creditTxnId};
+  @override
+  Never map(Map<String, dynamic> data, {String? tablePrefix}) {
+    throw UnsupportedError('TableInfo.map in schema verification code');
+  }
+
+  @override
+  OwnMoves createAlias(String alias) {
+    return OwnMoves(attachedDatabase, alias);
+  }
+
+  @override
+  List<String> get customConstraints => const [
+    'PRIMARY KEY(debit_txn_id, credit_txn_id)',
+  ];
+  @override
+  bool get dontWriteConstraints => true;
+}
+
 class DatabaseAtV11 extends GeneratedDatabase {
   DatabaseAtV11(QueryExecutor e) : super(e);
   late final Observations observations = Observations(this);
@@ -2292,6 +2361,7 @@ class DatabaseAtV11 extends GeneratedDatabase {
     this,
   );
   late final AccountLinks accountLinks = AccountLinks(this);
+  late final OwnMoves ownMoves = OwnMoves(this);
   late final Index observationsTxn = Index(
     'observations_txn',
     'CREATE INDEX observations_txn ON observations (txn_id)',
@@ -2381,6 +2451,7 @@ class DatabaseAtV11 extends GeneratedDatabase {
     statementRows,
     statementRowImports,
     accountLinks,
+    ownMoves,
     observationsTxn,
     observationsReview,
     evidenceMessage,

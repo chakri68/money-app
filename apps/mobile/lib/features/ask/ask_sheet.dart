@@ -525,7 +525,8 @@ class _TransfersNote extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Card bill payments count as transfers, never as spent or received. '
+                'Card bill payments, moves between your own accounts and cash withdrawals count as transfers, '
+                'never as spent or received. '
                 'Transfers lists them with the Transfers category.',
                 style: muted,
               ),

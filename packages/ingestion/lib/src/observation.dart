@@ -88,6 +88,11 @@ final class Observation {
   /// a transaction. Stored only when set.
   final CardPayment? cardPayment;
 
+  /// A cash withdrawal (F4h, [cashWithdrawalIn], read by code from the text
+  /// in [withMessage]): a debit moved to the owner's Cash, neither spend
+  /// nor income; only on a debit transaction.
+  final bool cashWithdrawal;
+
   /// Set only when it differs from the default (`status == parsed`).
   final bool? _amountChecked;
 
@@ -118,6 +123,7 @@ final class Observation {
     this.rail,
     this.bill,
     this.cardPayment,
+    this.cashWithdrawal = false,
     bool? amountChecked,
   }) : _amountChecked = amountChecked;
 
@@ -135,6 +141,8 @@ final class Observation {
         viaMandate: viaMandate || mandateIn(m.body),
         rail: rail ?? railIn(m.body),
         cardPayment: cardPayment ?? (kind == ObservationKind.transaction ? cardPaymentIn(m.body) : null),
+        cashWithdrawal: cashWithdrawal ||
+            (kind == ObservationKind.transaction && direction == Direction.debit && cashWithdrawalIn(m.body)),
       );
 
   /// This reading with the given message context (replaces all three; keeps
@@ -146,6 +154,7 @@ final class Observation {
     bool? viaMandate,
     PayRail? rail,
     CardPayment? cardPayment,
+    bool? cashWithdrawal,
   }) =>
       Observation(
         status: status,
@@ -167,6 +176,7 @@ final class Observation {
         rail: rail ?? this.rail,
         bill: bill,
         cardPayment: cardPayment ?? this.cardPayment,
+        cashWithdrawal: cashWithdrawal ?? this.cashWithdrawal,
         amountChecked: _amountChecked,
       );
 
@@ -194,6 +204,7 @@ final class Observation {
         'rail': ?rail?.name,
         'bill': ?bill?.toJson(),
         'cardPayment': ?cardPayment?.toJson(),
+        if (cashWithdrawal) 'cash': true,
       };
 
   factory Observation.fromJson(Map<String, Object?> j) {
@@ -224,6 +235,7 @@ final class Observation {
       rail: j['rail'] is String ? _byNameOr(PayRail.values, j['rail']! as String, null) : null,
       bill: CardBill.fromJson(j['bill']),
       cardPayment: CardPayment.fromJson(j['cardPayment']),
+      cashWithdrawal: j['cash'] == true,
       amountChecked: j['amountChecked'] as bool?,
     );
   }
@@ -246,6 +258,16 @@ bool mandateIn(String body, {Region? region}) {
 }
 
 final _mandateRegExps = Expando<(List<RegExp>, List<RegExp>)>('mandate phrases');
+
+/// Whether [body] says money was taken out as cash (F4h:
+/// [Region.cashWithdrawalPhrases]).
+bool cashWithdrawalIn(String body, {Region? region}) {
+  final r = region ?? india;
+  final phrases = _cashRegExps[r] ??= [for (final p in r.cashWithdrawalPhrases) RegExp(p, caseSensitive: false)];
+  return phrases.any((x) => x.hasMatch(body));
+}
+
+final _cashRegExps = Expando<List<RegExp>>('cash withdrawal phrases');
 
 /// [name]'s value, or [fallback] for a name this build does not know
 /// (JSON written by a newer build must still load).

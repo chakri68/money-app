@@ -11412,6 +11412,337 @@ class AccountLinksCompanion extends UpdateCompanion<AccountLinkRow> {
   }
 }
 
+class $OwnMovesTable extends OwnMoves
+    with TableInfo<$OwnMovesTable, OwnMoveRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $OwnMovesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _debitTxnIdMeta = const VerificationMeta(
+    'debitTxnId',
+  );
+  @override
+  late final GeneratedColumn<String> debitTxnId = GeneratedColumn<String>(
+    'debit_txn_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _creditTxnIdMeta = const VerificationMeta(
+    'creditTxnId',
+  );
+  @override
+  late final GeneratedColumn<String> creditTxnId = GeneratedColumn<String>(
+    'credit_txn_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _pairedMeta = const VerificationMeta('paired');
+  @override
+  late final GeneratedColumn<bool> paired = GeneratedColumn<bool>(
+    'paired',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("paired" IN (0, 1))',
+    ),
+  );
+  static const VerificationMeta _decidedAtMeta = const VerificationMeta(
+    'decidedAt',
+  );
+  @override
+  late final GeneratedColumn<int> decidedAt = GeneratedColumn<int>(
+    'decided_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    debitTxnId,
+    creditTxnId,
+    paired,
+    decidedAt,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'own_moves';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<OwnMoveRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('debit_txn_id')) {
+      context.handle(
+        _debitTxnIdMeta,
+        debitTxnId.isAcceptableOrUnknown(
+          data['debit_txn_id']!,
+          _debitTxnIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_debitTxnIdMeta);
+    }
+    if (data.containsKey('credit_txn_id')) {
+      context.handle(
+        _creditTxnIdMeta,
+        creditTxnId.isAcceptableOrUnknown(
+          data['credit_txn_id']!,
+          _creditTxnIdMeta,
+        ),
+      );
+    } else if (isInserting) {
+      context.missing(_creditTxnIdMeta);
+    }
+    if (data.containsKey('paired')) {
+      context.handle(
+        _pairedMeta,
+        paired.isAcceptableOrUnknown(data['paired']!, _pairedMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_pairedMeta);
+    }
+    if (data.containsKey('decided_at')) {
+      context.handle(
+        _decidedAtMeta,
+        decidedAt.isAcceptableOrUnknown(data['decided_at']!, _decidedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_decidedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {debitTxnId, creditTxnId};
+  @override
+  OwnMoveRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return OwnMoveRow(
+      debitTxnId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}debit_txn_id'],
+      )!,
+      creditTxnId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}credit_txn_id'],
+      )!,
+      paired: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}paired'],
+      )!,
+      decidedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}decided_at'],
+      )!,
+    );
+  }
+
+  @override
+  $OwnMovesTable createAlias(String alias) {
+    return $OwnMovesTable(attachedDatabase, alias);
+  }
+}
+
+class OwnMoveRow extends DataClass implements Insertable<OwnMoveRow> {
+  final String debitTxnId;
+  final String creditTxnId;
+  final bool paired;
+  final int decidedAt;
+  const OwnMoveRow({
+    required this.debitTxnId,
+    required this.creditTxnId,
+    required this.paired,
+    required this.decidedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['debit_txn_id'] = Variable<String>(debitTxnId);
+    map['credit_txn_id'] = Variable<String>(creditTxnId);
+    map['paired'] = Variable<bool>(paired);
+    map['decided_at'] = Variable<int>(decidedAt);
+    return map;
+  }
+
+  OwnMovesCompanion toCompanion(bool nullToAbsent) {
+    return OwnMovesCompanion(
+      debitTxnId: Value(debitTxnId),
+      creditTxnId: Value(creditTxnId),
+      paired: Value(paired),
+      decidedAt: Value(decidedAt),
+    );
+  }
+
+  factory OwnMoveRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return OwnMoveRow(
+      debitTxnId: serializer.fromJson<String>(json['debitTxnId']),
+      creditTxnId: serializer.fromJson<String>(json['creditTxnId']),
+      paired: serializer.fromJson<bool>(json['paired']),
+      decidedAt: serializer.fromJson<int>(json['decidedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'debitTxnId': serializer.toJson<String>(debitTxnId),
+      'creditTxnId': serializer.toJson<String>(creditTxnId),
+      'paired': serializer.toJson<bool>(paired),
+      'decidedAt': serializer.toJson<int>(decidedAt),
+    };
+  }
+
+  OwnMoveRow copyWith({
+    String? debitTxnId,
+    String? creditTxnId,
+    bool? paired,
+    int? decidedAt,
+  }) => OwnMoveRow(
+    debitTxnId: debitTxnId ?? this.debitTxnId,
+    creditTxnId: creditTxnId ?? this.creditTxnId,
+    paired: paired ?? this.paired,
+    decidedAt: decidedAt ?? this.decidedAt,
+  );
+  OwnMoveRow copyWithCompanion(OwnMovesCompanion data) {
+    return OwnMoveRow(
+      debitTxnId: data.debitTxnId.present
+          ? data.debitTxnId.value
+          : this.debitTxnId,
+      creditTxnId: data.creditTxnId.present
+          ? data.creditTxnId.value
+          : this.creditTxnId,
+      paired: data.paired.present ? data.paired.value : this.paired,
+      decidedAt: data.decidedAt.present ? data.decidedAt.value : this.decidedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('OwnMoveRow(')
+          ..write('debitTxnId: $debitTxnId, ')
+          ..write('creditTxnId: $creditTxnId, ')
+          ..write('paired: $paired, ')
+          ..write('decidedAt: $decidedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(debitTxnId, creditTxnId, paired, decidedAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is OwnMoveRow &&
+          other.debitTxnId == this.debitTxnId &&
+          other.creditTxnId == this.creditTxnId &&
+          other.paired == this.paired &&
+          other.decidedAt == this.decidedAt);
+}
+
+class OwnMovesCompanion extends UpdateCompanion<OwnMoveRow> {
+  final Value<String> debitTxnId;
+  final Value<String> creditTxnId;
+  final Value<bool> paired;
+  final Value<int> decidedAt;
+  final Value<int> rowid;
+  const OwnMovesCompanion({
+    this.debitTxnId = const Value.absent(),
+    this.creditTxnId = const Value.absent(),
+    this.paired = const Value.absent(),
+    this.decidedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  OwnMovesCompanion.insert({
+    required String debitTxnId,
+    required String creditTxnId,
+    required bool paired,
+    required int decidedAt,
+    this.rowid = const Value.absent(),
+  }) : debitTxnId = Value(debitTxnId),
+       creditTxnId = Value(creditTxnId),
+       paired = Value(paired),
+       decidedAt = Value(decidedAt);
+  static Insertable<OwnMoveRow> custom({
+    Expression<String>? debitTxnId,
+    Expression<String>? creditTxnId,
+    Expression<bool>? paired,
+    Expression<int>? decidedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (debitTxnId != null) 'debit_txn_id': debitTxnId,
+      if (creditTxnId != null) 'credit_txn_id': creditTxnId,
+      if (paired != null) 'paired': paired,
+      if (decidedAt != null) 'decided_at': decidedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  OwnMovesCompanion copyWith({
+    Value<String>? debitTxnId,
+    Value<String>? creditTxnId,
+    Value<bool>? paired,
+    Value<int>? decidedAt,
+    Value<int>? rowid,
+  }) {
+    return OwnMovesCompanion(
+      debitTxnId: debitTxnId ?? this.debitTxnId,
+      creditTxnId: creditTxnId ?? this.creditTxnId,
+      paired: paired ?? this.paired,
+      decidedAt: decidedAt ?? this.decidedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (debitTxnId.present) {
+      map['debit_txn_id'] = Variable<String>(debitTxnId.value);
+    }
+    if (creditTxnId.present) {
+      map['credit_txn_id'] = Variable<String>(creditTxnId.value);
+    }
+    if (paired.present) {
+      map['paired'] = Variable<bool>(paired.value);
+    }
+    if (decidedAt.present) {
+      map['decided_at'] = Variable<int>(decidedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('OwnMovesCompanion(')
+          ..write('debitTxnId: $debitTxnId, ')
+          ..write('creditTxnId: $creditTxnId, ')
+          ..write('paired: $paired, ')
+          ..write('decidedAt: $decidedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$LedgerDatabase extends GeneratedDatabase {
   _$LedgerDatabase(QueryExecutor e) : super(e);
   $LedgerDatabaseManager get managers => $LedgerDatabaseManager(this);
@@ -11447,6 +11778,7 @@ abstract class _$LedgerDatabase extends GeneratedDatabase {
   late final $StatementRowImportsTable statementRowImports =
       $StatementRowImportsTable(this);
   late final $AccountLinksTable accountLinks = $AccountLinksTable(this);
+  late final $OwnMovesTable ownMoves = $OwnMovesTable(this);
   late final Index observationsTxn = Index(
     'observations_txn',
     'CREATE INDEX observations_txn ON observations (txn_id)',
@@ -11536,6 +11868,7 @@ abstract class _$LedgerDatabase extends GeneratedDatabase {
     statementRows,
     statementRowImports,
     accountLinks,
+    ownMoves,
     observationsTxn,
     observationsReview,
     evidenceMessage,
@@ -17660,6 +17993,198 @@ typedef $$AccountLinksTableProcessedTableManager =
       AccountLinkRow,
       PrefetchHooks Function()
     >;
+typedef $$OwnMovesTableCreateCompanionBuilder = OwnMovesCompanion Function({
+  required String debitTxnId,
+  required String creditTxnId,
+  required bool paired,
+  required int decidedAt,
+  Value<int> rowid,
+});
+typedef $$OwnMovesTableUpdateCompanionBuilder = OwnMovesCompanion Function({
+  Value<String> debitTxnId,
+  Value<String> creditTxnId,
+  Value<bool> paired,
+  Value<int> decidedAt,
+  Value<int> rowid,
+});
+
+class $$OwnMovesTableFilterComposer
+    extends Composer<_$LedgerDatabase, $OwnMovesTable> {
+  $$OwnMovesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get debitTxnId => $composableBuilder(
+    column: $table.debitTxnId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get creditTxnId => $composableBuilder(
+    column: $table.creditTxnId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get paired => $composableBuilder(
+    column: $table.paired,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get decidedAt => $composableBuilder(
+    column: $table.decidedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$OwnMovesTableOrderingComposer
+    extends Composer<_$LedgerDatabase, $OwnMovesTable> {
+  $$OwnMovesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get debitTxnId => $composableBuilder(
+    column: $table.debitTxnId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get creditTxnId => $composableBuilder(
+    column: $table.creditTxnId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get paired => $composableBuilder(
+    column: $table.paired,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get decidedAt => $composableBuilder(
+    column: $table.decidedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$OwnMovesTableAnnotationComposer
+    extends Composer<_$LedgerDatabase, $OwnMovesTable> {
+  $$OwnMovesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get debitTxnId => $composableBuilder(
+    column: $table.debitTxnId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get creditTxnId => $composableBuilder(
+    column: $table.creditTxnId,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get paired =>
+      $composableBuilder(column: $table.paired, builder: (column) => column);
+
+  GeneratedColumn<int> get decidedAt =>
+      $composableBuilder(column: $table.decidedAt, builder: (column) => column);
+}
+
+class $$OwnMovesTableTableManager
+    extends
+        RootTableManager<
+          _$LedgerDatabase,
+          $OwnMovesTable,
+          OwnMoveRow,
+          $$OwnMovesTableFilterComposer,
+          $$OwnMovesTableOrderingComposer,
+          $$OwnMovesTableAnnotationComposer,
+          $$OwnMovesTableCreateCompanionBuilder,
+          $$OwnMovesTableUpdateCompanionBuilder,
+          (
+            OwnMoveRow,
+            BaseReferences<_$LedgerDatabase, $OwnMovesTable, OwnMoveRow>,
+          ),
+          OwnMoveRow,
+          PrefetchHooks Function()
+        > {
+  $$OwnMovesTableTableManager(_$LedgerDatabase db, $OwnMovesTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$OwnMovesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$OwnMovesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$OwnMovesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> debitTxnId = const Value.absent(),
+                Value<String> creditTxnId = const Value.absent(),
+                Value<bool> paired = const Value.absent(),
+                Value<int> decidedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => OwnMovesCompanion(
+                debitTxnId: debitTxnId,
+                creditTxnId: creditTxnId,
+                paired: paired,
+                decidedAt: decidedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String debitTxnId,
+                required String creditTxnId,
+                required bool paired,
+                required int decidedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => OwnMovesCompanion.insert(
+                debitTxnId: debitTxnId,
+                creditTxnId: creditTxnId,
+                paired: paired,
+                decidedAt: decidedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$OwnMovesTable, OwnMoveRow>(table),
+                  BaseReferences<_$LedgerDatabase, $OwnMovesTable, OwnMoveRow>(
+                    db,
+                    table,
+                    e,
+                  ),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$OwnMovesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$LedgerDatabase,
+      $OwnMovesTable,
+      OwnMoveRow,
+      $$OwnMovesTableFilterComposer,
+      $$OwnMovesTableOrderingComposer,
+      $$OwnMovesTableAnnotationComposer,
+      $$OwnMovesTableCreateCompanionBuilder,
+      $$OwnMovesTableUpdateCompanionBuilder,
+      (
+        OwnMoveRow,
+        BaseReferences<_$LedgerDatabase, $OwnMovesTable, OwnMoveRow>,
+      ),
+      OwnMoveRow,
+      PrefetchHooks Function()
+    >;
 
 class $LedgerDatabaseManager {
   final _$LedgerDatabase _db;
@@ -17711,4 +18236,6 @@ class $LedgerDatabaseManager {
       $$StatementRowImportsTableTableManager(_db, _db.statementRowImports);
   $$AccountLinksTableTableManager get accountLinks =>
       $$AccountLinksTableTableManager(_db, _db.accountLinks);
+  $$OwnMovesTableTableManager get ownMoves =>
+      $$OwnMovesTableTableManager(_db, _db.ownMoves);
 }

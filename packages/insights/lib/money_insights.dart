@@ -15,6 +15,7 @@ export 'src/card_bill.dart';
 export 'src/digest.dart';
 export 'src/groups.dart';
 export 'src/month_to_date.dart';
+export 'src/own_moves.dart';
 export 'src/payee_facts.dart';
 export 'src/payback.dart';
 export 'src/payee_ranking.dart';

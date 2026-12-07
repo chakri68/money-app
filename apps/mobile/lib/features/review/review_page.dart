@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/amount.dart';
 import '../../app/controls.dart';
 import '../../app/money_view.dart';
+import '../../app/own_moves.dart';
 import '../../app/review_actions.dart';
 import '../../app/snapshot.dart';
 import '../../app/statements.dart';
@@ -32,8 +33,13 @@ class ReviewPage extends StatefulWidget {
     this.messages,
     this.onCheck,
     this.statements,
+    this.moves,
   });
   final List<ReviewItem> items;
+
+  /// Moves between the owner's accounts (F4h): "Moved between your
+  /// accounts?" is answered with these.
+  final MoveActions? moves;
 
   /// Statement import (F4f): rows of a statement are grouped by import
   /// with "Add all as payments"; "Same as" on another account's payment
@@ -61,7 +67,7 @@ class _ReviewPageState extends State<ReviewPage> {
 
   @override
   Widget build(BuildContext context) {
-    final ReviewPage(:items, :settled, :actions, :messages, :onCheck, :statements) = widget;
+    final ReviewPage(:items, :settled, :actions, :messages, :onCheck, :statements, :moves) = widget;
     final t = Theme.of(context).textTheme;
     final c = AppColors.of(context);
     final count = items.where(toCheck).length;
@@ -78,7 +84,9 @@ class _ReviewPageState extends State<ReviewPage> {
     final importIds = byImport.keys.toList()..sort((a, b) => b.compareTo(a));
     final waiting = items.where((i) => i.kind == ReviewKind.waiting).toList();
     final held = items.where((i) => i.kind == ReviewKind.held).toList();
-    Widget card(ReviewItem i) => _ReviewCard(
+    Widget card(ReviewItem i) => i.moveDebitId != null
+        ? MoveQuestionCard(i, key: ValueKey('review-${i.id}'), moves: moves)
+        : _ReviewCard(
       i,
       key: ValueKey('review-${i.id ?? i.title}'),
       actions: i.id != null && i.kind != ReviewKind.format ? actions : null,
@@ -434,14 +442,147 @@ class _ReviewCardState extends State<_ReviewCard> {
   }
 }
 
+/// "Moved between your accounts?" (F4h): a debit and the credits of the
+/// same amount on the owner's other accounts. "Yes" (one credit) or "This
+/// one" pairs them, as a transfer; "No" keeps them apart and never asks
+/// about them together again. Both with Undo.
+class MoveQuestionCard extends StatefulWidget {
+  const MoveQuestionCard(this.item, {super.key, this.moves});
+  final ReviewItem item;
+  final MoveActions? moves;
+
+  @override
+  State<MoveQuestionCard> createState() => _MoveQuestionCardState();
+}
+
+class _MoveQuestionCardState extends State<MoveQuestionCard> {
+  var _busy = false;
+
+  Future<void> _run(Future<void> Function() write, String done, Future<void> Function() undo) async {
+    setState(() => _busy = true);
+    await _save(
+      context,
+      write,
+      done: done,
+      undo: () => undo().catchError((Object e) => debugPrint('Undo failed: ${e.runtimeType}')),
+    );
+    if (mounted) setState(() => _busy = false);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final item = widget.item;
+    final moves = widget.moves;
+    final debit = item.moveDebitId!;
+    final credits = [for (final c in item.candidates) c.txnId];
+    final t = Theme.of(context).textTheme;
+    final c = AppColors.of(context);
+    final large = largeText(context);
+    void pair(String credit) => _run(
+      () => moves!.pairMove(debit, credit),
+      'Counted as a move between your accounts.',
+      () => moves!.forgetMove(debit, credit),
+    );
+    final no = TonalButton(
+      key: ValueKey('move-no-$debit'),
+      label: credits.length == 1 ? 'No' : 'None of these',
+      expand: true,
+      onPressed: _busy || moves == null
+          ? null
+          : () => _run(() => moves.notMove(debit, credits), 'Kept as spend and income.', () async {
+              for (final x in credits) {
+                await moves.forgetMove(debit, x);
+              }
+            }),
+    );
+    final yes = credits.length == 1
+        ? FilledButton(
+            key: ValueKey('move-yes-$debit'),
+            onPressed: _busy || moves == null ? null : () => pair(credits.single),
+            child: const Text('Yes, my accounts', textAlign: TextAlign.center),
+          )
+        : null;
+    return Surface(
+      padding: const EdgeInsets.all(Space.lg),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              IconDisc(Icons.swap_horiz, color: c.attention, size: Sizes.disc),
+              const SizedBox(width: Space.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(item.title, style: t.titleSmall),
+                    if (large && item.amountMinor != null) Amount(item.amountMinor!, style: rowAmountStyle(context)),
+                    const SizedBox(height: Space.xxs),
+                    Text(item.detail, style: t.bodySmall?.copyWith(color: c.muted, height: 1.35)),
+                  ],
+                ),
+              ),
+              if (!large && item.amountMinor != null) ...[
+                const SizedBox(width: Space.sm),
+                Amount(item.amountMinor!, style: rowAmountStyle(context)),
+              ],
+            ],
+          ),
+          Padding(
+            padding: const EdgeInsets.only(left: _indent, top: Space.md),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(credits.length == 1 ? 'Into:' : 'Into one of these?', style: labelStyle(context)),
+                const SizedBox(height: Space.sm),
+                for (final x in item.candidates)
+                  _CandidateRow(
+                    x,
+                    sameLabel: credits.length == 1 ? null : 'Yes',
+                    key: ValueKey('move-candidate-${x.txnId}'),
+                    onSame: credits.length == 1 || _busy || moves == null ? null : () => pair(x.txnId),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: Space.md),
+          if (large || yes == null)
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (yes != null) ...[yes, const SizedBox(height: Space.sm)],
+                no,
+              ],
+            )
+          else
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(child: no),
+                  const SizedBox(width: Space.sm),
+                  Expanded(child: yes),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Where a review card's text starts: past its icon disc and the gap.
 const _indent = Sizes.disc + Space.md;
 
 /// A candidate payment: payee, time and account, amount, and "Same".
 class _CandidateRow extends StatelessWidget {
-  const _CandidateRow(this.candidate, {this.onSame});
+  const _CandidateRow(this.candidate, {super.key, this.onSame, this.sameLabel = 'Same'});
   final ReviewCandidate candidate;
   final VoidCallback? onSame;
+
+  /// The button's label; null: no button (the card's own buttons answer).
+  final String? sameLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -467,8 +608,11 @@ class _CandidateRow extends StatelessWidget {
               ),
             ),
             Amount(c.amountMinor, credit: c.credit, style: t.bodyMedium),
-            const SizedBox(width: 4),
-            TextButton(onPressed: onSame, child: const Text('Same')),
+            if (sameLabel case final label?) ...[
+              const SizedBox(width: 4),
+              TextButton(onPressed: onSame, child: Text(label)),
+            ] else
+              const SizedBox(width: Space.sm),
           ],
         ),
       ),

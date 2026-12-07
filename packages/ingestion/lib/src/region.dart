@@ -45,6 +45,12 @@ final class Region {
   /// CHGS"): not money the mandate moved.
   final List<String> mandateFailedPhrases;
 
+  /// A cash withdrawal (F4h): money taken out as cash at an ATM or a branch
+  /// ("withdrawn at ATM", "ATM WDL", "cash withdrawal"). Read by code from
+  /// the message's own wording, as [mandatePhrases] are; a match makes the
+  /// debit a move to Cash, not spend.
+  final List<String> cashWithdrawalPhrases;
+
   /// A card bill (T11, `card_bill.dart`): the label before the bill's total
   /// ("Total amount due"), before its minimum ("Min. amt due"), and the
   /// wording before its due date ("due by", "pay by"). Read by code; the
@@ -104,6 +110,7 @@ final class Region {
     this.mandatePhrases = const [],
     this.mandateSetupPhrases = const [],
     this.mandateFailedPhrases = const [],
+    this.cashWithdrawalPhrases = const [],
     this.billTotalPhrases = const [],
     this.billMinimumPhrases = const [],
     this.billDuePhrases = const [],
@@ -206,6 +213,14 @@ final india = Region(
     r'\b(?:due|payable|pay|paid)\s+(?:date\s*)?(?:by|on|before)?\b',
     r'\bdue\s+date\b',
     r'\bpayment\s+date\b',
+  ],
+  cashWithdrawalPhrases: const [
+    // "Rs.2000 withdrawn at ATM", "ATM WDL", "ATM cash withdrawal",
+    // "withdrawn from ATM", "NFS/ATM" (the network's withdrawal code).
+    r'\batm\b[^\n]{0,40}?\b(?:withdrawn|withdrawal|wdl|wdrl|cash|cwdr)\b',
+    r'\b(?:withdrawn|withdrawal|wdl|wdrl|cwdr)\b[^\n]{0,40}?\b(?:at|from|on|via)\s+(?:an?\s+)?atm\b',
+    r'\bcash\s+withdrawal\b',
+    r'\bnfs\s*/\s*cwdr\b',
   ],
   cardPaymentPhrases: const [
     // "Payment of Rs.X received towards your ... Credit Card XX1234"

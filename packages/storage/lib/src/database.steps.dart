@@ -3494,6 +3494,7 @@ final class Schema11 extends i0.VersionedSchema {
     statementRows,
     statementRowImports,
     accountLinks,
+    ownMoves,
     observationsTxn,
     observationsReview,
     evidenceMessage,
@@ -3905,6 +3906,17 @@ final class Schema11 extends i0.VersionedSchema {
     ),
     alias: null,
   );
+  late final Shape27 ownMoves = Shape27(
+    source: i0.VersionedTable(
+      entityName: 'own_moves',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(debit_txn_id, credit_txn_id)'],
+      columns: [_column_106, _column_107, _column_108, _column_34],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
   final i1.Index observationsTxn = i1.Index(
     'observations_txn',
     'CREATE INDEX observations_txn ON observations (txn_id)',
@@ -4307,6 +4319,43 @@ i1.GeneratedColumn<String> _column_105(String aliasedName) =>
       false,
       type: i1.DriftSqlType.string,
       $customConstraints: 'NOT NULL',
+    );
+
+class Shape27 extends i0.VersionedTable {
+  Shape27({required super.source, required super.alias}) : super.aliased();
+  i1.GeneratedColumn<String> get debitTxnId =>
+      columnsByName['debit_txn_id']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get creditTxnId =>
+      columnsByName['credit_txn_id']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<int> get paired =>
+      columnsByName['paired']! as i1.GeneratedColumn<int>;
+  i1.GeneratedColumn<int> get decidedAt =>
+      columnsByName['decided_at']! as i1.GeneratedColumn<int>;
+}
+
+i1.GeneratedColumn<String> _column_106(String aliasedName) =>
+    i1.GeneratedColumn<String>(
+      'debit_txn_id',
+      aliasedName,
+      false,
+      type: i1.DriftSqlType.string,
+      $customConstraints: 'NOT NULL',
+    );
+i1.GeneratedColumn<String> _column_107(String aliasedName) =>
+    i1.GeneratedColumn<String>(
+      'credit_txn_id',
+      aliasedName,
+      false,
+      type: i1.DriftSqlType.string,
+      $customConstraints: 'NOT NULL',
+    );
+i1.GeneratedColumn<int> _column_108(String aliasedName) =>
+    i1.GeneratedColumn<int>(
+      'paired',
+      aliasedName,
+      false,
+      type: i1.DriftSqlType.int,
+      $customConstraints: 'NOT NULL CHECK (paired IN (0, 1))',
     );
 i0.MigrationStepWithVersion migrationSteps({
   required Future<void> Function(i1.Migrator m, Schema2 schema) from1To2,

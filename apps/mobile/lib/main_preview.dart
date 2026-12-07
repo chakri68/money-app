@@ -52,6 +52,8 @@ import 'preview/sample_model_notes.dart';
 import 'preview/sample_nudge.dart';
 import 'preview/sample_receipts.dart';
 import 'preview/sample_statements.dart';
+import 'preview/sample_moves.dart';
+import 'app/own_moves.dart' show activeMoves;
 import 'app/statements.dart';
 import 'features/statements/import_flow.dart';
 import 'features/statements/statements_page.dart';
@@ -215,6 +217,7 @@ class _PreviewAppState extends State<PreviewApp> {
   void initState() {
     super.initState();
     activeStatements = _statements;
+    activeMoves = _source;
     // ?open=statements|stmtrunning|stmtfailed|stmtresults|stmtresults-unchecked|stmtpassword|stmtpassword-wrong
     // |stmtsheet|stmtmap|stmtconfirm|stmtambiguous|stmtchecks|stmtchecksfailed|stmtoverlap (F4f; ?review=statements on tab 3)
     // ?open=settings|security|notifications|backup|restore|restoreconfirm|passphrase|txn|unusual|message|split|splitask|person|payback|nudge|remind|add|entry|category|budget|budgetsheet|subscriptions|bill|billpaid
@@ -271,6 +274,8 @@ class _PreviewAppState extends State<PreviewApp> {
         );
       case 'passphrase':
         unawaited(showNewPassphraseSheet(context));
+      case 'move':
+        showTxnSheet(context, sampleMovedTxn(), details: _source, decisions: _source);
       case 'txn' when data.txns.isNotEmpty:
         showTxnSheet(
           context,
@@ -755,11 +760,13 @@ class _PreviewAppState extends State<PreviewApp> {
                         items: [
                           ...data.review,
                           if (Uri.base.queryParameters['review'] == 'statements') ...sampleStatementReview(data.txns),
+                          if (Uri.base.queryParameters['review'] == 'moves') ...sampleMoveReview(),
                         ],
                         settled: data.settled,
                         actions: _source,
                         messages: _source,
                         statements: _statements,
+                        moves: _source,
                       ),
                 ),
               ],

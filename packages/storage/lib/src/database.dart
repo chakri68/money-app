@@ -570,6 +570,23 @@ class AccountLinks extends Table {
   Set<Column> get primaryKey => {aliasAccountId, accountId};
 }
 
+/// The owner's word on a debit and a credit between their own accounts
+/// (F4h): one move ([paired]), or not (an automatic pair undone, or a
+/// question answered "No"). By the two payments' ids.
+@DataClassName('OwnMoveRow')
+class OwnMoves extends Table {
+  @override
+  String get tableName => 'own_moves';
+
+  TextColumn get debitTxnId => text()();
+  TextColumn get creditTxnId => text()();
+  BoolColumn get paired => boolean()();
+  IntColumn get decidedAt => integer()();
+
+  @override
+  Set<Column> get primaryKey => {debitTxnId, creditTxnId};
+}
+
 /// The ledger's schema version ([LedgerDatabase.schemaVersion]); a backup of
 /// a later one is refused (T16).
 const ledgerSchemaVersion = 11;
@@ -600,6 +617,7 @@ const ledgerSchemaVersion = 11;
     StatementRows,
     StatementRowImports,
     AccountLinks,
+    OwnMoves,
   ],
 )
 class LedgerDatabase extends _$LedgerDatabase {
@@ -619,7 +637,8 @@ class LedgerDatabase extends _$LedgerDatabase {
   /// `statement_rows` (index `statement_rows_account_day`),
   /// `statement_row_imports` (index `statement_row_imports_import`) and
   /// `account_links`: statement import (F4); indexes `observations_txn` and
-  /// `observations_review` (partial: reviews by amount and time).
+  /// `observations_review` (partial: reviews by amount and time); and
+  /// `own_moves`: the owner's word on moves between their accounts (F4h).
   @override
   int get schemaVersion => ledgerSchemaVersion;
 
@@ -701,6 +720,7 @@ class LedgerDatabase extends _$LedgerDatabase {
         await m.create(schema.accountLinks);
         await m.createIndex(_ifNotExists(schema.observationsTxn));
         await m.createIndex(_ifNotExists(schema.observationsReview));
+        await m.create(schema.ownMoves);
       },
     ),
   );

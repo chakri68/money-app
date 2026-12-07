@@ -21,6 +21,7 @@ const v8Splits =
 void undoSchema11(Database raw) {
   raw.execute('DROP INDEX IF EXISTS observations_review');
   raw.execute('DROP INDEX IF EXISTS observations_txn');
+  raw.execute('DROP TABLE IF EXISTS own_moves');
   raw.execute('DROP TABLE IF EXISTS account_links');
   raw.execute('DROP INDEX IF EXISTS statement_row_imports_import');
   raw.execute('DROP TABLE IF EXISTS statement_row_imports');

@@ -21,6 +21,7 @@ import 'people_records.dart';
 import 'split_records.dart';
 import 'statement_records.dart';
 
+part 'own_moves_store.dart';
 part 'statement_store.dart';
 
 /// Counts for the home screen.
@@ -134,6 +135,10 @@ final class PostedTxn {
   /// such payments out of nudges (plan D12; F4f wires it).
   final bool statementOnly;
 
+  /// A live reading of it says it was a cash withdrawal
+  /// (`Observation.cashWithdrawal`, in the stored JSON; F4h).
+  final bool cashWithdrawal;
+
   const PostedTxn({
     required this.txn,
     this.account,
@@ -145,6 +150,7 @@ final class PostedTxn {
     this.cardPayment,
     this.rail,
     this.statementOnly = false,
+    this.cashWithdrawal = false,
   });
 
   /// Only an entry by hand backs it (it can be edited and deleted).
@@ -784,6 +790,7 @@ final class LedgerStore {
     final categories = <String, (int, String)>{};
     final entryOf = <int, String>{};
     final mandates = <String>{};
+    final cashOut = <String>{};
     final cardPayments = <String, CardPayment>{};
     final rails = <String, PayRail>{};
     final messageBacked = <String>{};
@@ -800,6 +807,7 @@ final class LedgerStore {
       if (m != null && (merchants[e.txnId]?.$1 ?? -2) < rank) merchants[e.txnId] = (rank, m);
       if (c != null && (categories[e.txnId]?.$1 ?? -2) < rank) categories[e.txnId] = (rank, c);
       if (facts.mandate) mandates.add(e.txnId);
+      if (facts.cash) cashOut.add(e.txnId);
       if (facts.rail case final r?) {
         // UPI over another rail over a bank account (the enum's order).
         if (rails[e.txnId] == null || r.index < rails[e.txnId]!.index) rails[e.txnId] = r;
@@ -832,6 +840,7 @@ final class LedgerStore {
           cardPayment: cardPayments[r.id],
           rail: rails[r.id],
           statementOnly: readers.containsKey(r.id) && !messageBacked.contains(r.id),
+          cashWithdrawal: cashOut.contains(r.id),
         ),
     ];
   }
@@ -3005,7 +3014,15 @@ String? _institutionOf(String json) {
 /// `mandate` flag (`Observation.viaMandate`), `rail` (`Observation.rail`)
 /// and card payment mark (`Observation.cardPayment`, T11) as stored.
 final class _EvidenceFacts {
-  const _EvidenceFacts({this.merchant, this.category, this.mandate = false, this.rail, this.cardPayment});
+  const _EvidenceFacts({
+    this.merchant,
+    this.category,
+    this.mandate = false,
+    this.rail,
+    this.cardPayment,
+    this.cash = false,
+  });
+  final bool cash;
   final String? merchant;
   final String? category;
   final bool mandate;
@@ -3035,6 +3052,7 @@ final class _EvidenceFacts {
       mandate: j['mandate'] == true,
       rail: PayRail.values.where((r) => r.name == rail).firstOrNull,
       cardPayment: card,
+      cash: j['cash'] == true,
     );
   }
 }

@@ -7,6 +7,7 @@ import 'card_bills.dart';
 import 'groups.dart';
 import 'insights.dart';
 import 'jobs/saved_insights.dart';
+import 'own_moves.dart' show TxnMove;
 import 'payee_memory.dart';
 import 'prefs.dart' show QuickLabel;
 import 'theme.dart';
@@ -60,6 +61,8 @@ class Txn {
     this.account,
     this.accountId,
     this.statementOnly = false,
+    this.cash = false,
+    this.move,
     this.source = TxnSource.ai,
     this.split,
     this.verified = true,
@@ -104,6 +107,23 @@ class Txn {
   /// Only statement rows back it (no message, no hand entry): kept out of
   /// nudges and notifications (plan D12, owner answer 4).
   final bool statementOnly;
+
+  /// A cash withdrawal (F4h): money moved to the owner's Cash, a transfer
+  /// (neither spend nor income); cash spent is counted when entered by hand.
+  final bool cash;
+
+  /// Its part in a move between the owner's accounts (F4h): a transfer.
+  final TxnMove? move;
+
+  /// What kind of transfer it is, in a word for a row: a card bill (T11), a
+  /// cash withdrawal or a move between the owner's accounts (F4h).
+  String get transferKind => paysCard != null
+      ? 'Card bill'
+      : cash
+      ? 'Cash withdrawal'
+      : move != null
+      ? 'Own transfer'
+      : 'Transfer';
   final TxnSource source;
 
   /// How the user split it with people, if they did.
@@ -218,6 +238,8 @@ class Txn {
     TxnPayback? payback,
     UnusualMark? Function()? unusual,
     List<QuickLabel>? labelOptions,
+    bool? transfer,
+    TxnMove? Function()? move,
   }) => Txn(
     id: id,
     at: at,
@@ -228,6 +250,8 @@ class Txn {
     account: account,
     accountId: accountId,
     statementOnly: statementOnly,
+    cash: cash,
+    move: move == null ? this.move : move(),
     source: source,
     split: split == null ? this.split : split(),
     verified: verified,
@@ -239,7 +263,7 @@ class Txn {
     categoryChosen: categoryChosen ?? this.categoryChosen,
     mandate: mandate,
     paysCard: paysCard,
-    transfer: transfer,
+    transfer: transfer ?? this.transfer,
     payback: payback ?? this.payback,
     unusual: unusual == null ? this.unusual : unusual(),
     label: label,
@@ -757,7 +781,13 @@ class ReviewItem {
     this.statementImportId,
     this.statementUnchecked = false,
     this.otherAccount = false,
+    this.moveDebitId,
   }) : canPost = canPost ?? amountMinor != null;
+
+  /// "Moved between your accounts?" (F4h): the debit that may be a move;
+  /// [candidates] are the credits it may have gone to. Answered with the
+  /// move actions, not settled as a message.
+  final String? moveDebitId;
 
   /// A statement row (F4f): the import it came in, grouped under it on
   /// Review ("From your statement", with "Add all as payments").

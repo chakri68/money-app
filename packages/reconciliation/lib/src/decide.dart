@@ -9,6 +9,7 @@ import 'package:money_ingestion/money_ingestion.dart';
 
 import 'ledger.dart';
 import 'manual.dart';
+import 'statement.dart';
 
 /// Messages of two different source kinds (sms, email, notification) about
 /// the same payment arrive within this of each other.
@@ -200,8 +201,11 @@ const reviewLooksRecorded = 'a payment like this is already recorded';
 /// the same).
 const reviewMaybeEnteredByHand = 'it may be a payment you entered by hand';
 
-/// Confirmed rules and validated model readings; not the generic parser.
-bool isTrustedReader(String parser) => parser.startsWith('rule:') || parser.startsWith('ai:');
+/// Confirmed rules, validated model readings and a checked statement import's
+/// rows (D3: balance continuity or the printed totals checked every amount);
+/// not the generic parser, not a match-only import's rows.
+bool isTrustedReader(String parser) =>
+    parser.startsWith('rule:') || parser.startsWith('ai:') || parser.startsWith(checkedStatementReaderPrefix);
 
 /// Reference compared case-insensitively, trimmed; blank is none.
 String? normalizeReference(String? reference) {
@@ -209,9 +213,11 @@ String? normalizeReference(String? reference) {
   return r == null || r.isEmpty ? null : r;
 }
 
-/// Source kind of a message: the reading's, else the id's prefix (`sms:12`).
+/// Source kind of a message: the reading's, else the id's prefix (`sms:12`,
+/// `stmt:<key>` for a statement row).
 MessageSource sourceOf(String messageId, Observation o) {
   if (o.source != null) return o.source!;
+  if (messageId.startsWith(statementMessagePrefix)) return MessageSource.statement;
   final prefix = messageId.split(':').first;
   for (final s in MessageSource.values) {
     if (s.name == prefix) return s;
@@ -229,8 +235,12 @@ Duration? windowFor(MessageSource a, MessageSource b) {
 }
 
 /// Transaction [id] as its live evidence describes it. Fields come from the
-/// most trusted evidence ([isTrustedReader] first, then earliest, then
-/// message id); optional fields it lacks fall back to the next in that order.
+/// most trusted evidence (messages before statement rows, D5; then
+/// [isTrustedReader] first, then earliest, then message id); optional fields
+/// it lacks fall back to the next in that order. So a statement row never
+/// changes a message's time, payee or reference (amount and direction are
+/// equal anyway: a row attaches only with both), it only fills what the
+/// messages left empty; a checked row still makes the payment `verified`.
 /// No live evidence: [previous] voided (null if there was none).
 LedgerTxn? deriveTxn(String id, Iterable<Evidence> live, {LedgerTxn? previous}) {
   final ordered = live.where((e) => e.isLive).toList()..sort(_byTrust);
@@ -266,6 +276,9 @@ LedgerTxn? deriveTxn(String id, Iterable<Evidence> live, {LedgerTxn? previous}) 
 bool _trusted(Evidence e) => isTrustedReader(e.reader) && e.observation.status == ObservationStatus.parsed;
 
 int _byTrust(Evidence a, Evidence b) {
+  final sa = a.source == MessageSource.statement ? 1 : 0;
+  final sb = b.source == MessageSource.statement ? 1 : 0;
+  if (sa != sb) return sa - sb;
   final ta = _trusted(a) ? 0 : 1;
   final tb = _trusted(b) ? 0 : 1;
   if (ta != tb) return ta - tb;
@@ -288,33 +301,50 @@ int _byTrust(Evidence a, Evidence b) {
 ///    removed their decision) or there is no decision (undo), it is detached
 ///    and the message decided without it. Then a [UserDecision] for the
 ///    message comes before everything else (see [_decideByUser]).
-///    A payment entered by hand that the user deleted (a reading that moves
-///    no money, source [MessageSource.manual]) comes first of all: unlinked,
-///    [Skip], whatever was decided about it.
+///    A payment entered by hand that the user deleted, or a statement row
+///    whose import was undone (a reading that moves no money, source
+///    [MessageSource.manual] or [MessageSource.statement], D6f) comes first
+///    of all: unlinked, [Skip], whatever was decided about it.
 /// 1. Linked already: an entry by hand that is its transaction's only live
 ///    evidence stays linked whatever the user changed (editing the entry
-///    edits the payment: [KeepAndRefresh], same id). Otherwise: still a
-///    parsed transaction with the txn's amount and direction, and its
-///    reference names no other compatible posted txn →
-///    [Skip] if the reading is unchanged, else [KeepAndRefresh]. Otherwise
-///    [Detach] with the decision for the message unlinked (so a reference
-///    found on re-read merges it into the payment that has it).
+///    edits the payment: [KeepAndRefresh], same id). A match-only statement
+///    row that is its transaction's only live evidence (the message it
+///    matched went) is unlinked and decided again (D3: never a payment by
+///    itself). Otherwise: still a parsed transaction with the txn's amount
+///    and direction, and its reference names no other compatible posted txn
+///    → [Skip] if the reading is unchanged, else [KeepAndRefresh].
+///    Otherwise [Detach] with the decision for the message unlinked (so a
+///    reference found on re-read merges it into the payment that has it).
 /// 2. Unlinked: parsed upcoming → [Upcoming] (a held `needsReview` upcoming
 ///    may be a real payment: [Skip]); anything but a parsed transaction
 ///    with amount and direction → [Skip].
 /// 3. Reference: posted txns with live evidence carrying the same reference
 ///    and a compatible institution. One with the same amount and direction
-///    and no conflicting one → [Attach]; otherwise [Review].
+///    and no conflicting one → [Attach]; otherwise [Review]. When the
+///    message or that evidence is a statement row, the evidence counts only
+///    in the same direction (D6b: a reversal shares its debit's reference)
+///    and within [statementReferenceWindow] (D6a: a mandate id repeats
+///    monthly).
 /// 4. Window: posted txns with the same amount and direction, a compatible
-///    account, no live evidence from the message's source kind, and some
-///    evidence within the source-pair window. One → [Attach], several →
-///    [Review], none → [NewTxn]. No time → [NewTxn]. A cash payment entered
-///    by hand never window-matches (no message is about cash). A payment
-///    entered by hand with candidates goes to [Review]
-///    ([reviewLooksRecorded]), even with one: the user said it happened, so
-///    only they merge it. A message whose single candidate a hand entry
-///    backs attaches only when both name the same account (masks present
-///    and equal); otherwise [Review] ([reviewMaybeEnteredByHand]).
+///    account (or one the owner linked to it), no live evidence from the
+///    message's source kind, and some evidence within the source-pair
+///    window. One → [Attach], several → [Review], none → [NewTxn]. No time
+///    → [NewTxn]. A cash payment entered by hand never window-matches (no
+///    message is about cash). A payment entered by hand with candidates
+///    goes to [Review] ([reviewLooksRecorded]), even with one: the user said
+///    it happened, so only they merge it. A message whose single candidate
+///    a hand entry backs attaches only when both name the same account
+///    (masks present and equal); otherwise [Review]
+///    ([reviewMaybeEnteredByHand]).
+///    When statement rows are paired (the message is a row, or every
+///    candidate is backed by rows only): only the candidates on the nearest
+///    day count (D6c); several there that are interchangeable (one account,
+///    no hand entry) → [Attach] to the earliest, so the next identical row
+///    takes the next (D6d). A statement row with no candidate, but a
+///    payment of the same amount and direction within the window on
+///    another account that may be at the same bank → [Review]
+///    ([reviewOtherAccount], D6e). A match-only row's [NewTxn] is
+///    [Review] ([reviewNotOnAnyMessage]).
 Decision decide(
   String messageId,
   Observation o,
@@ -324,8 +354,10 @@ Decision decide(
 }) {
   final user = view.userDecision(messageId);
   final linked = view.liveEvidenceFor(messageId);
-  final manual = sourceOf(messageId, o) == MessageSource.manual;
-  if (manual && !o.movesMoney) return linked == null ? const Skip() : Detach(linked.txnId, const Skip());
+  final source = sourceOf(messageId, o);
+  final manual = source == MessageSource.manual;
+  final withdrawable = manual || source == MessageSource.statement;
+  if (withdrawable && !o.movesMoney) return linked == null ? const Skip() : Detach(linked.txnId, const Skip());
   if (linked != null && linked.createdBy == EvidenceBy.user && (decisionChanged || user == null)) {
     return Detach(linked.txnId, decide(messageId, o, _Without(view, linked), reader: reader));
   }
@@ -336,17 +368,21 @@ Decision decide(
     final keep = linked.reader == reader && _sameReading(linked.observation, o)
         ? const Skip()
         : KeepAndRefresh(linked.txnId);
-    if (txn != null && manual && without.liveEvidenceOf(txn.id).isEmpty) return keep;
+    final alone = txn != null && without.liveEvidenceOf(txn.id).isEmpty;
+    if (manual && alone) return keep;
+    if (alone && isUncheckedStatementReader(reader)) {
+      return Detach(linked.txnId, _decideUnlinked(messageId, o, without, reader));
+    }
     if (txn != null &&
         o.movesMoney &&
         o.amountMinor == txn.amountMinor &&
         o.direction == txn.direction &&
-        !_referencesAnotherTxn(o, without, txn.id)) {
+        !_referencesAnotherTxn(messageId, o, without, txn.id)) {
       return keep;
     }
-    return Detach(linked.txnId, _decideUnlinked(messageId, o, without));
+    return Detach(linked.txnId, _decideUnlinked(messageId, o, without, reader));
   }
-  return _decideUnlinked(messageId, o, view);
+  return _decideUnlinked(messageId, o, view, reader);
 }
 
 /// [o] under the user's decision [user]:
@@ -400,13 +436,38 @@ Decision _decideByUser(String messageId, Observation o, LedgerView view, UserDec
 
 /// [o]'s reference names a compatible posted txn other than [linkedTxnId]
 /// (a re-read found the reference of a payment already in the ledger).
-bool _referencesAnotherTxn(Observation o, LedgerView view, String linkedTxnId) {
+bool _referencesAnotherTxn(String messageId, Observation o, LedgerView view, String linkedTxnId) {
   final ref = normalizeReference(o.reference);
   if (ref == null) return false;
-  return view.postedByReference(ref).any((t) => t.id != linkedTxnId && _institutionCompatible(o, view, t));
+  return _byReference(messageId, o, ref, view).any((t) => t.id != linkedTxnId);
 }
 
-Decision _decideUnlinked(String messageId, Observation o, LedgerView view) {
+/// Posted txns with a compatible institution whose live evidence carries
+/// [ref], [o]'s normalised reference. Between messages that are not
+/// statement rows any such evidence counts, as before F4c. When [o] or the
+/// evidence is a statement row, it counts only in the same direction (D6b)
+/// and within [statementReferenceWindow] (D6a).
+List<LedgerTxn> _byReference(String messageId, Observation o, String ref, LedgerView view) {
+  final source = sourceOf(messageId, o);
+  bool counts(Evidence e, LedgerTxn t) {
+    if (normalizeReference(e.observation.reference) != ref) return false;
+    if (source != MessageSource.statement && e.source != MessageSource.statement) return true;
+    final a = o.occurredAt;
+    final b = e.observation.occurredAt;
+    return o.direction == t.direction && a != null && b != null && a.difference(b).abs() <= statementReferenceWindow;
+  }
+
+  return [
+    for (final t in view.postedByReference(ref))
+      if (_institutionCompatible(o, view, t) && view.liveEvidenceOf(t.id).any((e) => counts(e, t))) t,
+  ];
+}
+
+/// A window candidate: the txn, its live evidence, and how many calendar
+/// days its nearest evidence within the window is from the message.
+typedef _Candidate = ({LedgerTxn txn, List<Evidence> live, int days});
+
+Decision _decideUnlinked(String messageId, Observation o, LedgerView view, String reader) {
   if (o.kind == ObservationKind.upcoming && o.status == ObservationStatus.parsed && o.amountMinor != null) {
     return const Upcoming();
   }
@@ -414,10 +475,12 @@ Decision _decideUnlinked(String messageId, Observation o, LedgerView view) {
   final amount = o.amountMinor;
   final direction = o.direction;
   if (amount == null || direction == null) return const Skip();
+  // What would otherwise be a new payment: a match-only row waits in Review.
+  final fresh = isUncheckedStatementReader(reader) ? const Review([], reviewNotOnAnyMessage) : const NewTxn();
 
   final ref = normalizeReference(o.reference);
   if (ref != null) {
-    final sameRef = view.postedByReference(ref).where((t) => _institutionCompatible(o, view, t)).toList();
+    final sameRef = _byReference(messageId, o, ref, view);
     if (sameRef.isNotEmpty) {
       final matching = [
         for (final t in sameRef)
@@ -429,12 +492,14 @@ Decision _decideUnlinked(String messageId, Observation o, LedgerView view) {
   }
 
   final at = o.occurredAt;
-  if (at == null || isCash(o)) return const NewTxn();
+  if (at == null || isCash(o)) return fresh;
   final source = sourceOf(messageId, o);
+  final statement = source == MessageSource.statement;
   final reach = statementWindow * 2;
-  final candidates = <LedgerTxn>[];
-  // A candidate is a hand entry the message cannot be tied to by account.
-  var unsure = false;
+  final candidates = <_Candidate>[];
+  // Same amount and direction on another account that may be at the same
+  // bank (D6e; statement rows only).
+  final elsewhere = <LedgerTxn>[];
   for (final t in view.postedNear(
     amountMinor: amount,
     direction: direction,
@@ -442,24 +507,97 @@ Decision _decideUnlinked(String messageId, Observation o, LedgerView view) {
     to: at.add(reach),
   )) {
     if (t.amountMinor != amount || t.direction != direction || t.state != TxnState.posted) continue;
-    if (!_accountCompatible(o, view, t)) continue;
     final live = view.liveEvidenceOf(t.id).toList();
     if (live.isEmpty) continue;
     if (live.any((e) => e.source == source || isCash(e.observation))) continue;
-    final near = live.any((e) {
+    int? days;
+    for (final e in live) {
       final w = windowFor(source, e.source);
       final et = e.observation.occurredAt;
-      return w != null && et != null && at.difference(et).abs() <= w;
-    });
-    if (!near) continue;
-    candidates.add(t);
-    if (live.any((e) => e.source == MessageSource.manual && !_sameAccount(o, e.observation))) unsure = true;
+      if (w == null || et == null || at.difference(et).abs() > w) continue;
+      final gap = _dayGap(at, et);
+      if (days == null || gap < days) days = gap;
+    }
+    if (days == null) continue;
+    if (!_accountCompatible(o, view, t)) {
+      if (statement && _maybeSameBank(o, view, t)) elsewhere.add(t);
+      continue;
+    }
+    candidates.add((txn: t, live: live, days: days));
   }
-  if (candidates.isEmpty) return const NewTxn();
-  if (source == MessageSource.manual) return Review(_ids(candidates), reviewLooksRecorded);
-  if (candidates.length == 1 && unsure) return Review(_ids(candidates), reviewMaybeEnteredByHand);
-  if (candidates.length == 1) return Attach(candidates.single.id);
-  return Review(_ids(candidates), reviewSeveralCandidates);
+  if (candidates.isEmpty) {
+    if (elsewhere.isNotEmpty) return Review(_ids(elsewhere), reviewOtherAccount);
+    return fresh;
+  }
+  final all = _ids(candidates.map((c) => c.txn));
+  if (source == MessageSource.manual) return Review(all, reviewLooksRecorded);
+  // Statement rows are dated by day: pair by the nearest day (D6c, D6d).
+  final rows =
+      statement || candidates.every((c) => c.live.every((e) => e.source == MessageSource.statement));
+  var pool = candidates;
+  if (rows) {
+    final nearest = candidates.map((c) => c.days).reduce((a, b) => a < b ? a : b);
+    pool = [
+      for (final c in candidates)
+        if (c.days == nearest) c,
+    ];
+  }
+  // A candidate is a hand entry the message cannot be tied to by account.
+  final unsure = pool.any(
+    (c) => c.live.any((e) => e.source == MessageSource.manual && !_sameAccount(o, e.observation)),
+  );
+  if (pool.length == 1 && unsure) return Review(_ids([pool.single.txn]), reviewMaybeEnteredByHand);
+  if (pool.length == 1) return Attach(pool.single.txn.id);
+  if (rows && _interchangeable(pool)) {
+    final earliest = [...pool]..sort((a, b) => _byTime(a.txn, b.txn));
+    return Attach(earliest.first.txn.id);
+  }
+  return Review(all, reviewSeveralCandidates);
+}
+
+/// Calendar days between [a] and [b], in local time (statement rows are
+/// dated local noon of their day).
+int _dayGap(DateTime a, DateTime b) {
+  final x = a.toLocal();
+  final y = b.toLocal();
+  return DateTime.utc(x.year, x.month, x.day).difference(DateTime.utc(y.year, y.month, y.day)).inDays.abs();
+}
+
+/// Candidates that are one payment as good as another (D6d): the same
+/// account (amount and direction are already equal) and no hand entry.
+bool _interchangeable(List<_Candidate> pool) {
+  final account = pool.first.txn.accountId;
+  return pool.every(
+    (c) => c.txn.accountId == account && c.live.every((e) => e.source != MessageSource.manual),
+  );
+}
+
+/// Earlier first; equal times by id, numbers compared as numbers
+/// (`txn:9` before `txn:10`).
+int _byTime(LedgerTxn a, LedgerTxn b) {
+  final c = a.occurredAt.compareTo(b.occurredAt);
+  if (c != 0) return c;
+  final na = _idNumber.firstMatch(a.id);
+  final nb = _idNumber.firstMatch(b.id);
+  if (na != null && nb != null && na.group(1) == nb.group(1)) {
+    final d = int.parse(na.group(2)!).compareTo(int.parse(nb.group(2)!));
+    if (d != 0) return d;
+  }
+  return a.id.compareTo(b.id);
+}
+
+final _idNumber = RegExp(r'^(.*?)(\d{1,15})$');
+
+/// [t]'s account is another account than [o]'s that may be at the same
+/// bank: both known, different masks, and the same institution or one of
+/// them unknown (D6e).
+bool _maybeSameBank(Observation o, LedgerView view, LedgerTxn t) {
+  final mine = accountOf(o);
+  final id = t.accountId;
+  if (mine == null || id == null) return false;
+  final theirs = view.account(id);
+  if (theirs == null || theirs.mask == null || theirs.mask == mine.mask) return false;
+  return theirs.institutionId == null || mine.institutionId == null || theirs.institutionId == mine.institutionId;
 }
 
 /// Both name an account and it is the same one (mask, and institution when
@@ -484,12 +622,14 @@ bool _institutionCompatible(Observation o, LedgerView view, LedgerTxn t) {
   return theirs.isEmpty || theirs.contains(mine);
 }
 
-/// Same mask with a compatible institution, or one side has no account.
+/// Same mask with a compatible institution, or one side has no account, or
+/// the owner linked the two accounts ([LedgerView.accountsLinked]).
 bool _accountCompatible(Observation o, LedgerView view, LedgerTxn t) {
   final mine = accountOf(o);
   final id = t.accountId;
   if (mine == null || id == null) return true;
   if (id == mine.id) return true;
+  if (view.accountsLinked(mine.id, id)) return true;
   final theirs = view.account(id);
   if (theirs == null) return true;
   return theirs.mask == mine.mask && (theirs.institutionId == null || mine.institutionId == null);
@@ -546,4 +686,7 @@ final class _Without implements LedgerView {
 
   @override
   UserDecision? userDecision(String messageId) => view.userDecision(messageId);
+
+  @override
+  bool accountsLinked(String a, String b) => view.accountsLinked(a, b);
 }

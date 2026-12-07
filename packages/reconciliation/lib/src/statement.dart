@@ -1,0 +1,86 @@
+/// Statement rows in the ledger (F4c, plan D3, D5, D6): readers, the
+/// withdrawn reading of an undone import, review reasons and account links.
+/// A row is a message of source [MessageSource.statement] (`stmt:<key>`),
+/// read by code (`statement:<formatId>` for a checked import,
+/// `statement-unchecked:<formatId>` for a match-only one) and decided by
+/// `decide` like any message.
+library;
+
+import 'package:money_ingestion/money_ingestion.dart';
+
+import 'ledger.dart';
+
+/// Prefix of a statement row's message id.
+const statementMessagePrefix = 'stmt:';
+
+/// The reader prefix of a checked import's rows (balance continuity or the
+/// printed totals passed: trusted evidence, D3).
+const checkedStatementReaderPrefix = 'statement:';
+
+/// The reader prefix of a match-only import's rows (nothing checked their
+/// amounts and directions against the file: they attach to payments that
+/// messages already give, and never become payments by themselves, D3).
+const uncheckedStatementReaderPrefix = 'statement-unchecked:';
+
+/// A statement row's reader, checked or match-only.
+bool isStatementReader(String reader) =>
+    reader.startsWith(checkedStatementReaderPrefix) || reader.startsWith(uncheckedStatementReaderPrefix);
+
+/// A match-only import's reader (D3, owner answer 3).
+bool isUncheckedStatementReader(String reader) => reader.startsWith(uncheckedStatementReaderPrefix);
+
+/// A reference ties a statement row to a payment only when the two are at
+/// most this far apart (D6a): a NACH mandate's id (UMRN) repeats every
+/// month, and must never merge one month's debit into another's.
+const statementReferenceWindow = Duration(days: 6);
+
+/// A match-only import's row that no payment from a message matches: it
+/// waits in Review ("Add all as payments" is **It's a payment**), never
+/// posted unseen (owner answer 3).
+const reviewNotOnAnyMessage = 'not on any message; add it?';
+
+/// A row that would be a new payment, but a message recorded a payment of
+/// the same amount and direction within the window on another account that
+/// may be at the same bank (D6e: a debit card's SMS names the card, the
+/// statement names the account). **Same as** settles it, and the two
+/// accounts can be remembered as one ([proposedAccountLink]).
+const reviewOtherAccount = 'recorded on another account?';
+
+/// The reading of a statement row whose import was undone (D6f, D11): it
+/// moves no money, so `decide` unlinks it before anything else (its payment
+/// is voided unless other evidence backs it), whatever the owner decided
+/// about it. A re-import records the row's own reading again.
+Observation withdrawnStatementReading(Observation row) => Observation(
+  status: ObservationStatus.ignored,
+  parser: row.parser,
+  kind: ObservationKind.other,
+  amountMinor: row.amountMinor,
+  currency: row.currency,
+  direction: row.direction,
+  accountLast4: row.accountLast4,
+  reference: row.reference,
+  counterparty: row.counterparty,
+  reason: 'statement import undone',
+  occurredAt: row.occurredAt,
+  institutionId: row.institutionId,
+  source: MessageSource.statement,
+);
+
+/// Two account ids the owner said are one account (a card on a bank
+/// account: "Card ••1111 is a card on account ••2222"), stored as a pair
+/// ([alias] the account a message named, [account] the statement's).
+/// Matching treats them as the same account ([LedgerView.accountsLinked]).
+typedef AccountLink = ({String alias, String account});
+
+/// The link to offer after the owner settled statement row [o] (of
+/// [messageId]) as **Same as** [txnId]: the payment's account as the
+/// alias of the row's account, when both are known and differ. Null for
+/// anything else (not a statement row, no account on either side, or the
+/// same account).
+AccountLink? proposedAccountLink(String messageId, Observation o, LedgerView view, String txnId) {
+  if (o.source != MessageSource.statement && !messageId.startsWith(statementMessagePrefix)) return null;
+  final row = accountOf(o);
+  final theirs = view.txn(txnId)?.accountId;
+  if (row == null || theirs == null || theirs == row.id) return null;
+  return (alias: theirs, account: row.id);
+}

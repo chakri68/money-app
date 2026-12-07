@@ -6,6 +6,7 @@ library;
 import 'package:money_ingestion/money_ingestion.dart';
 
 import 'decide.dart';
+import 'statement.dart';
 
 // `accountIdFor` (the stable account id for an institution and mask) lives
 // in money_ingestion, beside the reading's account fields, so statements
@@ -178,6 +179,12 @@ abstract interface class LedgerView {
 
   /// What the user decided [messageId] is, if they settled it.
   UserDecision? userDecision(String messageId);
+
+  /// The owner said accounts [a] and [b] are one ("Card ••1111 is a card on
+  /// account ••2222", remembered from a settled statement review, D6e), in
+  /// either order. None exist before statement import (F4), so matching
+  /// between messages is unchanged until the owner adds one.
+  bool accountsLinked(String a, String b);
 }
 
 /// In-memory ledger: the reference behaviour of "decide + apply".
@@ -199,6 +206,7 @@ final class MemoryLedger implements LedgerView {
   final _upcoming = <String, UpcomingItem>{};
   final _reviews = <String, Review>{};
   final _userDecisions = <String, UserDecision>{};
+  final _links = <AccountLink>{};
   var _nextTxn = 1;
 
   /// Seeds existing state. [evidence] keeps its order: entries recorded later
@@ -208,8 +216,10 @@ final class MemoryLedger implements LedgerView {
     Iterable<Evidence> evidence = const [],
     Iterable<Account> accounts = const [],
     Map<String, UserDecision> userDecisions = const {},
+    Iterable<AccountLink> accountLinks = const [],
   }) {
     _userDecisions.addAll(userDecisions);
+    _links.addAll(accountLinks);
     for (final t in txns) {
       _txns[t.id] = t;
     }
@@ -218,6 +228,21 @@ final class MemoryLedger implements LedgerView {
       _accounts[a.id] = a;
     }
   }
+
+  /// Remembers that [link]'s two accounts are one (D6e). Messages already
+  /// decided are not decided again here: the store re-decides the reviews
+  /// the link may settle.
+  void linkAccounts(AccountLink link) => _links.add(link);
+
+  /// Forgets [link] (undo).
+  void unlinkAccounts(AccountLink link) => _links.remove(link);
+
+  /// The owner's account links.
+  Set<AccountLink> get accountLinks => Set.unmodifiable(_links);
+
+  @override
+  bool accountsLinked(String a, String b) =>
+      _links.contains((alias: a, account: b)) || _links.contains((alias: b, account: a));
 
   /// Decides [o] (the current reading of [messageId]) and applies the decision.
   Decision record(String messageId, Observation o, {required String reader}) => _record(messageId, o, reader);

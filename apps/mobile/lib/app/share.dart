@@ -1,5 +1,5 @@
 /// Handing text to another app (T12): the Android share sheet, or WhatsApp
-/// to one number. The app never sends anything itself: the user sends it
+/// to one number or to a chat the user picks (F6). The app never sends anything itself: the user sends it
 /// from the app they pick. Kotlin's `Share.kt` on the `money/people` channel
 /// (both flavors); in the preview and tests, [MemoryTextSharer].
 library;
@@ -24,6 +24,15 @@ abstract interface class TextSharer {
   /// Opens WhatsApp's chat with [phone] (E.164) with [text] typed in; when
   /// WhatsApp is not installed, the share sheet instead (as [share]).
   Future<SharedVia> whatsApp(String phone, String text);
+
+  /// Opens WhatsApp's chat picker with [text] to send (F6: the owner picks
+  /// a group chat; apps cannot name a group); when WhatsApp is not
+  /// installed, the share sheet instead.
+  Future<SharedVia> whatsAppChats(String text);
+
+  /// Opens WhatsApp itself (F6: its Payments → Split); false when it is not
+  /// installed.
+  Future<bool> openWhatsApp();
 }
 
 /// Nothing could be opened to share with (no app takes text).
@@ -52,6 +61,19 @@ class PlatformTextSharer implements TextSharer, PayLinkOpener {
   @override
   Future<SharedVia> whatsApp(String phone, String text) async =>
       await _call('whatsApp', {'phone': phone, 'text': text}) == 'whatsapp' ? SharedVia.whatsApp : SharedVia.shareSheet;
+
+  @override
+  Future<SharedVia> whatsAppChats(String text) async =>
+      await _call('whatsAppChats', {'text': text}) == 'whatsapp' ? SharedVia.whatsApp : SharedVia.shareSheet;
+
+  @override
+  Future<bool> openWhatsApp() async {
+    try {
+      return await _call('openWhatsApp', const {}) == 'whatsapp';
+    } on ShareUnavailable {
+      return false;
+    }
+  }
 
   @override
   Future<void> openPayLink(String link) async {
@@ -94,5 +116,21 @@ class MemoryTextSharer implements TextSharer, PayLinkOpener {
     final via = whatsAppInstalled ? SharedVia.whatsApp : SharedVia.shareSheet;
     shared.add((via, via == SharedVia.whatsApp ? phone : null, text));
     return via;
+  }
+
+  @override
+  Future<SharedVia> whatsAppChats(String text) async {
+    final via = whatsAppInstalled ? SharedVia.whatsApp : SharedVia.shareSheet;
+    shared.add((via, null, text));
+    return via;
+  }
+
+  /// How many times WhatsApp itself was opened.
+  var whatsAppOpened = 0;
+
+  @override
+  Future<bool> openWhatsApp() async {
+    if (whatsAppInstalled) whatsAppOpened++;
+    return whatsAppInstalled;
   }
 }

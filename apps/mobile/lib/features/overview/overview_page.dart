@@ -18,6 +18,7 @@ import '../../app/money_view.dart';
 import '../../app/motion.dart';
 import '../../app/payee_memory.dart';
 import '../../app/review_actions.dart';
+import '../../app/reminders.dart' show Reminders;
 import '../../app/snapshot.dart';
 import '../../app/split_actions.dart';
 import '../../app/subscriptions.dart' show relativeDay, upcomingOf;
@@ -65,6 +66,7 @@ class OverviewPage extends StatelessWidget {
     this.onSubscriptions,
     this.onBill,
     this.onAsk,
+    this.reminders,
   });
   final MoneySnapshot data;
   final VoidCallback? onSeeAll;
@@ -81,6 +83,9 @@ class OverviewPage extends StatelessWidget {
 
   /// Splitting a payment from its sheet.
   final SplitActions? splits;
+
+  /// "Split on WhatsApp" on a payment's sheet (F6); null: not offered.
+  final Reminders? reminders;
 
   /// Opens the Splits tab (the Splits card).
   final VoidCallback? onSplits;
@@ -139,6 +144,7 @@ class OverviewPage extends StatelessWidget {
       accounts: data.accounts,
       trackedFrom: data.trackedFrom,
       groups: data.groups,
+      reminders: reminders,
     ),
   );
 

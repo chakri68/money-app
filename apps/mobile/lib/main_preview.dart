@@ -8,6 +8,7 @@ import 'app/backup/passphrase_sheet.dart';
 import 'app/backup/restore_page.dart';
 import 'app/budgets.dart';
 import 'app/fonts.dart';
+import 'app/groups.dart' show Groups;
 import 'app/insights.dart' show AskVocabulary;
 import 'app/item_split.dart';
 import 'app/model_notes.dart';
@@ -126,6 +127,8 @@ class _PreviewAppState extends State<PreviewApp> {
     ...sampleDigest(Uri.base.queryParameters['digest']),
     // ?upi=none: no UPI id of the owner's yet (the first reminder asks).
     ...sampleOwnerUpi(Uri.base.queryParameters['upi']),
+    // ?paypage=none: reminders without the pay page (upi:// links, F6).
+    ...samplePayPage(Uri.base.queryParameters['paypage']),
     // ?state=locked: the app lock on, so the preview opens locked; ?lock=on:
     // on, and unlocked at once (Settings → Security with the lock on).
     ...sampleLock(locked: Uri.base.queryParameters['state'] == 'locked' || Uri.base.queryParameters['lock'] == 'on'),
@@ -299,6 +302,8 @@ class _PreviewAppState extends State<PreviewApp> {
           entries: _source,
           receipts: _receipts,
           groups: data.groups,
+          // Its equal split offers "Split on WhatsApp" (F6).
+          reminders: _source.reminders,
         );
         if (Uri.base.queryParameters['scroll'] == 'receipts') {
           // Screenshots: the sheet scrolled to its receipts (built: they
@@ -550,6 +555,20 @@ class _PreviewAppState extends State<PreviewApp> {
           await Future<void>.delayed(const Duration(milliseconds: 400));
           if (context.mounted) showCategoryPicker(context, txn);
         }
+      case 'remindgroup':
+        // The sample trip's page, then "Remind the group" (F6): one
+        // message, each member's amount and pay link.
+        final trip = data.groups.firstWhere((g) => !g.archived);
+        unawaited(_opener(context, GroupRoute(trip.id)));
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+        final top = _nav.currentContext;
+        if (top == null || !top.mounted) return;
+        await showGroupRemindSheet(
+          top,
+          reminders: _source.reminders,
+          group: trip.name,
+          asks: Groups.asks(trip, data.people),
+        );
       case 'group' || 'groupsettle' || 'groupadd' || 'groupexpense':
         // The sample trip's page (money://splits/group/<id>); scrolled to
         // its settle-up, or with "Add your payments" or "Someone else
@@ -715,6 +734,7 @@ class _PreviewAppState extends State<PreviewApp> {
                       onSubscriptions: () => _opener(context, const SubscriptionsRoute()),
                       onBill: (bill) => _opener(context, bill.route),
                       onAsk: () => _opener(context, const AskRoute()),
+                      reminders: _source.reminders,
                     ),
                   ),
                 ),
@@ -737,6 +757,7 @@ class _PreviewAppState extends State<PreviewApp> {
                     trackedFrom: data.trackedFrom,
                     focus: _activity,
                     groups: data.groups,
+                    reminders: _source.reminders,
                     // ?open=filters|filtered|nomatch: Activity's filter
                     // sheet over sample filters, those filters on, or
                     // filters nothing matches (F1 screenshots).

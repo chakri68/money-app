@@ -207,6 +207,13 @@ class _GroupScreenState extends State<GroupScreen> {
     );
   }
 
+  /// Everyone who owes the owner, in one message (F6).
+  Future<void> _remindGroup(List<GroupAsk> asks) async {
+    final reminders = widget.groups.reminders;
+    if (reminders == null || asks.isEmpty) return;
+    await showGroupRemindSheet(context, reminders: reminders, group: _g.name, asks: asks);
+  }
+
   Future<void> _menu(String what) async {
     switch (what) {
       case 'edit':
@@ -277,6 +284,7 @@ class _GroupScreenState extends State<GroupScreen> {
     final g = _g;
     final f = g.figures;
     final open = !g.archived;
+    final asks = widget.groups.reminders == null ? const <GroupAsk>[] : Groups.asks(g, widget.data.people);
     return SettingsFrame(
       title: g.name,
       header: _Header(group: g, figures: f, now: widget.data.asOf),
@@ -323,6 +331,16 @@ class _GroupScreenState extends State<GroupScreen> {
               ? () => _write(() => widget.groups.actions.setArchived(g.id, archived: true))
               : null,
         ),
+        if (asks.isNotEmpty) ...[
+          const SizedBox(height: Space.sm),
+          TonalButton(
+            key: const ValueKey('group-remind-all'),
+            expand: true,
+            onPressed: _busy ? null : () => _remindGroup(asks),
+            icon: Icons.notifications_active_outlined,
+            label: asks.length == 1 ? 'Remind in the group chat' : 'Remind the group',
+          ),
+        ],
         if (f.people.any((p) => p.paidMinor != 0 || p.shareMinor != 0)) ...[
           const SectionHeading('Who paid what'),
           _Balances(figures: f),

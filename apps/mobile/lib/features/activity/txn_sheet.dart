@@ -5,6 +5,7 @@ import 'move_actions.dart';
 import 'note_sheet.dart';
 import 'dart:ui' show ImageFilter;
 
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
@@ -15,7 +16,7 @@ import '../../app/payee_memory.dart';
 import '../../app/prefs.dart' show QuickLabel;
 import '../../app/quick_labels.dart' show upiPayeeOf;
 import '../../app/receipts.dart';
-import '../../app/reminders.dart' show SplitReminder;
+import '../../app/reminders.dart' show Reminders, SplitReminder, offersWhatsAppSplit, whatsAppSplitText;
 import '../../app/review_actions.dart';
 import '../../app/snapshot.dart';
 import '../../app/split_actions.dart';
@@ -54,7 +55,8 @@ typedef TxnActionsBuilder = List<Widget> Function(BuildContext context, TxnDetai
 /// With [entries] a payment entered by hand can be edited ([accounts] and
 /// [payeeMemory] feed the entry sheet) or deleted (with Undo). With
 /// [openCategory] the category picker opens over it at once (a link from
-/// a question about the category).
+/// a question about the category). With [reminders], an equal split can
+/// go to WhatsApp's own split (F6).
 Future<void> showTxnSheet(
   BuildContext context,
   Txn txn, {
@@ -71,6 +73,7 @@ Future<void> showTxnSheet(
   DateTime? trackedFrom,
   bool openCategory = false,
   List<GroupView> groups = const [],
+  Reminders? reminders,
 }) {
   // showAppSheet carries the shell's PrivacyMode over, so amounts (and
   // message text) stay blurred.
@@ -90,6 +93,7 @@ Future<void> showTxnSheet(
       trackedFrom: trackedFrom,
       openCategory: openCategory,
       groups: groups,
+      reminders: reminders,
     ),
   );
 }
@@ -112,6 +116,7 @@ class TxnSheet extends StatefulWidget {
     this.trackedFrom,
     this.openCategory = false,
     this.groups = const [],
+    this.reminders,
   });
   final Txn txn;
   final TxnDetailSource? details;
@@ -139,6 +144,9 @@ class TxnSheet extends StatefulWidget {
 
   /// Opens the category picker once the sheet is up.
   final bool openCategory;
+
+  /// "Split on WhatsApp" (F6) opens WhatsApp through it; null: not offered.
+  final Reminders? reminders;
 
   @override
   State<TxnSheet> createState() => _TxnSheetState();
@@ -495,6 +503,30 @@ class _TxnSheetState extends State<TxnSheet> {
     }
   }
 
+  /// "Split on WhatsApp" (F6): copies "`<note> ₹<total>`" and opens WhatsApp,
+  /// where the owner pastes it in the group's Payments → Split.
+  /// What happened, said under the button (a snackbar would sit under the
+  /// sheet).
+  Future<void> _splitOnWhatsApp() async {
+    final reminders = widget.reminders;
+    if (reminders == null) return;
+    String said;
+    try {
+      await Clipboard.setData(ClipboardData(text: whatsAppSplitText(widget.txn)));
+      said = await reminders.openWhatsApp()
+          ? "Copied. Paste it in WhatsApp's Payments → Split."
+          : "Copied. WhatsApp isn't installed.";
+    } on Object catch (e) {
+      // The type only: never the note or the amount.
+      debugPrint('WhatsApp split not started: ${e.runtimeType}');
+      said = "Couldn't open WhatsApp. Try again.";
+    }
+    if (mounted) setState(() => _whatsAppSaid = said);
+  }
+
+  /// What the last "Split on WhatsApp" did (F6).
+  String? _whatsAppSaid;
+
   /// Opens the split editor over the sheet; after a save or delete the sheet
   /// closes (its transaction is a snapshot; the screens reload).
   Future<void> _editSplit(BuildContext context) async {
@@ -709,6 +741,8 @@ class _TxnSheetState extends State<TxnSheet> {
                 split: split,
                 groupName: _groupName,
                 onEdit: widget.splits == null || txn.id == null ? null : () => _editSplit(context),
+                onWhatsApp: widget.reminders != null && offersWhatsAppSplit(txn) ? _splitOnWhatsApp : null,
+                whatsAppSaid: _whatsAppSaid,
               ),
             if (buttons.isNotEmpty) ...[
               const SizedBox(height: Space.lg),
@@ -1002,10 +1036,23 @@ class _DecisionRowState extends State<_DecisionRow> {
 /// The split of a transaction in its sheet: your part and each person's,
 /// with Edit.
 class _SplitSection extends StatelessWidget {
-  const _SplitSection({required this.txn, required this.split, this.onEdit, this.groupName});
+  const _SplitSection({
+    required this.txn,
+    required this.split,
+    this.onEdit,
+    this.groupName,
+    this.onWhatsApp,
+    this.whatsAppSaid,
+  });
   final Txn txn;
   final TxnSplit split;
   final VoidCallback? onEdit;
+
+  /// "Split on WhatsApp" (F6, equal splits only); null: not offered.
+  final VoidCallback? onWhatsApp;
+
+  /// What the last tap of it did; null: not tapped.
+  final String? whatsAppSaid;
 
   /// The group it is in, when read (T14).
   final String? groupName;
@@ -1052,6 +1099,24 @@ class _SplitSection extends StatelessWidget {
               ),
           ],
         ),
+        if (onWhatsApp case final whatsApp?) ...[
+          const SizedBox(height: Space.md),
+          TonalButton(
+            key: const ValueKey('txn-split-whatsapp'),
+            expand: true,
+            onPressed: whatsApp,
+            icon: Icons.chat_outlined,
+            label: 'Split on WhatsApp',
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(Space.xs, Space.sm, Space.xs, 0),
+            child: Text(
+              whatsAppSaid ?? "Copies the note and total. Paste in WhatsApp's Payments → Split in the group's chat.",
+              key: const ValueKey('txn-split-whatsapp-hint'),
+              style: t.bodySmall?.copyWith(color: c.muted),
+            ),
+          ),
+        ],
       ],
     );
   }

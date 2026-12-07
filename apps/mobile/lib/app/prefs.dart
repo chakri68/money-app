@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart' hide Category;
 import 'package:money_domain/money_domain.dart' show normaliseVpa;
 import 'package:money_ingestion/money_ingestion.dart' show cleanOwnerNotes;
 
+import 'pay_page.dart';
+
 import 'insights.dart' show MonthlyBudget;
 import 'kv.dart';
 import 'nudges/nudge.dart';
@@ -244,6 +246,22 @@ class Prefs extends ChangeNotifier {
 
   static const ownerNameMax = 50;
 
+  /// The pay-link hand-off page (F6, [PayPage]): an `https://` address;
+  /// reminders then link to it with the payment in the fragment, so the
+  /// link is tappable where `upi://` is not. Null (the default): off,
+  /// reminders carry the `upi://` link. A stored value that is not a page
+  /// address reads as off. Backed up like the owner's UPI id (the same
+  /// owner's page on a new phone). Written through [setPayPage].
+  static final payPage = Pref<String?>(
+    'reminders.payPage',
+    null,
+    (v) => v == null ? null : {'v': v},
+    (j) => switch (j) {
+      {'v': final String v} => PayPage.normalise(v),
+      _ => null,
+    },
+  );
+
   /// Auto-settle (T13): a friend's payment that matches one of their split
   /// parts exactly settles it (with Undo). Off: it is only suggested on
   /// their sheet.
@@ -350,6 +368,21 @@ class Prefs extends ChangeNotifier {
     await write(ownerUpiId, vpa);
     await write(ownerName, n == null || n.isEmpty ? null : n);
     return vpa;
+  }
+
+  /// Saves the pay-link page's address [raw] ([payPage]); blank turns it
+  /// off. Throws [ArgumentError] when it is not an `https://` page address
+  /// ([PayPage.normalise]); nothing is written then. Returns what was
+  /// stored (null: off).
+  Future<String?> setPayPage(String raw) async {
+    if (raw.trim().isEmpty) {
+      await write(payPage, null);
+      return null;
+    }
+    final page = PayPage.normalise(raw);
+    if (page == null) throw ArgumentError.value(raw, 'raw', 'not an https page');
+    await write(payPage, page);
+    return page;
   }
 
   /// Saves the quick labels (T20) in [labels]' order. Throws

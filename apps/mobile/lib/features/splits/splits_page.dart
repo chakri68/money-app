@@ -189,6 +189,7 @@ class SplitsPage extends StatelessWidget {
         accounts: accounts,
         trackedFrom: trackedFrom,
         groups: groups,
+        reminders: reminders,
       );
       return;
     }

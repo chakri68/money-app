@@ -6,14 +6,20 @@
 /// people, and the text goes out through [TextSharer]: the user sends it
 /// from WhatsApp or another app, never the app itself. When each person
 /// was last reminded is kept in [ReminderLog].
+///
+/// F6: with a pay page set (`Prefs.payPage`, [PayPage]) the link is a
+/// tappable `https://` page link instead of `upi://`; a group's members are
+/// reminded in one message ([GroupReminder]); an equal split can be handed
+/// to WhatsApp's own split ([whatsAppSplitText]).
 library;
 
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart' show debugPrint;
-import 'package:money_domain/money_domain.dart' show UpiLink, formatInr;
+import 'package:money_domain/money_domain.dart' show SplitMethod, UpiLink, formatInr;
 
 import 'kv.dart';
+import 'pay_page.dart';
 import 'people.dart';
 import 'prefs.dart';
 import 'share.dart';
@@ -103,32 +109,53 @@ const netAbout = 'our splits, after what I owe you';
 
 /// A reminder ready to share: [text] with the pay [link] in it.
 final class SplitReminder {
-  const SplitReminder._(this.text, this.link);
+  const SplitReminder._(this.text, this.link, this.tapLink);
 
   /// Three lines: "Hi Asha, ₹1,240 for Dinner Place.", "UPI: me@okexample
   /// (Sam) · ₹1,240" (works where a link is not tappable: any UPI app pays
   /// a typed UPI id), "Tap to pay: upi://pay?…". [to] by their first name,
   /// the amount exact (paise shown only when there are some), the link
   /// paying [payTo] exactly [what]'s amount with a note of at most
-  /// [noteMax] characters.
-  factory SplitReminder.build({required String to, required ReminderFor what, required PayTo payTo}) {
-    final link = UpiLink(
-      payee: payTo.vpa,
-      // Always a name (some UPI apps refuse a link without one): the
-      // owner's, else their UPI id.
-      payeeName: payTo.name ?? payTo.vpa,
-      amountMinor: what.amountMinor,
-      note: shortNote(what.about),
-    );
+  /// [noteMax] characters. With a pay [page] (F6, a `PayPage.normalise`d
+  /// address) the last line is the page's link ([PayPage.link]) instead.
+  factory SplitReminder.build({
+    required String to,
+    required ReminderFor what,
+    required PayTo payTo,
+    String? page,
+  }) {
+    final link = payLinkFor(payTo, what);
     final first = to.trim().split(RegExp(r'\s+')).first;
     final hi = first.isEmpty ? 'Hi' : 'Hi $first';
     final amount = rupees(what.amountMinor);
-    final upi = [payTo.vpa, if (payTo.name case final n?) '($n)'].join(' ');
-    return SplitReminder._('$hi, $amount for ${what.about}.\nUPI: $upi · $amount\nTap to pay: $link', link);
+    final tap = tapLinkFor(link, page);
+    return SplitReminder._('$hi, $amount for ${what.about}.\nUPI: ${upiText(payTo)} · $amount\nTap to pay: $tap', link, tap);
   }
 
   final String text;
   final UpiLink link;
+
+  /// The link in [text]: the page's (F6) or [link] itself.
+  final String tapLink;
+
+  /// The link paying [payTo] exactly [what]'s amount, the note cut from
+  /// its about text.
+  static UpiLink payLinkFor(PayTo payTo, ReminderFor what) => UpiLink(
+    payee: payTo.vpa,
+    // Always a name (some UPI apps refuse a link without one): the
+    // owner's, else their UPI id.
+    payeeName: payTo.name ?? payTo.vpa,
+    amountMinor: what.amountMinor,
+    note: shortNote(what.about),
+  );
+
+  /// [link] as the text carries it: through the pay [page] when there is
+  /// one and it can carry it, else the `upi://` link.
+  static String tapLinkFor(UpiLink link, String? page) =>
+      (page == null ? null : PayPage.link(page, link)) ?? link.toString();
+
+  /// "me@okexample (Sam)": the UPI id a friend can type, and the name.
+  static String upiText(PayTo payTo) => [payTo.vpa, if (payTo.name case final n?) '($n)'].join(' ');
 
   /// Longest pay-link note (`tn`): UPI apps cut or refuse long notes.
   static const noteMax = 50;
@@ -142,6 +169,77 @@ final class SplitReminder {
 
   /// "₹1,240" or "₹1,240.50": exact, without ".00".
   static String rupees(int minor) => formatInr(minor).replaceFirst(RegExp(r'\.00$'), '');
+}
+
+/// One member a group reminder asks ([GroupReminder]).
+final class GroupAsk {
+  const GroupAsk({required this.personId, required this.name, required this.what});
+  final int personId;
+  final String name;
+  final ReminderFor what;
+}
+
+/// One message reminding everyone in a group who owes the owner (F6), to
+/// send in the group's chat: each member's own amount and their own pay
+/// link ([SplitReminder.payLinkFor], through the pay page when set), then
+/// the owner's UPI id as text.
+///
+///     Goa trip: settling up. Tap your link to pay me.
+///     Neha, ₹800: https://…
+///     Arjun, ₹500 (our splits, after what I owe you): https://…
+///     Or pay to UPI ID me@okexample (Sam).
+final class GroupReminder {
+  const GroupReminder._(this.text, this.asks, this.links);
+
+  /// Null when [asks] is empty (nobody to remind).
+  static GroupReminder? build({
+    required String group,
+    required List<GroupAsk> asks,
+    required PayTo payTo,
+    String? page,
+  }) {
+    if (asks.isEmpty) return null;
+    final links = <UpiLink>[];
+    final lines = <String>['${group.trim()}: settling up. Tap your link to pay me.'];
+    for (final a in asks) {
+      final link = SplitReminder.payLinkFor(payTo, a.what);
+      links.add(link);
+      final about = a.what.about == group ? '' : ' (${a.what.about})';
+      lines.add('${a.name.trim()}, ${SplitReminder.rupees(a.what.amountMinor)}$about: ${SplitReminder.tapLinkFor(link, page)}');
+    }
+    lines.add('Or pay to UPI ID ${SplitReminder.upiText(payTo)}.');
+    return GroupReminder._(lines.join('\n'), List.unmodifiable(asks), List.unmodifiable(links));
+  }
+
+  final String text;
+
+  /// Who it asks, in order.
+  final List<GroupAsk> asks;
+
+  /// Each member's pay link, in [asks]' order.
+  final List<UpiLink> links;
+}
+
+/// Whether [txn]'s split can go to WhatsApp's own split (F6): a payment the
+/// owner made (not money received, not a move), split equally with someone
+/// still owing. Uneven splits (by items, amounts or shares) are reminded
+/// instead: WhatsApp splits evenly.
+bool offersWhatsAppSplit(Txn txn) {
+  final split = txn.split;
+  return split != null &&
+      split.method == SplitMethod.equal &&
+      !txn.credit &&
+      !txn.transfer &&
+      split.shares.any((x) => x.openMinor > 0);
+}
+
+/// What "Split on WhatsApp" copies (F6): "`<note> ₹<total>`", the payment's
+/// note (F5), else its name, and the amount split, exact. Pasted in
+/// WhatsApp's Payments → Split.
+String whatsAppSplitText(Txn txn) {
+  final note = txn.note?.trim().replaceAll(RegExp(r'\s+'), ' ');
+  final about = note == null || note.isEmpty ? txn.title : note;
+  return '$about ${SplitReminder.rupees(txn.split?.totalMinor ?? txn.amountMinor)}';
 }
 
 /// When each person was last reminded, by person id: one entry per person
@@ -190,6 +288,9 @@ final class Reminders {
     return vpa == null ? null : PayTo(vpa, name: await prefs.read(Prefs.ownerName));
   }
 
+  /// The pay-link page (F6, `Prefs.payPage`); null: off (`upi://` links).
+  Future<String?> payPage() => prefs.read(Prefs.payPage);
+
   /// Saves the owner's UPI id (as typed) and name. Throws [ArgumentError]
   /// when it is not a UPI id ([Prefs.setOwnerUpi]).
   Future<PayTo> setPayTo(String rawVpa, {String? name}) => savePayTo(prefs, rawVpa, name: name);
@@ -231,6 +332,34 @@ final class Reminders {
     onSent?.call();
     return (via, at);
   }
+
+  /// Hands [reminder] to WhatsApp's chat picker ([whatsApp]: the owner
+  /// picks the group's chat) or the share sheet, then remembers each member
+  /// as reminded (F6), as [send] does for one person. Throws
+  /// [ShareUnavailable] when nothing could be opened (nothing remembered).
+  Future<(SharedVia, DateTime)> sendGroup(GroupReminder reminder, {bool whatsApp = false}) async {
+    final SharedVia via;
+    if (whatsApp) {
+      via = await sharer.whatsAppChats(reminder.text);
+    } else {
+      await sharer.share(reminder.text);
+      via = SharedVia.shareSheet;
+    }
+    final at = now();
+    for (final a in reminder.asks) {
+      try {
+        await log.mark(a.personId, at);
+      } on Object catch (e) {
+        debugPrint('Reminder not remembered: ${e.runtimeType}');
+      }
+    }
+    onSent?.call();
+    return (via, at);
+  }
+
+  /// Opens WhatsApp (F6: "Split on WhatsApp", after the text is copied);
+  /// false when it is not installed.
+  Future<bool> openWhatsApp() => sharer.openWhatsApp();
 }
 
 /// "Reminded today", "Reminded yesterday", "Reminded 3 days ago", or

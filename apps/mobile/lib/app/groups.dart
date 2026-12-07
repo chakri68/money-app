@@ -662,4 +662,21 @@ final class Groups {
     }
     return ReminderFor(amountMinor: line.amountMinor, about: g.name, whole: true);
   }
+
+  /// Everyone [g]'s reminder to the group asks (F6, [GroupReminder]): each
+  /// member whose line pays the owner, for what [reminderFor] asks of them
+  /// one by one (their balance with the owner from [people], insights'
+  /// net: never more than they owe overall), in the plan's order. A member
+  /// who owes nothing overall is left out.
+  static List<GroupAsk> asks(GroupView g, List<PersonBalance> people) => [
+    for (final line in g.figures.lines)
+      if ((line.from, line.youGet) case (final from?, true))
+        if (reminderFor(
+              g,
+              line,
+              overallMinor: people.where((b) => b.personId == from.personId).firstOrNull?.amountMinor ?? line.amountMinor,
+            )
+            case final what?)
+          GroupAsk(personId: from.personId, name: from.name, what: what),
+  ];
 }

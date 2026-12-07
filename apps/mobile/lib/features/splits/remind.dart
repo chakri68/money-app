@@ -153,6 +153,9 @@ class _RemindSheetState extends State<RemindSheet> {
   var _loaded = false;
   PayTo? _payTo;
 
+  /// The pay-link page (F6); null: `upi://` links.
+  String? _page;
+
   /// Changing the UPI id ("Change"), or giving it the first time.
   var _editing = false;
   late final List<ReminderFor> _choices = widget.choices ?? reminderChoices(widget.balance);
@@ -168,8 +171,10 @@ class _RemindSheetState extends State<RemindSheet> {
 
   Future<void> _load() async {
     PayTo? payTo;
+    String? page;
     try {
       payTo = await widget.reminders.payTo();
+      page = await widget.reminders.payPage();
     } on Object catch (e) {
       debugPrint('Pay-to not read: ${e.runtimeType}');
     }
@@ -177,6 +182,7 @@ class _RemindSheetState extends State<RemindSheet> {
     setState(() {
       _loaded = true;
       _payTo = payTo;
+      _page = page;
       _editing = payTo == null;
     });
   }
@@ -190,7 +196,7 @@ class _RemindSheetState extends State<RemindSheet> {
       _error = null;
     });
     try {
-      final reminder = SplitReminder.build(to: widget.person.name, what: what, payTo: payTo);
+      final reminder = SplitReminder.build(to: widget.person.name, what: what, payTo: payTo, page: _page);
       final messenger = ScaffoldMessenger.maybeOf(context);
       final (via, at) = await widget.reminders.send(reminder, person: widget.person, whatsApp: whatsApp);
       if (whatsApp && via == SharedVia.shareSheet) {
@@ -256,7 +262,7 @@ class _RemindSheetState extends State<RemindSheet> {
                 radius: Radii.tile,
                 padding: const EdgeInsets.all(Space.lg),
                 child: SelectableText(
-                  SplitReminder.build(to: widget.person.name, what: what, payTo: payTo).text,
+                  SplitReminder.build(to: widget.person.name, what: what, payTo: payTo, page: _page).text,
                   style: t.bodyMedium,
                 ),
               ),
@@ -350,6 +356,190 @@ class _RemindSheetState extends State<RemindSheet> {
             ),
             const SizedBox(width: Space.sm),
             Amount(ch.amountMinor, paiseIfAny: true, style: t.bodyMedium),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Reminds everyone in [group] who owes the owner ([asks],
+/// `Groups.asks`) in one message (F6, [GroupReminder]): each member's own
+/// amount and pay link, handed to WhatsApp's chat picker (the owner picks
+/// the group's chat; apps cannot name a group) or the share sheet. The
+/// first time, it asks for the owner's UPI id inline ([PayToForm]).
+/// Completes with when it was shared (null: not); each member is then
+/// remembered as reminded.
+Future<DateTime?> showGroupRemindSheet(
+  BuildContext context, {
+  required Reminders reminders,
+  required String group,
+  required List<GroupAsk> asks,
+}) => showAppSheet<DateTime>(
+  context,
+  routeSettings: keepOnLink,
+  builder: (_) => GroupRemindSheet(reminders: reminders, group: group, asks: asks),
+);
+
+/// The group reminder sheet ([showGroupRemindSheet]).
+class GroupRemindSheet extends StatefulWidget {
+  const GroupRemindSheet({super.key, required this.reminders, required this.group, required this.asks});
+  final Reminders reminders;
+  final String group;
+  final List<GroupAsk> asks;
+
+  @override
+  State<GroupRemindSheet> createState() => _GroupRemindSheetState();
+}
+
+class _GroupRemindSheetState extends State<GroupRemindSheet> {
+  var _loaded = false;
+  PayTo? _payTo;
+  String? _page;
+  var _editing = false;
+  var _busy = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    PayTo? payTo;
+    String? page;
+    try {
+      payTo = await widget.reminders.payTo();
+      page = await widget.reminders.payPage();
+    } on Object catch (e) {
+      debugPrint('Pay-to not read: ${e.runtimeType}');
+    }
+    if (!mounted) return;
+    setState(() {
+      _loaded = true;
+      _payTo = payTo;
+      _page = page;
+      _editing = payTo == null;
+    });
+  }
+
+  GroupReminder? _reminder(PayTo payTo) =>
+      GroupReminder.build(group: widget.group, asks: widget.asks, payTo: payTo, page: _page);
+
+  Future<void> _send({required bool whatsApp}) async {
+    final payTo = _payTo;
+    final reminder = payTo == null ? null : _reminder(payTo);
+    if (reminder == null) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      final (via, at) = await widget.reminders.sendGroup(reminder, whatsApp: whatsApp);
+      if (whatsApp && via == SharedVia.shareSheet) {
+        messenger?.showSnackBar(const SnackBar(content: Text("WhatsApp isn't installed. Pick an app to send it.")));
+      }
+      if (mounted) Navigator.of(context).pop(at);
+    } on ShareUnavailable {
+      if (mounted) setState(() => _error = "Couldn't open an app to send it from.");
+    } on Object catch (e) {
+      // The type only: never the text, the names or the UPI id.
+      debugPrint('Group reminder not shared: ${e.runtimeType}');
+      if (mounted) setState(() => _error = "Couldn't share that. Try again.");
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = AppColors.of(context);
+    final payTo = _payTo;
+    final reminder = payTo == null ? null : _reminder(payTo);
+    return SheetFrame(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.xl),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SheetHeader(title: 'Remind the group'),
+            if (!_loaded)
+              const Padding(
+                padding: EdgeInsets.all(Space.xl),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else if (_editing) ...[
+              const SizedBox(height: Space.lg),
+              PayToForm(
+                initial: payTo,
+                firstTime: payTo == null,
+                save: (vpa, name) => widget.reminders.setPayTo(vpa, name: name),
+                onSaved: (p) => setState(() {
+                  _payTo = p;
+                  _editing = false;
+                }),
+                onCancel: payTo == null ? null : () => setState(() => _editing = false),
+              ),
+            ] else if (payTo != null && reminder != null) ...[
+              const SectionTitle('Message'),
+              Surface(
+                key: const ValueKey('group-remind-message'),
+                level: SurfaceLevel.raised,
+                radius: Radii.tile,
+                padding: const EdgeInsets.all(Space.lg),
+                child: SelectableText(reminder.text, style: t.bodyMedium),
+              ),
+              const SizedBox(height: Space.sm),
+              Row(
+                children: [
+                  Icon(Icons.account_balance_wallet_outlined, size: Sizes.iconSmall, color: c.muted),
+                  const SizedBox(width: Space.xs),
+                  Expanded(
+                    child: Text(
+                      'Paid to ${payTo.vpa}',
+                      style: t.bodySmall?.copyWith(color: c.muted),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _busy ? null : () => setState(() => _editing = true),
+                    child: const Text('Change'),
+                  ),
+                ],
+              ),
+              if (_error case final e?) ...[
+                const SizedBox(height: Space.xs),
+                Text(e, style: t.bodySmall?.copyWith(color: c.negative)),
+              ],
+              const SizedBox(height: Space.md),
+              FilledButton.icon(
+                key: const ValueKey('group-remind-whatsapp'),
+                onPressed: _busy ? null : () => _send(whatsApp: true),
+                icon: const Icon(Icons.chat_outlined, size: Sizes.iconSmall),
+                label: const Text('Send on WhatsApp'),
+              ),
+              const SizedBox(height: Space.sm),
+              TonalButton(
+                key: const ValueKey('group-remind-share'),
+                expand: true,
+                onPressed: _busy ? null : () => _send(whatsApp: false),
+                icon: Icons.share_outlined,
+                label: 'Other apps',
+              ),
+              const SizedBox(height: Space.md),
+              Text(
+                "Pick the group's chat in WhatsApp. Nothing is sent until you send it from there.",
+                style: t.bodySmall?.copyWith(color: c.muted),
+                textAlign: TextAlign.center,
+              ),
+            ] else
+              Padding(
+                padding: const EdgeInsets.only(top: Space.sm),
+                child: Text('Nobody in ${widget.group} owes you now.', style: t.bodyMedium?.copyWith(color: c.muted)),
+              ),
           ],
         ),
       ),
@@ -559,11 +749,17 @@ class PayToSettingsSection extends StatelessWidget {
     return ListenableBuilder(
       listenable: prefs,
       builder: (context, _) => FutureBuilder(
-        future: Future.wait([prefs.read(Prefs.ownerUpiId), prefs.read(Prefs.ownerName), prefs.read(Prefs.autoSettle)]),
+        future: Future.wait([
+          prefs.read(Prefs.ownerUpiId),
+          prefs.read(Prefs.ownerName),
+          prefs.read(Prefs.autoSettle),
+          prefs.read(Prefs.payPage),
+        ]),
         builder: (context, snap) {
           final vpa = snap.data?[0] as String?;
           final name = snap.data?[1] as String?;
           final auto = snap.data?[2] as bool? ?? Prefs.autoSettle.defaultValue;
+          final page = snap.data?[3] as String?;
           return SettingsSection(
             'Reminders',
             children: [
@@ -572,6 +768,14 @@ class PayToSettingsSection extends StatelessWidget {
                 onTap: () => _edit(context, vpa == null ? null : PayTo(vpa, name: name)),
                 title: 'Your UPI ID',
                 subtitle: vpa == null ? 'Not set. Asked the first time you remind someone.' : [vpa, ?name].join(' · '),
+                trailing: Icon(Icons.chevron_right, color: c.muted),
+              ),
+              const Divider(height: 1),
+              ListRow(
+                key: const ValueKey('settings-paypage'),
+                onTap: snap.hasData ? () => _editPage(context, page) : null,
+                title: 'Tappable pay links',
+                subtitle: page ?? 'Off. Reminders carry a upi:// link, which WhatsApp shows as plain text.',
                 trailing: Icon(Icons.chevron_right, color: c.muted),
               ),
               const Divider(height: 1),
@@ -595,6 +799,26 @@ class PayToSettingsSection extends StatelessWidget {
       ),
     );
   }
+
+  Future<void> _editPage(BuildContext context, String? current) => showAppSheet<void>(
+    context,
+    builder: (context) => SheetFrame(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.xl),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SheetHeader(title: 'Tappable pay links'),
+            PayPageForm(
+              initial: current,
+              save: prefs.setPayPage,
+              onDone: () => Navigator.of(context).pop(),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 
   Future<void> _edit(BuildContext context, PayTo? current) => showAppSheet<void>(
     context,
@@ -623,4 +847,111 @@ class PayToSettingsSection extends StatelessWidget {
       ),
     ),
   );
+}
+
+/// The pay-link page's address (F6, `Prefs.payPage`): reminders then link
+/// to it so the link is tappable in WhatsApp; blank or "Turn off" goes back
+/// to `upi://` links. Checked (`PayPage.normalise`) before it is saved.
+class PayPageForm extends StatefulWidget {
+  const PayPageForm({super.key, this.initial, required this.save, this.onDone});
+  final String? initial;
+
+  /// Saves the address as typed (blank: off); throws [ArgumentError] when
+  /// it is not an `https://` page (`Prefs.setPayPage`).
+  final Future<String?> Function(String raw) save;
+  final VoidCallback? onDone;
+
+  @override
+  State<PayPageForm> createState() => _PayPageFormState();
+}
+
+class _PayPageFormState extends State<PayPageForm> {
+  late final _url = TextEditingController(text: widget.initial ?? '');
+  var _busy = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _url.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save(String raw) async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    String? error;
+    try {
+      await widget.save(raw);
+      widget.onDone?.call();
+    } on ArgumentError {
+      error = 'Use the page\'s https:// address, like https://example.com/pay/';
+    } on Object catch (e) {
+      debugPrint('Pay page not saved: ${e.runtimeType}');
+      error = "Couldn't save that. Try again.";
+    }
+    if (mounted) {
+      setState(() {
+        _busy = false;
+        _error = error;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = AppColors.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'WhatsApp shows upi:// links as plain text. With a pay page, reminders link to it instead: '
+          'tapping the link opens the page, and the page opens their UPI app with your UPI ID and the amount.',
+          style: t.bodyMedium,
+        ),
+        const SizedBox(height: Space.sm),
+        Text(
+          'The payment rides after the # in the link, which browsers never send to the page\'s server. '
+          'Your UPI ID stays in the message as text too.',
+          style: t.bodySmall?.copyWith(color: c.muted),
+        ),
+        const SizedBox(height: Space.lg),
+        TextField(
+          key: const ValueKey('paypage-url'),
+          controller: _url,
+          autofocus: widget.initial == null,
+          keyboardType: TextInputType.url,
+          autocorrect: false,
+          enableSuggestions: false,
+          onChanged: (_) => setState(() => _error = null),
+          decoration: const InputDecoration(labelText: 'Pay page address', hintText: 'https://…'),
+        ),
+        if (_error case final e?) ...[
+          const SizedBox(height: Space.sm),
+          Text(e, style: t.bodySmall?.copyWith(color: c.negative)),
+        ],
+        const SizedBox(height: Space.lg),
+        Row(
+          children: [
+            if (widget.initial != null)
+              DestructiveButton(
+                key: const ValueKey('paypage-off'),
+                onPressed: _busy ? null : () => _save(''),
+                label: 'Turn off',
+              ),
+            const Spacer(),
+            TextButton(onPressed: _busy ? null : widget.onDone, child: const Text('Cancel')),
+            const SizedBox(width: Space.sm),
+            FilledButton(
+              key: const ValueKey('paypage-save'),
+              onPressed: _busy || _url.text.trim().isEmpty ? null : () => _save(_url.text),
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
 }

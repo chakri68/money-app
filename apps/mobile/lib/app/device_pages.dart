@@ -175,6 +175,7 @@ class _DeviceShellState extends State<DeviceShell> {
             onSubscriptions: () => _opener(context, const SubscriptionsRoute()),
             onBill: (bill) => _opener(context, bill.route),
             onAsk: () => _opener(context, const AskRoute()),
+            reminders: _session.source.reminders,
           ),
         ),
       ),
@@ -196,6 +197,7 @@ class _DeviceShellState extends State<DeviceShell> {
           trackedFrom: data.trackedFrom,
           focus: _activity,
           groups: data.groups,
+          reminders: _session.source.reminders,
         ),
       ),
       MoneyView(

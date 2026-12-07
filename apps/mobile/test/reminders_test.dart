@@ -619,4 +619,8 @@ class _Broken implements TextSharer {
   Future<void> share(String text) async => throw const ShareUnavailable();
   @override
   Future<SharedVia> whatsApp(String phone, String text) async => throw const ShareUnavailable();
+  @override
+  Future<SharedVia> whatsAppChats(String text) async => throw const ShareUnavailable();
+  @override
+  Future<bool> openWhatsApp() async => false;
 }

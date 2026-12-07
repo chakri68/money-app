@@ -117,6 +117,7 @@ class RouteOpener {
     trackedFrom: data.trackedFrom,
     openCategory: openCategory,
     groups: data.groups,
+    reminders: reminders,
   );
 
   Future<void> call(BuildContext context, AppRoute route) async {

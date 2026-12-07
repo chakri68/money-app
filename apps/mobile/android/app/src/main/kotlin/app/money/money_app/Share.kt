@@ -16,7 +16,10 @@ import java.net.URLEncoder
  * neither is installed. The app sends nothing itself: the user sends from
  * the app opened. Also opens a UPI pay link in a UPI app the user picks
  * (`openUpi`, T14: started directly, no UPI app is `NO_APP`), never paying
- * anything itself. No `<queries>` are needed
+ * anything itself. F6: WhatsApp's chat picker with a text (`whatsAppChats`,
+ * `ACTION_SEND` to WhatsApp: the user picks a group; else the share sheet),
+ * and WhatsApp itself (`openWhatsApp`, its launcher activity: Payments →
+ * Split). No `<queries>` are needed
  * (starting an activity is not limited by package visibility); nothing is
  * logged or stored here.
  */
@@ -24,8 +27,11 @@ object Share {
     /** WhatsApp, then WhatsApp Business. */
     val whatsAppPackages = listOf("com.whatsapp", "com.whatsapp.w4b")
 
-    /** Longest text handed over (a reminder is a few hundred characters). */
-    const val MAX_TEXT = 2000
+    /**
+     * Longest text handed over (a reminder is a few hundred characters; a
+     * group's, F6, a line per member).
+     */
+    const val MAX_TEXT = 4000
 
     fun handle(activity: Activity, call: MethodCall, result: MethodChannel.Result): Boolean {
         when (call.method) {
@@ -49,6 +55,17 @@ object Share {
                     else -> result.error("NO_APP", "Nothing to share with", null)
                 }
             }
+            "whatsAppChats" -> {
+                val text = text(call.argument<String>("text"))
+                when {
+                    text == null -> result.error("BAD_ARGS", "No text", null)
+                    whatsAppChats(activity, text) -> result.success("whatsapp")
+                    shareSheet(activity, text) -> result.success("share")
+                    else -> result.error("NO_APP", "Nothing to share with", null)
+                }
+            }
+            "openWhatsApp" ->
+                if (openWhatsApp(activity)) result.success("whatsapp") else result.error("NO_APP", "No WhatsApp", null)
             "openUpi" -> {
                 val link = upiLink(call.argument<String>("link"))
                 when {
@@ -117,6 +134,27 @@ object Share {
         }
         return false
     }
+
+    /** [text] sent from WhatsApp (then Business): its chat picker opens. */
+    private fun whatsAppChats(activity: Activity, text: String): Boolean =
+        whatsAppPackages.any { pkg ->
+            start(activity, Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text).setPackage(pkg))
+        }
+
+    /** WhatsApp (then Business) opened at its start screen. */
+    private fun openWhatsApp(activity: Activity): Boolean =
+        whatsAppPackages.any { pkg ->
+            start(activity, Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(pkg))
+        }
+
+    /** Starts [intent]; false when no app takes it (not installed). */
+    private fun start(activity: Activity, intent: Intent): Boolean =
+        try {
+            activity.startActivity(intent)
+            true
+        } catch (e: ActivityNotFoundException) {
+            false
+        }
 
     private fun shareSheet(activity: Activity, text: String): Boolean {
         val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)

@@ -13,6 +13,7 @@ import '../../app/motion.dart';
 import '../../app/review_actions.dart';
 import '../../app/route_focus.dart';
 import '../../app/routes.dart';
+import '../../app/reminders.dart' show Reminders;
 import '../../app/snapshot.dart';
 import '../../app/split_actions.dart';
 import '../../app/theme.dart';
@@ -49,6 +50,7 @@ class TransactionsPage extends StatefulWidget {
     this.trackedFrom,
     this.focus,
     this.groups = const [],
+    this.reminders,
     this.initialFilters = ActivityFilters.none,
     this.openFilters = false,
   });
@@ -64,6 +66,9 @@ class TransactionsPage extends StatefulWidget {
 
   /// Groups (T14), archived ones too: a payment's sheet names its group.
   final List<GroupView> groups;
+
+  /// "Split on WhatsApp" on a payment's sheet (F6); null: not offered.
+  final Reminders? reminders;
   final DateTime? now;
 
   /// The time now when [now] is not given (tests that cross midnight);
@@ -602,6 +607,7 @@ class _TransactionsPageState extends State<TransactionsPage> with WidgetsBinding
                             accounts: widget.accounts,
                             trackedFrom: widget.trackedFrom,
                             groups: widget.groups,
+                            reminders: widget.reminders,
                           ),
                           onLongPress: widget.splits == null || tx.id == null ? null : () => _split(context, tx),
                         ),

@@ -191,6 +191,11 @@ Map<String, String> sampleJobRuns(DateTime now) {
   };
 }
 
+/// A made-up pay-link page (F6, preview only; `example.com` is reserved),
+/// so reminders show the tappable link; `?paypage=none`: off (`upi://`).
+Map<String, String> samplePayPage(String? param) =>
+    param == 'none' ? const {} : {Prefs.payPage.key: Prefs.payPage.encode('https://pay.example.com/')!};
+
 /// The owner's made-up UPI id and name for reminders (preview only), unless
 /// [param] is `none` (`?upi=none`: the first reminder asks for it).
 Map<String, String> sampleOwnerUpi(String? param) => param == 'none'

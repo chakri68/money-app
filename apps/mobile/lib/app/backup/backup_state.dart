@@ -53,6 +53,9 @@ abstract final class BackupScope {
     'selftest:',
     // Ask's questions (T18): may be sensitive, and describe one phone's use.
     'ask:',
+    // Statement import (F4): the decide job's run record (`statement:run`)
+    // is this phone's progress; the imports themselves are in the ledger.
+    'statement:',
     // Receipts being added (T19): uris of this phone's pickers and cache.
     'receiptImport:',
     // Receipts' readings (F2): the model's, like `read:`; read again on a

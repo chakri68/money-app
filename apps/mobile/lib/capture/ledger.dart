@@ -257,6 +257,9 @@ Future<void> recordInLedger(LedgerStore? ledger, SourceMessage m, Observation o)
 ///   recorded again, so the review is re-decided against the current
 ///   transactions (a review links no evidence, so nothing else re-decides it);
 /// - else nothing is written (a read only), so the pass is cheap to repeat.
+/// Then statement rows waiting in review are decided again from their
+/// stored readings (`LedgerStore.redecideStatementReviews`; counted when
+/// their decision changes).
 /// Messages from before the track-from date [from] are skipped (their ledger
 /// rows, if any, stay but are not counted).
 /// [onItem] is called before each message with (done, total); returning true
@@ -306,6 +309,13 @@ Future<int> reconcileAll(
     } on Object catch (err) {
       debugPrint('MoneyLedger reconcile failed: ${err.runtimeType}');
     }
+  }
+  // Statement rows have no capture queue: those waiting in review are
+  // decided again from their stored readings (F4c R2).
+  try {
+    recorded += await ledger.redecideStatementReviews();
+  } on Object catch (err) {
+    debugPrint('MoneyLedger statement reviews failed: ${err.runtimeType}');
   }
   return recorded;
 }

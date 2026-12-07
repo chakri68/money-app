@@ -195,12 +195,15 @@ abstract interface class LedgerView {
 final class MemoryLedger implements LedgerView {
   /// [newTxnId] names new transactions (default `txn:1`, `txn:2`, ...).
   ///
-  /// With [redecideRows] (the reference behaviour), when a message leaves a
-  /// transaction (a [Detach]) the statement rows still on it are decided
-  /// again at once: a match-only row left alone is unlinked and goes to
-  /// review (D3, review I4). A store that uses this ledger as a one-message
-  /// working set turns it off and re-decides those rows itself, so each
-  /// row's stored decision is written with it.
+  /// With [redecideRows] (the reference behaviour), statement rows are
+  /// decided again at once when evidence around them changes: when a
+  /// message leaves a transaction (a [Detach]), the rows still on it (a
+  /// match-only row left alone is unlinked and goes to review: D3, review
+  /// I4); and when a transaction is voided, the rows waiting in review with
+  /// it as a candidate (as the store does for hand entries and rows). The
+  /// store (`LedgerStore`) keeps it on in its working set and also
+  /// re-decides those rows from their own observation rows, so each row's
+  /// stored decision is written.
   MemoryLedger({DateTime Function()? clock, String Function()? newTxnId, this.redecideRows = true})
     : _clock = clock ?? DateTime.now,
       _newTxnId = newTxnId;
@@ -268,6 +271,13 @@ final class MemoryLedger implements LedgerView {
       o = kept.reading;
       reader = kept.reader;
     }
+    final rowReviews = redecideRows && _reviews.keys.any((id) => id.startsWith(statementMessagePrefix));
+    final postedBefore = rowReviews
+        ? {
+            for (final t in _txns.values)
+              if (t.state == TxnState.posted) t.id,
+          }
+        : const <String>{};
     final d = decide(messageId, o, this, reader: reader, decisionChanged: decisionChanged);
     _upcoming.remove(messageId);
     _reviews.remove(messageId);
@@ -276,8 +286,27 @@ final class MemoryLedger implements LedgerView {
       for (Decision x = d; x is Detach; x = x.next) {
         _redecideRowsOn(x.txnId, messageId);
       }
+      final voided = {
+        for (final id in postedBefore)
+          if (_txns[id]?.state == TxnState.void_) id,
+      };
+      if (voided.isNotEmpty) _redecideRowReviews(voided);
     }
     return d;
+  }
+
+  /// Statement rows waiting in review with a candidate in [voided], decided
+  /// again from their kept reading.
+  void _redecideRowReviews(Set<String> voided) {
+    final waiting = [
+      for (final MapEntry(:key, :value) in _reviews.entries)
+        if (key.startsWith(statementMessagePrefix) && value.candidateTxnIds.any(voided.contains)) key,
+    ];
+    for (final id in waiting) {
+      final kept = _rowReadings[id];
+      if (kept == null || !_reviews.containsKey(id)) continue;
+      _record(id, kept.reading, kept.reader);
+    }
   }
 
   /// Statement rows still live on [txnId], other than [except], decided

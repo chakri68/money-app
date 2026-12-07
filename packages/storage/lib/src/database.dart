@@ -413,9 +413,149 @@ class Attachments extends Table {
   Set<Column> get primaryKey => {txnId, blobHash};
 }
 
+/// A saved statement format (F4, schema 11): one bank file shape for one
+/// account. The institution and the account's last 4 are fixed per format
+/// (F4c re-review R1): every import of a format gives its rows the same
+/// account, so the same movement always gets the same row key, and the
+/// reader `statement:<id>` stands for one account. [signature] is the
+/// file shape's (`formatSignature` in `packages/statements`); [mapping] is
+/// `StatementMapping.toJson()` (JSON `{"v":2,…}`, with the owner's
+/// direction confirmation), stored as given.
+@DataClassName('StatementFormatRow')
+@TableIndex(name: 'statement_formats_shape', columns: {#signature, #institutionId, #accountMask}, unique: true)
+class StatementFormats extends Table {
+  @override
+  String get tableName => 'statement_formats';
+
+  IntColumn get id => integer().autoIncrement()();
+  TextColumn get signature => text()();
+  TextColumn get name => text()();
+
+  /// The registry's institution id: required (R1).
+  TextColumn get institutionId => text()();
+
+  /// The account's last 4 (a bank account or a card).
+  TextColumn get accountMask => text()();
+
+  /// `AccountType.name` of the account: `bank`, `card` or `wallet`.
+  TextColumn get accountType => text()();
+  TextColumn get mapping => text()();
+  IntColumn get createdAt => integer()();
+  IntColumn get updatedAt => integer()();
+}
+
+/// One statement import (F4, schema 11): which format and account, the
+/// period, the mode, the checks' result and where the decide job is. No
+/// file name or file bytes are kept (plan D9). Undo is a revision: the
+/// import stays, [state] `undone` ([undoneAt]), its rows' readings are
+/// withdrawn (plan D11).
+@DataClassName('StatementImportRow')
+class StatementImports extends Table {
+  @override
+  String get tableName => 'statement_imports';
+
+  IntColumn get id => integer().autoIncrement()();
+  IntColumn get formatId => integer()();
+  TextColumn get accountId => text()();
+
+  /// `csv`, `xlsx`, `xls`, `html` (the kind sniffed).
+  TextColumn get fileKind => text()();
+
+  /// The statement's first and last day, `YYYY-MM-DD`.
+  TextColumn get periodFrom => text().nullable()();
+  TextColumn get periodTo => text().nullable()();
+  IntColumn get rows => integer()();
+
+  /// `checked` or `matchOnly` (plan D3).
+  TextColumn get mode => text()();
+
+  /// The checks' result (JSON object, counts only: never a cell).
+  TextColumn get checks => text()();
+  IntColumn get openingMinor => integer().nullable()();
+  IntColumn get closingMinor => integer().nullable()();
+
+  /// `staged`, `deciding`, `done`, `undoing`, `undone`.
+  TextColumn get state => text()();
+
+  /// The next position the job decides (import or undo).
+  IntColumn get cursor => integer().withDefault(const Constant(0))();
+
+  /// The result's counts (JSON object), when done.
+  TextColumn get counts => text().nullable()();
+  IntColumn get createdAt => integer()();
+  IntColumn get finishedAt => integer().nullable()();
+  IntColumn get undoneAt => integer().nullable()();
+}
+
+/// One statement row (F4, schema 11), the message `stmt:<key>` (plan D1,
+/// D4): its fields and its narration, the row's "message text" for the
+/// sheet and Review (plan D9: no capture queue holds it). Kept while any
+/// import names it; shared by every import that has it.
+@DataClassName('StatementRowRow')
+@TableIndex(name: 'statement_rows_account_day', columns: {#accountId, #day})
+class StatementRows extends Table {
+  @override
+  String get tableName => 'statement_rows';
+
+  TextColumn get messageId => text()();
+  TextColumn get accountId => text()();
+
+  /// The transaction date, `YYYY-MM-DD`.
+  TextColumn get day => text()();
+  IntColumn get amountMinor => integer()();
+
+  /// `Direction.name`.
+  TextColumn get direction => text()();
+  IntColumn get balanceMinor => integer().nullable()();
+  TextColumn get valueDay => text().nullable()();
+  TextColumn get narration => text()();
+  TextColumn get reference => text().nullable()();
+
+  @override
+  Set<Column> get primaryKey => {messageId};
+}
+
+/// Which imports have a row (F4, schema 11): a row is live while one of
+/// its imports is not undone. [reading] is the row's reading as that
+/// import built it (`Observation.toJson()`: its reader is the import's
+/// mode and format), recorded by the decide job; [position] orders the
+/// import's rows oldest first.
+@DataClassName('StatementRowImportRow')
+@TableIndex(name: 'statement_row_imports_import', columns: {#importId, #position})
+class StatementRowImports extends Table {
+  @override
+  String get tableName => 'statement_row_imports';
+
+  TextColumn get messageId => text()();
+  IntColumn get importId => integer()();
+  IntColumn get position => integer()();
+  TextColumn get reading => text()();
+
+  @override
+  Set<Column> get primaryKey => {messageId, importId};
+}
+
+/// Two accounts the owner said are one (F4c D6e: "Card ••1111 is a card on
+/// account ••2222"), remembered from a settled statement review; matching
+/// reads them only when a statement row is paired with a payment. Removed
+/// links keep their row ([removedAt]).
+@DataClassName('AccountLinkRow')
+class AccountLinks extends Table {
+  @override
+  String get tableName => 'account_links';
+
+  TextColumn get aliasAccountId => text()();
+  TextColumn get accountId => text()();
+  IntColumn get createdAt => integer()();
+  IntColumn get removedAt => integer().nullable()();
+
+  @override
+  Set<Column> get primaryKey => {aliasAccountId, accountId};
+}
+
 /// The ledger's schema version ([LedgerDatabase.schemaVersion]); a backup of
 /// a later one is refused (T16).
-const ledgerSchemaVersion = 10;
+const ledgerSchemaVersion = 11;
 
 @DriftDatabase(
   tables: [
@@ -438,6 +578,11 @@ const ledgerSchemaVersion = 10;
     GroupMembers,
     BlobFiles,
     Attachments,
+    StatementFormats,
+    StatementImports,
+    StatementRows,
+    StatementRowImports,
+    AccountLinks,
   ],
 )
 class LedgerDatabase extends _$LedgerDatabase {
@@ -452,7 +597,11 @@ class LedgerDatabase extends _$LedgerDatabase {
   /// `split_groups`, `group_members`, and `splits.group_id`, `paid_by`,
   /// `kind`, `title`, `occurred_at` (index `splits_group`): groups and
   /// trips. 10: `blob_files` and `attachments` (index `attachments_blob`):
-  /// encrypted files (F8) and receipts on payments.
+  /// encrypted files (F8) and receipts on payments. 11: `statement_formats`
+  /// (unique index `statement_formats_shape`), `statement_imports`,
+  /// `statement_rows` (index `statement_rows_account_day`),
+  /// `statement_row_imports` (index `statement_row_imports_import`) and
+  /// `account_links`: statement import (F4).
   @override
   int get schemaVersion => ledgerSchemaVersion;
 
@@ -522,6 +671,16 @@ class LedgerDatabase extends _$LedgerDatabase {
         await m.create(schema.blobFiles);
         await m.create(schema.attachments);
         await m.createIndex(_ifNotExists(schema.attachmentsBlob));
+      },
+      from10To11: (m, schema) async {
+        await m.create(schema.statementFormats);
+        await m.createIndex(_ifNotExists(schema.statementFormatsShape));
+        await m.create(schema.statementImports);
+        await m.create(schema.statementRows);
+        await m.createIndex(_ifNotExists(schema.statementRowsAccountDay));
+        await m.create(schema.statementRowImports);
+        await m.createIndex(_ifNotExists(schema.statementRowImportsImport));
+        await m.create(schema.accountLinks);
       },
     ),
   );

@@ -17,9 +17,22 @@ import 'splits_test.dart' show post;
 const v8Splits =
     'SELECT id, txn_id, total_minor, direction, method, your_minor, your_weight, created_at, updated_at FROM splits';
 
+/// Takes a current ledger file back to schema 10 (before statements, F4d).
+void undoSchema11(Database raw) {
+  raw.execute('DROP TABLE IF EXISTS account_links');
+  raw.execute('DROP INDEX IF EXISTS statement_row_imports_import');
+  raw.execute('DROP TABLE IF EXISTS statement_row_imports');
+  raw.execute('DROP INDEX IF EXISTS statement_rows_account_day');
+  raw.execute('DROP TABLE IF EXISTS statement_rows');
+  raw.execute('DROP TABLE IF EXISTS statement_imports');
+  raw.execute('DROP INDEX IF EXISTS statement_formats_shape');
+  raw.execute('DROP TABLE IF EXISTS statement_formats');
+}
+
 /// Takes a current ledger file back to schema 9 (before blobs and
 /// attachments, T19).
 void undoSchema10(Database raw) {
+  undoSchema11(raw);
   raw.execute('DROP INDEX IF EXISTS attachments_blob');
   raw.execute('DROP TABLE IF EXISTS attachments');
   raw.execute('DROP TABLE IF EXISTS blob_files');

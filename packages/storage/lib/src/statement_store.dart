@@ -1,0 +1,517 @@
+part of 'ledger_store.dart';
+
+/// Statement import in the ledger (F4d, plan §7): saved formats, staging an
+/// import's rows in one write, deciding them in resumable batches, undo as
+/// a revision, "Add all", account links. Rows are recorded through
+/// [LedgerStore.record] like any message (plan D1). Nothing here logs a
+/// cell, a narration or account digits.
+extension StatementStore on LedgerStore {
+  // --- Formats -----------------------------------------------------------------
+
+  /// Saves the format of one file shape of one account (F4c R1: the
+  /// institution, required, and the account's last 4 are fixed per format),
+  /// or updates the one saved for the same shape and account (a new name or
+  /// mapping, the owner's confirmation). [mappingJson] is
+  /// `StatementMapping.toJson()` encoded: a JSON object with `"v": 2`.
+  /// Throws [ArgumentError] for a blank institution or mask, an account type
+  /// other than bank, card or wallet, or a mapping that is not v2 JSON.
+  Future<StatementFormatRecord> saveStatementFormat({
+    required String signature,
+    required String name,
+    required String institutionId,
+    required String accountMask,
+    required AccountType accountType,
+    required String mappingJson,
+  }) => _db.transaction(() async {
+    await _writeLock();
+    final inst = institutionId.trim();
+    final mask = accountMask.trim();
+    if (inst.isEmpty) throw ArgumentError.value('', 'institutionId', 'required');
+    if (mask.isEmpty) throw ArgumentError.value('', 'accountMask', 'required');
+    if (accountType == AccountType.unknown) throw ArgumentError.value(accountType, 'accountType');
+    if (signature.isEmpty) throw ArgumentError.value('', 'signature', 'required');
+    _checkMapping(mappingJson);
+    final now = _clock().millisecondsSinceEpoch;
+    final had =
+        await (_db.select(_db.statementFormats)
+              ..where((f) => f.signature.equals(signature) & f.institutionId.equals(inst) & f.accountMask.equals(mask)))
+            .getSingleOrNull();
+    if (had == null) {
+      final id = await _db
+          .into(_db.statementFormats)
+          .insert(
+            StatementFormatsCompanion.insert(
+              signature: signature,
+              name: name,
+              institutionId: inst,
+              accountMask: mask,
+              accountType: accountType.name,
+              mapping: mappingJson,
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+      return (await statementFormat(id))!;
+    }
+    await (_db.update(_db.statementFormats)..where((f) => f.id.equals(had.id))).write(
+      StatementFormatsCompanion(
+        name: Value(name),
+        accountType: Value(accountType.name),
+        mapping: Value(mappingJson),
+        updatedAt: Value(now),
+      ),
+    );
+    return (await statementFormat(had.id))!;
+  });
+
+  Future<StatementFormatRecord?> statementFormat(int id) async {
+    final r = await (_db.select(_db.statementFormats)..where((f) => f.id.equals(id))).getSingleOrNull();
+    return r == null ? null : _format(r);
+  }
+
+  /// The formats saved for file shape [signature] (one per account).
+  Future<List<StatementFormatRecord>> statementFormatsBySignature(String signature) async => [
+    for (final r
+        in await (_db.select(_db.statementFormats)
+              ..where((f) => f.signature.equals(signature))
+              ..orderBy([(f) => OrderingTerm(expression: f.id)]))
+            .get())
+      _format(r),
+  ];
+
+  // --- Imports -------------------------------------------------------------------
+
+  /// Stages an import of [rows] (oldest first; they are kept in that order,
+  /// stably by day) of format [formatId] in [mode], in one write: the
+  /// import, each row (a row already stored keeps its row and gains this
+  /// import), and its reading for this import. Nothing is decided here
+  /// (the job does it: [decideImportRows]). The account gets the format's
+  /// type if it has none yet. Returns the import's id.
+  ///
+  /// Every row must be a statement row of this format's account and mode:
+  /// message id `stmt:…`, source statement, the format's institution, a
+  /// parsed transaction reading with a checked amount above zero, the
+  /// format's last 4, and the reader `formatRecord.readerFor(mode)`; one
+  /// message id at most once. Otherwise [ArgumentError], and nothing is
+  /// written.
+  Future<int> stageImport({
+    required int formatId,
+    required StatementImportMode mode,
+    required String fileKind,
+    required List<StatementRowInput> rows,
+    DateTime? periodFrom,
+    DateTime? periodTo,
+    String checksJson = '{}',
+    int? openingMinor,
+    int? closingMinor,
+  }) => _db.transaction(() async {
+    await _writeLock();
+    final format = await statementFormat(formatId);
+    if (format == null) throw ArgumentError.value(formatId, 'formatId', 'no such format');
+    if (jsonDecode(checksJson) is! Map) throw ArgumentError.value('…', 'checksJson', 'not a JSON object');
+    final reader = format.readerFor(mode);
+    final seen = <String>{};
+    final ordered = <(StatementRowInput, Observation, String)>[];
+    for (final r in rows) {
+      final m = r.message;
+      final o = r.reading.withMessage(m);
+      final ok =
+          m.id.startsWith(statementMessagePrefix) &&
+          m.source == MessageSource.statement &&
+          m.institutionId == format.institutionId &&
+          o.parser == reader &&
+          o.movesMoney &&
+          o.amountChecked &&
+          (o.amountMinor ?? 0) > 0 &&
+          o.direction != null &&
+          o.accountLast4?.trim() == format.accountMask &&
+          o.occurredAt != null;
+      if (!ok) throw ArgumentError('a row does not belong to this format, account or mode');
+      if (!seen.add(m.id)) throw ArgumentError('a row is in the import twice');
+      ordered.add((r, o, statementDay(o.occurredAt!)));
+    }
+    final byDay = [for (var i = 0; i < ordered.length; i++) (i, ordered[i])]
+      ..sort((a, b) {
+        final c = a.$2.$3.compareTo(b.$2.$3);
+        return c != 0 ? c : a.$1.compareTo(b.$1);
+      });
+    final now = _clock().millisecondsSinceEpoch;
+    final id = await _db
+        .into(_db.statementImports)
+        .insert(
+          StatementImportsCompanion.insert(
+            formatId: format.id,
+            accountId: format.accountId,
+            fileKind: fileKind,
+            periodFrom: Value(periodFrom == null ? null : statementDay(periodFrom)),
+            periodTo: Value(periodTo == null ? null : statementDay(periodTo)),
+            rows: rows.length,
+            mode: mode.name,
+            checks: checksJson,
+            openingMinor: Value(openingMinor),
+            closingMinor: Value(closingMinor),
+            state: StatementImportState.staged.name,
+            createdAt: now,
+          ),
+        );
+    for (var p = 0; p < byDay.length; p++) {
+      final (input, o, day) = byDay[p].$2;
+      await _db
+          .into(_db.statementRows)
+          .insert(
+            StatementRowsCompanion.insert(
+              messageId: input.message.id,
+              accountId: format.accountId,
+              day: day,
+              amountMinor: o.amountMinor!,
+              direction: o.direction!.name,
+              balanceMinor: Value(input.balanceMinor),
+              valueDay: Value(input.valueDay == null ? null : statementDay(input.valueDay!)),
+              narration: input.message.body,
+              reference: Value(o.reference),
+            ),
+            mode: InsertMode.insertOrIgnore,
+          );
+      await _db
+          .into(_db.statementRowImports)
+          .insert(
+            StatementRowImportsCompanion.insert(
+              messageId: input.message.id,
+              importId: id,
+              position: p,
+              reading: jsonEncode(o.toJson()),
+            ),
+          );
+    }
+    await _setAccountType(format.accountId, format.institutionId, format.accountMask, format.accountType);
+    return id;
+  });
+
+  Future<StatementImportRecord?> statementImport(int id) async {
+    final r = await (_db.select(_db.statementImports)..where((i) => i.id.equals(id))).getSingleOrNull();
+    return r == null ? null : _import(r);
+  }
+
+  /// Every import, newest first.
+  Future<List<StatementImportRecord>> statementImports() async => [
+    for (final r in await (_db.select(_db.statementImports)..orderBy([(i) => OrderingTerm.desc(i.id)])).get())
+      _import(r),
+  ];
+
+  /// Import [importId]'s rows from position [from] (at most [limit]), in
+  /// order, as the messages and readings the decide job records.
+  Future<List<(SourceMessage, Observation)>> importRows(int importId, {int from = 0, int? limit}) async {
+    final imp = await statementImport(importId);
+    if (imp == null) return const [];
+    final format = await statementFormat(imp.formatId);
+    final q =
+        _db.select(_db.statementRowImports).join([
+            innerJoin(_db.statementRows, _db.statementRows.messageId.equalsExp(_db.statementRowImports.messageId)),
+          ])
+          ..where(
+            _db.statementRowImports.importId.equals(importId) &
+                _db.statementRowImports.position.isBiggerOrEqualValue(from),
+          )
+          ..orderBy([OrderingTerm(expression: _db.statementRowImports.position)]);
+    if (limit != null) q.limit(limit);
+    return [
+      for (final r in await q.get())
+        _rowMessage(r.readTable(_db.statementRows), r.readTable(_db.statementRowImports), format),
+    ];
+  }
+
+  /// Decides up to [max] more rows of import [importId] from its cursor
+  /// (resumable: a row recorded again is a `Skip`), saving the cursor after
+  /// each. When the last is decided, the import is `done` with its counts.
+  /// An import being undone or undone is left alone.
+  Future<StatementProgress> decideImportRows(int importId, {int max = 100}) async {
+    final imp = await statementImport(importId);
+    if (imp == null) throw StateError('no such import');
+    if (imp.state == StatementImportState.undoing || imp.state == StatementImportState.undone) {
+      return (done: imp.cursor, total: imp.rows);
+    }
+    if (imp.state == StatementImportState.done) return (done: imp.rows, total: imp.rows);
+    await _setImport(importId, state: StatementImportState.deciding);
+    var cursor = imp.cursor;
+    for (final (m, o) in await importRows(importId, from: cursor, limit: max)) {
+      await record(m, o);
+      cursor++;
+      await _setImport(importId, cursor: cursor);
+    }
+    if (cursor >= imp.rows) {
+      final counts = await statementCounts(importId);
+      await _setImport(importId, state: StatementImportState.done, counts: counts, finishedAt: _clock());
+    }
+    return (done: cursor, total: imp.rows);
+  }
+
+  /// Import [importId]'s result now, from its rows' current decisions.
+  Future<StatementCounts> statementCounts(int importId) async {
+    final ids = [
+      for (final r in await (_db.select(_db.statementRowImports)..where((x) => x.importId.equals(importId))).get())
+        r.messageId,
+    ];
+    var matched = 0, added = 0, review = 0, other = 0;
+    for (final id in ids) {
+      final o = await observation(id);
+      if (o == null) {
+        other++;
+      } else if (o.decision == 'review') {
+        review++;
+      } else if (o.txnId case final t?) {
+        final others = await (_db.select(
+          _db.evidenceRows,
+        )..where((e) => e.txnId.equals(t) & e.removedAt.isNull() & e.messageId.equals(id).not())).get();
+        others.isEmpty ? added++ : matched++;
+      } else {
+        other++;
+      }
+    }
+    return StatementCounts(rows: ids.length, matched: matched, added: added, review: review, other: other);
+  }
+
+  /// "Add all as payments" (owner answer 3) for import [importId]: each row
+  /// waiting in Review as "not on any message" is decided again first (a
+  /// checked import or a message may have posted it since: F4c R2), and
+  /// only a row still waiting so is settled **It's a payment**. Returns how
+  /// many were settled.
+  Future<int> addAllStatementRows(int importId) async {
+    var settled = 0;
+    for (final (m, _) in await importRows(importId)) {
+      final before = await observation(m.id);
+      if (before == null || before.decision != 'review' || before.reason != reviewNotOnAnyMessage) continue;
+      await _rerecord(m.id);
+      final now = await observation(m.id);
+      if (now?.decision != 'review' || now?.reason != reviewNotOnAnyMessage) continue;
+      await settle(m.id, const ItsPayment());
+      settled++;
+    }
+    return settled;
+  }
+
+  // --- Undo (a revision, plan D11) ---------------------------------------------
+
+  /// Starts undoing import [importId]: its state is `undoing` and its cursor
+  /// starts again; [undoImportRows] then withdraws its rows.
+  Future<void> beginUndo(int importId) async {
+    final imp = await statementImport(importId);
+    if (imp == null) throw StateError('no such import');
+    if (imp.state == StatementImportState.undone || imp.state == StatementImportState.undoing) return;
+    await _setImport(importId, state: StatementImportState.undoing, cursor: 0);
+  }
+
+  /// The rows of import [importId] that no other live import (not undoing
+  /// or undone) has, in order: the ones its undo withdraws.
+  Future<List<String>> rowsOnlyIn(int importId) async {
+    final rows = await _db
+        .customSelect(
+          'SELECT ri.message_id FROM statement_row_imports ri WHERE ri.import_id = ?1 '
+          'AND NOT EXISTS (SELECT 1 FROM statement_row_imports o JOIN statement_imports i ON i.id = o.import_id '
+          "WHERE o.message_id = ri.message_id AND o.import_id <> ?1 AND i.state NOT IN ('undoing', 'undone')) "
+          'ORDER BY ri.position',
+          variables: [Variable.withInt(importId)],
+          readsFrom: {_db.statementRowImports, _db.statementImports},
+        )
+        .get();
+    return [for (final r in rows) r.read<String>('message_id')];
+  }
+
+  /// Withdraws up to [max] more of import [importId]'s rows from its cursor
+  /// (it must be undoing): each row only it has gets its withdrawn reading
+  /// (`withdrawnStatementReading`), so its payment is voided unless other
+  /// evidence backs it (splits, receipts and categories follow the existing
+  /// rules); rows another live import has stay. When the last is done the
+  /// import is `undone`. Resumable.
+  Future<StatementProgress> undoImportRows(int importId, {int max = 100}) async {
+    final imp = await statementImport(importId);
+    if (imp == null) throw StateError('no such import');
+    if (imp.state == StatementImportState.undone) return (done: imp.rows, total: imp.rows);
+    if (imp.state != StatementImportState.undoing) throw StateError('the import is not being undone');
+    final only = (await rowsOnlyIn(importId)).toSet();
+    var cursor = imp.cursor;
+    for (final (m, o) in await importRows(importId, from: cursor, limit: max)) {
+      if (only.contains(m.id)) {
+        final stored = (await observation(m.id))?.observation ?? o;
+        await record(m, withdrawnStatementReading(stored));
+      }
+      cursor++;
+      await _setImport(importId, cursor: cursor);
+    }
+    if (cursor >= imp.rows) {
+      await _setImport(importId, state: StatementImportState.undone, undoneAt: _clock());
+    }
+    return (done: cursor, total: imp.rows);
+  }
+
+  // --- Rows, reviews and links -------------------------------------------------
+
+  /// Stored statement row [messageId] (its narration is the row's "message
+  /// text"), or null.
+  Future<StatementRowRecord?> statementRow(String messageId) async {
+    final r = await (_db.select(_db.statementRows)..where((x) => x.messageId.equals(messageId))).getSingleOrNull();
+    if (r == null) return null;
+    final imports = [
+      for (final x
+          in await (_db.select(_db.statementRowImports)
+                ..where((x) => x.messageId.equals(messageId))
+                ..orderBy([(x) => OrderingTerm(expression: x.importId)]))
+              .get())
+        x.importId,
+    ];
+    return StatementRowRecord(
+      messageId: r.messageId,
+      accountId: r.accountId,
+      day: r.day,
+      amountMinor: r.amountMinor,
+      direction: Direction.values.byName(r.direction),
+      balanceMinor: r.balanceMinor,
+      valueDay: r.valueDay,
+      narration: r.narration,
+      reference: r.reference,
+      importIds: imports,
+    );
+  }
+
+  /// Statement rows waiting in Review are decided again from their stored
+  /// (kept) readings: a payment posted since (a checked import, a late SMS)
+  /// takes them (F4c R2; the reconcile pass calls this). Returns how many
+  /// changed decision.
+  Future<int> redecideStatementReviews() async {
+    var changed = 0;
+    for (final r in await (_db.select(
+      _db.observations,
+    )..where((o) => o.decision.equals('review') & o.messageId.like('stmt:%'))).get()) {
+      await _rerecord(r.messageId);
+      if ((await observation(r.messageId))?.decision != 'review') changed++;
+    }
+    return changed;
+  }
+
+  /// Remembers that [link]'s accounts are one (from a settled D6e review),
+  /// then decides again every message waiting in Review as "recorded on
+  /// another account?" (the link may settle it). One write per message.
+  Future<void> addAccountLink(AccountLink link) async {
+    if (link.alias == link.account) throw ArgumentError('an account is not linked to itself');
+    await _db.transaction(() async {
+      await _writeLock();
+      await _db
+          .into(_db.accountLinks)
+          .insertOnConflictUpdate(
+            AccountLinksCompanion.insert(
+              aliasAccountId: link.alias,
+              accountId: link.account,
+              createdAt: _clock().millisecondsSinceEpoch,
+              removedAt: const Value(null),
+            ),
+          );
+    });
+    for (final r in await (_db.select(
+      _db.observations,
+    )..where((o) => o.decision.equals('review') & o.reason.equals(reviewOtherAccount))).get()) {
+      await _rerecord(r.messageId);
+    }
+  }
+
+  /// Forgets [link] (its row is kept, marked removed). Payments already
+  /// merged under it stay; later decisions no longer read it.
+  Future<void> removeAccountLink(AccountLink link) => _db.transaction(() async {
+    await _writeLock();
+    await (_db.update(_db.accountLinks)
+          ..where((l) => l.aliasAccountId.equals(link.alias) & l.accountId.equals(link.account) & l.removedAt.isNull()))
+        .write(AccountLinksCompanion(removedAt: Value(_clock().millisecondsSinceEpoch)));
+  });
+
+  /// The owner's live account links.
+  Future<List<AccountLink>> accountLinks() async => [
+    for (final r in await (_db.select(_db.accountLinks)..where((l) => l.removedAt.isNull())).get())
+      (alias: r.aliasAccountId, account: r.accountId),
+  ];
+
+  // --- Helpers -------------------------------------------------------------------
+
+  /// Decides message [messageId] again from its stored reading and reader,
+  /// in one write.
+  Future<void> _rerecord(String messageId) => _db.transaction(() async {
+    await _writeLock();
+    final r = await (_db.select(_db.observations)..where((o) => o.messageId.equals(messageId))).getSingleOrNull();
+    if (r == null) return;
+    final o = _record(r).observation;
+    await _decideAndApply(messageId, o, _clock(), (mem) => mem.record(messageId, o, reader: r.reader));
+  });
+
+  Future<void> _setImport(
+    int id, {
+    StatementImportState? state,
+    int? cursor,
+    StatementCounts? counts,
+    DateTime? finishedAt,
+    DateTime? undoneAt,
+  }) => (_db.update(_db.statementImports)..where((i) => i.id.equals(id))).write(
+    StatementImportsCompanion(
+      state: state == null ? const Value.absent() : Value(state.name),
+      cursor: cursor == null ? const Value.absent() : Value(cursor),
+      counts: counts == null ? const Value.absent() : Value(jsonEncode(counts.toJson())),
+      finishedAt: finishedAt == null ? const Value.absent() : Value(finishedAt.millisecondsSinceEpoch),
+      undoneAt: undoneAt == null ? const Value.absent() : Value(undoneAt.millisecondsSinceEpoch),
+    ),
+  );
+}
+
+void _checkMapping(String json) {
+  Object? j;
+  try {
+    j = jsonDecode(json);
+  } on FormatException {
+    throw ArgumentError.value('…', 'mappingJson', 'not JSON');
+  }
+  if (j is! Map || j['v'] != 2) throw ArgumentError.value('…', 'mappingJson', 'not a v2 mapping');
+}
+
+StatementFormatRecord _format(StatementFormatRow r) => StatementFormatRecord(
+  id: r.id,
+  signature: r.signature,
+  name: r.name,
+  institutionId: r.institutionId,
+  accountMask: r.accountMask,
+  accountType: AccountType.values.byName(r.accountType),
+  mappingJson: r.mapping,
+  createdAt: DateTime.fromMillisecondsSinceEpoch(r.createdAt, isUtc: true),
+  updatedAt: DateTime.fromMillisecondsSinceEpoch(r.updatedAt, isUtc: true),
+);
+
+StatementImportRecord _import(StatementImportRow r) => StatementImportRecord(
+  id: r.id,
+  formatId: r.formatId,
+  accountId: r.accountId,
+  fileKind: r.fileKind,
+  periodFrom: r.periodFrom,
+  periodTo: r.periodTo,
+  rows: r.rows,
+  mode: StatementImportMode.values.byName(r.mode),
+  checksJson: r.checks,
+  openingMinor: r.openingMinor,
+  closingMinor: r.closingMinor,
+  state: StatementImportState.values.byName(r.state),
+  cursor: r.cursor,
+  counts: StatementCounts.fromJson(r.counts),
+  createdAt: DateTime.fromMillisecondsSinceEpoch(r.createdAt, isUtc: true),
+  finishedAt: _time(r.finishedAt),
+  undoneAt: _time(r.undoneAt),
+);
+
+/// The message and reading the job records for a row of one import.
+(SourceMessage, Observation) _rowMessage(StatementRowRow row, StatementRowImportRow member, StatementFormatRecord? f) {
+  final reading = Observation.fromJson(jsonDecode(member.reading) as Map<String, Object?>);
+  final at = reading.occurredAt ?? statementNoon(row.day)!;
+  final m = SourceMessage(
+    id: row.messageId,
+    source: MessageSource.statement,
+    sender: f?.name ?? 'Statement',
+    senderKey: 'statement',
+    institutionId: f?.institutionId ?? reading.institutionId,
+    sentAt: at,
+    receivedAt: at,
+    body: row.narration,
+  );
+  return (m, reading);
+}

@@ -1,0 +1,257 @@
+/// Statement import records (F4d, schema 11): saved formats, imports, rows
+/// and their counts, as `LedgerStore` returns them. No cell, narration or
+/// account digits are ever logged; `toString`s say only ids and counts.
+library;
+
+import 'dart:convert';
+
+import 'package:money_ingestion/money_ingestion.dart';
+import 'package:money_reconciliation/money_reconciliation.dart';
+
+/// How an import was checked (plan D3).
+enum StatementImportMode {
+  /// Balance continuity or the printed totals passed: rows are trusted
+  /// evidence (reader `statement:<formatId>`).
+  checked,
+
+  /// Nothing checked the amounts: rows attach to payments messages give and
+  /// otherwise wait in Review (reader `statement-unchecked:<formatId>`).
+  matchOnly,
+}
+
+/// Where an import is (plan §7).
+enum StatementImportState { staged, deciding, done, undoing, undone }
+
+/// A saved statement format: one file shape of one account (F4c R1: the
+/// institution and the last 4 are fixed per format, so every import of it
+/// keys its rows on one account).
+final class StatementFormatRecord {
+  final int id;
+  final String signature;
+  final String name;
+  final String institutionId;
+  final String accountMask;
+  final AccountType accountType;
+
+  /// `StatementMapping.toJson()` as saved (JSON `{"v":2,…}`).
+  final String mappingJson;
+  final DateTime createdAt;
+  final DateTime updatedAt;
+
+  const StatementFormatRecord({
+    required this.id,
+    required this.signature,
+    required this.name,
+    required this.institutionId,
+    required this.accountMask,
+    required this.accountType,
+    required this.mappingJson,
+    required this.createdAt,
+    required this.updatedAt,
+  });
+
+  /// The ledger account of the format's rows.
+  String get accountId => accountIdFor(institutionId, accountMask);
+
+  /// The reader of this format's rows in [mode] (`statementParser` in
+  /// `packages/statements` gives the same, from the format id).
+  String readerFor(StatementImportMode mode) =>
+      mode == StatementImportMode.checked ? '$checkedStatementReaderPrefix$id' : '$uncheckedStatementReaderPrefix$id';
+
+  @override
+  String toString() => 'StatementFormatRecord($id)';
+}
+
+/// One row to stage: the message and reading `statementRow` (in
+/// `packages/statements`) built for it, and the columns the reading does
+/// not carry.
+final class StatementRowInput {
+  final SourceMessage message;
+  final Observation reading;
+  final int? balanceMinor;
+
+  /// The value date, when the file has one.
+  final DateTime? valueDay;
+
+  const StatementRowInput({required this.message, required this.reading, this.balanceMinor, this.valueDay});
+
+  @override
+  String toString() => 'StatementRowInput(${message.id})';
+}
+
+/// The result of an import (counts only).
+final class StatementCounts {
+  /// Rows in the import.
+  final int rows;
+
+  /// Rows on a payment that other evidence (a message, another import's
+  /// row) also backs.
+  final int matched;
+
+  /// Rows that are their payment's only evidence (new payments).
+  final int added;
+
+  /// Rows waiting in Review.
+  final int review;
+
+  /// Rows linked to nothing: withdrawn (undone), or a reading that moves no
+  /// money.
+  final int other;
+
+  const StatementCounts({
+    required this.rows,
+    required this.matched,
+    required this.added,
+    required this.review,
+    required this.other,
+  });
+
+  Map<String, Object?> toJson() => {
+    'v': 1,
+    'rows': rows,
+    'matched': matched,
+    'added': added,
+    'review': review,
+    'other': other,
+  };
+
+  /// Null for anything but a v1 object of ints.
+  static StatementCounts? fromJson(String? json) {
+    if (json == null) return null;
+    try {
+      final j = jsonDecode(json);
+      if (j is! Map || j['v'] != 1) return null;
+      int n(String k) => j[k] is int ? j[k] as int : throw const FormatException();
+      return StatementCounts(
+        rows: n('rows'),
+        matched: n('matched'),
+        added: n('added'),
+        review: n('review'),
+        other: n('other'),
+      );
+    } on FormatException {
+      return null;
+    }
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is StatementCounts &&
+      other.rows == rows &&
+      other.matched == matched &&
+      other.added == added &&
+      other.review == review &&
+      other.other == this.other;
+
+  @override
+  int get hashCode => Object.hash(rows, matched, added, review, other);
+
+  @override
+  String toString() => 'StatementCounts($rows rows: $matched matched, $added new, $review review, $other other)';
+}
+
+/// One statement import.
+final class StatementImportRecord {
+  final int id;
+  final int formatId;
+  final String accountId;
+  final String fileKind;
+
+  /// `YYYY-MM-DD`.
+  final String? periodFrom;
+  final String? periodTo;
+  final int rows;
+  final StatementImportMode mode;
+
+  /// The checks' result as saved (JSON object, counts only).
+  final String checksJson;
+  final int? openingMinor;
+  final int? closingMinor;
+  final StatementImportState state;
+
+  /// The next position the job decides (import or undo).
+  final int cursor;
+
+  /// The result, once done.
+  final StatementCounts? counts;
+  final DateTime createdAt;
+  final DateTime? finishedAt;
+  final DateTime? undoneAt;
+
+  const StatementImportRecord({
+    required this.id,
+    required this.formatId,
+    required this.accountId,
+    required this.fileKind,
+    this.periodFrom,
+    this.periodTo,
+    required this.rows,
+    required this.mode,
+    required this.checksJson,
+    this.openingMinor,
+    this.closingMinor,
+    required this.state,
+    required this.cursor,
+    this.counts,
+    required this.createdAt,
+    this.finishedAt,
+    this.undoneAt,
+  });
+
+  @override
+  String toString() => 'StatementImportRecord($id, ${state.name}, $cursor/$rows)';
+}
+
+/// One stored statement row (the message `stmt:<key>`): its fields and its
+/// narration (the row's "message text").
+final class StatementRowRecord {
+  final String messageId;
+  final String accountId;
+
+  /// `YYYY-MM-DD`.
+  final String day;
+  final int amountMinor;
+  final Direction direction;
+  final int? balanceMinor;
+  final String? valueDay;
+  final String narration;
+  final String? reference;
+
+  /// The imports that have it, oldest first.
+  final List<int> importIds;
+
+  const StatementRowRecord({
+    required this.messageId,
+    required this.accountId,
+    required this.day,
+    required this.amountMinor,
+    required this.direction,
+    this.balanceMinor,
+    this.valueDay,
+    required this.narration,
+    this.reference,
+    required this.importIds,
+  });
+
+  @override
+  String toString() => 'StatementRowRecord($messageId)';
+}
+
+/// How far a decide or undo run got.
+typedef StatementProgress = ({int done, int total});
+
+/// `YYYY-MM-DD` of [t]'s local day.
+String statementDay(DateTime t) {
+  final l = t.toLocal();
+  String two(int n) => n.toString().padLeft(2, '0');
+  return '${l.year.toString().padLeft(4, '0')}-${two(l.month)}-${two(l.day)}';
+}
+
+/// Local noon of the `YYYY-MM-DD` day [day] (plan D1), or null if it is not
+/// one.
+DateTime? statementNoon(String day) {
+  final m = RegExp(r'^(\d{4})-(\d{2})-(\d{2})$').firstMatch(day);
+  if (m == null) return null;
+  final t = DateTime(int.parse(m[1]!), int.parse(m[2]!), int.parse(m[3]!), 12);
+  return statementDay(t) == day ? t : null;
+}

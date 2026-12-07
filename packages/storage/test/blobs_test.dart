@@ -659,7 +659,7 @@ void main() {
       final s = LedgerStore.open(NativeDatabase(File(path)), clock: () => fixedClock);
       await expectWorks(s, txn);
       await s.close();
-      expect(version(), 10);
+      expect(version(), ledgerSchemaVersion);
       expect(dump(), before);
       expect(schemaOf(path), await freshSchema());
     });
@@ -679,7 +679,7 @@ void main() {
       );
       await expectWorks(s, txn);
       await s.close();
-      expect(version(key: key), 10);
+      expect(version(key: key), ledgerSchemaVersion);
       final check = openRaw(key: key);
       expect(check.select('PRAGMA integrity_check').single.values.single, 'ok');
       check.close();
@@ -714,7 +714,7 @@ void main() {
       expect(await s.attachmentsOf(txn), hasLength(1));
       await s.close();
       expect(all(), before);
-      expect(version(), 10);
+      expect(version(), ledgerSchemaVersion);
     });
 
     for (final encrypted in [false, true]) {
@@ -747,7 +747,7 @@ void main() {
           for (final x in stores) {
             await x.close();
           }
-          expect(version(key: encrypted ? key : null), 10);
+          expect(version(key: encrypted ? key : null), ledgerSchemaVersion);
           expect(dump(key: encrypted ? key : null), before, reason: 'round $round');
           for (final f in dir.listSync()) {
             f.deleteSync(recursive: true);
@@ -773,7 +773,7 @@ void main() {
       expect(await s.attach(txn, x.hash), isTrue);
       expect((await s.split(txn))!.shares.single.person.name, 'Asha');
       await s.close();
-      expect(version(), 10);
+      expect(version(), ledgerSchemaVersion);
       final after = openRaw();
       expect([for (final r in after.select('SELECT * FROM txns ORDER BY 1')) '${r.values}'], before);
       after.close();

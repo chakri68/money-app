@@ -17,6 +17,9 @@ import 'manual_records.dart';
 import 'payee_records.dart';
 import 'people_records.dart';
 import 'split_records.dart';
+import 'statement_records.dart';
+
+part 'statement_store.dart';
 
 /// Counts for the home screen.
 final class LedgerSummary {
@@ -125,6 +128,10 @@ final class PostedTxn {
   /// does, else a bank account when any does; null when none names one.
   final PayRail? rail;
 
+  /// Only statement rows back it (no message, no hand entry): the app keeps
+  /// such payments out of nudges (plan D12; F4f wires it).
+  final bool statementOnly;
+
   const PostedTxn({
     required this.txn,
     this.account,
@@ -135,6 +142,7 @@ final class PostedTxn {
     this.mandate = false,
     this.cardPayment,
     this.rail,
+    this.statementOnly = false,
   });
 
   /// Only an entry by hand backs it (it can be edited and deleted).
@@ -211,14 +219,46 @@ final class LedgerStore {
   /// is `reading.parser`. The reading is dated and attributed from [m] here
   /// (`Observation.withMessage`, idempotent), so callers cannot lose that.
   /// A decision the user made about [m] stands (`decide` reads it).
+  ///
+  /// A statement row (`stmt:`) keeps a checked reading against a later
+  /// match-only one (`statementReadingToKeep`, F4c R6): the kept reading is
+  /// what is stored and decided. A card bill's reading marks its card's
+  /// account a card (`AccountType.card`; only credit cards have bills).
   Future<Decision> record(SourceMessage m, Observation reading) => _db.transaction(() async {
-    final o = reading.withMessage(m);
+    var o = reading.withMessage(m);
     final now = _clock();
+    final stored = m.id.startsWith(statementMessagePrefix) ? await observation(m.id) : null;
     // A write first, so the transaction holds the write lock (waiting out
     // another engine's write with busy_timeout) before anything is read.
     await _db.into(_db.observations).insertOnConflictUpdate(_observationRow(m.id, o, now, decision: 'pending'));
-    return _decideAndApply(m.id, o, now, (mem) => mem.record(m.id, o, reader: o.parser));
+    if (stored != null) {
+      o = statementReadingToKeep(
+        stored: stored.observation,
+        storedReader: stored.reader,
+        o: o,
+        reader: o.parser,
+      ).reading;
+    }
+    if (o.bill?.card case final card?) {
+      await _setAccountType(accountIdFor(o.institutionId, card), o.institutionId, card, AccountType.card);
+    }
+    final kept = o;
+    return _decideAndApply(m.id, kept, now, (mem) => mem.record(m.id, kept, reader: kept.parser));
   });
+
+  /// Sets account [id]'s type to [type] when it has none yet (`unknown`), or
+  /// adds the account; a known type is never changed.
+  Future<void> _setAccountType(String id, String? institutionId, String mask, AccountType type) async {
+    await _db
+        .into(_db.accounts)
+        .insert(
+          AccountsCompanion.insert(id: id, institutionId: Value(institutionId), mask: Value(mask), type: type.name),
+          mode: InsertMode.insertOrIgnore,
+        );
+    await (_db.update(_db.accounts)..where((a) => a.id.equals(id) & a.type.equals(AccountType.unknown.name))).write(
+      AccountsCompanion(type: Value(type.name)),
+    );
+  }
 
   /// Stores the user's decision [decision] about [messageId] (null removes
   /// it: undo) and decides the message's stored reading again under it, in
@@ -330,14 +370,17 @@ final class LedgerStore {
       return 'txn:$n';
     }
 
-    // Rows left on a payment are re-decided by the store, each with its
-    // own observation row (F4d: generalise `_refreshManualLinks` to `stmt:`).
-    final mem = MemoryLedger(clock: _clock, newTxnId: newTxnId, redecideRows: false);
+    // The reference behaviour: statement rows left on a payment a message
+    // left are re-decided in the working set too; the store then re-decides
+    // them from their observation rows ([_refreshRows]), which writes each
+    // row's own decision.
+    final mem = MemoryLedger(clock: _clock, newTxnId: newTxnId);
     mem.load(
       txns: ws.txns.values,
       evidence: ws.evidence,
       accounts: ws.accounts.values,
       userDecisions: {if (ws.userDecision != null) messageId: ws.userDecision!},
+      accountLinks: ws.links,
     );
     final d = run(mem);
     await _writeBack(messageId, ws, mem, newNs);
@@ -363,12 +406,13 @@ final class LedgerStore {
     // then Undo, or a re-read that changed the amount or direction, leaves
     // the old one void and posts a new one.
     if (mem.liveEvidenceFor(messageId)?.txnId case final live?) await _followMessage(messageId, live);
-    if (voided.isNotEmpty) await _refreshManualReviews(voided, now);
-    final detached = {
-      for (Decision x = d; x is Detach; x = x.next)
-        if (!voided.contains(x.txnId)) x.txnId,
-    };
+    if (voided.isNotEmpty) await _refreshReviews(voided, now);
+    final left = {for (Decision x = d; x is Detach; x = x.next) x.txnId};
+    final detached = left.difference(voided);
     if (detached.isNotEmpty) await _refreshManualLinks(messageId, detached, now);
+    // Statement rows the working set re-decided off a payment (voided or
+    // not): their own observation rows are decided again here.
+    if (left.isNotEmpty) await _refreshRows(messageId, left, now);
     return d;
   }
 
@@ -389,17 +433,35 @@ final class LedgerStore {
     }
   }
 
-  /// Hand entries waiting in review on a transaction in [voided] are decided
-  /// again (no reconcile pass re-reads them: they are not messages).
-  Future<void> _refreshManualReviews(Set<String> voided, DateTime now) async {
-    final rows = await (_db.select(
-      _db.observations,
-    )..where((o) => o.decision.equals('review') & o.messageId.like('manual:%'))).get();
+  /// Hand entries and statement rows waiting in review on a transaction in
+  /// [voided] are decided again (no reconcile pass re-reads them from a
+  /// capture queue), each with its stored reader.
+  Future<void> _refreshReviews(Set<String> voided, DateTime now) async {
+    final rows = await (_db.select(_db.observations)..where(
+          (o) => o.decision.equals('review') & (o.messageId.like('manual:%') | o.messageId.like('stmt:%')),
+        ))
+        .get();
     for (final r in rows) {
       if (!_candidates(r.candidates).any(voided.contains)) continue;
       final o = _record(r).observation;
-      await _decideAndApply(r.messageId, o, now, (mem) => mem.record(r.messageId, o, reader: manualReader));
+      await _decideAndApply(r.messageId, o, now, (mem) => mem.record(r.messageId, o, reader: r.reader));
       if (manualEntryId(r.messageId) case final id?) await _followEntry(id);
+    }
+  }
+
+  /// Statement rows whose observation row names a transaction in [txnIds]
+  /// (which [messageId] just left) are decided again from their stored
+  /// reading and reader: a match-only row left alone is unlinked and asked
+  /// about (F4c D3, I4), as `MemoryLedger` does; a checked row stays.
+  Future<void> _refreshRows(String messageId, Set<String> txnIds, DateTime now) async {
+    final rows =
+        await (_db.select(_db.observations)
+              ..where((o) => o.messageId.like('stmt:%') & o.txnId.isIn(txnIds))
+              ..where((o) => o.messageId.equals(messageId).not()))
+            .get();
+    for (final r in rows) {
+      final o = _record(r).observation;
+      await _decideAndApply(r.messageId, o, now, (mem) => mem.record(r.messageId, o, reader: r.reader));
     }
   }
 
@@ -586,10 +648,12 @@ final class LedgerStore {
     final mandates = <String>{};
     final cardPayments = <String, CardPayment>{};
     final rails = <String, PayRail>{};
+    final messageBacked = <String>{};
     for (final e in await (_db.select(
       _db.evidenceRows,
     )..where((e) => e.txnId.isIn(ids) & e.removedAt.isNull())).get()) {
       (readers[e.txnId] ??= {}).add(e.reader);
+      if (e.source != MessageSource.statement.name) messageBacked.add(e.txnId);
       if (manualEntryId(e.messageId) case final id?) entryOf[id] = e.txnId;
       // One decode per reading (PERF-1): the display names and the marks.
       final facts = _EvidenceFacts.of(e.observation);
@@ -629,6 +693,7 @@ final class LedgerStore {
           mandate: mandates.contains(r.id),
           cardPayment: cardPayments[r.id],
           rail: rails[r.id],
+          statementOnly: readers.containsKey(r.id) && !messageBacked.contains(r.id),
         ),
     ];
   }
@@ -2691,6 +2756,9 @@ final class _WorkingSet {
   /// The user's stored decision about the message.
   UserDecision? userDecision;
 
+  /// The owner's live account links (F4c D6e).
+  final links = <AccountLink>[];
+
   /// [extraTxnIds] are loaded too (a transaction the user is choosing).
   static Future<_WorkingSet> load(
     LedgerDatabase db,
@@ -2758,12 +2826,16 @@ final class _WorkingSet {
         ws.evidence.add(_evidence(r));
         ws.evidenceIds.add(r.id);
       }
-      final accountIds = {for (final t in ws.txns.values) ?t.accountId};
-      if (accountIds.isNotEmpty) {
-        for (final r in await (db.select(db.accounts)..where((a) => a.id.isIn(accountIds))).get()) {
-          ws.accounts[r.id] = _account(r);
-        }
+    }
+    // The txns' accounts, and the reading's own (its type: F4c I5).
+    final accountIds = {for (final t in ws.txns.values) ?t.accountId, ?accountOf(o)?.id};
+    if (accountIds.isNotEmpty) {
+      for (final r in await (db.select(db.accounts)..where((a) => a.id.isIn(accountIds))).get()) {
+        ws.accounts[r.id] = _account(r);
       }
+    }
+    for (final r in await (db.select(db.accountLinks)..where((l) => l.removedAt.isNull())).get()) {
+      ws.links.add((alias: r.aliasAccountId, account: r.accountId));
     }
 
     final max = await db.customSelect('SELECT max(n) AS m FROM txns', readsFrom: {db.txns}).getSingle();

@@ -13,3 +13,4 @@ export 'src/manual_records.dart';
 export 'src/payee_records.dart';
 export 'src/people_records.dart';
 export 'src/split_records.dart';
+export 'src/statement_records.dart';

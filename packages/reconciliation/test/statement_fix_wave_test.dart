@@ -317,6 +317,25 @@ void main() {
       expect(m.liveEvidenceFor('stmt:b'), isNotNull);
     });
 
+    test('a row waiting in Review whose candidate is voided is decided again (F4d parity)', () {
+      final l = MemoryLedger();
+      final s = sms(at: DateTime(2026, 12, 5, 19), account: '1111');
+      rec(l, 'sms:1', s);
+      final r = row('a', day: 5);
+      expect(recRow(l, r), isA<Review>());
+      // The card SMS was not a payment: nothing else is the row's payment.
+      l.settle('sms:1', const NotPayment(), s, reader: s.parser);
+      expect(l.reviews.containsKey(r.id), isFalse);
+      expect(l.liveEvidenceFor(r.id), isNotNull);
+      expect(l.posted.single.amountMinor, 50000);
+      // Off: it waits until recorded again.
+      final m = MemoryLedger(redecideRows: false);
+      rec(m, 'sms:1', s);
+      recRow(m, r);
+      m.settle('sms:1', const NotPayment(), s, reader: s.parser);
+      expect(m.reviews.containsKey(r.id), isTrue);
+    });
+
     test('a store working set can turn it off (it re-decides rows itself)', () {
       final l = MemoryLedger(redecideRows: false);
       final s = sms(at: DateTime(2026, 12, 5, 9));

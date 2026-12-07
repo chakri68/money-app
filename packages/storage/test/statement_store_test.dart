@@ -1,0 +1,502 @@
+// F4d statement storage: formats, imports, rows, undo, "Add all", links,
+// account types, parity with MemoryLedger. All rows, narrations, accounts
+// and amounts here are synthetic test data.
+import 'dart:math';
+
+import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:drift/native.dart';
+import 'package:money_ingestion/money_ingestion.dart';
+import 'package:money_reconciliation/money_reconciliation.dart';
+import 'package:money_storage/money_storage.dart';
+import 'package:test/test.dart' hide Skip;
+
+import 'ledger_store_test.dart' show fixedClock;
+
+const bank = 'acme';
+const mapping = '{"v":2,"roles":{},"directionConfirmed":true}';
+
+Future<StatementFormatRecord> saveFormat(
+  LedgerStore s, {
+  String mask = '2222',
+  AccountType type = AccountType.bank,
+  String signature = 'shape-1',
+  String institution = bank,
+}) => s.saveStatementFormat(
+  signature: signature,
+  name: 'Acme savings, CSV',
+  institutionId: institution,
+  accountMask: mask,
+  accountType: type,
+  mappingJson: mapping,
+);
+
+/// A row as `packages/statements` builds it (plan D1), for format [f].
+StatementRowInput rowOf(
+  StatementFormatRecord f,
+  String key, {
+  StatementImportMode mode = StatementImportMode.checked,
+  required int day,
+  int month = 12,
+  int amount = 50000,
+  Direction direction = Direction.debit,
+  String? reference,
+  String narration = 'UPI-ACME STORE-acmestore@okbank',
+  int? balance,
+}) {
+  final at = DateTime(2026, month, day, 12);
+  final m = SourceMessage(
+    id: 'stmt:$key',
+    source: MessageSource.statement,
+    sender: f.name,
+    senderKey: 'statement',
+    institutionId: f.institutionId,
+    sentAt: at,
+    receivedAt: at,
+    body: narration,
+  );
+  final o = Observation(
+    status: ObservationStatus.parsed,
+    parser: f.readerFor(mode),
+    amountMinor: amount,
+    direction: direction,
+    accountLast4: f.accountMask,
+    reference: reference,
+    counterparty: narration,
+    amountChecked: true,
+  ).withMessage(m);
+  return StatementRowInput(message: m, reading: o, balanceMinor: balance);
+}
+
+SourceMessage smsMessage(String id, DateTime at, {String? institution = bank}) => SourceMessage(
+  id: id,
+  source: MessageSource.sms,
+  sender: 'AX-ACMEBK',
+  senderKey: 'acmebk',
+  institutionId: institution,
+  sentAt: at,
+  receivedAt: at,
+  body: '',
+);
+
+Observation smsReading({
+  int amount = 50000,
+  Direction direction = Direction.debit,
+  String? account = '2222',
+  String parser = 'ai:g',
+  CardBill? bill,
+}) => Observation(
+  status: ObservationStatus.parsed,
+  parser: parser,
+  kind: bill == null ? ObservationKind.transaction : ObservationKind.upcoming,
+  amountMinor: amount,
+  direction: bill == null ? direction : null,
+  accountLast4: account,
+  counterparty: 'acmestore@okbank',
+  bill: bill,
+);
+
+Future<Decision> recSms(LedgerStore s, String id, DateTime at, Observation o) => s.record(smsMessage(id, at), o);
+
+Future<int> importAll(LedgerStore s, StatementFormatRecord f, List<StatementRowInput> rows, {
+  StatementImportMode mode = StatementImportMode.checked,
+}) async {
+  final id = await s.stageImport(formatId: f.id, mode: mode, fileKind: 'csv', rows: rows);
+  while (true) {
+    final p = await s.decideImportRows(id, max: 3);
+    if (p.done >= p.total) break;
+  }
+  return id;
+}
+
+void main() {
+  driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+  late LedgerStore store;
+  setUp(() => store = LedgerStore.open(NativeDatabase.memory(), clock: () => fixedClock));
+  tearDown(() => store.close());
+
+  group('formats (F4c R1: institution and account fixed per format)', () {
+    test('the institution and the mask are required; the mapping must be v2', () async {
+      expect(() => saveFormat(store, institution: ' '), throwsArgumentError);
+      expect(() => saveFormat(store, mask: ''), throwsArgumentError);
+      expect(
+        () => store.saveStatementFormat(
+          signature: 's',
+          name: 'n',
+          institutionId: bank,
+          accountMask: '2222',
+          accountType: AccountType.bank,
+          mappingJson: '{"v":1}',
+        ),
+        throwsArgumentError,
+      );
+      expect(() => saveFormat(store, type: AccountType.unknown), throwsArgumentError);
+    });
+
+    test('one format per shape and account; saving again updates it', () async {
+      final a = await saveFormat(store);
+      final again = await saveFormat(store);
+      expect(again.id, a.id);
+      final other = await saveFormat(store, mask: '3333');
+      expect(other.id, isNot(a.id));
+      expect([for (final f in await store.statementFormatsBySignature('shape-1')) f.accountMask], ['2222', '3333']);
+      expect(a.readerFor(StatementImportMode.checked), 'statement:${a.id}');
+      expect(a.readerFor(StatementImportMode.matchOnly), 'statement-unchecked:${a.id}');
+      expect(a.accountId, accountIdFor(bank, '2222'));
+    });
+
+    test('a row of another institution, account or mode is refused; nothing is written', () async {
+      final f = await saveFormat(store);
+      final good = rowOf(f, 'a', day: 5);
+      final otherBank = StatementRowInput(
+        message: SourceMessage(
+          id: 'stmt:b',
+          source: MessageSource.statement,
+          sender: 'x',
+          senderKey: 'statement',
+          institutionId: null,
+          sentAt: DateTime(2026, 12, 5, 12),
+          receivedAt: DateTime(2026, 12, 5, 12),
+          body: 'x',
+        ),
+        reading: good.reading,
+      );
+      final matchOnlyRow = rowOf(f, 'c', day: 5, mode: StatementImportMode.matchOnly);
+      final otherFormat = rowOf(await saveFormat(store, mask: '9999'), 'd', day: 5);
+      for (final bad in [otherBank, matchOnlyRow, otherFormat]) {
+        expect(
+          () => store.stageImport(formatId: f.id, mode: StatementImportMode.checked, fileKind: 'csv', rows: [good, bad]),
+          throwsArgumentError,
+        );
+      }
+      expect(
+        () => store.stageImport(formatId: f.id, mode: StatementImportMode.checked, fileKind: 'csv', rows: [good, good]),
+        throwsArgumentError,
+      );
+      expect(await store.statementImports(), isEmpty);
+      expect(await store.statementRow('stmt:a'), isNull);
+    });
+  });
+
+  group('imports', () {
+    test('staged in one write, decided in resumable batches, counted', () async {
+      final f = await saveFormat(store);
+      await recSms(store, 'sms:1', DateTime(2026, 12, 5, 9), smsReading(parser: genericParserId));
+      final rows = [
+        rowOf(f, 'b', day: 9, amount: 7000, balance: 100),
+        rowOf(f, 'a', day: 5, balance: 200),
+        rowOf(f, 'c', day: 7, amount: 1200),
+      ];
+      final id = await store.stageImport(
+        formatId: f.id,
+        mode: StatementImportMode.checked,
+        fileKind: 'csv',
+        rows: rows,
+        periodFrom: DateTime(2026, 12, 1),
+        periodTo: DateTime(2026, 12, 10),
+        checksJson: '{"continuity":"passed","rows":3}',
+      );
+      var imp = (await store.statementImport(id))!;
+      expect(imp.state, StatementImportState.staged);
+      expect((imp.rows, imp.periodFrom, imp.periodTo), (3, '2026-12-01', '2026-12-10'));
+      // Ordered by day (oldest first).
+      expect([for (final (m, _) in await store.importRows(id)) m.id], ['stmt:a', 'stmt:c', 'stmt:b']);
+      expect((await store.statementRow('stmt:a'))!.narration, 'UPI-ACME STORE-acmestore@okbank');
+      expect((await store.statementRow('stmt:a'))!.day, '2026-12-05');
+
+      expect(await store.decideImportRows(id, max: 2), (done: 2, total: 3));
+      imp = (await store.statementImport(id))!;
+      expect((imp.state, imp.cursor), (StatementImportState.deciding, 2));
+      expect(await store.decideImportRows(id, max: 2), (done: 3, total: 3));
+      imp = (await store.statementImport(id))!;
+      expect(imp.state, StatementImportState.done);
+      expect(imp.counts, const StatementCounts(rows: 3, matched: 1, added: 2, review: 0, other: 0));
+      expect(await store.posted(), hasLength(3));
+      final smsTxn = (await store.observation('sms:1'))!.txnId!;
+      expect((await store.txn(smsTxn))!.verified, isTrue, reason: 'a checked row verifies');
+      // The account is a bank account now.
+      expect((await store.accounts()).singleWhere((a) => a.id == f.accountId).type, AccountType.bank);
+      // Done: deciding again changes nothing.
+      expect(await store.decideImportRows(id), (done: 3, total: 3));
+    });
+
+    test('a run cut after a record, before its cursor was saved, resumes with a Skip', () async {
+      final f = await saveFormat(store);
+      final id = await store.stageImport(
+        formatId: f.id,
+        mode: StatementImportMode.checked,
+        fileKind: 'csv',
+        rows: [rowOf(f, 'a', day: 5), rowOf(f, 'b', day: 6, amount: 100)],
+      );
+      // The first row recorded, its cursor never saved.
+      final (m, o) = (await store.importRows(id)).first;
+      await store.record(m, o);
+      await store.decideImportRows(id);
+      expect(await store.posted(), hasLength(2));
+    });
+
+    test('statement-only payments are flagged for the app (no nudges, D12)', () async {
+      final f = await saveFormat(store);
+      await recSms(store, 'sms:1', DateTime(2026, 12, 5, 9), smsReading());
+      await importAll(store, f, [rowOf(f, 'a', day: 5), rowOf(f, 'b', day: 8, amount: 999)]);
+      final posted = await store.postedBetween();
+      expect({for (final p in posted) p.txn.amountMinor: p.statementOnly}, {50000: false, 999: true});
+    });
+
+    test('the same rows from an overlapping import of the same format count once', () async {
+      final f = await saveFormat(store);
+      await importAll(store, f, [rowOf(f, 'a', day: 5), rowOf(f, 'b', day: 15, amount: 700)]);
+      final second = await importAll(store, f, [rowOf(f, 'b', day: 15, amount: 700), rowOf(f, 'c', day: 25, amount: 9)]);
+      expect(await store.posted(), hasLength(3));
+      expect((await store.statementRow('stmt:b'))!.importIds, hasLength(2));
+      expect((await store.statementImport(second))!.counts!.added, 2, reason: 'b is its payment\'s only evidence');
+    });
+  });
+
+  group('undo (a revision, plan D11)', () {
+    test('rows only it has are withdrawn; rows another live import has stay; messages keep theirs', () async {
+      final f = await saveFormat(store);
+      await recSms(store, 'sms:1', DateTime(2026, 12, 5, 9), smsReading());
+      final first = await importAll(store, f, [
+        rowOf(f, 'a', day: 5),
+        rowOf(f, 'b', day: 6, amount: 1100),
+        rowOf(f, 'c', day: 7, amount: 1200),
+      ]);
+      await importAll(store, f, [rowOf(f, 'c', day: 7, amount: 1200)]);
+      expect(await store.posted(), hasLength(3));
+      expect(await store.rowsOnlyIn(first), ['stmt:a', 'stmt:b']);
+
+      await store.beginUndo(first);
+      expect(await store.undoImportRows(first, max: 1), (done: 1, total: 3));
+      expect(await store.undoImportRows(first), (done: 3, total: 3));
+      final imp = (await store.statementImport(first))!;
+      expect(imp.state, StatementImportState.undone);
+      expect(imp.undoneAt, isNotNull);
+      expect({for (final t in await store.posted()) t.amountMinor}, {50000, 1200});
+      expect((await store.statementRow('stmt:b')), isNotNull, reason: 'kept: a revision, not a delete');
+      expect((await store.observation('stmt:b'))!.observation.movesMoney, isFalse);
+
+      // Re-import: the rows come back.
+      await importAll(store, f, [rowOf(f, 'a', day: 5), rowOf(f, 'b', day: 6, amount: 1100)]);
+      expect({for (final t in await store.posted()) t.amountMinor}, {50000, 1100, 1200});
+      expect(await store.posted(), hasLength(3));
+    });
+
+    test('undo wins over the owner\'s decision; it stands again on re-import', () async {
+      final f = await saveFormat(store);
+      final rows = [rowOf(f, 'a', day: 5, mode: StatementImportMode.matchOnly)];
+      final id = await importAll(store, f, rows, mode: StatementImportMode.matchOnly);
+      expect((await store.reviews()).keys, ['stmt:a']);
+      expect(await store.settle('stmt:a', const ItsPayment()), const NewTxn());
+      await store.beginUndo(id);
+      await store.undoImportRows(id);
+      expect(await store.posted(), isEmpty);
+      await importAll(store, f, rows, mode: StatementImportMode.matchOnly);
+      expect(await store.posted(), hasLength(1));
+    });
+  });
+
+  group('reviews (F4c R2) and "Add all"', () {
+    test('"Add all" re-decides first: a row a checked import posted since is not added twice', () async {
+      final f = await saveFormat(store);
+      final mo = await importAll(store, f, [
+        rowOf(f, 'm1', day: 5, mode: StatementImportMode.matchOnly),
+        rowOf(f, 'm2', day: 9, amount: 800, mode: StatementImportMode.matchOnly),
+      ], mode: StatementImportMode.matchOnly);
+      expect((await store.statementImport(mo))!.counts!.review, 2);
+      // A checked export of the same period, with other keys (a balance).
+      await importAll(store, f, [rowOf(f, 'k1', day: 5)]);
+      expect(await store.posted(), hasLength(1));
+      expect(await store.addAllStatementRows(mo), 1, reason: 'only m2 is still not on anything');
+      expect(await store.posted(), hasLength(2));
+      expect((await store.observation('stmt:m1'))!.txnId, (await store.observation('stmt:k1'))!.txnId);
+    });
+
+    test('the reconcile pass re-decides statement reviews: a late SMS takes its row', () async {
+      final f = await saveFormat(store);
+      await importAll(store, f, [rowOf(f, 'm', day: 5, mode: StatementImportMode.matchOnly)], mode: StatementImportMode.matchOnly);
+      await recSms(store, 'sms:1', DateTime(2026, 12, 5, 9), smsReading());
+      expect((await store.observation('stmt:m'))!.decision, 'review');
+      expect(await store.redecideStatementReviews(), 1);
+      expect((await store.observation('stmt:m'))!.txnId, (await store.observation('sms:1'))!.txnId);
+    });
+  });
+
+  group('R6 and I4 in the store', () {
+    test('a match-only reading never replaces a checked one, stored or decided', () async {
+      final f = await saveFormat(store);
+      await importAll(store, f, [rowOf(f, 'a', day: 5)]);
+      final checked = (await store.observation('stmt:a'))!;
+      final again = rowOf(f, 'a', day: 5, mode: StatementImportMode.matchOnly);
+      expect(await store.record(again.message, again.reading), const Skip());
+      expect((await store.observation('stmt:a'))!.reader, checked.reader);
+      // "Not a payment", then its undo: decided from the kept reading.
+      await store.settle('stmt:a', const NotPayment());
+      expect(await store.posted(), isEmpty);
+      expect(await store.settle('stmt:a', null), const NewTxn());
+      expect((await store.posted()).single.verified, isTrue);
+    });
+
+    test('a match-only row left alone after "Not a payment" on its SMS waits in Review', () async {
+      final f = await saveFormat(store);
+      await recSms(store, 'sms:1', DateTime(2026, 12, 5, 9), smsReading());
+      await importAll(store, f, [rowOf(f, 'a', day: 5, mode: StatementImportMode.matchOnly)], mode: StatementImportMode.matchOnly);
+      expect(await store.posted(), hasLength(1));
+      await store.settle('sms:1', const NotPayment());
+      expect(await store.posted(), isEmpty);
+      final row = (await store.observation('stmt:a'))!;
+      expect((row.decision, row.reason, row.txnId), ('review', reviewNotOnAnyMessage, null));
+      expect(await store.evidenceOf((await store.txns()).single.id), isEmpty);
+    });
+  });
+
+  group('account types and links', () {
+    test('a card bill makes its account a card; an import sets its type once; a debit card stays unknown', () async {
+      await recSms(
+        store,
+        'sms:1',
+        DateTime(2026, 12, 1, 9),
+        smsReading(account: '2391', amount: 845000, bill: CardBill(card: '2391', totalMinor: 845000, dueOn: DateTime(2026, 12, 20))),
+      );
+      // A debit card's purchase SMS.
+      await recSms(store, 'sms:2', DateTime(2026, 12, 2, 9), smsReading(account: '1111', amount: 300));
+      final f = await saveFormat(store, type: AccountType.bank);
+      await importAll(store, f, [rowOf(f, 'a', day: 5, amount: 77)]);
+      final types = {for (final a in await store.accounts()) a.mask: a.type};
+      expect(types, {'2391': AccountType.card, '1111': AccountType.unknown, '2222': AccountType.bank});
+      // A known type is never changed by a later import.
+      final g = await saveFormat(store, signature: 'shape-2', type: AccountType.wallet);
+      await importAll(store, g, [rowOf(g, 'b', day: 6, amount: 78)]);
+      expect({for (final a in await store.accounts()) a.mask: a.type}['2222'], AccountType.bank);
+    });
+
+    test('a credit card and the bank account are never asked about; links are stored and read', () async {
+      await recSms(
+        store,
+        'sms:0',
+        DateTime(2026, 11, 1, 9),
+        smsReading(account: '2391', bill: CardBill(card: '2391', totalMinor: 1000, dueOn: DateTime(2026, 11, 20))),
+      );
+      await recSms(store, 'sms:1', DateTime(2026, 12, 5, 19), smsReading(account: '2391'));
+      final f = await saveFormat(store);
+      await importAll(store, f, [rowOf(f, 'a', day: 5)]);
+      expect((await store.observation('stmt:a'))!.decision, 'newTxn', reason: 'a card at the bank is no debit card');
+
+      // A debit card ••1111 (type unknown): asked; the link remembered settles it.
+      await recSms(store, 'sms:2', DateTime(2026, 12, 9, 19), smsReading(account: '1111', amount: 600));
+      await importAll(store, f, [rowOf(f, 'b', day: 9, amount: 600)]);
+      expect((await store.observation('stmt:b'))!.reason, reviewOtherAccount);
+      final link = (alias: accountIdFor(bank, '1111'), account: f.accountId);
+      await store.addAccountLink(link);
+      expect(await store.accountLinks(), [link]);
+      expect((await store.observation('stmt:b'))!.txnId, (await store.observation('sms:2'))!.txnId);
+      // Read by later decisions.
+      await recSms(store, 'sms:3', DateTime(2026, 12, 12, 19), smsReading(account: '1111', amount: 650));
+      await importAll(store, f, [rowOf(f, 'c', day: 12, amount: 650)]);
+      expect((await store.observation('stmt:c'))!.txnId, (await store.observation('sms:3'))!.txnId);
+      await store.removeAccountLink(link);
+      expect(await store.accountLinks(), isEmpty);
+      await recSms(store, 'sms:4', DateTime(2026, 12, 20, 19), smsReading(account: '1111', amount: 660));
+      await importAll(store, f, [rowOf(f, 'd', day: 20, amount: 660)]);
+      expect((await store.observation('stmt:d'))!.reason, reviewOtherAccount);
+    });
+  });
+
+  test('parity with MemoryLedger: random arrival orders of SMS, rows, Not a payment and undo', () async {
+    final r = Random(5);
+    for (var round = 0; round < 60; round++) {
+      final s = LedgerStore.open(NativeDatabase.memory(), clock: () => fixedClock);
+      final mem = MemoryLedger(clock: () => fixedClock);
+      final f = await saveFormat(s);
+      final ops = <Future<void> Function()>[];
+      final memOps = <void Function()>[];
+      // A follow-up (Not a payment, a withdrawal) runs after its parent.
+      final parent = <int, int>{};
+      final used = <int>{};
+      for (var k = 0; k < 6; k++) {
+        int amount;
+        do {
+          amount = (1 + r.nextInt(40)) * 100;
+        } while (!used.add(amount));
+        final day = 1 + r.nextInt(28);
+        final card = r.nextInt(4) == 0;
+        if (r.nextInt(4) != 0) {
+          final at = DateTime(2026, 12, day, 8 + r.nextInt(12));
+          final o = smsReading(amount: amount, account: card ? '1111' : '2222');
+          final m = smsMessage('sms:$k', at);
+          ops.add(() async => s.record(m, o));
+          memOps.add(() => mem.record(m.id, o.withMessage(m), reader: o.parser));
+          if (r.nextInt(4) == 0) {
+            parent[ops.length] = ops.length - 1;
+            ops.add(() async => s.settle(m.id, const NotPayment()));
+            memOps.add(() => mem.settle(m.id, const NotPayment(), o.withMessage(m), reader: o.parser));
+          }
+        }
+        final mode = r.nextBool() ? StatementImportMode.checked : StatementImportMode.matchOnly;
+        final row = rowOf(f, 'k$k', day: day, amount: amount, mode: mode);
+        ops.add(() async => s.record(row.message, row.reading));
+        memOps.add(() => mem.record(row.message.id, row.reading, reader: row.reading.parser));
+        if (r.nextInt(5) == 0) {
+          final w = withdrawnStatementReading(row.reading);
+          parent[ops.length] = ops.length - 1;
+          ops.add(() async => s.record(row.message, w));
+          memOps.add(() => mem.record(row.message.id, w, reader: w.parser));
+        }
+      }
+      // One shuffled order applied to both (same operation, same position);
+      // each follow-up somewhere after its parent.
+      final order = [
+        for (var i = 0; i < ops.length; i++)
+          if (!parent.containsKey(i)) i,
+      ]..shuffle(r);
+      for (final MapEntry(key: child, value: p) in parent.entries) {
+        final at = order.indexOf(p) + 1;
+        order.insert(at + r.nextInt(order.length - at + 1), child);
+      }
+      for (final i in order) {
+        await ops[i]();
+        memOps[i]();
+      }
+      final why = 'round $round';
+      expect(
+        [for (final t in await s.posted()) (t.id, t.amountMinor, t.verified)],
+        [for (final t in mem.posted) (t.id, t.amountMinor, t.verified)],
+        reason: why,
+      );
+      expect((await s.reviews()).keys.toSet(), mem.reviews.keys.toSet(), reason: why);
+      for (final e in mem.evidence.where((e) => e.isLive)) {
+        expect((await s.observation(e.messageId))!.txnId, e.txnId, reason: '$why ${e.messageId}');
+      }
+      await s.close();
+    }
+  });
+
+  test('property (R1): imports of one format, overlapping, same or other mode: each movement once', () async {
+    final r = Random(9);
+    for (var round = 0; round < 20; round++) {
+      final s = LedgerStore.open(NativeDatabase.memory(), clock: () => fixedClock);
+      final f = await saveFormat(s);
+      // The account is fixed by the format, so a movement's key is the same
+      // in every import of it (D4: account, day, direction, amount, ordinal).
+      final movements = [
+        for (var k = 0; k < 8; k++) (day: 1 + r.nextInt(28), amount: (1 + r.nextInt(30)) * 100, n: k),
+      ];
+      String key(({int day, int amount, int n}) x) => 'acct-${f.accountId}-${x.day}-${x.amount}-${x.n}';
+      for (var imp = 0; imp < 3; imp++) {
+        final mode = r.nextBool() ? StatementImportMode.checked : StatementImportMode.matchOnly;
+        final from = r.nextInt(15);
+        final rows = [
+          for (final x in movements)
+            if (x.day >= from && x.day <= from + 14) rowOf(f, key(x), day: x.day, amount: x.amount, mode: mode),
+        ];
+        if (rows.isEmpty) continue;
+        await importAll(s, f, rows, mode: mode);
+      }
+      final posted = await s.posted();
+      final keys = {for (final t in posted) (await s.evidenceOf(t.id)).map((e) => e.messageId).single};
+      expect(keys.length, posted.length, reason: 'round $round: one row per payment');
+      await s.close();
+    }
+    // And a format without an institution cannot exist.
+    expect(() => saveFormat(store, institution: ''), throwsArgumentError);
+  });
+}

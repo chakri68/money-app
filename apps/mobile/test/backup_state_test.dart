@@ -49,6 +49,7 @@ void main() {
         'proposal:abc',
         'selftest:m',
         'unknown:thing',
+        'statement:run',
       ]) {
         expect(BackupScope.includes(key), isFalse, reason: key);
       }

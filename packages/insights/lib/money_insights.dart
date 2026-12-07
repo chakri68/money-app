@@ -23,5 +23,6 @@ export 'src/period.dart';
 export 'src/recurrence.dart';
 export 'src/settlement.dart';
 export 'src/spend_query.dart';
+export 'src/statements.dart';
 export 'src/stats.dart' show daysBetween, floorToRupee, medianOf, percentChange;
 export 'src/subscription.dart';

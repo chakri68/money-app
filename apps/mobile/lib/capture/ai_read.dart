@@ -11,6 +11,7 @@ import 'capture_kv.dart';
 import 'formats.dart';
 import 'ledger.dart';
 import 'ledger_snapshot.dart' show notePostedPayees;
+import 'statement_names_job.dart' show nameStatementRows;
 import 'track_from.dart';
 
 /// ADR-003: the local model reads every money message. Each reading is saved
@@ -460,6 +461,11 @@ Future<bool> _read(
       }
       if (backlog) await pause(backlogPause);
     }
+  }
+  // Every money message is read: statement rows no message names get the
+  // names pass now (F4g), under the same pace and Stop.
+  if (ledger != null && !await api.jobCancelled()) {
+    if (await nameStatementRows(api, ledger, model: model, now: now, pause: pause)) readAny = true;
   }
   // Every message the request covers was read (or failed this run): it is
   // done, so a pass that keeps failing is not made on every later run.

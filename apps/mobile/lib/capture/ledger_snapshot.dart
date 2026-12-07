@@ -10,7 +10,7 @@ import '../app/budgets.dart' show BudgetActions;
 import '../app/card_bills.dart';
 import '../app/entry_actions.dart';
 import '../app/groups.dart';
-import '../app/insights.dart' show AnomalyReason, MonthlyBudget, monthToDate, paymentsOf;
+import '../app/insights.dart' show AnomalyReason, MonthlyBudget, coverageShare, monthToDate, paymentsOf;
 import '../app/insights.dart' as app show personKey;
 import '../app/jobs/job_kind.dart';
 import '../app/jobs/job_runner.dart' show JobLog;
@@ -38,6 +38,7 @@ import 'capture_api.dart';
 import 'capture_kv.dart' show CaptureJobScheduler, CaptureKeyValueStore, prefsOf;
 import 'ledger.dart';
 import 'off_ui.dart';
+import 'statement_figures.dart';
 import 'track_from.dart';
 
 /// How far back an upcoming item's message may be and still show under
@@ -358,7 +359,9 @@ Future<MoneySnapshot> snapshotFromLedger(
     incomeMinor: figures.incomeMinor,
     dailySpendMinor: figures.daily,
     upcoming: upcoming,
-    coverage: null,
+    // Of each account's latest statement, the rows the messages had (F4g);
+    // null before any statement.
+    coverage: coverageShare(latestStatementPeriods(await ledger.statementImports())),
     people: balancesOf(
       splitPayments,
       ids: {for (final p in people) app.personKey(p.name): p.id},

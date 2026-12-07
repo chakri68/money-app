@@ -197,6 +197,30 @@ void main() {
       expect(find.text('An import is running. You can leave this page; it carries on.'), findsOneWidget);
     });
 
+    testWidgets('F4g: balances as printed, with what was recorded since; amounts follow privacy', (t) async {
+      await show(t, StatementsPage(actions: fake, poll: const Duration(days: 1)), privacy: true);
+      expect(find.text('Balances'), findsOneWidget);
+      expect(find.text('On 30 Nov 2026, from your statement'), findsOneWidget);
+      expect(find.text('Owed on 13 Nov 2026, from your statement'), findsOneWidget);
+      expect(find.text('Recorded since: '), findsOneWidget, reason: 'only where something was recorded since');
+      final amounts = find.descendant(of: find.byKey(const ValueKey('statement-balance-0')), matching: find.byType(Amount));
+      expect(amounts, findsNWidgets(3));
+      expect(
+        find.descendant(of: find.byKey(const ValueKey('statement-balance-0')), matching: find.byType(ImageFiltered)),
+        findsNWidgets(3),
+      );
+    });
+
+    testWidgets('F4g: the result says how much the messages had, and lists what the statement lacks', (t) async {
+      await show(t, StatementsPage(actions: fake, poll: const Duration(days: 1)));
+      await t.scrollUntilVisible(scrollable: _vertical, find.byKey(const ValueKey('statement-import-4')), 200);
+      await t.tap(find.byKey(const ValueKey('statement-import-4')));
+      await t.pumpAndSettle();
+      expect(find.text('Your messages had 85% of its rows.'), findsOneWidget);
+      expect(find.text('Not on this statement'), findsOneWidget);
+      expect(find.text('Sample Cafe · 12 Nov 2026'), findsOneWidget);
+    });
+
     testWidgets('a failed import says so, with Undo', (t) async {
       fake.showFailed();
       await show(t, StatementsPage(actions: fake, poll: const Duration(days: 1)));

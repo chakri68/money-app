@@ -249,6 +249,20 @@ final class LedgerStore {
         o: o,
         reader: o.parser,
       ).reading;
+      // The names pass's display fields (F4g) stay when the same row is
+      // read again (a re-import, another import of it).
+      final s = stored.observation;
+      if (o.merchantSuggestion == null &&
+          o.categorySuggestion == null &&
+          (s.merchantSuggestion != null || s.categorySuggestion != null) &&
+          s.amountMinor == o.amountMinor &&
+          s.direction == o.direction) {
+        o = Observation.fromJson({
+          ...o.toJson(),
+          'merchantSuggestion': s.merchantSuggestion,
+          'categorySuggestion': s.categorySuggestion,
+        });
+      }
     }
     if (o.bill?.card case final card?) {
       await _setAccountType(accountIdFor(o.institutionId, card), o.institutionId, card, AccountType.card);
@@ -783,8 +797,8 @@ final class LedgerStore {
       final facts = _EvidenceFacts.of(e.observation);
       final (m, c) = (facts.merchant, facts.category);
       final rank = _readerRank(e.reader);
-      if (m != null && (merchants[e.txnId]?.$1 ?? -1) < rank) merchants[e.txnId] = (rank, m);
-      if (c != null && (categories[e.txnId]?.$1 ?? -1) < rank) categories[e.txnId] = (rank, c);
+      if (m != null && (merchants[e.txnId]?.$1 ?? -2) < rank) merchants[e.txnId] = (rank, m);
+      if (c != null && (categories[e.txnId]?.$1 ?? -2) < rank) categories[e.txnId] = (rank, c);
       if (facts.mandate) mandates.add(e.txnId);
       if (facts.rail case final r?) {
         // UPI over another rail over a bank account (the enum's order).
@@ -3038,11 +3052,15 @@ final class _EvidenceFacts {
 }
 
 /// How much a reader is trusted for display: what the user typed, a
-/// confirmed format, the model, the parser.
+/// confirmed format, the model, the parser, then a statement row (below
+/// every message reader: its name and category, from the names pass, show
+/// only where no message gave one; F4c open item 3, F4g).
 int _readerRank(String reader) => reader == manualReader
     ? 3
     : reader.startsWith('rule:')
     ? 2
     : reader.startsWith('ai:')
     ? 1
+    : isStatementReader(reader)
+    ? -1
     : 0;

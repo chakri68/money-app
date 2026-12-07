@@ -29,6 +29,7 @@ import '../app/perf/perf_log.dart';
 import 'app_jobs.dart' show ledgerChanged;
 import 'capture_api.dart';
 import 'capture_kv.dart';
+import 'formats.dart' show activeModelName;
 import 'ledger.dart';
 import 'off_ui.dart';
 import 'statement_prepare.dart';
@@ -382,7 +383,15 @@ Future<void> runStatementImportJob(
       }
     }
   });
-  if (changed) await ledgerChanged(api);
+  if (changed) {
+    await ledgerChanged(api);
+    // New statement-only payments get names from the read job's names
+    // pass (F4g), when a model is installed; a read already running names
+    // them when its messages are read.
+    await _quietly(() async {
+      if (await activeModelName(api) != null) await api.aiJobStart('read');
+    });
+  }
   if (stopped) {
     // The owner's pause ends here; the system's stop chains the next run.
     final paused = (await _quietlyRead(() => kv.read(statementPauseKey)))?.isNotEmpty ?? false;

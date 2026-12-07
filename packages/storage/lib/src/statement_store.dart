@@ -804,6 +804,115 @@ extension StatementStore on LedgerStore {
     );
   }
 
+  // --- Enrichment (F4g) -----------------------------------------------------
+
+  /// Statement rows the names pass may name (F4g), newest first: rows
+  /// waiting in Review, and rows of posted payments only statements back
+  /// (no message, no hand entry). With each, its narration, direction and
+  /// the name and category its reading has now (null before a name).
+  Future<List<StatementNameCandidate>> statementRowsToName() async {
+    final rows = await _db
+        .customSelect(
+          'SELECT o.message_id AS m, o.json AS j, r.narration AS n FROM observations o '
+          'JOIN statement_rows r ON r.message_id = o.message_id '
+          "WHERE o.message_id LIKE 'stmt:%' AND (o.decision = 'review' OR (o.txn_id IS NOT NULL AND o.txn_id IN ("
+          "SELECT e.txn_id FROM evidence e JOIN txns t ON t.id = e.txn_id AND t.state = 'posted' "
+          "WHERE e.removed_at IS NULL GROUP BY e.txn_id HAVING SUM(e.source != 'statement') = 0))) "
+          'ORDER BY r.day DESC, o.message_id DESC',
+          readsFrom: {_db.observations, _db.statementRows, _db.evidenceRows, _db.txns},
+        )
+        .get();
+    return [
+      for (final r in rows)
+        if (Observation.fromJson(jsonDecode(r.read<String>('j')) as Map<String, Object?>) case final o
+            when o.movesMoney && o.direction != null)
+          StatementNameCandidate(
+            messageId: r.read<String>('m'),
+            narration: r.read<String>('n'),
+            direction: o.direction!,
+            merchant: o.merchantSuggestion,
+            category: o.categorySuggestion,
+          ),
+    ];
+  }
+
+  /// The names pass's display fields for statement row [messageId]: its
+  /// reading keeps every other field and is decided again (the same
+  /// payment, refreshed), and its stored readings carry them too. Null
+  /// clears. Display fields only (ADR-003).
+  Future<void> nameStatementRow(String messageId, {String? merchant, String? category}) => _db.transaction(() async {
+    await _writeLock();
+    Map<String, Object?> named(String json) => {
+      ...(jsonDecode(json) as Map<String, Object?>),
+      'merchantSuggestion': merchant,
+      'categorySuggestion': category,
+    };
+    for (final x in await (_db.select(_db.statementRowImports)..where((x) => x.messageId.equals(messageId))).get()) {
+      await (_db.update(_db.statementRowImports)
+            ..where((y) => y.messageId.equals(messageId) & y.importId.equals(x.importId)))
+          .write(StatementRowImportsCompanion(reading: Value(jsonEncode(named(x.reading)))));
+    }
+    final r = await (_db.select(_db.observations)..where((o) => o.messageId.equals(messageId))).getSingleOrNull();
+    if (r == null) return;
+    final o = Observation.fromJson(named(r.json));
+    await (_db.update(_db.observations)..where((x) => x.messageId.equals(messageId))).write(
+      ObservationsCompanion(json: Value(jsonEncode(o.toJson()))),
+    );
+    await _decideAndApply(messageId, o, _clock(), (mem) => mem.record(messageId, o, reader: r.reader));
+  });
+
+  /// Each account's latest balance a statement gives (F4g): from its
+  /// newest finished import (by period end) the last row with a balance,
+  /// by the file's own order (newest-first files read backwards). As the
+  /// statement prints it: what is held, or owed for a card.
+  Future<List<StatementBalance>> latestStatementBalances() async {
+    final out = <StatementBalance>[];
+    final seen = <String>{};
+    int newer(StatementImportRecord a, StatementImportRecord b) {
+      final by = (b.periodTo ?? '').compareTo(a.periodTo ?? '');
+      return by != 0 ? by : b.id.compareTo(a.id);
+    }
+
+    final done = [
+      for (final i in await statementImports())
+        if (i.state == StatementImportState.done) i,
+    ]..sort(newer);
+    for (final imp in done) {
+      if (seen.contains(imp.accountId)) continue;
+      final rows = [
+        for (final r in await _db
+            .customSelect(
+              'SELECT r.day AS d, r.balance_minor AS b, r.amount_minor AS a FROM statement_row_imports ri '
+              'JOIN statement_rows r ON r.message_id = ri.message_id '
+              'WHERE ri.import_id = ? AND r.balance_minor IS NOT NULL ORDER BY ri.position',
+              variables: [Variable.withInt(imp.id)],
+              readsFrom: {_db.statementRowImports, _db.statementRows},
+            )
+            .get())
+          (day: r.read<String>('d'), balance: r.read<int>('b'), amount: r.read<int>('a')),
+      ];
+      if (rows.isNotEmpty) {
+        // Rows are kept by day; within the last day the closing row is the
+        // one no other row of that day follows (its balance moved on from
+        // it by its own amount, either way: held or owed).
+        final lastDay = rows.map((r) => r.day).reduce((a, b) => a.compareTo(b) >= 0 ? a : b);
+        final day = [for (final r in rows) if (r.day == lastDay) r];
+        final closing = [
+          for (final x in day)
+            if (!day.any((y) => !identical(x, y) && (y.balance - x.balance).abs() == y.amount)) x,
+        ];
+        final last = closing.length == 1 ? closing.single : day.last;
+        out.add(StatementBalance(accountId: imp.accountId, day: lastDay, balanceMinor: last.balance, importId: imp.id));
+        seen.add(imp.accountId);
+      } else if (imp.closingMinor case final closing? when imp.periodTo != null) {
+        // No balance column: the closing balance the statement printed.
+        out.add(StatementBalance(accountId: imp.accountId, day: imp.periodTo!, balanceMinor: closing, importId: imp.id));
+        seen.add(imp.accountId);
+      }
+    }
+    return out;
+  }
+
   /// The latest import of each statement row waiting in Review, by message
   /// id: one query however many rows wait (the Review snapshot, F4f review
   /// I3; [statementImports] gives the imports themselves).

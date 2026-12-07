@@ -34,6 +34,10 @@ class SampleStatements extends StatementActions {
       matched: 180,
       added: 25,
       review: 7,
+      notOnStatement: [
+        StatementMissingView(title: 'Sample Cafe', at: DateTime(2026, 11, 12, 13, 5), amountMinor: 18500),
+        StatementMissingView(title: 'Acme Store', at: DateTime(2026, 11, 21, 19, 40), amountMinor: 64900),
+      ],
     ),
     StatementImportView(
       id: 3,
@@ -109,6 +113,18 @@ class SampleStatements extends StatementActions {
 
   @override
   DateTime? get trackFrom => DateTime(2026, 11, 15);
+
+  @override
+  List<StatementBalanceView> get balances => [
+    StatementBalanceView(
+      account: 'Acme Bank ••2222',
+      day: DateTime(2026, 11, 30),
+      balanceMinor: 8435200,
+      inSinceMinor: 1200000,
+      outSinceMinor: 540000,
+    ),
+    StatementBalanceView(account: 'Orbit Card ••2391', day: DateTime(2026, 11, 13), balanceMinor: 2318000, owed: true),
+  ];
 
   @override
   Future<void> refresh() async {
@@ -360,7 +376,7 @@ List<ReviewItem> sampleStatementReview(List<Txn> txns) {
       id: 'stmt:sample-2',
       kind: ReviewKind.check,
       title: 'Only on your statement',
-      detail: 'ACH D- SAMPLE MUTUAL FUND · 3 Nov. No message has this payment. Add it?',
+      detail: 'Sample Mutual Fund · 3 Nov. No message has this payment. Add it?',
       amountMinor: 500000,
       statementImportId: 4,
     ),
@@ -368,7 +384,7 @@ List<ReviewItem> sampleStatementReview(List<Txn> txns) {
       id: 'stmt:sample-3',
       kind: ReviewKind.check,
       title: 'Recorded on another account?',
-      detail: 'POS SAMPLE MART · 5 Nov. A payment like this is recorded on another account at this bank, '
+      detail: 'Sample Mart · 5 Nov. A payment like this is recorded on another account at this bank, '
           'such as its debit card. Is it the same one?',
       amountMinor: card?.amountMinor ?? 124050,
       statementImportId: 4,

@@ -349,6 +349,40 @@ void main() {
     });
   });
 
+  group('F4g figures', () {
+    Future<void> sms(String id, DateTime at, int amount, {Direction direction = Direction.debit}) => ledger.record(
+      SourceMessage(id: id, source: MessageSource.sms, sender: 'AX-ACMEBK', senderKey: 'acmebk', institutionId: 'acme', sentAt: at, receivedAt: at, body: ''),
+      Observation(status: ObservationStatus.parsed, parser: 'ai:g', amountMinor: amount, direction: direction, accountLast4: '2222', counterparty: 'acmestore@okbank'),
+    );
+
+    test('the balance as printed, what was recorded since, and the payments not on the statement', () async {
+      // Rows on 13–18 Dec; an SMS on the 14th the statement lacks, and two after it.
+      await sms('sms:missing', DateTime(2026, 12, 14, 9), 77700);
+      await sms('sms:after1', DateTime(2026, 12, 20, 9), 5000);
+      await sms('sms:after2', DateTime(2026, 12, 21, 9), 9000, direction: Direction.credit);
+      await stage(bankCsv(n: 6, startDay: 13));
+      await runJob();
+      await device.refresh();
+      final i = device.imports.single;
+      expect(i.notOnStatement.map((m) => (m.amountMinor, m.at.day)), [(77700, 14)]);
+      expect(i.coverage, 0, reason: 'no row matched a message');
+      final b = device.balances.single;
+      expect((b.account, b.day, b.owed), ('Unknown bank ••2222', DateTime(2026, 12, 18), false));
+      expect(b.balanceMinor, isPositive);
+      expect((b.inSinceMinor, b.outSinceMinor), (9000, 5000));
+    });
+
+    test('the Overview\'s coverage: of the latest statement\'s rows, the share the messages had', () async {
+      expect((await snapshotFromLedger(ledger, trackFrom: DateTime(2026, 11), now: today)).coverage, isNull);
+      // The first row (13 Dec, 100.13 out) has its SMS.
+      await sms('sms:1', DateTime(2026, 12, 13, 9), 10000);
+      await stage(bankCsv(n: 4, startDay: 13));
+      await runJob();
+      final s = await snapshotFromLedger(ledger, trackFrom: DateTime(2026, 11), now: today);
+      expect(s.coverage, 0.25);
+    });
+  });
+
   group('I3: Review with a large match-only import', () {
     Future<(int, int)> snapshotReads(int rows) async {
       // No balance column: it cannot be checked, so it imports match-only.

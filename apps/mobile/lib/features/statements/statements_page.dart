@@ -94,6 +94,22 @@ class _StatementsPageState extends State<StatementsPage> {
               textAlign: TextAlign.center,
             ),
           ),
+        if (widget.actions.balances case final balances when balances.isNotEmpty) ...[
+          const SectionHeading('Balances'),
+          GroupedRows(
+            children: [
+              for (final (n, b) in balances.indexed) StatementBalanceRow(key: ValueKey('statement-balance-$n'), balance: b),
+            ],
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(Space.xs, Space.sm, Space.xs, 0),
+            child: Text(
+              "As each statement printed it, not today's balance: a payment no message told the app about "
+              "isn't in what's recorded since.",
+              style: t.bodySmall?.copyWith(color: c.muted),
+            ),
+          ),
+        ],
         if (imports.isNotEmpty) ...[
           const SectionHeading('Imports'),
           GroupedRows(
@@ -313,6 +329,15 @@ class _StatementResultSheetState extends State<StatementResultSheet> {
                           _Count(label: 'Matched a payment you had', value: i.matched),
                           _Count(label: 'New payments', value: i.added),
                           _Count(label: 'Waiting in Review', value: i.review),
+                          if (i.coverage case final share?)
+                            Padding(
+                              padding: const EdgeInsets.only(top: Space.xs),
+                              child: Text(
+                                'Your messages had ${(share * 100).round()}% of its rows.',
+                                key: const ValueKey('statement-coverage'),
+                                style: t.bodySmall?.copyWith(color: c.muted),
+                              ),
+                            ),
                         ] else if (i.running)
                           Padding(
                             padding: const EdgeInsets.only(top: Space.xs),
@@ -336,6 +361,10 @@ class _StatementResultSheetState extends State<StatementResultSheet> {
                       ],
                     ),
                   ),
+                  if (i.state == StatementImportState.done && i.notOnStatement.isNotEmpty) ...[
+                    const SizedBox(height: Space.md),
+                    _NotOnStatement(key: const ValueKey('statement-missing'), missing: i.notOnStatement),
+                  ],
                   if (early) ...[
                     const SizedBox(height: Space.md),
                     Surface(
@@ -488,6 +517,110 @@ class _Count extends StatelessWidget {
         children: [
           Expanded(child: Text(label, style: t.bodyMedium?.copyWith(color: c.muted))),
           Text('$value', style: t.titleSmall?.copyWith(fontFeatures: const [FontFeature.tabularFigures()])),
+        ],
+      ),
+    );
+  }
+}
+
+/// An account's balance from its latest statement (F4g): as printed on its
+/// day, and what was recorded since. Amounts follow privacy mode.
+class StatementBalanceRow extends StatelessWidget {
+  const StatementBalanceRow({super.key, required this.balance});
+  final StatementBalanceView balance;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = AppColors.of(context);
+    final b = balance;
+    final muted = t.bodySmall?.copyWith(color: c.muted);
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: Sizes.target),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.md),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: Text(b.account, style: t.titleSmall)),
+                const SizedBox(width: Space.sm),
+                Amount(b.balanceMinor, style: t.titleSmall),
+              ],
+            ),
+            const SizedBox(height: Space.xxs),
+            Text(
+              '${b.owed ? 'Owed on' : 'On'} ${statementDay(b.day)}, from your statement',
+              style: muted,
+            ),
+            if (b.inSinceMinor > 0 || b.outSinceMinor > 0)
+              Wrap(
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text('Recorded since: ', style: muted),
+                  Amount(b.inSinceMinor, credit: true, style: muted),
+                  Text(' in · ', style: muted),
+                  Amount(b.outSinceMinor, style: muted),
+                  Text(' out', style: muted),
+                ],
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The payments the messages recorded on a statement's account in its
+/// period that the statement does not have (F4g), at most 20 listed.
+class _NotOnStatement extends StatelessWidget {
+  const _NotOnStatement({super.key, required this.missing});
+  final List<StatementMissingView> missing;
+
+  static const _shown = 20;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = AppColors.of(context);
+    return Surface(
+      padding: const EdgeInsets.all(Space.lg),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('Not on this statement', style: t.titleSmall),
+          const SizedBox(height: Space.xs),
+          Text(
+            'Recorded from your messages on this account in this period, but the statement has no row for '
+            "them: a payment that didn't go through, or one recorded twice.",
+            style: t.bodySmall?.copyWith(color: c.muted),
+          ),
+          const SizedBox(height: Space.sm),
+          for (final m in missing.take(_shown))
+            ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 36),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text.rich(
+                      TextSpan(
+                        text: m.title,
+                        children: [TextSpan(text: ' · ${statementDay(m.at)}', style: TextStyle(color: c.muted))],
+                      ),
+                      style: t.bodyMedium,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const SizedBox(width: Space.sm),
+                  statementAmount(m.amountMinor, out: !m.credit, style: t.bodyMedium),
+                ],
+              ),
+            ),
+          if (missing.length > _shown)
+            Text('and ${missing.length - _shown} more', style: t.bodySmall?.copyWith(color: c.muted)),
         ],
       ),
     );

@@ -525,6 +525,77 @@ void main() {
     });
   });
 
+  group('F4g enrichment', () {
+    test('names: statement-only payments and rows in Review, never a payment a message backs', () async {
+      final f = await saveFormat(store);
+      // An SMS backs the payment of the 5th; the 6th and 7th only the statement.
+      await recSms(store, 'sms:1', DateTime(2026, 12, 5, 9), smsReading(amount: 50000));
+      await importAll(store, f, [
+        rowOf(f, 'a', day: 5, amount: 50000),
+        rowOf(f, 'b', day: 6, amount: 700, narration: 'POS 512345XXXXXX1111 SAMPLE MART'),
+        rowOf(f, 'c', day: 7, amount: 900, direction: Direction.credit, narration: 'NEFT CR-ACME CORP'),
+      ]);
+      await importAll(store, f, [
+        rowOf(f, 'w', day: 9, amount: 1100, mode: StatementImportMode.matchOnly, narration: 'ATM WDL SAMPLE CITY'),
+      ], mode: StatementImportMode.matchOnly);
+      final c = await store.statementRowsToName();
+      expect([for (final x in c) x.messageId], ['stmt:w', 'stmt:c', 'stmt:b']);
+      expect((c.last.narration, c.last.direction, c.last.merchant), ('POS 512345XXXXXX1111 SAMPLE MART', Direction.debit, null));
+      expect('$c', isNot(contains('SAMPLE')), reason: 'never the narration in a string');
+    });
+
+    test('a name is a display field: the same payment, shown below any message reader', () async {
+      final f = await saveFormat(store);
+      await importAll(store, f, [rowOf(f, 'b', day: 6, amount: 700, narration: 'POS 512345XXXXXX1111 SAMPLE MART')]);
+      final before = (await store.postedBetween()).single;
+      await store.nameStatementRow('stmt:b', merchant: 'Sample Mart', category: 'groceries');
+      final after = (await store.postedBetween()).single;
+      expect(after.txn.id, before.txn.id);
+      expect((after.merchant, after.category, after.txn.amountMinor), ('Sample Mart', 'groceries', 700));
+      expect((await store.statementRowsToName()).single.merchant, 'Sample Mart');
+      // Decided again from its stored reading (a re-import): the name stays.
+      await importAll(store, f, [rowOf(f, 'b', day: 6, amount: 700, narration: 'POS 512345XXXXXX1111 SAMPLE MART')]);
+      expect((await store.postedBetween()).single.merchant, 'Sample Mart');
+
+      // A message's name wins over a statement's (`_readerRank`).
+      final g = await saveFormat(store, mask: '3333');
+      await recSms(
+        store,
+        'sms:2',
+        DateTime(2026, 12, 8, 9),
+        Observation(
+          status: ObservationStatus.parsed,
+          parser: 'generic',
+          amountMinor: 4200,
+          direction: Direction.debit,
+          accountLast4: '3333',
+          counterparty: 'acmestore@okbank',
+          merchantSuggestion: 'Acme Store',
+        ),
+      );
+      await importAll(store, g, [rowOf(g, 'm', day: 8, amount: 4200)]);
+      await store.nameStatementRow('stmt:m', merchant: 'Acme', category: 'shopping');
+      final matched = (await store.postedBetween()).singleWhere((p) => p.txn.amountMinor == 4200);
+      expect(matched.merchant, 'Acme Store');
+    });
+
+    test('balances: the newest import\'s last balance, in the file\'s own order', () async {
+      final f = await saveFormat(store);
+      await importAll(store, f, [
+        rowOf(f, 'o1', day: 1, amount: 100, balance: 900),
+        rowOf(f, 'o2', day: 2, amount: 100, balance: 800),
+      ]);
+      // A newest-first file: its first row is the latest.
+      await importAll(store, f, [
+        rowOf(f, 'n3', day: 12, amount: 100, balance: 600),
+        rowOf(f, 'n2', day: 12, amount: 250, balance: 700),
+        rowOf(f, 'n1', day: 10, amount: 100, balance: 950),
+      ]);
+      final b = (await store.latestStatementBalances()).single;
+      expect((b.accountId, b.day, b.balanceMinor), (f.accountId, '2026-12-12', 600));
+    });
+  });
+
   group('reviews (F4c R2) and "Add all"', () {
     test('F4f I3: the latest import of every row waiting in Review, in one query', () async {
       final f = await saveFormat(store);

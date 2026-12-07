@@ -16,5 +16,6 @@ export 'src/proposal.dart';
 export 'src/region.dart';
 export 'src/sms_pipeline.dart';
 export 'src/source_message.dart';
+export 'src/statement_names.dart';
 export 'src/template.dart';
 export 'src/template_rule.dart';

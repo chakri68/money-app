@@ -308,8 +308,17 @@ class StatementImportView {
     this.added = 0,
     this.review = 0,
     this.checksFailed = false,
+    this.notOnStatement = const [],
   });
   final int id;
+
+  /// Payments the messages recorded on its account in its period that it
+  /// does not have (F4g; insights' `statementCoverage`), oldest first.
+  final List<StatementMissingView> notOnStatement;
+
+  /// Of its rows, the share the messages had recorded (0..1); null before
+  /// it is done.
+  double? get coverage => state == StatementImportState.done && rows > 0 ? matched / rows : null;
 
   /// "HDFC Bank ••2222".
   final String account;
@@ -335,6 +344,40 @@ class StatementImportView {
       state == StatementImportState.staged ||
       state == StatementImportState.deciding ||
       state == StatementImportState.undoing;
+}
+
+/// A payment recorded on a statement's account in its period that the
+/// statement does not have (F4g): its name, day and amount only.
+@immutable
+class StatementMissingView {
+  const StatementMissingView({required this.title, required this.at, required this.amountMinor, this.credit = false});
+  final String title;
+  final DateTime at;
+  final int amountMinor;
+  final bool credit;
+}
+
+/// An account's balance from its latest statement (F4g; insights'
+/// `balanceSince`): as printed at the end of [day] (owed for a card), and
+/// what was recorded on it since. Never shown as today's balance.
+@immutable
+class StatementBalanceView {
+  const StatementBalanceView({
+    required this.account,
+    required this.day,
+    required this.balanceMinor,
+    this.owed = false,
+    this.inSinceMinor = 0,
+    this.outSinceMinor = 0,
+  });
+
+  /// "Acme Bank ••2222".
+  final String account;
+  final DateTime day;
+  final int balanceMinor;
+  final bool owed;
+  final int inSinceMinor;
+  final int outSinceMinor;
 }
 
 /// The owner settled a statement row that no longer waits (a late SMS or
@@ -363,6 +406,9 @@ abstract class StatementActions extends ChangeNotifier {
 
   /// The Track-from date: rows before it are saved but not counted.
   DateTime? get trackFrom;
+
+  /// Each account's balance from its latest statement (F4g).
+  List<StatementBalanceView> get balances;
 
   /// Reloads [imports] (the job's progress).
   Future<void> refresh();

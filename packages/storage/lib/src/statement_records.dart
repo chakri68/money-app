@@ -373,3 +373,43 @@ final class StatementOverlap {
       'StatementOverlap($from..$to, imports $importIds: +$added -$missing ~$changed, $otherKeys other keys, '
       'dates ${dateColumnsDiffer ? 'differ' : 'agree'})';
 }
+
+/// A statement row the names pass may name (F4g): its narration (the
+/// pass's only input besides the owner's notes), its direction, and the
+/// display fields its reading has now.
+final class StatementNameCandidate {
+  const StatementNameCandidate({
+    required this.messageId,
+    required this.narration,
+    required this.direction,
+    this.merchant,
+    this.category,
+  });
+  final String messageId;
+  final String narration;
+  final Direction direction;
+  final String? merchant;
+  final String? category;
+
+  /// Never the narration.
+  @override
+  String toString() => 'StatementNameCandidate($messageId)';
+}
+
+/// An account's balance as a statement printed it on [day] (`yyyy-mm-dd`):
+/// held, or owed for a card (F4g). Never today's balance.
+final class StatementBalance {
+  const StatementBalance({
+    required this.accountId,
+    required this.day,
+    required this.balanceMinor,
+    required this.importId,
+  });
+  final String accountId;
+  final String day;
+  final int balanceMinor;
+  final int importId;
+
+  @override
+  String toString() => 'StatementBalance($accountId, $day)';
+}

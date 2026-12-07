@@ -1,0 +1,198 @@
+// F4g statement names pass in the read job. Every narration, name and
+// amount here is synthetic.
+import 'dart:convert';
+
+import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:drift/native.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:money_app/app/prefs.dart';
+import 'package:money_app/capture/ai_read.dart';
+import 'package:money_app/capture/capture_api.dart';
+import 'package:money_app/capture/ledger_snapshot.dart' show snapshotFromLedger;
+import 'package:money_app/capture/statement_names_job.dart';
+import 'package:money_ingestion/money_ingestion.dart';
+import 'package:money_reconciliation/money_reconciliation.dart' show AccountType;
+import 'package:money_storage/money_storage.dart';
+
+import 'formats_test.dart' show JobApi, stored, upiA;
+
+const _mapping = '{"v":2,"roles":{},"directionConfirmed":true}';
+
+/// [JobApi] whose model also answers the names pass, by narration.
+class _NamesApi extends JobApi {
+  _NamesApi([super.base = const [], int? cancelAfter]) : super(cancelAfter: cancelAfter);
+  final names = <String>[];
+  final inputs = <String>[];
+  Map<String, String> answers = {};
+  Set<String> failNames = {};
+
+  @override
+  Future<({String raw, int ms})> llmPropose(String system, String message) async {
+    if (system != statementNamesSystemPrompt) return super.llmPropose(system, message);
+    proposeCalls++;
+    inputs.add(message);
+    final narration = RegExp('<narration>(.*)</narration>').firstMatch(message)!.group(1)!;
+    names.add(narration);
+    if (failNames.contains(narration)) throw StateError('model failed');
+    return (raw: answers[narration] ?? '{"merchant_name":null,"category":"other"}', ms: 5);
+  }
+}
+
+void main() {
+  driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+  final today = DateTime(2026, 12, 31, 10);
+  late LedgerStore ledger;
+  late List<Duration> pauses;
+  late List<String> logs;
+  final print0 = debugPrint;
+  Future<void> pause(Duration d) async => pauses.add(d);
+
+  setUp(() {
+    ledger = LedgerStore.open(NativeDatabase.memory(), clock: () => today);
+    pauses = [];
+    logs = [];
+    debugPrint = (m, {wrapWidth}) => logs.add(m ?? '');
+  });
+  tearDown(() async {
+    debugPrint = print0;
+    await ledger.close();
+  });
+
+  /// A checked import of [rows] (narration, amount, direction) on day 5+i.
+  Future<void> import(List<(String, int, Direction)> rows, {StatementImportMode mode = StatementImportMode.checked}) async {
+    final f = await ledger.saveStatementFormat(
+      signature: 'shape-1',
+      name: 'Acme savings',
+      institutionId: 'acme',
+      accountMask: '2222',
+      accountType: AccountType.bank,
+      mappingJson: _mapping,
+    );
+    final inputs = [
+      for (final (i, (narration, amount, direction)) in rows.indexed)
+        () {
+          final at = DateTime(2026, 12, 5 + i, 12);
+          final m = SourceMessage(
+            id: 'stmt:${mode.name}$amount',
+            source: MessageSource.statement,
+            sender: f.name,
+            senderKey: 'statement',
+            institutionId: 'acme',
+            sentAt: at,
+            receivedAt: at,
+            body: narration,
+          );
+          return StatementRowInput(
+            message: m,
+            reading: Observation(
+              status: ObservationStatus.parsed,
+              parser: f.readerFor(mode),
+              amountMinor: amount,
+              direction: direction,
+              accountLast4: '2222',
+              counterparty: narration,
+              amountChecked: true,
+            ).withMessage(m),
+          );
+        }(),
+    ];
+    final id = await ledger.stageImportUnverified(formatId: f.id, mode: mode, fileKind: 'csv', rows: inputs);
+    while (true) {
+      final p = await ledger.decideImportRows(id, max: 50);
+      if (p.done >= p.total) break;
+    }
+  }
+
+  Future<Map<String, (String?, String?)>> shown() async => {
+    for (final p in await ledger.postedBetween()) '${p.txn.amountMinor}': (p.merchant, p.category),
+  };
+
+  test('after the messages, statement-only payments get grounded names; nothing invented, nothing logged', () async {
+    await import([
+      ('POS 512345XXXXXX1111 SAMPLE MART', 124050, Direction.debit),
+      ('UPI-ACME KITCHEN-acmekitchen@okbank-612345678901', 64800, Direction.debit),
+      ('NEFT CR-ACME CORP-SALARY NOV', 12000000, Direction.credit),
+      ('612345678901', 5000, Direction.debit),
+    ]);
+    final api = _NamesApi([stored(1, upiA)])
+      ..answers = {
+        'POS 512345XXXXXX1111 SAMPLE MART': '{"merchant_name":"Sample Mart","category":"shopping"}',
+        // Not in the narration: not taken. Income for money out: dropped.
+        'UPI-ACME KITCHEN-acmekitchen@okbank-612345678901': '{"merchant_name":"Zomato","category":"income"}',
+        'NEFT CR-ACME CORP-SALARY NOV': '{"merchant_name":"Acme Corp","category":"income"}',
+      };
+    await runReadJob(api, ledger: ledger, now: true, pause: pause, clock: () => today);
+    expect(api.senders, hasLength(1), reason: 'the SMS was read first');
+    expect(api.names, hasLength(3), reason: 'a bare reference is never asked');
+    expect(await shown(), {
+      '124050': ('Sample Mart', 'shopping'),
+      '64800': (null, null),
+      '12000000': ('Acme Corp', null),
+      '5000': (null, null),
+      // The SMS's own payment.
+      for (final p in await ledger.postedBetween())
+        if (p.readers.every((r) => r.startsWith('ai:'))) '${p.txn.amountMinor}': (p.merchant, p.category),
+    });
+    // Saved per row: a second run asks nothing.
+    final calls = api.proposeCalls;
+    await runReadJob(api, ledger: ledger, now: true, pause: pause, clock: () => today);
+    expect(api.proposeCalls, calls);
+    for (final l in logs) {
+      expect(l, isNot(contains('SAMPLE')));
+      expect(l, isNot(contains('Sample Mart')));
+    }
+  });
+
+  test('rows waiting in Review are named too; a lost name comes back without a call', () async {
+    await import([('ATM WDL SAMPLE CITY', 200000, Direction.debit)], mode: StatementImportMode.matchOnly);
+    final api = _NamesApi()..answers = {'ATM WDL SAMPLE CITY': '{"merchant_name":"Sample City","category":"other"}'};
+    await runReadJob(api, ledger: ledger, now: true, pause: pause, clock: () => today);
+    expect((await ledger.statementRowsToName()).single.merchant, 'Sample City');
+    // Review shows the name, not the narration (F4f review M9).
+    final review = (await snapshotFromLedger(ledger, trackFrom: DateTime(2026, 11), now: today)).review.single;
+    expect(review.detail, startsWith('Sample City · '));
+    expect(review.detail, isNot(contains('ATM WDL')));
+    await ledger.nameStatementRow('stmt:matchOnly200000');
+    final calls = api.proposeCalls;
+    await runReadJob(api, ledger: ledger, now: true, pause: pause, clock: () => today);
+    expect(api.proposeCalls, calls);
+    expect((await ledger.statementRowsToName()).single.merchant, 'Sample City');
+  });
+
+  test('a backlog waits for the charger and pauses; Stop ends it between rows, and it resumes', () async {
+    await import([for (var i = 0; i < 8; i++) ('UPI-SAMPLE SHOP $i', 1000 + i, Direction.debit)]);
+    final api = _NamesApi();
+    await runReadJob(api, ledger: ledger, pause: pause, clock: () => today);
+    expect(api.names, isEmpty);
+    expect(api.defers, 1);
+    final idle = _NamesApi()..device = () => const DeviceState(screenOn: false, charging: true);
+    idle.store.addAll(api.store);
+    await runReadJob(idle, ledger: ledger, pause: pause, clock: () => today);
+    expect(idle.names, hasLength(8));
+    expect(pauses, hasLength(8));
+
+    // Stop after 3 calls, then a new run asks only for the rest.
+    await import([for (var i = 0; i < 6; i++) ('UPI-OTHER SHOP $i', 3000 + i, Direction.debit)]);
+    final cut = _NamesApi(const [], 3)..device = () => const DeviceState(screenOn: false, charging: true);
+    cut.store.addAll(idle.store);
+    await runReadJob(cut, ledger: ledger, pause: pause, clock: () => today);
+    expect(cut.names, hasLength(3));
+    final rest = _NamesApi()..device = () => const DeviceState(screenOn: false, charging: true);
+    rest.store.addAll(cut.store);
+    await runReadJob(rest, ledger: ledger, pause: pause, clock: () => today);
+    expect(rest.names, hasLength(3));
+  });
+
+  test('the owner\'s notes go in the same call; a failing model stops after 3 in a row', () async {
+    await import([for (var i = 0; i < 4; i++) ('UPI-SAMPLE SHOP $i', 1000 + i, Direction.debit)]);
+    final api = _NamesApi()
+      ..failNames = {for (var i = 0; i < 4; i++) 'UPI-SAMPLE SHOP $i'};
+    api.store[Prefs.modelNotes.key] = Prefs.modelNotes.encode(['Sample Shop is groceries'])!;
+    await runReadJob(api, ledger: ledger, now: true, pause: pause, clock: () => today);
+    expect(api.names, hasLength(3));
+    expect(api.inputs.first, contains('- Sample Shop is groceries'));
+    expect(api.store.keys.where((k) => k.startsWith(statementNameKey)), isEmpty, reason: 'nothing saved for a failure');
+    expect(jsonEncode(logs), isNot(contains('SAMPLE')));
+  });
+}

@@ -25,11 +25,19 @@ const subscriptionMaxSpreadPercent = 5;
 /// (weekly or fortnightly only through a mandate or AutoPay: a weekly
 /// shop is not a plan), confident enough ([subscriptionMinConfidence], or
 /// [subscriptionMinConfidenceBacked] for a mandate or a yearly plan), and
-/// not in one of [excludeCategories] (the caller's: investments, transfers).
+/// not in one of [excludeCategories] (the caller's: investments, transfers)
+/// nor in [neverSubscriptionCategories] (loan EMIs and insurance premiums
+/// are not plans that can be cancelled; cash withdrawals are not plans).
+const neverSubscriptionCategories = {'loans', 'cash'};
+
 /// Whether it still runs is [Recurrence.lapsed]: a stopped subscription is
 /// still one (the caller lists it apart).
 bool isSubscription(Recurrence r, {Set<String> excludeCategories = const {}}) {
-  if (r.flow != MoneyFlow.spend || excludeCategories.contains(r.category)) return false;
+  if (r.flow != MoneyFlow.spend ||
+      excludeCategories.contains(r.category) ||
+      neverSubscriptionCategories.contains(r.category)) {
+    return false;
+  }
   final short = r.cadence == Cadence.weekly || r.cadence == Cadence.fortnightly;
   if (short && !r.mandate) return false;
   if (!r.mandate && r.spreadPercent > subscriptionMaxSpreadPercent) return false;

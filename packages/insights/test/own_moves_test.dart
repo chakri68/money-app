@@ -6,7 +6,19 @@ import 'package:test/test.dart';
 
 final t0 = DateTime(2026, 12, 5, 10);
 
-MoveLeg leg(String id, bool out, String account, {int amount = 500000, int hours = 0, String? ref, String? text, String? mask, String? paysCard}) =>
+MoveLeg leg(
+  String id,
+  bool out,
+  String account, {
+  int amount = 500000,
+  int hours = 0,
+  String? ref,
+  String? text,
+  String? mask,
+  String? paysCard,
+  bool transferLike = false,
+  bool hasPayee = false,
+}) =>
     MoveLeg(
       id: id,
       at: t0.add(Duration(hours: hours)),
@@ -17,6 +29,8 @@ MoveLeg leg(String id, bool out, String account, {int amount = 500000, int hours
       reference: ref,
       text: text,
       paysCard: paysCard,
+      transferLike: transferLike,
+      hasPayee: hasPayee || text != null,
     );
 
 void main() {
@@ -26,11 +40,11 @@ void main() {
       [const OwnMove(debitId: 'd', creditId: 'c', confirmed: false)],
     );
     expect(
-      pairOwnMoves([leg('d', true, 'acct:a:2222', text: 'IMPS to A/c XX3333'), leg('c', false, 'acct:b:3333')]).moves,
+      pairOwnMoves([leg('d', true, 'acct:a:2222', text: 'IMPS to A/c XX3333', transferLike: true), leg('c', false, 'acct:b:3333')]).moves,
       hasLength(1),
     );
     expect(
-      pairOwnMoves([leg('d', true, 'acct:a:2222', paysCard: '2391'), leg('c', false, 'acct:o:2391')]).moves,
+      pairOwnMoves([leg('d', true, 'acct:a:2222', paysCard: '2391', transferLike: true), leg('c', false, 'acct:o:2391')]).moves,
       hasLength(1),
       reason: 'a card bill: the bank leg and the card leg',
     );
@@ -44,7 +58,7 @@ void main() {
 
   test('two candidates: a question even with a naming text; same account, other amount or too far: nothing', () {
     final r = pairOwnMoves([
-      leg('d', true, 'acct:a:2222', text: 'to A/c XX3333'),
+      leg('d', true, 'acct:a:2222', text: 'to A/c XX3333', transferLike: true),
       leg('c1', false, 'acct:b:3333', hours: 1),
       leg('c2', false, 'acct:w:9999', hours: 2),
     ]);
@@ -106,5 +120,31 @@ void main() {
     expect(namesAccount('Ref 612333334', '3333'), isFalse);
     expect(namesAccount('Rs.3333 paid', '3333'), isFalse);
     expect(namesAccount('XX33331', '3333'), isFalse);
+  });
+
+  test('I3: legs that name payees and are not worded as transfers are never asked about', () {
+    // A card purchase and a same-amount credit with a payee: nothing.
+    expect(
+      pairOwnMoves([leg('d', true, 'acct:o:2391', text: 'SAMPLE MART'), leg('c', false, 'acct:a:2222', text: 'ACME CORP')]).questions,
+      isEmpty,
+    );
+    // One leg worded as a transfer: asked.
+    expect(
+      pairOwnMoves([leg('d', true, 'acct:a:2222', text: 'NEFT DR', transferLike: true), leg('c', false, 'acct:b:3333', text: 'X')]).questions,
+      hasLength(1),
+    );
+    // Neither names a payee: asked.
+    expect(pairOwnMoves([leg('d', true, 'acct:a:2222'), leg('c', false, 'acct:b:3333')]).questions, hasLength(1));
+  });
+
+  test('M1: a card number in a POS narration does not make a clear pair', () {
+    // The credit is worded as a transfer, so the pair is a candidate; the
+    // debit's POS narration names the card ••1111 it was paid with.
+    final r = pairOwnMoves([
+      leg('d', true, 'acct:a:2222', text: 'POS 512345XXXXXX1111 SAMPLE MART'),
+      leg('c', false, 'acct:o:1111', hours: 20, text: 'NEFT CR', transferLike: true),
+    ]);
+    expect(r.moves, isEmpty, reason: 'not clear: a question at most');
+    expect(r.questions, hasLength(1));
   });
 }

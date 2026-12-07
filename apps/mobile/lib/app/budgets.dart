@@ -43,6 +43,8 @@ const budgetCategories = [
   Category.shopping,
   Category.bills,
   Category.subscriptions,
+  Category.loans,
+  Category.cash,
   Category.investments,
   Category.other,
 ];

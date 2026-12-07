@@ -526,6 +526,25 @@ void main() {
   });
 
   group('F4g enrichment', () {
+    test('the names fingerprint changes when one row leaves Review and another enters (F4h review nit)', () async {
+      final f = await saveFormat(store);
+      await importAll(store, f, [
+        rowOf(f, 'b', day: 5, amount: 700, mode: StatementImportMode.matchOnly),
+        rowOf(f, 'c', day: 6, amount: 800, mode: StatementImportMode.matchOnly),
+      ], mode: StatementImportMode.matchOnly);
+      final before = await store.statementNamesFingerprint();
+      // b leaves Review (settled); a, with a smaller id, enters: the count
+      // and the largest id are the same.
+      await store.settle('stmt:b', const ItsPayment());
+      final settled = await store.statementNamesFingerprint();
+      await importAll(store, f, [rowOf(f, 'a', day: 7, amount: 900, mode: StatementImportMode.matchOnly)],
+          mode: StatementImportMode.matchOnly);
+      final after = await store.statementNamesFingerprint();
+      expect(settled, isNot(before));
+      expect(after.split('|').first, before.split('|').first, reason: 'the same count');
+      expect(after, isNot(before));
+    });
+
     test('names: statement-only payments and rows in Review, never a payment a message backs', () async {
       final f = await saveFormat(store);
       // An SMS backs the payment of the 5th; the 6th and 7th only the statement.

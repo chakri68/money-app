@@ -69,3 +69,14 @@ Txn sampleMovedTxn() => Txn(
   transfer: true,
   move: const TxnMove(otherTxnId: 'sample-move-c3', out: true, otherAccount: 'North Bank ••3333'),
 );
+
+/// A cash withdrawal (owner 2026-12-07): spend, in Cash (`?open=cash`).
+Txn sampleCashTxn() => Txn(
+  id: 'sample-cash-1',
+  at: DateTime(2026, 12, 9, 9, 14),
+  title: 'ATM SAMPLE CITY',
+  amountMinor: 200000,
+  category: Category.cash,
+  account: 'Acme Bank ••2222',
+  cash: true,
+);

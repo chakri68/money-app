@@ -93,6 +93,14 @@ final class Observation {
   /// nor income; only on a debit transaction.
   final bool cashWithdrawal;
 
+  /// A loan EMI or insurance premium (owner 2026-12-07, [loanPaymentIn]):
+  /// a mandate debit worded so; shown as Loans & EMIs.
+  final bool loanPayment;
+
+  /// Worded as money moved between accounts (F4h review I3,
+  /// [transferWordingIn]): IMPS, NEFT, RTGS, self, a wallet top-up.
+  final bool transferWording;
+
   /// Set only when it differs from the default (`status == parsed`).
   final bool? _amountChecked;
 
@@ -124,6 +132,8 @@ final class Observation {
     this.bill,
     this.cardPayment,
     this.cashWithdrawal = false,
+    this.loanPayment = false,
+    this.transferWording = false,
     bool? amountChecked,
   }) : _amountChecked = amountChecked;
 
@@ -143,6 +153,12 @@ final class Observation {
         cardPayment: cardPayment ?? (kind == ObservationKind.transaction ? cardPaymentIn(m.body) : null),
         cashWithdrawal: cashWithdrawal ||
             (kind == ObservationKind.transaction && direction == Direction.debit && cashWithdrawalIn(m.body)),
+        loanPayment: loanPayment ||
+            (kind == ObservationKind.transaction &&
+                direction == Direction.debit &&
+                (viaMandate || mandateIn(m.body)) &&
+                loanPaymentIn(m.body)),
+        transferWording: transferWording || (kind == ObservationKind.transaction && transferWordingIn(m.body)),
       );
 
   /// This reading with the given message context (replaces all three; keeps
@@ -155,6 +171,8 @@ final class Observation {
     PayRail? rail,
     CardPayment? cardPayment,
     bool? cashWithdrawal,
+    bool? loanPayment,
+    bool? transferWording,
   }) =>
       Observation(
         status: status,
@@ -177,6 +195,8 @@ final class Observation {
         bill: bill,
         cardPayment: cardPayment ?? this.cardPayment,
         cashWithdrawal: cashWithdrawal ?? this.cashWithdrawal,
+        loanPayment: loanPayment ?? this.loanPayment,
+        transferWording: transferWording ?? this.transferWording,
         amountChecked: _amountChecked,
       );
 
@@ -205,6 +225,8 @@ final class Observation {
         'bill': ?bill?.toJson(),
         'cardPayment': ?cardPayment?.toJson(),
         if (cashWithdrawal) 'cash': true,
+        if (loanPayment) 'loan': true,
+        if (transferWording) 'xfer': true,
       };
 
   factory Observation.fromJson(Map<String, Object?> j) {
@@ -236,6 +258,8 @@ final class Observation {
       bill: CardBill.fromJson(j['bill']),
       cardPayment: CardPayment.fromJson(j['cardPayment']),
       cashWithdrawal: j['cash'] == true,
+      loanPayment: j['loan'] == true,
+      transferWording: j['xfer'] == true,
       amountChecked: j['amountChecked'] as bool?,
     );
   }
@@ -261,13 +285,38 @@ final _mandateRegExps = Expando<(List<RegExp>, List<RegExp>)>('mandate phrases')
 
 /// Whether [body] says money was taken out as cash (F4h:
 /// [Region.cashWithdrawalPhrases]).
+/// Never for the bank's charges or fees for one, or a cash-back
+/// ([Region.notCashWithdrawalPhrases]).
 bool cashWithdrawalIn(String body, {Region? region}) {
   final r = region ?? india;
-  final phrases = _cashRegExps[r] ??= [for (final p in r.cashWithdrawalPhrases) RegExp(p, caseSensitive: false)];
+  final (yes, no) = _cashRegExps[r] ??= (
+    [for (final p in r.cashWithdrawalPhrases) RegExp(p, caseSensitive: false)],
+    [for (final p in r.notCashWithdrawalPhrases) RegExp(p, caseSensitive: false)],
+  );
+  return yes.any((x) => x.hasMatch(body)) && !no.any((x) => x.hasMatch(body));
+}
+
+final _cashRegExps = Expando<(List<RegExp>, List<RegExp>)>('cash withdrawal phrases');
+
+/// Whether [body] names a loan, an EMI or an insurance premium
+/// ([Region.loanPaymentPhrases]); a mandate debit so worded is Loans & EMIs.
+bool loanPaymentIn(String body, {Region? region}) {
+  final r = region ?? india;
+  final phrases = _loanRegExps[r] ??= [for (final p in r.loanPaymentPhrases) RegExp(p, caseSensitive: false)];
   return phrases.any((x) => x.hasMatch(body));
 }
 
-final _cashRegExps = Expando<List<RegExp>>('cash withdrawal phrases');
+final _loanRegExps = Expando<List<RegExp>>('loan payment phrases');
+
+/// Whether [body] is worded as money moved between accounts
+/// ([Region.transferPhrases]).
+bool transferWordingIn(String body, {Region? region}) {
+  final r = region ?? india;
+  final phrases = _transferRegExps[r] ??= [for (final p in r.transferPhrases) RegExp(p, caseSensitive: false)];
+  return phrases.any((x) => x.hasMatch(body));
+}
+
+final _transferRegExps = Expando<List<RegExp>>('transfer phrases');
 
 /// [name]'s value, or [fallback] for a name this build does not know
 /// (JSON written by a newer build must still load).

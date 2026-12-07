@@ -7,7 +7,7 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:money_app/app/own_moves.dart';
-import 'package:money_app/app/quick_labels.dart' show leftAsOther;
+import 'package:money_app/app/quick_labels.dart' show leftAsOther, quickLabelable;
 import 'package:money_app/app/review_actions.dart';
 import 'package:money_app/app/snapshot.dart';
 import 'package:money_app/app/theme.dart';
@@ -160,12 +160,45 @@ void main() {
     expect((s.spentMinor, s.incomeMinor), (0, 0));
   });
 
-  test('a cash withdrawal is a move to cash: not spend, and never a quick-label question', () async {
+  test('owner 2026-12-07: a cash withdrawal is spend, in Cash, that day; never a quick label; never a move leg', () async {
     await sms('Rs.2,000.00 withdrawn at ATM SAMPLE CITY from A/c XX2222', 200000, Direction.debit, account: '2222', at: DateTime(2026, 12, 9, 9));
+    // A same-amount credit elsewhere: still no question about the withdrawal.
+    await sms('Rs.2,000.00 credited to A/c XX3333', 200000, Direction.credit, account: '3333', institution: 'north', at: DateTime(2026, 12, 9, 12));
     final s = await snap();
-    final t = s.txns.single;
-    expect((t.cash, t.transfer, s.spentMinor), (true, true, 0));
+    final t = byAmount(s, 200000, credit: false);
+    expect((t.cash, t.transfer, t.category), (true, false, Category.cash));
+    expect(s.spentMinor, 200000);
     expect(leftAsOther(t, const []), isFalse);
+    expect(quickLabelable(t, null, const []), isFalse);
+    expect(s.review.where((r) => r.moveDebitId != null), isEmpty);
+    // The bank's charge for it is spend in its own category, not Cash.
+    await sms('Rs.21.00 debited towards ATM withdrawal charges', 2100, Direction.debit, account: '2222', at: DateTime(2026, 12, 9, 10));
+    expect(byAmount(await snap(), 2100, credit: false).cash, isFalse);
+  });
+
+  test('owner 2026-12-07: a mandate EMI or insurance premium is Loans & EMIs, never a subscription; the owner can change it', () async {
+    await sms('Rs.12,500.00 debited from A/c XX2222 for NACH: SAMPLE FINANCE LOAN EMI', 1250000, Direction.debit, account: '2222', at: DateTime(2026, 12, 5, 9), counterparty: 'SAMPLE FINANCE');
+    await sms('UPI Mandate: Sent Rs.649.00 to STREAMCO', 64900, Direction.debit, account: '2222', at: DateTime(2026, 12, 6, 9), counterparty: 'STREAMCO');
+    var s = await snap();
+    expect(byAmount(s, 1250000, credit: false).category, Category.loans);
+    expect(byAmount(s, 64900, credit: false).category, isNot(Category.loans));
+    await ledger.chooseCategory(txnCategoryKey(byAmount(s, 1250000, credit: false).id!), Category.bills.name);
+    s = await snap();
+    expect(byAmount(s, 1250000, credit: false).category, Category.bills, reason: "the owner's choice wins");
+  });
+
+  test('I3: paybacks, refunds and purchases are never asked about as moves; a payback stays income', () async {
+    await ledger.personWithVpa('asha@okbank', name: 'Asha');
+    // A ₹500 card purchase, and Asha's ₹500 payback to the bank.
+    await sms('Rs.500.00 spent on Card XX2391 at SAMPLE MART', 50000, Direction.debit, account: '2391', institution: 'orbit', at: DateTime(2026, 12, 3, 9), counterparty: 'SAMPLE MART');
+    await sms('Rs.500.00 received from asha@okbank', 50000, Direction.credit, account: '2222', at: DateTime(2026, 12, 3, 20), counterparty: 'asha@okbank');
+    // A ₹1,000 UPI spend from the bank, and a ₹1,000 refund to the card.
+    await sms('Rs.1,000.00 paid to shop.x@okbank', 100000, Direction.debit, account: '2222', at: DateTime(2026, 12, 4, 9), counterparty: 'shop.x@okbank');
+    await sms('Refund of Rs.1,000.00 from SAMPLE STORE on Card XX2391', 100000, Direction.credit, account: '2391', institution: 'orbit', at: DateTime(2026, 12, 5, 9), counterparty: 'SAMPLE STORE');
+    final s = await snap();
+    expect(s.review.where((r) => r.moveDebitId != null), isEmpty);
+    expect(s.txns.where((t) => t.transfer), isEmpty);
+    expect(s.incomeMinor, 150000, reason: 'the payback and the refund stay money in');
   });
 
   test('property: spend and income change only by the paired legs, whatever the order the messages came in', () async {

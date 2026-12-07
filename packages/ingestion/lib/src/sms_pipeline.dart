@@ -107,7 +107,12 @@ Observation? reparseIfStale(String body, Observation current, RuleBook book) {
       // As stored (a reading from before T20 has none): never a reason to re-parse.
       rail: current.rail,
       cardPayment: parsed.kind == ObservationKind.transaction ? cardPaymentIn(body) : null,
-      cashWithdrawal: parsed.kind == ObservationKind.transaction && parsed.direction == Direction.debit && cashWithdrawalIn(body));
+      cashWithdrawal: parsed.kind == ObservationKind.transaction && parsed.direction == Direction.debit && cashWithdrawalIn(body),
+      loanPayment: parsed.kind == ObservationKind.transaction &&
+          parsed.direction == Direction.debit &&
+          mandateIn(body) &&
+          loanPaymentIn(body),
+      transferWording: parsed.kind == ObservationKind.transaction && transferWordingIn(body));
   if (id == null && jsonEncode(next.toJson()) == jsonEncode(current.toJson())) return null;
   return next;
 }

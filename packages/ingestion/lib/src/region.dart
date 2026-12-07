@@ -51,6 +51,20 @@ final class Region {
   /// debit a move to Cash, not spend.
   final List<String> cashWithdrawalPhrases;
 
+  /// Not a withdrawal though it names one (F4h review I2): the bank's
+  /// charges, fees and GST for one, and a merchant's cash-back.
+  final List<String> notCashWithdrawalPhrases;
+
+  /// A loan EMI or an insurance premium (owner, 2026-12-07): on a mandate
+  /// debit, the payment is Loans & EMIs, not a subscription.
+  final List<String> loanPaymentPhrases;
+
+  /// Money moved between accounts, not paid to a shop (F4h review I3): an
+  /// IMPS, NEFT or RTGS transfer, a self or own-account transfer, a wallet
+  /// top-up. Only a leg with such wording (or none with a payee) can be
+  /// asked about as a move.
+  final List<String> transferPhrases;
+
   /// A card bill (T11, `card_bill.dart`): the label before the bill's total
   /// ("Total amount due"), before its minimum ("Min. amt due"), and the
   /// wording before its due date ("due by", "pay by"). Read by code; the
@@ -111,6 +125,9 @@ final class Region {
     this.mandateSetupPhrases = const [],
     this.mandateFailedPhrases = const [],
     this.cashWithdrawalPhrases = const [],
+    this.notCashWithdrawalPhrases = const [],
+    this.loanPaymentPhrases = const [],
+    this.transferPhrases = const [],
     this.billTotalPhrases = const [],
     this.billMinimumPhrases = const [],
     this.billDuePhrases = const [],
@@ -217,10 +234,27 @@ final india = Region(
   cashWithdrawalPhrases: const [
     // "Rs.2000 withdrawn at ATM", "ATM WDL", "ATM cash withdrawal",
     // "withdrawn from ATM", "NFS/ATM" (the network's withdrawal code).
-    r'\batm\b[^\n]{0,40}?\b(?:withdrawn|withdrawal|wdl|wdrl|cash|cwdr)\b',
+    // A withdrawal verb near "ATM" (never "cash" alone: "ATM CAFE … Cash
+    // back" is a purchase).
+    r'\batm\b[^\n]{0,40}?\b(?:withdrawn|withdrawal|wdl|wdrl|cwdr)\b',
     r'\b(?:withdrawn|withdrawal|wdl|wdrl|cwdr)\b[^\n]{0,40}?\b(?:at|from|on|via)\s+(?:an?\s+)?atm\b',
     r'\bcash\s+withdrawal\b',
     r'\bnfs\s*/\s*cwdr\b',
+  ],
+  notCashWithdrawalPhrases: const [
+    r'\b(?:charges?|chgs|chrgs?|fees?|gst|commission|tax)\b',
+    r'\bcash\s*-?\s*back\b',
+  ],
+  loanPaymentPhrases: const [
+    r'\b(?:loans?|emi|insurance|premium|ins\s+prem)\b',
+  ],
+  transferPhrases: const [
+    r'\b(?:imps|neft|rtgs)\b',
+    r'\bself\b[^\n]{0,20}?\b(?:transfer|trf|tfr)\b|\b(?:transfer|trf|tfr)\b[^\n]{0,20}?\bself\b',
+    r'\bown\s+(?:a/?c|acc(?:oun)?t)\b',
+    // A wallet top-up: "added to your wallet", "wallet loaded", "load money".
+    r'\b(?:added|loaded|load(?:ed)?\s+money|top[ -]?up|topped\s+up)\b[^\n]{0,40}?\bwallet\b',
+    r'\bwallet\b[^\n]{0,40}?\b(?:top[ -]?up|topped\s+up|loaded|load)\b',
   ],
   cardPaymentPhrases: const [
     // "Payment of Rs.X received towards your ... Credit Card XX1234"

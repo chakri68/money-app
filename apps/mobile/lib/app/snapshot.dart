@@ -30,6 +30,12 @@ enum Category {
   subscriptions('Subscriptions', Icons.autorenew, CategoryColors.subscriptions, CategoryColors.subscriptionsDark),
   investments('Investments', Icons.trending_up, CategoryColors.investments, CategoryColors.investmentsDark),
   transfers('Transfers', Icons.swap_horiz, CategoryColors.transfers, CategoryColors.transfersDark),
+  // Cash taken out at an ATM or a branch (F4h, owner 2026-12-07): spent the
+  // day it is taken out.
+  cash('Cash', Icons.local_atm, CategoryColors.cash, CategoryColors.cashDark),
+  // Loan EMIs and insurance premiums (owner 2026-12-07): not subscriptions,
+  // which are plans that can be cancelled.
+  loans('Loans & EMIs', Icons.account_balance_outlined, CategoryColors.loans, CategoryColors.loansDark),
   income('Income', Icons.south_west, CategoryColors.income, CategoryColors.incomeDark),
   other('Other', Icons.more_horiz, CategoryColors.other, CategoryColors.otherDark);
 
@@ -45,6 +51,12 @@ enum Category {
   /// The colour for the current theme.
   Color colorIn(BuildContext context) => Theme.of(context).brightness == Brightness.dark ? darkColor : color;
 }
+
+/// Categories only code sets (F4h, owner 2026-12-07): a cash withdrawal
+/// is Cash; a mandate payment worded as a loan, EMI or insurance premium is
+/// Loans & EMIs. The model never picks them (its prompt is at its cap), but
+/// the owner can, and payee memory keeps them.
+const codeOnlyCategories = {Category.cash, Category.loans};
 
 /// Where a transaction was read from. [parser]: only the basic parser read
 /// it (a provisional reading, spec §8).
@@ -108,19 +120,17 @@ class Txn {
   /// nudges and notifications (plan D12, owner answer 4).
   final bool statementOnly;
 
-  /// A cash withdrawal (F4h): money moved to the owner's Cash, a transfer
-  /// (neither spend nor income); cash spent is counted when entered by hand.
+  /// A cash withdrawal (F4h): spend, in Cash, on the day it is taken out
+  /// (owner 2026-12-07); never a quick-label or ask-once question.
   final bool cash;
 
   /// Its part in a move between the owner's accounts (F4h): a transfer.
   final TxnMove? move;
 
-  /// What kind of transfer it is, in a word for a row: a card bill (T11), a
-  /// cash withdrawal or a move between the owner's accounts (F4h).
+  /// What kind of transfer it is, in a word for a row: a card bill (T11) or
+  /// a move between the owner's accounts (F4h).
   String get transferKind => paysCard != null
       ? 'Card bill'
-      : cash
-      ? 'Cash withdrawal'
       : move != null
       ? 'Own transfer'
       : 'Transfer';

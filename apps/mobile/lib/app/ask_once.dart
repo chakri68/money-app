@@ -155,6 +155,8 @@ List<AskCandidate> askCandidates(List<Txn> txns, Map<PayeeRef, PayeeChoices> sto
           t.transfer ||
           // Added by a statement only: no nudges (owner answer 4, D12).
           t.statementOnly ||
+          // A cash withdrawal is Cash by code (owner 2026-12-07).
+          t.cash ||
           t.category == Category.transfers ||
           t.category == Category.investments,
     )) {

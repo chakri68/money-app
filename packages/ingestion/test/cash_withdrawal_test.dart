@@ -18,6 +18,12 @@ void main() {
       'Rs.2,000.00 deposited in A/c XX2222 at a cash deposit machine',
       'UPI-SAMPLE KITCHEN-kitchen@okbank',
       'Find the nearest ATM on our app',
+      // F4h review I2: charges, fees, GST and cash-back are never withdrawals.
+      'Rs.21.00 debited from A/c XX2222 towards ATM withdrawal charges',
+      'ATM WDL CHGS INCL GST',
+      'Rs 10 debited: excess cash withdrawal fee',
+      'Rs 500 spent at ATM CAFE BAR. Cash back Rs 0',
+      'UPI-ATMOS STORE-atmos@okbank',
     ]) {
       expect(cashWithdrawalIn(body), isFalse, reason: body);
     }
@@ -35,5 +41,36 @@ void main() {
     const credit = Observation(status: ObservationStatus.parsed, parser: 'ai:g', amountMinor: 200000, direction: Direction.credit);
     expect(credit.withMessage(m('ATM WDL reversed: Rs.2,000.00 credited')).cashWithdrawal, isFalse);
     expect(debit.withMessage(m('Rs.649.00 spent at SAMPLE MART')).toJson().containsKey('cash'), isFalse);
+  });
+
+  test('a loan EMI or insurance premium: a mandate debit so worded, nothing else', () {
+    final at = DateTime(2026, 12, 5, 9);
+    SourceMessage m(String body) =>
+        SourceMessage(id: 'sms:1', source: MessageSource.sms, sender: 'AX-ACMEBK', senderKey: 'acmebk', sentAt: at, receivedAt: at, body: body);
+    const debit = Observation(status: ObservationStatus.parsed, parser: 'ai:g', amountMinor: 1250000, direction: Direction.debit);
+    expect(debit.withMessage(m('Rs.12,500.00 debited from A/c XX2222 for NACH: SAMPLE FINANCE LOAN EMI')).loanPayment, isTrue);
+    expect(debit.withMessage(m('ACH D- SAMPLE LIFE INSURANCE PREMIUM')).loanPayment, isTrue);
+    expect(debit.withMessage(m('UPI Mandate: Sent Rs.1,250.00 to SAMPLE INSURANCE')).loanPayment, isTrue);
+    // Not a mandate: a one-off payment that names a loan stays as it is.
+    expect(debit.withMessage(m('Rs.12,500.00 paid via UPI to sample.loans@okbank')).loanPayment, isFalse);
+    // A mandate for a streaming plan is not a loan.
+    expect(debit.withMessage(m('UPI Mandate: Sent Rs.649.00 to STREAMCO')).loanPayment, isFalse);
+    expect(debit.withMessage(m('NACH: SAMPLE FINANCE LOAN EMI')).toJson()['loan'], isTrue);
+  });
+
+  test('transfer wording: IMPS, NEFT, RTGS, self, own account, a wallet top-up', () {
+    for (final body in [
+      'IMPS of Rs.25,000.00 to A/c XX3333',
+      'NEFT CR-ACME CORP',
+      'Self transfer of Rs.5,000',
+      'TRF TO OWN A/C XX3333',
+      'Rs.500.00 added to your Pay Wallet',
+      'Wallet top-up of Rs.500 successful',
+    ]) {
+      expect(transferWordingIn(body), isTrue, reason: body);
+    }
+    for (final body in ['Rs.649.00 spent at SAMPLE MART', 'UPI-SAMPLE KITCHEN-kitchen@okbank', 'Paid Rs.500 from your wallet to STORE']) {
+      expect(transferWordingIn(body), isFalse, reason: body);
+    }
   });
 }

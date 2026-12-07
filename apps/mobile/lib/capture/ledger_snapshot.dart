@@ -1,6 +1,6 @@
 import 'package:flutter/foundation.dart' hide Category;
 import 'package:flutter/services.dart';
-import 'package:money_domain/money_domain.dart' show PersonHandles;
+import 'package:money_domain/money_domain.dart' show PersonHandles, isVpa;
 import 'package:money_ingestion/money_ingestion.dart';
 import 'package:money_reconciliation/money_reconciliation.dart';
 import 'package:money_storage/money_storage.dart';
@@ -155,7 +155,14 @@ Future<MoneySnapshot> snapshotFromLedger(
     final (category, chosen) = shownCategory(
       forPayment: categoryNamed(choices[txnCategoryKey(t.id)] ?? (entry == null ? null : choices[entry.messageId])),
       payee: payeeChoice,
-      suggested: p.category,
+      // Code's own categories (owner 2026-12-07) come before the model's:
+      // a cash withdrawal is Cash, a mandate's loan EMI or insurance
+      // premium is Loans & EMIs. The owner's choices still win.
+      suggested: p.cashWithdrawal
+          ? Category.cash.name
+          : p.loanPayment
+          ? Category.loans.name
+          : p.category,
       text: [?p.merchant, ?t.counterparty].join(' '),
       credit: credit,
     );
@@ -180,9 +187,9 @@ Future<MoneySnapshot> snapshotFromLedger(
       upi: upiByReading(rail: p.rail, reference: t.reference, counterparty: t.counterparty),
       mandate: p.mandate || isMandateCounterparty(t.counterparty),
       paysCard: paysCard,
-      // A card bill payment (T11) or a cash withdrawal (F4h: money moved
-      // to Cash) is a transfer: neither spend nor income.
-      transfer: paysCard != null || p.cashWithdrawal,
+      // A card bill payment (T11) is a transfer: neither spend nor income.
+      // A cash withdrawal is spend, in Cash (owner 2026-12-07).
+      transfer: paysCard != null,
       cash: p.cashWithdrawal,
       split: txnSplitOf(stored[t.id]),
       payback: paid.paidBack[t.id],
@@ -201,7 +208,15 @@ Future<MoneySnapshot> snapshotFromLedger(
   // Moves between the owner's accounts (F4h): both legs are transfers;
   // ambiguous ones are questions on Review.
   final ownMoves = pairOwnMoves(
-    [for (final p in posted) ?moveLegOf(p, ownCards)],
+    [
+      for (final p in posted)
+        ?moveLegOf(
+          p,
+          ownCards,
+          people: {for (final x in people) ...[x.name.trim().toLowerCase(), for (final v in x.vpas) v.toLowerCase()]},
+          ownUpiId: ownUpiId,
+        ),
+    ],
     decisions: [
       for (final d in await ledger.ownMoveDecisions())
         MoveDecision(debitId: d.debitTxnId, creditId: d.creditTxnId, paired: d.paired),
@@ -735,12 +750,23 @@ ReviewItem _reviewItem(
 /// [p] as a possible leg of a move between the owner's accounts (F4h): a
 /// posted payment on an account the ledger knows (every account in the
 /// ledger is the owner's: messages, statements and entries are about their
-/// own accounts), but not Cash (a withdrawal is its own move) and not a
-/// withdrawal.
-MoveLeg? moveLegOf(PostedTxn p, Set<String> ownCards) {
+/// own accounts). Never (F4h review I3): Cash and a withdrawal (spend in
+/// Cash; cash spent by hand is its own spend), money to or from a known
+/// person ([people]: names and UPI ids, lower case) or another person's
+/// UPI id (not [ownUpiId]), and a purchase or refund at a merchant the
+/// model named, unless it is worded as a transfer or pays a card bill.
+MoveLeg? moveLegOf(PostedTxn p, Set<String> ownCards, {Set<String> people = const {}, String? ownUpiId}) {
   final a = p.account;
   if (a == null || a.id == cashAccountId || p.cashWithdrawal) return null;
   final t = p.txn;
+  final payee = t.counterparty?.trim().toLowerCase();
+  final paysCard = ownCardPaid(p, ownCards);
+  final transferLike = p.transferWording || paysCard != null;
+  if (payee != null && payee.isNotEmpty) {
+    if (people.contains(payee) || (p.merchant != null && people.contains(p.merchant!.trim().toLowerCase()))) return null;
+    if (isVpa(payee) && payee != ownUpiId?.trim().toLowerCase()) return null;
+  }
+  if (p.merchant != null && !transferLike) return null;
   return MoveLeg(
     id: t.id,
     at: t.occurredAt,
@@ -750,7 +776,9 @@ MoveLeg? moveLegOf(PostedTxn p, Set<String> ownCards) {
     accountMask: a.mask,
     reference: t.reference,
     text: [?t.counterparty, ?p.merchant].join(' '),
-    paysCard: ownCardPaid(p, ownCards),
+    paysCard: paysCard,
+    transferLike: transferLike,
+    hasPayee: (payee != null && payee.isNotEmpty) || p.merchant != null,
   );
 }
 

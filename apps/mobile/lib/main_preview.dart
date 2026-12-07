@@ -220,6 +220,7 @@ class _PreviewAppState extends State<PreviewApp> {
     activeMoves = _source;
     // ?open=statements|stmtrunning|stmtfailed|stmtresults|stmtresults-unchecked|stmtpassword|stmtpassword-wrong
     // |stmtsheet|stmtmap|stmtconfirm|stmtambiguous|stmtchecks|stmtchecksfailed|stmtoverlap (F4f; ?review=statements on tab 3)
+    // |move|cash (F4h; ?review=moves on tab 3)
     // ?open=settings|security|notifications|backup|restore|restoreconfirm|passphrase|txn|unusual|message|split|splitask|person|payback|nudge|remind|add|entry|category|budget|budgetsheet|subscriptions|bill|billpaid
     // |group|groupsettle|groupadd|groupexpense|newgroup|ask|askunknown|askfresh|label|labelled|quicklabels|receipt|receiptadd
     // |itemsplit|itemsplit-summary|itemsplit-mismatch|itemsplit-reading (F2)
@@ -274,6 +275,8 @@ class _PreviewAppState extends State<PreviewApp> {
         );
       case 'passphrase':
         unawaited(showNewPassphraseSheet(context));
+      case 'cash':
+        showTxnSheet(context, sampleCashTxn(), details: _source, decisions: _source);
       case 'move':
         showTxnSheet(context, sampleMovedTxn(), details: _source, decisions: _source);
       case 'txn' when data.txns.isNotEmpty:

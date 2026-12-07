@@ -23,6 +23,8 @@ final class MoveLeg {
     this.reference,
     this.text,
     this.paysCard,
+    this.transferLike = false,
+    this.hasPayee = false,
   });
 
   final String id;
@@ -47,6 +49,13 @@ final class MoveLeg {
 
   /// The card whose bill it pays (T11), when one is named.
   final String? paysCard;
+
+  /// Worded as money moved between accounts (IMPS, NEFT, RTGS, self, a
+  /// wallet top-up) or a card bill (F4h review I3).
+  final bool transferLike;
+
+  /// It names someone it was paid to or came from (a payee, a merchant).
+  final bool hasPayee;
 }
 
 /// The owner's word on a debit and a credit: one move ([paired]), or not.
@@ -134,11 +143,16 @@ bool namesAccount(String? text, String? mask) {
 /// 1. A pair the owner confirmed is a move; a pair the owner said is not
 ///    is never one (nor asked again).
 /// 2. Candidates: a debit and a credit, both legs not taken by rule 1, on
-///    two different accounts, the same amount, at most [window] apart.
+///    two different accounts, the same amount, at most [window] apart, at
+///    least one of them worded as a transfer ([MoveLeg.transferLike]) or
+///    neither naming a payee ([MoveLeg.hasPayee]). The caller leaves out
+///    legs that are not the owner's money moving at all: payments to or
+///    from people, other people's UPI ids, purchases and refunds.
 /// 3. A debit with exactly one candidate credit that has exactly one
 ///    candidate debit (them) is *unique*. A unique pair is a move when it
-///    is *clear*: the same reference, or one leg's text names the other's
-///    account, or the debit pays the bill of the card the credit is on.
+///    is *clear*: the same reference, or one leg worded as a transfer names
+///    the other's account, or the debit pays the bill of the card the
+///    credit is on.
 /// 4. Every other debit with candidates is a question (its candidates).
 ///
 /// The result does not depend on the order of [legs] (ties break by id).
@@ -176,6 +190,9 @@ OwnMoves pairOwnMoves(
       if (c.account == d.account || c.amountMinor != d.amountMinor) continue;
       if (c.at.difference(d.at).abs() > window) continue;
       if (apart.contains((d.id, c.id))) continue;
+      // Only legs that look like a move (F4h review I3): one worded as a
+      // transfer, or neither naming anyone else.
+      if (!d.transferLike && !c.transferLike && (d.hasPayee || c.hasPayee)) continue;
       (creditsOf[d.id] ??= []).add(c);
       (debitsOf[c.id] ??= []).add(d);
     }
@@ -194,10 +211,16 @@ OwnMoves pairOwnMoves(
   return OwnMoves(moves: List.unmodifiable(moves), questions: List.unmodifiable(questions));
 }
 
-/// Rule 3's "clear": the legs say they are one move.
+/// Rule 3's "clear": the legs say they are one move. A text names the
+/// other account only when it is worded as a transfer (F4h review M1: a
+/// card number in a POS narration names the card paid with, not where the
+/// money went).
 bool _clear(MoveLeg debit, MoveLeg credit) {
   final ref = debit.reference;
   if (ref != null && ref.isNotEmpty && ref == credit.reference) return true;
-  if (namesAccount(debit.text, credit.accountMask) || namesAccount(credit.text, debit.accountMask)) return true;
+  if ((debit.transferLike && namesAccount(debit.text, credit.accountMask)) ||
+      (credit.transferLike && namesAccount(credit.text, debit.accountMask))) {
+    return true;
+  }
   return debit.paysCard != null && debit.paysCard == credit.accountMask;
 }

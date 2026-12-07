@@ -26,6 +26,21 @@ extension OwnMovesStore on LedgerStore {
         );
   });
 
+  /// The owner's word on moves of payment [old] now applies to [live] (the
+  /// same money re-posted under a new id: a re-read, "Not a payment" then
+  /// Undo), as receipts follow it (F4h review M2). A word [live] already
+  /// has on the same pair is kept.
+  Future<void> _moveOwnMoves(String old, String live) async {
+    await _db.customStatement(
+      'UPDATE OR IGNORE own_moves SET debit_txn_id = ? WHERE debit_txn_id = ?',
+      [live, old],
+    );
+    await _db.customStatement(
+      'UPDATE OR IGNORE own_moves SET credit_txn_id = ? WHERE credit_txn_id = ?',
+      [live, old],
+    );
+  }
+
   /// Forgets the owner's word on the two (Undo): the rules decide again.
   Future<void> forgetOwnMove(String debitTxnId, String creditTxnId) => _db.transaction(() async {
     await _writeLock();

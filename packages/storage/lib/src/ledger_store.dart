@@ -139,6 +139,14 @@ final class PostedTxn {
   /// (`Observation.cashWithdrawal`, in the stored JSON; F4h).
   final bool cashWithdrawal;
 
+  /// A live reading says it is a loan EMI or an insurance premium on a
+  /// mandate (`Observation.loanPayment`; owner 2026-12-07).
+  final bool loanPayment;
+
+  /// A live reading is worded as money moved between accounts
+  /// (`Observation.transferWording`; F4h review I3).
+  final bool transferWording;
+
   const PostedTxn({
     required this.txn,
     this.account,
@@ -151,6 +159,8 @@ final class PostedTxn {
     this.rail,
     this.statementOnly = false,
     this.cashWithdrawal = false,
+    this.loanPayment = false,
+    this.transferWording = false,
   });
 
   /// Only an entry by hand backs it (it can be edited and deleted).
@@ -791,6 +801,8 @@ final class LedgerStore {
     final entryOf = <int, String>{};
     final mandates = <String>{};
     final cashOut = <String>{};
+    final loans = <String>{};
+    final transferWorded = <String>{};
     final cardPayments = <String, CardPayment>{};
     final rails = <String, PayRail>{};
     final messageBacked = <String>{};
@@ -808,6 +820,8 @@ final class LedgerStore {
       if (c != null && (categories[e.txnId]?.$1 ?? -2) < rank) categories[e.txnId] = (rank, c);
       if (facts.mandate) mandates.add(e.txnId);
       if (facts.cash) cashOut.add(e.txnId);
+      if (facts.loan) loans.add(e.txnId);
+      if (facts.transferWording) transferWorded.add(e.txnId);
       if (facts.rail case final r?) {
         // UPI over another rail over a bank account (the enum's order).
         if (rails[e.txnId] == null || r.index < rails[e.txnId]!.index) rails[e.txnId] = r;
@@ -841,6 +855,8 @@ final class LedgerStore {
           rail: rails[r.id],
           statementOnly: readers.containsKey(r.id) && !messageBacked.contains(r.id),
           cashWithdrawal: cashOut.contains(r.id),
+          loanPayment: loans.contains(r.id),
+          transferWording: transferWorded.contains(r.id),
         ),
     ];
   }
@@ -1236,9 +1252,11 @@ final class LedgerStore {
       'SELECT e.txn_id AS txn_id, max(e.removed_at) AS left_at, '
       '(SELECT max(o.removed_at) FROM evidence o WHERE o.txn_id = e.txn_id) AS last_left '
       'FROM evidence e WHERE e.message_id = ? AND e.txn_id != ? AND e.removed_at IS NOT NULL '
-      'AND EXISTS (SELECT 1 FROM attachments a WHERE a.txn_id = e.txn_id) GROUP BY e.txn_id',
+      'AND (EXISTS (SELECT 1 FROM attachments a WHERE a.txn_id = e.txn_id) '
+      'OR EXISTS (SELECT 1 FROM own_moves m WHERE m.debit_txn_id = e.txn_id OR m.credit_txn_id = e.txn_id)) '
+      'GROUP BY e.txn_id',
       variables: [Variable.withString(messageId), Variable.withString(live)],
-      readsFrom: {_db.evidenceRows, _db.attachments},
+      readsFrom: {_db.evidenceRows, _db.attachments, _db.ownMoves},
     ).get();
     for (final r in rows) {
       final old = r.read<String>('txn_id');
@@ -1253,6 +1271,8 @@ final class LedgerStore {
       if (backed != null) continue;
       if ((await txn(old))?.state != TxnState.void_) continue;
       await _moveAttachments(old, live, addedBy: leftAt);
+      // The owner's word on a move follows the payment too (F4h review M2).
+      await _moveOwnMoves(old, live);
     }
   }
 
@@ -3021,8 +3041,12 @@ final class _EvidenceFacts {
     this.rail,
     this.cardPayment,
     this.cash = false,
+    this.loan = false,
+    this.transferWording = false,
   });
   final bool cash;
+  final bool loan;
+  final bool transferWording;
   final String? merchant;
   final String? category;
   final bool mandate;
@@ -3053,6 +3077,8 @@ final class _EvidenceFacts {
       rail: PayRail.values.where((r) => r.name == rail).firstOrNull,
       cardPayment: card,
       cash: j['cash'] == true,
+      loan: j['loan'] == true,
+      transferWording: j['xfer'] == true,
     );
   }
 }

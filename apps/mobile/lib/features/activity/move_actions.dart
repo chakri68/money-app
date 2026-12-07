@@ -7,7 +7,7 @@ import '../../app/theme.dart';
 
 /// The payment sheet's word on a move between the owner's accounts (F4h):
 /// what it is, and "Not a move" (with Undo) when [moves] is given. A cash
-/// withdrawal says it moved to cash.
+/// withdrawal says it counts as spent, in Cash.
 List<Widget> moveTxnActions(BuildContext context, Txn txn, MoveActions? moves) {
   final t = Theme.of(context).textTheme;
   final muted = t.bodySmall?.copyWith(color: AppColors.of(context).muted);
@@ -16,7 +16,7 @@ List<Widget> moveTxnActions(BuildContext context, Txn txn, MoveActions? moves) {
   if (txn.cash) {
     return [
       Text(
-        'A cash withdrawal: counted as moved to your cash, not as spend. Cash you spend counts when you add it.',
+        'A cash withdrawal: counted as spent, in Cash, on the day it was taken out.',
         key: const ValueKey('txn-cash-note'),
         style: muted,
       ),

@@ -72,8 +72,10 @@ void main() {
     expect(categoryOf('Acme Labs', credit: true, suggested: 'shopping'), Category.income);
   });
 
-  test('the model picks from the same names as the app', () {
-    expect([for (final c in Category.values) c.name], readingCategories);
+  test('the model picks from the same names as the app, but the code-only categories', () {
+    // Cash and Loans & EMIs are set by code rules (F4h, owner 2026-12-07),
+    // never by the model: the SMS prompt is at its length cap.
+    expect([for (final c in Category.values) if (!codeOnlyCategories.contains(c)) c.name], readingCategories);
   });
 
   test('clothes, home and electronics stores are shopping', () {

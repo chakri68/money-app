@@ -19,6 +19,15 @@ void main() {
     expect(r.lapsed, isFalse);
   });
 
+  test('a loan EMI or an insurance premium on a mandate is never a subscription (owner 2026-12-07)', () {
+    for (final category in ['loans', 'cash']) {
+      final r = only([
+        for (var m = 7; m <= 11; m++) pay('$m', DateTime(2026, m, 5, 9), 1250000, payee: 'sample finance', category: category, mandate: true),
+      ]);
+      expect(isSubscription(r), isFalse, reason: category);
+    }
+  });
+
   test('two payments are not enough for a monthly plan', () {
     final rs = findRecurrences(
       [for (var m = 10; m <= 11; m++) pay('$m', DateTime(2026, m, 6, 9), 64900, payee: 'video')],

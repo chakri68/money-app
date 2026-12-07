@@ -302,6 +302,16 @@ abstract final class CategoryColors {
   static const transfers = Color(0xFF6B7468);
   static const transfersDark = Color(0xFFA3ABA6);
 
+  /// Cash withdrawals (F4h): a deep sea-teal, apart from bills' green-teal
+  /// and transport's steel blue.
+  static const cash = Color(0xFF0F6F86);
+  static const cashDark = Color(0xFF6FD6C6);
+
+  /// Loans & EMIs: a deep plum (a dusty rose in dark), apart from
+  /// shopping's rose, subscriptions' violet and the model's lavender.
+  static const loans = Color(0xFF7A3E7A);
+  static const loansDark = Color(0xFFC98AA0);
+
   /// Income: the [AppColors.positive] hues (forest-sage).
   static const income = Color(0xFF366640);
   static const incomeDark = Color(0xFFB9D4AD);

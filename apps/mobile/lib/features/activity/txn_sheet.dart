@@ -552,7 +552,6 @@ class _TxnSheetState extends State<TxnSheet> {
                     txn.transfer
                         ? switch (txn) {
                             Txn(:final paysCard?) => 'Card bill ••$paysCard · not counted as spend or income',
-                            Txn(cash: true) => 'Cash withdrawal · moved to your cash, not spend',
                             Txn(move: _?) => 'Moved between your accounts · not spend or income',
                             _ => 'Transfer · not counted as spend or income',
                           }

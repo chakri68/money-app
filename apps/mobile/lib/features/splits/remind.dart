@@ -369,24 +369,32 @@ class _RemindSheetState extends State<RemindSheet> {
 /// the group's chat; apps cannot name a group) or the share sheet. The
 /// first time, it asks for the owner's UPI id inline ([PayToForm]).
 /// Completes with when it was shared (null: not); each member is then
-/// remembered as reminded.
+/// remembered as reminded. Members whose amount is netted against other
+/// dealings with the owner are not in the message (the group would learn
+/// of them, F6 review I4): they are listed with [remindOne], which reminds
+/// them on their own.
 Future<DateTime?> showGroupRemindSheet(
   BuildContext context, {
   required Reminders reminders,
   required String group,
   required List<GroupAsk> asks,
+  Future<void> Function(GroupAsk ask)? remindOne,
 }) => showAppSheet<DateTime>(
   context,
   routeSettings: keepOnLink,
-  builder: (_) => GroupRemindSheet(reminders: reminders, group: group, asks: asks),
+  builder: (_) => GroupRemindSheet(reminders: reminders, group: group, asks: asks, remindOne: remindOne),
 );
 
 /// The group reminder sheet ([showGroupRemindSheet]).
 class GroupRemindSheet extends StatefulWidget {
-  const GroupRemindSheet({super.key, required this.reminders, required this.group, required this.asks});
+  const GroupRemindSheet({super.key, required this.reminders, required this.group, required this.asks, this.remindOne});
   final Reminders reminders;
   final String group;
   final List<GroupAsk> asks;
+
+  /// Reminds one member on their own (their per-person Remind); null: the
+  /// members left out are only named.
+  final Future<void> Function(GroupAsk ask)? remindOne;
 
   @override
   State<GroupRemindSheet> createState() => _GroupRemindSheetState();
@@ -430,7 +438,7 @@ class _GroupRemindSheetState extends State<GroupRemindSheet> {
   Future<void> _send({required bool whatsApp}) async {
     final payTo = _payTo;
     final reminder = payTo == null ? null : _reminder(payTo);
-    if (reminder == null) return;
+    if (reminder == null || reminder.tooLong) return;
     setState(() {
       _busy = true;
       _error = null;
@@ -459,6 +467,8 @@ class _GroupRemindSheetState extends State<GroupRemindSheet> {
     final c = AppColors.of(context);
     final payTo = _payTo;
     final reminder = payTo == null ? null : _reminder(payTo);
+    final apart = GroupReminder.apart(widget.asks);
+    final tooLong = reminder?.tooLong ?? false;
     return SheetFrame(
       child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.xl),
@@ -484,6 +494,7 @@ class _GroupRemindSheetState extends State<GroupRemindSheet> {
                 onCancel: payTo == null ? null : () => setState(() => _editing = false),
               ),
             ] else if (payTo != null && reminder != null) ...[
+              ..._apart(context, apart),
               const SectionTitle('Message'),
               Surface(
                 key: const ValueKey('group-remind-message'),
@@ -510,6 +521,15 @@ class _GroupRemindSheetState extends State<GroupRemindSheet> {
                   ),
                 ],
               ),
+              if (tooLong) ...[
+                const SizedBox(height: Space.xs),
+                Text(
+                  'Too long for one message (${reminder.text.length} characters, '
+                  '${GroupReminder.maxText} at most). Remind some of them on their own.',
+                  key: const ValueKey('group-remind-too-long'),
+                  style: t.bodySmall?.copyWith(color: c.negative),
+                ),
+              ],
               if (_error case final e?) ...[
                 const SizedBox(height: Space.xs),
                 Text(e, style: t.bodySmall?.copyWith(color: c.negative)),
@@ -517,7 +537,7 @@ class _GroupRemindSheetState extends State<GroupRemindSheet> {
               const SizedBox(height: Space.md),
               FilledButton.icon(
                 key: const ValueKey('group-remind-whatsapp'),
-                onPressed: _busy ? null : () => _send(whatsApp: true),
+                onPressed: _busy || tooLong ? null : () => _send(whatsApp: true),
                 icon: const Icon(Icons.chat_outlined, size: Sizes.iconSmall),
                 label: const Text('Send on WhatsApp'),
               ),
@@ -525,7 +545,7 @@ class _GroupRemindSheetState extends State<GroupRemindSheet> {
               TonalButton(
                 key: const ValueKey('group-remind-share'),
                 expand: true,
-                onPressed: _busy ? null : () => _send(whatsApp: false),
+                onPressed: _busy || tooLong ? null : () => _send(whatsApp: false),
                 icon: Icons.share_outlined,
                 label: 'Other apps',
               ),
@@ -535,7 +555,9 @@ class _GroupRemindSheetState extends State<GroupRemindSheet> {
                 style: t.bodySmall?.copyWith(color: c.muted),
                 textAlign: TextAlign.center,
               ),
-            ] else
+            ] else if (payTo != null && apart.isNotEmpty)
+              ..._apart(context, apart)
+            else
               Padding(
                 padding: const EdgeInsets.only(top: Space.sm),
                 child: Text('Nobody in ${widget.group} owes you now.', style: t.bodyMedium?.copyWith(color: c.muted)),
@@ -544,6 +566,56 @@ class _GroupRemindSheetState extends State<GroupRemindSheet> {
         ),
       ),
     );
+  }
+
+  /// The members left out of the message, each with Remind (on their own).
+  List<Widget> _apart(BuildContext context, List<GroupAsk> apart) {
+    if (apart.isEmpty) return const [];
+    final t = Theme.of(context).textTheme;
+    final c = AppColors.of(context);
+    final one = widget.remindOne;
+    return [
+      const SectionTitle('Not in this message'),
+      Surface(
+        key: const ValueKey('group-remind-apart'),
+        level: SurfaceLevel.raised,
+        radius: Radii.tile,
+        padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.xs),
+        child: RowGroup(
+          children: [
+            for (final a in apart)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: Space.sm),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '${a.name.trim()}: you owe each other elsewhere. Remind them on their own.',
+                        style: t.bodyMedium,
+                      ),
+                    ),
+                    if (one != null) ...[
+                      const SizedBox(width: Space.sm),
+                      TextButton(
+                        key: ValueKey('group-remind-one-${a.personId}'),
+                        onPressed: _busy ? null : () => one(a),
+                        child: const Text('Remind'),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+          ],
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(Space.xs, Space.sm, Space.xs, 0),
+        child: Text(
+          'Their amount counts what you owe them outside this group, so the group does not see it.',
+          style: t.bodySmall?.copyWith(color: c.muted),
+        ),
+      ),
+    ];
   }
 }
 

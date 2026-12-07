@@ -135,17 +135,40 @@ object Share {
         return false
     }
 
-    /** [text] sent from WhatsApp (then Business): its chat picker opens. */
-    private fun whatsAppChats(activity: Activity, text: String): Boolean =
-        whatsAppPackages.any { pkg ->
-            start(activity, Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text).setPackage(pkg))
+    /**
+     * An intent to start, as plain data (so unit tests can pin it without
+     * Android): [action], an optional [category], [type] and text [extra],
+     * for one [pkg].
+     */
+    data class IntentSpec(
+        val action: String,
+        val pkg: String,
+        val category: String? = null,
+        val type: String? = null,
+        val extra: String? = null,
+    ) {
+        fun toIntent(): Intent {
+            val i = Intent(action).setPackage(pkg)
+            category?.let { i.addCategory(it) }
+            type?.let { i.setType(it) }
+            extra?.let { i.putExtra(Intent.EXTRA_TEXT, it) }
+            return i
         }
+    }
 
-    /** WhatsApp (then Business) opened at its start screen. */
+    /** [text] sent from WhatsApp, then Business: its chat picker opens (F6). */
+    fun whatsAppChatsSpecs(text: String): List<IntentSpec> =
+        whatsAppPackages.map { IntentSpec(Intent.ACTION_SEND, it, type = "text/plain", extra = text) }
+
+    /** WhatsApp, then Business, at its start screen (F6). */
+    fun openWhatsAppSpecs(): List<IntentSpec> =
+        whatsAppPackages.map { IntentSpec(Intent.ACTION_MAIN, it, category = Intent.CATEGORY_LAUNCHER) }
+
+    private fun whatsAppChats(activity: Activity, text: String): Boolean =
+        whatsAppChatsSpecs(text).any { start(activity, it.toIntent()) }
+
     private fun openWhatsApp(activity: Activity): Boolean =
-        whatsAppPackages.any { pkg ->
-            start(activity, Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(pkg))
-        }
+        openWhatsAppSpecs().any { start(activity, it.toIntent()) }
 
     /** Starts [intent]; false when no app takes it (not installed). */
     private fun start(activity: Activity, intent: Intent): Boolean =

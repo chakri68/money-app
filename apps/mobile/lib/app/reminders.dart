@@ -186,29 +186,49 @@ final class GroupAsk {
 ///
 ///     Goa trip: settling up. Tap your link to pay me.
 ///     Neha, ₹800: https://…
-///     Arjun, ₹500 (our splits, after what I owe you): https://…
+///     Zoya, ₹376.62: https://…
 ///     Or pay to UPI ID me@okexample (Sam).
+///
+/// Only members asked for their group line itself are in it. A member
+/// whose ask is netted against other dealings with the owner ([netAbout]:
+/// the owner owes them elsewhere) is left out ([apart]): the group would
+/// learn of those dealings (F6 review I4, the owner-default privacy
+/// choice). They are reminded on their own instead.
 final class GroupReminder {
   const GroupReminder._(this.text, this.asks, this.links);
 
-  /// Null when [asks] is empty (nobody to remind).
+  /// Longest message handed to another app (Kotlin `Share.MAX_TEXT`).
+  static const maxText = 4000;
+
+  /// The members of [asks] left out of the group message: their amount is
+  /// netted against other dealings with the owner.
+  static List<GroupAsk> apart(List<GroupAsk> asks) => [
+    for (final a in asks)
+      if (a.what.about == netAbout) a,
+  ];
+
+  /// Null when nobody in [asks] goes in the message.
   static GroupReminder? build({
     required String group,
     required List<GroupAsk> asks,
     required PayTo payTo,
     String? page,
   }) {
-    if (asks.isEmpty) return null;
+    final inMessage = [
+      for (final a in asks)
+        if (a.what.about != netAbout) a,
+    ];
+    if (inMessage.isEmpty) return null;
     final links = <UpiLink>[];
     final lines = <String>['${group.trim()}: settling up. Tap your link to pay me.'];
-    for (final a in asks) {
+    for (final a in inMessage) {
       final link = SplitReminder.payLinkFor(payTo, a.what);
       links.add(link);
       final about = a.what.about == group ? '' : ' (${a.what.about})';
       lines.add('${a.name.trim()}, ${SplitReminder.rupees(a.what.amountMinor)}$about: ${SplitReminder.tapLinkFor(link, page)}');
     }
     lines.add('Or pay to UPI ID ${SplitReminder.upiText(payTo)}.');
-    return GroupReminder._(lines.join('\n'), List.unmodifiable(asks), List.unmodifiable(links));
+    return GroupReminder._(lines.join('\n'), List.unmodifiable(inMessage), List.unmodifiable(links));
   }
 
   final String text;
@@ -218,19 +238,27 @@ final class GroupReminder {
 
   /// Each member's pay link, in [asks]' order.
   final List<UpiLink> links;
+
+  /// Over [maxText] (UTF-16 units, as Kotlin counts): too long to hand
+  /// over in one message (a very large group, or names in scripts whose
+  /// letters each take nine characters in a link).
+  bool get tooLong => text.length > maxText;
 }
 
 /// Whether [txn]'s split can go to WhatsApp's own split (F6): a payment the
-/// owner made (not money received, not a move), split equally with someone
-/// still owing. Uneven splits (by items, amounts or shares) are reminded
-/// instead: WhatsApp splits evenly.
+/// owner made (not money received, not a move), split equally, nobody
+/// having paid any of it back yet: WhatsApp splits the whole total again,
+/// so after a payback it would ask that person twice (F6 review M5).
+/// Uneven splits (by items, amounts or shares) are reminded instead:
+/// WhatsApp splits evenly.
 bool offersWhatsAppSplit(Txn txn) {
   final split = txn.split;
   return split != null &&
       split.method == SplitMethod.equal &&
       !txn.credit &&
       !txn.transfer &&
-      split.shares.any((x) => x.openMinor > 0);
+      split.shares.isNotEmpty &&
+      split.shares.every((x) => x.paidMinor == 0);
 }
 
 /// What "Split on WhatsApp" copies (F6): "`<note> ₹<total>`", the payment's
@@ -338,6 +366,8 @@ final class Reminders {
   /// as reminded (F6), as [send] does for one person. Throws
   /// [ShareUnavailable] when nothing could be opened (nothing remembered).
   Future<(SharedVia, DateTime)> sendGroup(GroupReminder reminder, {bool whatsApp = false}) async {
+    // The screen says so first; never handed over to fail as "no app".
+    if (reminder.tooLong) throw ArgumentError.value(reminder.text.length, 'reminder', 'too long for one message');
     final SharedVia via;
     if (whatsApp) {
       via = await sharer.whatsAppChats(reminder.text);

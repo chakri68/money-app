@@ -57,4 +57,34 @@ class ShareTest {
         assertNull(Share.upiLink("upi://pay?pa=asha@okexample&pn=A sha"))
         assertNull(Share.upiLink("upi://pay?" + "a".repeat(Share.MAX_LINK)))
     }
+
+    @Test
+    fun theTextLimitIsTheAppsGroupMessageLimit() {
+        // Dart: GroupReminder.maxText (pay_links_test.dart).
+        assertEquals(4000, Share.MAX_TEXT)
+    }
+
+    @Test
+    fun whatsAppChatsSendsTheTextToWhatsAppThenBusiness() {
+        val specs = Share.whatsAppChatsSpecs("Goa trip: settling up.")
+        assertEquals(listOf("com.whatsapp", "com.whatsapp.w4b"), specs.map { it.pkg })
+        for (s in specs) {
+            assertEquals("android.intent.action.SEND", s.action)
+            assertEquals("text/plain", s.type)
+            assertEquals("Goa trip: settling up.", s.extra)
+            assertNull(s.category)
+        }
+    }
+
+    @Test
+    fun openWhatsAppStartsItsLauncherScreenWithNoText() {
+        val specs = Share.openWhatsAppSpecs()
+        assertEquals(listOf("com.whatsapp", "com.whatsapp.w4b"), specs.map { it.pkg })
+        for (s in specs) {
+            assertEquals("android.intent.action.MAIN", s.action)
+            assertEquals("android.intent.category.LAUNCHER", s.category)
+            assertNull(s.extra)
+            assertNull(s.type)
+        }
+    }
 }

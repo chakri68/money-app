@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-HxTEqPvohwKJV1Ik6KE3YObgiY9JI2eDUkzSsZamiEU='; style-src 'sha256-7nkuiMEACw8piWaStS+GxQ5InfQj+z4Bhcm9epeWEl0='; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-CSy/slfvVcnvAE0bta385V30LI6ngURmQ+HhObmOb5U='; style-src 'sha256-vYizAZjRWSoAgj3VQyq/pKpvBmpIxupPfOczsJ1xrt4='; img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex, nofollow">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -17,15 +17,16 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 body{margin:0;background:var(--bg);color:var(--text);font:1rem/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 main{max-width:30rem;margin:0 auto;padding:1.5rem 1rem 2rem}
 section{background:var(--card);border:1px solid var(--border);border-radius:1.5rem;padding:1.5rem}
-h1{font-size:1.5rem;line-height:1.3;margin:0 0 .25rem;overflow-wrap:anywhere}
-h2{font-size:1rem;margin:1.75rem 0 .25rem}
+h1{font-size:1.75rem;line-height:1.3;margin:0 0 1rem;overflow-wrap:anywhere}
+h2{font-size:1rem;margin:0 0 .25rem}
 p{margin:.5rem 0;overflow-wrap:anywhere}
 .muted{color:var(--muted)}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem}
+.id{flex:1 1 12rem;min-height:3rem;margin:0;padding:.75rem 1rem;border-radius:1rem;background:var(--raised);font:600 1.25rem/1.4 ui-monospace,monospace;overflow-wrap:anywhere;user-select:all;-webkit-user-select:all}
 .button{display:flex;align-items:center;justify-content:center;min-height:3.5rem;margin-top:1.25rem;padding:.75rem 1rem;border-radius:1rem;background:var(--accent);color:var(--on-accent);font-weight:600;font-size:1.125rem;text-decoration:none;text-align:center}
-.row{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;margin-top:.5rem}
-.id{flex:1 1 12rem;min-height:3rem;padding:.75rem 1rem;border-radius:1rem;background:var(--raised);font:600 1rem/1.4 ui-monospace,monospace;overflow-wrap:anywhere;user-select:all;-webkit-user-select:all}
 button{min-height:3rem;min-width:6rem;padding:.75rem 1rem;border-radius:1rem;border:1px solid var(--accent);background:transparent;color:var(--text);font:inherit;font-weight:600;cursor:pointer}
 a:focus-visible,button:focus-visible{outline:3px solid var(--text);outline-offset:3px}
+.small{font-size:.875rem}
 .fine{margin-top:1.5rem;font-size:.875rem;color:var(--muted)}
 [hidden]{display:none!important}
 </style>
@@ -34,17 +35,17 @@ a:focus-visible,button:focus-visible{outline:3px solid var(--text);outline-offse
 <main>
 <section id="pay" hidden aria-labelledby="title">
 <h1 id="title">Pay</h1>
-<p id="note" class="muted" hidden></p>
-<a id="go" class="button">Pay with a UPI app</a>
-<h2>Or pay by UPI ID</h2>
-<p class="muted">Open your UPI app and pay to this ID.</p>
+<h2 id="to">To UPI ID</h2>
 <div class="row">
-<span id="vpa" class="id" aria-label="UPI ID"></span>
-<button id="copy" type="button">Copy</button>
+<p id="vpa" class="id" aria-labelledby="to vpa"></p>
+<button id="copy" type="button" aria-describedby="to">Copy</button>
 </div>
-<p>Amount: <strong id="amount"></strong></p>
+<p id="name" class="muted small" hidden>Name in this link: <bdi id="name-text"></bdi>. Not checked: your UPI app shows the account holder's real name.</p>
+<p id="note" hidden>For: <bdi id="note-text"></bdi></p>
+<a id="go" class="button">Open a UPI app to pay</a>
 <p id="status" role="status" aria-live="polite"></p>
-<p class="fine">This page only opens your UPI app; nothing you do here is sent anywhere. Check the name and amount in your UPI app before you pay.</p>
+<p class="muted small">No button working? Open your UPI app and pay the amount to the UPI ID above.</p>
+<p class="fine">Pay only if you know who sent this link. Before you enter your PIN, check that your UPI app shows the name you expect. You never need to pay or enter your PIN to receive money. This page only opens your UPI app; nothing here is sent anywhere.</p>
 </section>
 <section id="broken" hidden>
 <h1>This link is broken</h1>
@@ -56,10 +57,17 @@ a:focus-visible,button:focus-visible{outline:3px solid var(--text);outline-offse
 "use strict";
 // Money's pay-link hand-off. Reads only location.hash (never sent to a
 // server), checks every field, and only ever builds a upi://pay link.
+// Mirrored in Dart by PayPage (apps/mobile/lib/app/pay_page.dart).
 var VPA = /^[a-zA-Z0-9.\-_]{2,256}@[a-zA-Z][a-zA-Z0-9.\-]{1,64}$/;
 var AMOUNT = /^\d{1,7}(\.\d{1,2})?$/;
-var CONTROL = /[\u0000-\u001F\u007F-\u009F​-‏‪-‮⁠-⁩﻿]/g;
+// Invisible, control, direction and filler characters, dropped from a
+// name or note (U+E0000-E007F tags as surrogate pairs).
+var INVISIBLE = /[\u0000-\u001F\u007F-\u009F\u00AD\u061C\u115F\u1160\u17B4\u17B5\u180E\u200B\u200E\u200F\u2028-\u202E\u2060-\u206F\u2800\u3164\uFEFF\uFFA0\uFFF9-\uFFFB]|\uDB40[\uDC00-\uDC7F]/g;
+var JOINER = /^[\u200C\u200D]$/;
+var LETTER_OR_MARK = /^[\p{L}\p{M}]$/u;
+var LOOKS_LIKE_ADDRESS = /@|:\/\/|www\./i;
 var TEXT_MAX = 100;
+var HASH_MAX = 2048;
 
 // Percent-encodes as Money's UpiLink does: every UTF-8 byte outside
 // A-Z a-z 0-9 - . _ ~ @ as %XX (upper case).
@@ -69,13 +77,25 @@ function enc(s) {
   }).replace(/%40/g, "@");
 }
 
-// A name or note: control and direction marks dropped, trimmed; null when
-// absent or blank, false when too long.
+// A name or note as shown and paid: invisible characters dropped, a
+// zero-width (non-)joiner kept only right after a letter or mark (Indic
+// conjuncts), trimmed. Empty when nothing is left.
+function clean(s) {
+  var out = [];
+  var cps = Array.from(s.replace(INVISIBLE, ""));
+  for (var i = 0; i < cps.length; i++) {
+    if (JOINER.test(cps[i]) && !(i > 0 && LETTER_OR_MARK.test(cps[i - 1]))) continue;
+    out.push(cps[i]);
+  }
+  return out.join("").trim();
+}
+
+// A name or note: null when absent; false when blank once cleaned or too
+// long.
 function text(s) {
   if (s === undefined) return null;
-  var t = s.replace(CONTROL, "").trim();
-  if (!t) return null;
-  return Array.from(t).length > TEXT_MAX ? false : t;
+  var t = clean(s);
+  return !t || Array.from(t).length > TEXT_MAX ? false : t;
 }
 
 function rupees(paise) {
@@ -87,9 +107,10 @@ function rupees(paise) {
 }
 
 // The fragment (#pa=&pn=&am=&tn=&cu=INR) as a payment, or null when any
-// part of it is missing, unknown, repeated or invalid.
+// part of it is missing, unknown, repeated or invalid, or the name looks
+// like a UPI ID or web address other than the one paid.
 function payFromHash(hash) {
-  if (typeof hash !== "string" || hash.length > 2048) return null;
+  if (typeof hash !== "string" || hash.length > HASH_MAX) return null;
   var h = hash.charAt(0) === "#" ? hash.slice(1) : hash;
   if (!h) return null;
   var f = Object.create(null);
@@ -115,30 +136,43 @@ function payFromHash(hash) {
   var name = text(f.pn);
   var note = text(f.tn);
   if (name === false || note === false) return null;
+  // Money's name is the owner's, or their UPI ID when they gave none.
+  var nameIsId = name !== null && name.toLowerCase() === vpa;
+  if (name !== null && !nameIsId && (LOOKS_LIKE_ADDRESS.test(name) || VPA.test(name))) return null;
   var am = Math.floor(paise / 100) + "." + String(paise % 100 + 100).slice(1);
   var q = "pa=" + enc(vpa);
   if (name) q += "&pn=" + enc(name);
   q += "&am=" + am;
   if (note) q += "&tn=" + enc(note);
   q += "&cu=INR";
-  return {url: "upi://pay?" + q, vpa: vpa, name: name, note: note, paise: paise};
+  return {url: "upi://pay?" + q, vpa: vpa, name: nameIsId ? null : name, note: note, paise: paise};
 }
 
 if (typeof document !== "undefined") {
   (function () {
-    var p = payFromHash(location.hash);
-    if (!p || p.url.indexOf("upi://pay?") !== 0) {
-      document.getElementById("broken").hidden = false;
+    // Never inside another site's frame (a meta CSP cannot forbid it).
+    if (window.top !== window.self) {
+      document.documentElement.hidden = true;
       return;
     }
     var $ = function (id) { return document.getElementById(id); };
-    $("title").textContent = "Pay " + rupees(p.paise) + " to " + (p.name || p.vpa);
+    var p = payFromHash(location.hash);
+    if (!p || p.url.indexOf("upi://pay?") !== 0) {
+      $("broken").hidden = false;
+      return;
+    }
+    var amount = rupees(p.paise);
+    $("title").textContent = "Pay " + amount;
+    $("vpa").textContent = p.vpa;
+    if (p.name) {
+      $("name-text").textContent = p.name;
+      $("name").hidden = false;
+    }
     if (p.note) {
-      $("note").textContent = "For " + p.note;
+      $("note-text").textContent = p.note;
       $("note").hidden = false;
     }
-    $("vpa").textContent = p.vpa;
-    $("amount").textContent = rupees(p.paise);
+    $("go").textContent = "Open a UPI app to pay " + amount;
     $("go").setAttribute("href", p.url);
     $("copy").addEventListener("click", function () {
       var said = function (ok) {
@@ -160,13 +194,8 @@ if (typeof document !== "undefined") {
         byHand();
       }
     });
+    // Nothing opens by itself: the payer reads who gets paid, then taps.
     $("pay").hidden = false;
-    // One try without a tap, on Android only (where UPI apps take upi://
-    // links; elsewhere an unknown scheme can replace this page with an
-    // error). Browsers that need a tap ignore it; the button is there.
-    if (/Android/i.test(navigator.userAgent)) {
-      try { location.assign(p.url); } catch (e) { /* the button stays */ }
-    }
   })();
 }
 </script>

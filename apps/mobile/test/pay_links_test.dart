@@ -26,7 +26,10 @@ void main() {
     test('https with a host name; returned as Uri writes it', () {
       expect(PayPage.normalise(' https://pay.example.com/ '), 'https://pay.example.com/');
       expect(PayPage.normalise('https://Someone.Example.io/money/pay/'), 'https://someone.example.io/money/pay/');
-      expect(PayPage.normalise('https://example.com'), 'https://example.com');
+      // An empty path gets its `/`: a linkifier stops `https://host#…` at the
+      // host, cutting the payment off (review I3).
+      expect(PayPage.normalise('https://example.com'), 'https://example.com/');
+      expect(PayPage.normalise('https://someone.example.io'), 'https://someone.example.io/');
       expect(PayPage.normalise('https://example.com:8443/pay'), 'https://example.com:8443/pay');
     });
 
@@ -81,6 +84,35 @@ void main() {
       expect(PayPage.link(_page, link)!.substring(_page.length + 1), link.toString().substring('upi://pay?'.length));
     });
 
+    test('a name the page would refuse or change keeps the upi:// link (review I1, M2, M6)', () {
+      UpiLink named(String? name, {String? note, String payee = 'me@okexample'}) =>
+          UpiLink(payee: payee, payeeName: name, amountMinor: 45000, note: note);
+      // Refused there: a name naming another account or a site.
+      for (final n in ['sam@okaxis', 'Sam (sam@okaxis)', 'www.example.com', 'a://b', 'WWW.EXAMPLE']) {
+        expect(PayPage.link(_page, named(n)), isNull, reason: n);
+      }
+      // The UPI ID paid as its own name (no name given) is fine.
+      expect(PayPage.link(_page, named('me@okexample')), isNotNull);
+      // Changed there: invisible or direction marks, a stray joiner.
+      for (final n in ['Sa\u00ADm', 'Sam\u202E', '\u3164Sam', '\u200DSam']) {
+        final name = n;
+        expect(PayPage.link(_page, named(name)), isNull, reason: name);
+      }
+      expect(PayPage.link(_page, named('Sam', note: 'Goa\u2800')), isNull);
+      // A joiner inside a word (Indic conjunct) is kept.
+      expect(PayPage.link(_page, named('क्\u200Dष')), isNotNull);
+      // Over the page's fragment limit: a long legal UPI ID, name and note.
+      final long = UpiLink(
+        payee: '${'a' * 250}@${'b' * 60}',
+        payeeName: '🙂' * 100,
+        amountMinor: 100,
+        note: '🍕' * 50,
+      );
+      expect('#${long.toString().substring(10)}'.length, greaterThan(PayPage.maxHash));
+      expect(PayPage.link(_page, long), isNull);
+      expect(SplitReminder.tapLinkFor(long, _page), long.toString());
+    });
+
     test('what the page could not read stays a upi:// link', () {
       expect(PayPage.link(_page, UpiLink(payee: 'me@okexample')), isNull, reason: 'no amount');
       expect(PayPage.link(_page, UpiLink(payee: 'me@okexample', amountMinor: PayPage.maxMinor + 1)), isNull);
@@ -130,18 +162,51 @@ void main() {
       what: ReminderFor(amountMinor: 50025, about: netAbout, whole: true),
     );
 
-    test('each member\'s own amount and link, then the UPI id', () {
-      final r = GroupReminder.build(group: 'Goa trip', asks: const [neha, arjun], payTo: _me, page: _page)!;
+    const zoya = GroupAsk(
+      personId: 9,
+      name: 'Zoya',
+      what: ReminderFor(amountMinor: 37662, about: 'Goa trip', whole: true),
+    );
+
+    test('each member\'s own amount and link, then the UPI id; netted members left out (review I4)', () {
+      final r = GroupReminder.build(group: 'Goa trip', asks: const [neha, arjun, zoya], payTo: _me, page: _page)!;
       expect(
         r.text,
         'Goa trip: settling up. Tap your link to pay me.\n'
         'Neha, ₹800: https://pay.example.com/#pa=me@okexample&pn=Sam&am=800.00&tn=Goa%20trip&cu=INR\n'
-        'Arjun Mehta, ₹500.25 (our splits, after what I owe you): '
-        'https://pay.example.com/#pa=me@okexample&pn=Sam&am=500.25&tn=our%20splits%2C%20after%20what%20I%20owe%20you&cu=INR\n'
+        'Zoya, ₹376.62: https://pay.example.com/#pa=me@okexample&pn=Sam&am=376.62&tn=Goa%20trip&cu=INR\n'
         'Or pay to UPI ID me@okexample (Sam).',
       );
-      expect(r.links.map((l) => l.amountMinor), [80000, 50025]);
-      expect(r.asks.map((a) => a.personId), [7, 8]);
+      // Arjun's amount is netted against the owner's other dealings with
+      // him: the group must not learn of them, so not a word of him.
+      expect(r.text, isNot(contains('Arjun')));
+      expect(r.text, isNot(contains('owe you')));
+      expect(r.links.map((l) => l.amountMinor), [80000, 37662]);
+      expect(r.asks.map((a) => a.personId), [7, 9]);
+      expect(GroupReminder.apart(const [neha, arjun, zoya]), [arjun]);
+      // Only netted members: no group message at all.
+      expect(GroupReminder.build(group: 'Goa trip', asks: const [arjun], payTo: _me), isNull);
+    });
+
+    test('too long for one message: said, never handed over (review M1)', () async {
+      final many = [
+        for (var i = 0; i < 40; i++)
+          GroupAsk(
+            personId: 100 + i,
+            name: 'मित्र $i',
+            what: const ReminderFor(amountMinor: 12345, about: 'गोवा यात्रा', whole: true),
+          ),
+      ];
+      final r = GroupReminder.build(group: 'गोवा यात्रा', asks: many, payTo: _me, page: _page)!;
+      expect(r.tooLong, isTrue);
+      expect(GroupReminder.maxText, 4000, reason: 'Kotlin Share.MAX_TEXT (ShareTest)');
+      final kv = MemoryKeyValueStore();
+      final sharer = MemoryTextSharer();
+      final reminders = Reminders(prefs: Prefs(kv), log: ReminderLog(kv), sharer: sharer);
+      await expectLater(reminders.sendGroup(r, whatsApp: true), throwsArgumentError);
+      expect(sharer.shared, isEmpty);
+      expect(await ReminderLog(kv).all(), isEmpty);
+      expect(GroupReminder.build(group: 'Goa trip', asks: const [neha, zoya], payTo: _me, page: _page)!.tooLong, isFalse);
     });
 
     test('without the page: upi:// links; nobody to ask: none', () {
@@ -195,10 +260,10 @@ void main() {
         now: () => now,
         onSent: () => sent++,
       );
-      final r = GroupReminder.build(group: 'Goa trip', asks: const [neha, arjun], payTo: _me)!;
+      final r = GroupReminder.build(group: 'Goa trip', asks: const [neha, zoya], payTo: _me)!;
       expect(await reminders.sendGroup(r, whatsApp: true), (SharedVia.whatsApp, now));
       expect(sharer.shared.single, (SharedVia.whatsApp, null, r.text));
-      expect(await ReminderLog(kv).all(), {7: now, 8: now});
+      expect(await ReminderLog(kv).all(), {7: now, 9: now});
       expect(sent, 1);
       expect((await reminders.sendGroup(r)).$1, SharedVia.shareSheet);
       final noWhatsApp = MemoryTextSharer(whatsAppInstalled: false);
@@ -246,6 +311,24 @@ void main() {
       expect(offersWhatsAppSplit(txn(credit: true)), isFalse);
       expect(offersWhatsAppSplit(txn(transfer: true)), isFalse);
       expect(offersWhatsAppSplit(txn(settled: true)), isFalse);
+    });
+
+    test('not once anyone paid some back: WhatsApp would ask them again (review M5)', () {
+      final t = txn();
+      final paidSome = Txn(
+        id: t.id,
+        at: t.at,
+        title: t.title,
+        amountMinor: t.amountMinor,
+        category: t.category,
+        split: TxnSplit(
+          totalMinor: 120050,
+          method: SplitMethod.equal,
+          yourMinor: 40018,
+          shares: [SplitShare('Asha', 40016, paidMinor: 100), SplitShare('Ravi', 40016)],
+        ),
+      );
+      expect(offersWhatsAppSplit(paidSome), isFalse);
     });
 
     test('copies "<note> ₹<total>": the note, else the name; exact', () {
@@ -332,9 +415,10 @@ void main() {
       await t.scrollUntilVisible(remind, 200, scrollable: find.byType(Scrollable).first);
       await t.tap(remind);
       await t.pumpAndSettle();
-      final message = GroupReminder.build(group: trip.name, asks: asks, payTo: _me, page: _page)!.text;
+      final built = GroupReminder.build(group: trip.name, asks: asks, payTo: _me, page: _page)!;
+      final message = built.text;
       expect(_selectable(message), findsOneWidget);
-      for (final a in asks) {
+      for (final a in built.asks) {
         expect(message, contains('${a.name}, ${SplitReminder.rupees(a.what.amountMinor)}'));
       }
       await t.tap(find.byKey(const ValueKey('group-remind-whatsapp')));
@@ -342,9 +426,40 @@ void main() {
       expect(source.sharer.shared.single, (SharedVia.whatsApp, null, message));
       final reminded = await source.reminders.log.all();
       // (The sample had reminded someone else before.)
-      for (final a in asks) {
+      for (final a in built.asks) {
         expect(reminded[a.personId], source.reminders.now());
       }
+    });
+
+    testWidgets('a netted member is listed apart with their own Remind, never in the message', (t) async {
+      phone(t);
+      final prefs = Prefs(MemoryKeyValueStore());
+      await prefs.setOwnerUpi('me@okexample', name: 'Sam');
+      final reminders = Reminders(prefs: prefs, log: ReminderLog(MemoryKeyValueStore()), sharer: MemoryTextSharer());
+      final asked = <int>[];
+      await t.pumpWidget(
+        MaterialApp(
+          theme: buildTheme(Brightness.light),
+          home: Scaffold(
+            body: GroupRemindSheet(
+              reminders: reminders,
+              group: 'Goa trip',
+              asks: const [
+                GroupAsk(personId: 1, name: 'Neha', what: ReminderFor(amountMinor: 80000, about: 'Goa trip', whole: true)),
+                GroupAsk(personId: 2, name: 'Arjun', what: ReminderFor(amountMinor: 50000, about: netAbout, whole: true)),
+              ],
+              remindOne: (a) async => asked.add(a.personId),
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(find.text('Arjun: you owe each other elsewhere. Remind them on their own.'), findsOneWidget);
+      expect(_selectable('Neha, ₹800'), findsOneWidget);
+      expect(_selectable('Arjun'), findsNothing);
+      await t.tap(find.byKey(const ValueKey('group-remind-one-2')));
+      await t.pumpAndSettle();
+      expect(asked, [2]);
     });
 
     testWidgets('the first time, it asks for the owner\'s UPI id', (t) async {

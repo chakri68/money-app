@@ -211,7 +211,17 @@ class _GroupScreenState extends State<GroupScreen> {
   Future<void> _remindGroup(List<GroupAsk> asks) async {
     final reminders = widget.groups.reminders;
     if (reminders == null || asks.isEmpty) return;
-    await showGroupRemindSheet(context, reminders: reminders, group: _g.name, asks: asks);
+    await showGroupRemindSheet(
+      context,
+      reminders: reminders,
+      group: _g.name,
+      asks: asks,
+      // A member netted against other dealings: their own Remind (I4).
+      remindOne: (a) async {
+        final line = _g.figures.lines.where((l) => l.youGet && l.from?.personId == a.personId).firstOrNull;
+        if (line != null) await _remind(line);
+      },
+    );
   }
 
   Future<void> _menu(String what) async {

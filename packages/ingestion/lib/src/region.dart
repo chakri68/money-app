@@ -166,6 +166,10 @@ final india = Region(
     // "AutoPay (E-mandate) Successful!"
     r'\bauto ?pay\b[^\n]{0,30}?\bsuccess(?:ful)?\b',
     r'\bstanding instruction\b',
+    // NACH, ACH and ECS debits run on a registered mandate (a UMRN): "NACH
+    // DR ACME FINANCE", "ACH D- ACME MUTUAL FUND", "ECS/ACME INSURANCE".
+    // One list for SMS and statement narrations (F4c, Q1).
+    r'\b(?:nach|ach|ecs)\b',
   ],
   mandateSetupPhrases: const [
     r'\b(?:set ?up|register|enable|activate)\b[^\n]{0,20}?\b(?:auto ?pay|e?-?mandate|standing instruction)\b',

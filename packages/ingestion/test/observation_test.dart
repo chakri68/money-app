@@ -23,6 +23,10 @@ void main() {
         'AutoPay (E-mandate) Successful! Txn Amt: INR199.00 for Acme Music (sample)',
         'Rs 199.00 debited via E-Mandate to Acme Music (sample)',
         'Rs.199.00 debited towards Standing Instruction for Acme Insurance (sample)',
+        'Rs.1500.00 debited from A/c XX1234 for NACH DR ACME FINANCE (sample)',
+        'ACH D- ACME MUTUAL FUND-ACMEMF00012345678',
+        'Rs 1500 debited via e-NACH to Acme Finance (sample)',
+        'ECS/ACME INSURANCE/000123 (sample)',
       ]) {
         expect(reading.withMessage(msg(body)).viaMandate, isTrue, reason: body);
       }
@@ -31,6 +35,9 @@ void main() {
         'Card bill paid. Set up AutoPay to never miss a due date (sample)',
         'Rs 500 paid. Register e-mandate for easy payments (sample)',
         'Your AutoPay reminder: Rs 199 will be debited tomorrow (sample)',
+        // Words that only contain the letters.
+        'Rs 199 spent at Each Day Mart, Beach Road; reach us at Tech Specs (sample)',
+        'Rs 199 spent at NACHO HUT and ACHIEVERS ACADEMY (sample)',
       ]) {
         expect(reading.withMessage(msg(body)).viaMandate, isFalse, reason: body);
       }

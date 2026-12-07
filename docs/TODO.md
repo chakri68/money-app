@@ -27,10 +27,15 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
      Gemma has it, else on-device text recognition) reads line items; the owner assigns
      items to people; tax/tip shared pro rata; code checks items + tax/tip equal the
      payment before splitting, and says so when they don't (never guesses).
-  3. **Notes for the model**, not a raw prompt editor: owner notes ("Zepto is
+  3. **Notes for the model: done and reviewed** (`1d18d93`, `1f039fc`, `b178009`): a second
+     short notes pass per spend message (the SMS prompt is at its length cap), names and
+     categories only; owner accepted the extra call and no renaming of money received. Phone:
+     self-test stays 23/23 with notes, Try timing, an adversarial note, undo without notes,
+     no note text in logcat. Original plan: owner notes ("Zepto is
      groceries", "this UPI ID is rent") in a fixed slot of the prompt; validation
      unchanged (ADR-003); "Try on recent messages" preview before saving.
-  4. **Bank statements to fill gaps and dedupe:** CSV/XLS first (column mapping saved
+  4. **Bank statements: in progress** (plan `docs/superpowers/plans/2026-12-07-statement-import.md`,
+     owner answers in it; F4a core first). Original note: CSV/XLS first (column mapping saved
      per bank), PDF later via the local model with code checks; rows go through the
      existing reconciliation/dedupe so nothing counts twice. Needs its own plan.
 - **UI redesign in progress** (from `docs/design/philosophy.md`; tabs Overview · Activity ·

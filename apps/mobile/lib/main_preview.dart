@@ -29,6 +29,7 @@ import 'app/shell.dart';
 import 'app/surfaces.dart';
 import 'app/theme.dart';
 import 'features/activity/activity_filters.dart';
+import 'features/activity/note_sheet.dart' show showNoteSheet;
 import 'features/activity/receipt_viewer.dart';
 import 'features/activity/receipts_section.dart' show showAddReceiptSheet;
 import 'features/activity/transactions_page.dart';
@@ -226,6 +227,7 @@ class _PreviewAppState extends State<PreviewApp> {
     // |itemsplit|itemsplit-summary|itemsplit-mismatch|itemsplit-reading (F2)
     // |modelnotes|modelnotes-edit|modelnotes-try (F3)
     // |filters|filtered|nomatch (Activity, set up by the page itself)
+    // |note (F5: the note editor over the first payment's sheet)
     // (&scroll=receipts on txn; &receipt=<n> on receipt)
     // opens that page or sheet (screenshots).
     final open = Uri.base.queryParameters['open'];
@@ -279,6 +281,13 @@ class _PreviewAppState extends State<PreviewApp> {
         showTxnSheet(context, sampleCashTxn(), details: _source, decisions: _source);
       case 'move':
         showTxnSheet(context, sampleMovedTxn(), details: _source, decisions: _source);
+      case 'note' when data.txns.isNotEmpty:
+        // The note editor (F5) over the first payment's sheet.
+        showTxnSheet(context, data.txns.first, details: _source, entries: _source);
+        await Future<void>.delayed(const Duration(milliseconds: 600));
+        final top = _nav.currentContext;
+        if (top == null || !top.mounted) return;
+        unawaited(showNoteSheet(top, note: data.txns.first.note));
       case 'txn' when data.txns.isNotEmpty:
         showTxnSheet(
           context,
@@ -287,6 +296,7 @@ class _PreviewAppState extends State<PreviewApp> {
           decisions: _source,
           splits: _source,
           knownPeople: data.knownPeople,
+          entries: _source,
           receipts: _receipts,
           groups: data.groups,
         );

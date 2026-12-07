@@ -68,6 +68,10 @@ class SampleMoneySource extends ChangeNotifier
         ),
         false,
       );
+      // Notes (F5): the entry's (its payment's note) and two on payments
+      // read from messages; `?open=txn` shows the first.
+      _notes.addAll(sampleNotes);
+      _notes['entry-1'] = 'Two teas';
       // A usual amount the user confirmed for one sample payee, so the add
       // sheet's hint shows in the preview.
       _payees[PayeeRef.named('Zomato', credit: false)!] = const PayeeChoices(usualMinor: 45000);
@@ -123,6 +127,15 @@ class SampleMoneySource extends ChangeNotifier
 
   /// Categories the user chose for one payment (no payee), by transaction id.
   final _paymentChoices = <String, Category>{};
+
+  /// The owner's notes on payments (F5), by transaction id.
+  final _notes = <String, String>{};
+
+  /// Sample notes on sample payments (synthetic).
+  static const sampleNotes = {
+    'sample-1': 'Dinner with Asha and Ravi before the movie',
+    'sample-4': 'Monthly stock-up, with snacks for Saturday',
+  };
 
   /// Payee memory: what the user chose per payee.
   final _payees = <PayeeRef, PayeeChoices>{};
@@ -274,6 +287,7 @@ class SampleMoneySource extends ChangeNotifier
       for (final t in [...paid, ...entries, ...s.txns]..sort((a, b) => b.at.compareTo(a.at)))
         _chosen(_labelled(t.id != null && _splits.containsKey(t.id) ? t.withSplit(_splits[t.id]) : t, labels))
             .copyWith(
+              note: () => _notes[t.id],
               payback: t.id == null ? null : marks.paidBack[t.id],
               unusual: () => unusualMarkOf(
                 sampleUnusual[t.id],
@@ -430,7 +444,7 @@ class SampleMoneySource extends ChangeNotifier
       account: sampleAccounts.where((a) => a.id == i.accountId).firstOrNull?.label,
       source: TxnSource.manual,
       verified: false,
-      entry: TxnEntry(id: id, payee: i.payee, accountId: i.accountId, note: i.note),
+      entry: TxnEntry(id: id, payee: i.payee, accountId: i.accountId),
       named: name != null,
       payeeRef: PayeeRef.entered(i.payee, credit: i.credit),
     );
@@ -440,6 +454,7 @@ class SampleMoneySource extends ChangeNotifier
   Future<EntrySaved> addEntry(EntryInput input) async {
     final id = 'manual:${_entries.length + 1}';
     _entries[id] = (input, false);
+    _noteEntry(id, input);
     _remember(input, id);
     _lastEntryAccount = input.accountId;
     notifyListeners();
@@ -450,6 +465,7 @@ class SampleMoneySource extends ChangeNotifier
   Future<EntrySaved> editEntry(String entryId, EntryInput input) async {
     if (!_entries.containsKey(entryId)) throw StateError('no such entry');
     _entries[entryId] = (input, false);
+    _noteEntry(entryId, input);
     _remember(input, entryId);
     notifyListeners();
     return EntrySaved(entryId);
@@ -487,6 +503,28 @@ class SampleMoneySource extends ChangeNotifier
     final e = _entries[entryId];
     if (e == null) throw StateError('no such entry');
     _entries[entryId] = (e.$1, false);
+    notifyListeners();
+  }
+
+  /// An entry's note is its payment's (F5), as the ledger keeps it.
+  void _noteEntry(String entryId, EntryInput input) {
+    final txnId = 'entry-${entryId.substring('manual:'.length)}';
+    if (input.note?.trim() case final note? when note.isNotEmpty) {
+      _notes[txnId] = note;
+    } else {
+      _notes.remove(txnId);
+    }
+  }
+
+  @override
+  Future<void> setPaymentNote(String txnId, String? note) async {
+    final text = note?.trim();
+    if (text != null && text.runes.length > maxNoteLength) throw ArgumentError.value('(too long)', 'note');
+    if (text == null || text.isEmpty) {
+      _notes.remove(txnId);
+    } else {
+      _notes[txnId] = text;
+    }
     notifyListeners();
   }
 
@@ -620,7 +658,7 @@ class SampleMoneySource extends ChangeNotifier
               sender: 'You',
               kind: MessageKind.manual,
               reader: TxnSource.manual,
-              body: input.note,
+              // Its note is the payment's (F5), on the sheet.
             ),
         ],
       );

@@ -34,7 +34,9 @@ abstract final class BackupScope {
   /// receipt's items (F2: the owner's edited items and who had what), and
   /// the statement names pass's answers (F4g: `stmtname:<row id>`, keyed by
   /// the row's content key, so a restore applies them without asking the
-  /// model again for thousands of rows).
+  /// model again for thousands of rows). The owner's notes on payments
+  /// (F5) are not records here: they are ledger rows (`payment_notes`), and
+  /// a backup carries the whole ledger.
   static const included = ['settings:', 'reminded:', 'payback:', 'alert:', 'label:', 'itemSplit:', 'stmtname:'];
 
   /// Kept on the phone, whatever a backup holds.

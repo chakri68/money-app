@@ -318,6 +318,7 @@ class _FilterSheetState extends State<FilterSheet> {
         children: [
           if (_anySplit) _toggle('split', 'Split', 'Shared with people', d.split, (v) => _set(d.copyWith(split: v))),
           _toggle('labelled', 'Labelled', 'Named with a quick label', d.labelled, (v) => _set(d.copyWith(labelled: v))),
+          _toggle('note', 'Has note', 'You wrote a note on it', d.hasNote, (v) => _set(d.copyWith(hasNote: v))),
           _toggle('unusual', 'Unusual', 'Flagged when it came in', d.unusual, (v) => _set(d.copyWith(unusual: v))),
           _toggle(
             'unverified',

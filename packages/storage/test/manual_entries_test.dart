@@ -51,7 +51,9 @@ void main() {
     final saved = await store.addManual(input());
     expect(saved.decision, const NewTxn());
     expect(saved.entry.messageId, 'manual:${saved.entry.id}');
-    expect(saved.entry.note, 'Synthetic note');
+    // The note is the payment's (F5): none waits on the entry.
+    expect(await store.paymentNote(saved.txnId!), 'Synthetic note');
+    expect(saved.entry.note, isNull);
     expect(saved.entry.accountId, cashAccountId);
     expect(saved.entry.txnId, saved.txnId);
     final p = (await store.postedBetween()).single;

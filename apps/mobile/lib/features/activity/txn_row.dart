@@ -56,7 +56,7 @@ String? initialOf(String name) {
 
 /// One transaction in a list (Activity, Overview's Recent, Ask), straight on
 /// the page: the category badge, the payee, "category · time · account"
-/// with its markers (split count, how it was read), and the amount. Credits
+/// with its markers (split count, a note, how it was read), and the amount. Credits
 /// are `positive` with "+"; a card bill payment is neither spend nor income:
 /// muted, with "⇄".
 class TxnRow extends StatelessWidget {
@@ -117,6 +117,12 @@ class TxnRow extends StatelessWidget {
                             text: ' ${txn.splitWith.length + 1}',
                             semanticsLabel: ', split with ${txn.splitWith.length} people',
                           ),
+                        ],
+                        // The owner wrote a note (F5): a mark only, never its text.
+                        if (txn.note != null) ...[
+                          const TextSpan(text: '  '),
+                          _icon(Icons.notes, c.muted),
+                          const TextSpan(text: '\u200b', semanticsLabel: ', has a note'),
                         ],
                         if (txn.source != TxnSource.rule) ...[
                           const TextSpan(text: '  '),

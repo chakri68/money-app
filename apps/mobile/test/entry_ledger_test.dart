@@ -78,18 +78,20 @@ void main() {
     expect(t.byHand, isTrue);
     expect(t.source, TxnSource.manual);
     expect(t.account, 'Cash');
-    expect(t.entry!.note, 'Two teas');
+    // The entry's note is the payment's (F5).
+    expect(t.note, 'Two teas');
     expect(t.entry!.id, saved.entryId);
     expect(s.spentMinor, before.spentMinor + 4000);
     final detail = await source.detail(t.id!);
     expect(detail.messages.single.kind, MessageKind.manual);
-    expect(detail.messages.single.body, 'Two teas');
+    // Shown once, as the payment's note: not again as the entry's text.
+    expect(detail.messages.single.body, isNull);
 
     await source.editEntry(saved.entryId, cash(6000, payee: 'Tea corner'));
     final edited = (await source.load()).txns.firstWhere((x) => x.id == t.id);
     expect(edited.title, 'Tea corner');
     expect(edited.amountMinor, 6000);
-    expect(edited.entry!.note, isNull);
+    expect(edited.note, isNull);
   });
 
   test('delete removes it from the numbers; Undo brings it back', () async {

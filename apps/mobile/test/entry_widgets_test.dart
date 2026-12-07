@@ -57,6 +57,12 @@ class FakeEntries implements EntryActions {
       paymentCategories.add((txnId, category));
   final paymentCategories = <(String, Category?)>[];
 
+  /// Notes set (F5), in order: (txn id, note).
+  final notes = <(String, String?)>[];
+
+  @override
+  Future<void> setPaymentNote(String txnId, String? note) async => notes.add((txnId, note));
+
   final labelled = <(String?, String)>[];
   final unlabelled = <String?>[];
 
@@ -360,7 +366,8 @@ void main() {
       source: TxnSource.manual,
       verified: false,
       account: 'Cash',
-      entry: const TxnEntry(id: 'manual:1', payee: 'Chai stall', accountId: 'acct:cash', note: 'Two teas'),
+      entry: const TxnEntry(id: 'manual:1', payee: 'Chai stall', accountId: 'acct:cash'),
+      note: 'Two teas',
     );
     await t.pumpWidget(
       MaterialApp(

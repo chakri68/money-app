@@ -329,6 +329,7 @@ class _TransactionsPageState extends State<TransactionsPage> with WidgetsBinding
         ),
       if (f.split) chip('activity-split', 'Split', f.copyWith(split: false)),
       if (f.labelled) chip('activity-labelled', 'Labelled', f.copyWith(labelled: false)),
+      if (f.hasNote) chip('activity-note', 'Has note', f.copyWith(hasNote: false)),
       if (f.unusual) chip('activity-unusual', 'Unusual', f.copyWith(unusual: false)),
       if (f.unverified) chip('activity-unverified', 'Not verified yet', f.copyWith(unverified: false)),
       if (f.readByAi) chip('activity-ai', 'Read by AI', f.copyWith(readByAi: false)),
@@ -441,7 +442,7 @@ class _TransactionsPageState extends State<TransactionsPage> with WidgetsBinding
                 onChanged: (v) => setState(() => _query = v),
                 decoration: InputDecoration(
                   prefixIcon: Icon(Icons.search, color: c.muted),
-                  hintText: 'Search payees, categories',
+                  hintText: 'Search payees, categories, notes',
                   // A rounded field on card, no outline (the mockup).
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(Radii.tile),

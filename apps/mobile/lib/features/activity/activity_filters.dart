@@ -110,6 +110,7 @@ final class ActivityFilters {
     this.dates,
     this.split = false,
     this.labelled = false,
+    this.hasNote = false,
     this.unusual = false,
     this.unverified = false,
     this.readByAi = false,
@@ -155,6 +156,9 @@ final class ActivityFilters {
   /// Named with a quick label (T20/T21).
   final bool labelled;
 
+  /// The owner wrote a note on it (F5).
+  final bool hasNote;
+
   /// It looked unusual (T17: an unusual mark the owner has not said is
   /// fine).
   final bool unusual;
@@ -178,6 +182,7 @@ final class ActivityFilters {
     dates != null,
     split,
     labelled,
+    hasNote,
     unusual,
     unverified,
     readByAi,
@@ -204,6 +209,7 @@ final class ActivityFilters {
     }
     if (split && t.splitWith.isEmpty) return false;
     if (labelled && t.label == null) return false;
+    if (hasNote && t.note == null) return false;
     if (unusual && t.unusual == null) return false;
     if (unverified && !isUnverified(t)) return false;
     if (readByAi && t.source != TxnSource.ai) return false;
@@ -238,11 +244,12 @@ final class ActivityFilters {
     return n;
   }
 
-  /// The search: the name shown, its category, and the payee as the message
-  /// wrote it (a UPI id or bank name) and the suggested name. [q] is
-  /// trimmed and lower case; empty matches everything.
+  /// The search: the name shown, its category, the payee as the message
+  /// wrote it (a UPI id or bank name), the suggested name and the owner's
+  /// note (F5). [q] is trimmed and lower case; empty matches everything.
   static bool searchMatches(Txn t, String q) =>
-      q.isEmpty || [t.title, t.category.label, ?t.payee, ?t.merchant].any((s) => s.toLowerCase().contains(q));
+      q.isEmpty ||
+      [t.title, t.category.label, ?t.payee, ?t.merchant, ?t.note].any((s) => s.toLowerCase().contains(q));
 
   ActivityFilters copyWith({
     Direction? direction,
@@ -252,6 +259,7 @@ final class ActivityFilters {
     DateRangeFilter? Function()? dates,
     bool? split,
     bool? labelled,
+    bool? hasNote,
     bool? unusual,
     bool? unverified,
     bool? readByAi,
@@ -263,6 +271,7 @@ final class ActivityFilters {
     dates: dates == null ? this.dates : dates(),
     split: split ?? this.split,
     labelled: labelled ?? this.labelled,
+    hasNote: hasNote ?? this.hasNote,
     unusual: unusual ?? this.unusual,
     unverified: unverified ?? this.unverified,
     readByAi: readByAi ?? this.readByAi,
@@ -280,6 +289,7 @@ final class ActivityFilters {
       other.dates == dates &&
       other.split == split &&
       other.labelled == labelled &&
+      other.hasNote == hasNote &&
       other.unusual == unusual &&
       other.unverified == unverified &&
       other.readByAi == readByAi;
@@ -293,6 +303,7 @@ final class ActivityFilters {
     dates,
     split,
     labelled,
+    hasNote,
     unusual,
     unverified,
     readByAi,

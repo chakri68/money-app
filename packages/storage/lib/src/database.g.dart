@@ -11743,6 +11743,268 @@ class OwnMovesCompanion extends UpdateCompanion<OwnMoveRow> {
   }
 }
 
+class $PaymentNotesTable extends PaymentNotes
+    with TableInfo<$PaymentNotesTable, PaymentNoteRow> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $PaymentNotesTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _txnIdMeta = const VerificationMeta('txnId');
+  @override
+  late final GeneratedColumn<String> txnId = GeneratedColumn<String>(
+    'txn_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _noteMeta = const VerificationMeta('note');
+  @override
+  late final GeneratedColumn<String> note = GeneratedColumn<String>(
+    'note',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _updatedAtMeta = const VerificationMeta(
+    'updatedAt',
+  );
+  @override
+  late final GeneratedColumn<int> updatedAt = GeneratedColumn<int>(
+    'updated_at',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [txnId, note, updatedAt];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'payment_notes';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<PaymentNoteRow> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('txn_id')) {
+      context.handle(
+        _txnIdMeta,
+        txnId.isAcceptableOrUnknown(data['txn_id']!, _txnIdMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_txnIdMeta);
+    }
+    if (data.containsKey('note')) {
+      context.handle(
+        _noteMeta,
+        note.isAcceptableOrUnknown(data['note']!, _noteMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_noteMeta);
+    }
+    if (data.containsKey('updated_at')) {
+      context.handle(
+        _updatedAtMeta,
+        updatedAt.isAcceptableOrUnknown(data['updated_at']!, _updatedAtMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_updatedAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {txnId};
+  @override
+  PaymentNoteRow map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return PaymentNoteRow(
+      txnId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}txn_id'],
+      )!,
+      note: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}note'],
+      )!,
+      updatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}updated_at'],
+      )!,
+    );
+  }
+
+  @override
+  $PaymentNotesTable createAlias(String alias) {
+    return $PaymentNotesTable(attachedDatabase, alias);
+  }
+}
+
+class PaymentNoteRow extends DataClass implements Insertable<PaymentNoteRow> {
+  final String txnId;
+  final String note;
+  final int updatedAt;
+  const PaymentNoteRow({
+    required this.txnId,
+    required this.note,
+    required this.updatedAt,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['txn_id'] = Variable<String>(txnId);
+    map['note'] = Variable<String>(note);
+    map['updated_at'] = Variable<int>(updatedAt);
+    return map;
+  }
+
+  PaymentNotesCompanion toCompanion(bool nullToAbsent) {
+    return PaymentNotesCompanion(
+      txnId: Value(txnId),
+      note: Value(note),
+      updatedAt: Value(updatedAt),
+    );
+  }
+
+  factory PaymentNoteRow.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return PaymentNoteRow(
+      txnId: serializer.fromJson<String>(json['txnId']),
+      note: serializer.fromJson<String>(json['note']),
+      updatedAt: serializer.fromJson<int>(json['updatedAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'txnId': serializer.toJson<String>(txnId),
+      'note': serializer.toJson<String>(note),
+      'updatedAt': serializer.toJson<int>(updatedAt),
+    };
+  }
+
+  PaymentNoteRow copyWith({String? txnId, String? note, int? updatedAt}) =>
+      PaymentNoteRow(
+        txnId: txnId ?? this.txnId,
+        note: note ?? this.note,
+        updatedAt: updatedAt ?? this.updatedAt,
+      );
+  PaymentNoteRow copyWithCompanion(PaymentNotesCompanion data) {
+    return PaymentNoteRow(
+      txnId: data.txnId.present ? data.txnId.value : this.txnId,
+      note: data.note.present ? data.note.value : this.note,
+      updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PaymentNoteRow(')
+          ..write('txnId: $txnId, ')
+          ..write('note: $note, ')
+          ..write('updatedAt: $updatedAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(txnId, note, updatedAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is PaymentNoteRow &&
+          other.txnId == this.txnId &&
+          other.note == this.note &&
+          other.updatedAt == this.updatedAt);
+}
+
+class PaymentNotesCompanion extends UpdateCompanion<PaymentNoteRow> {
+  final Value<String> txnId;
+  final Value<String> note;
+  final Value<int> updatedAt;
+  final Value<int> rowid;
+  const PaymentNotesCompanion({
+    this.txnId = const Value.absent(),
+    this.note = const Value.absent(),
+    this.updatedAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  PaymentNotesCompanion.insert({
+    required String txnId,
+    required String note,
+    required int updatedAt,
+    this.rowid = const Value.absent(),
+  }) : txnId = Value(txnId),
+       note = Value(note),
+       updatedAt = Value(updatedAt);
+  static Insertable<PaymentNoteRow> custom({
+    Expression<String>? txnId,
+    Expression<String>? note,
+    Expression<int>? updatedAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (txnId != null) 'txn_id': txnId,
+      if (note != null) 'note': note,
+      if (updatedAt != null) 'updated_at': updatedAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  PaymentNotesCompanion copyWith({
+    Value<String>? txnId,
+    Value<String>? note,
+    Value<int>? updatedAt,
+    Value<int>? rowid,
+  }) {
+    return PaymentNotesCompanion(
+      txnId: txnId ?? this.txnId,
+      note: note ?? this.note,
+      updatedAt: updatedAt ?? this.updatedAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (txnId.present) {
+      map['txn_id'] = Variable<String>(txnId.value);
+    }
+    if (note.present) {
+      map['note'] = Variable<String>(note.value);
+    }
+    if (updatedAt.present) {
+      map['updated_at'] = Variable<int>(updatedAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('PaymentNotesCompanion(')
+          ..write('txnId: $txnId, ')
+          ..write('note: $note, ')
+          ..write('updatedAt: $updatedAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$LedgerDatabase extends GeneratedDatabase {
   _$LedgerDatabase(QueryExecutor e) : super(e);
   $LedgerDatabaseManager get managers => $LedgerDatabaseManager(this);
@@ -11779,6 +12041,7 @@ abstract class _$LedgerDatabase extends GeneratedDatabase {
       $StatementRowImportsTable(this);
   late final $AccountLinksTable accountLinks = $AccountLinksTable(this);
   late final $OwnMovesTable ownMoves = $OwnMovesTable(this);
+  late final $PaymentNotesTable paymentNotes = $PaymentNotesTable(this);
   late final Index observationsTxn = Index(
     'observations_txn',
     'CREATE INDEX observations_txn ON observations (txn_id)',
@@ -11869,6 +12132,7 @@ abstract class _$LedgerDatabase extends GeneratedDatabase {
     statementRowImports,
     accountLinks,
     ownMoves,
+    paymentNotes,
     observationsTxn,
     observationsReview,
     evidenceMessage,
@@ -18185,6 +18449,181 @@ typedef $$OwnMovesTableProcessedTableManager =
       OwnMoveRow,
       PrefetchHooks Function()
     >;
+typedef $$PaymentNotesTableCreateCompanionBuilder =
+    PaymentNotesCompanion Function({
+      required String txnId,
+      required String note,
+      required int updatedAt,
+      Value<int> rowid,
+    });
+typedef $$PaymentNotesTableUpdateCompanionBuilder =
+    PaymentNotesCompanion Function({
+      Value<String> txnId,
+      Value<String> note,
+      Value<int> updatedAt,
+      Value<int> rowid,
+    });
+
+class $$PaymentNotesTableFilterComposer
+    extends Composer<_$LedgerDatabase, $PaymentNotesTable> {
+  $$PaymentNotesTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get txnId => $composableBuilder(
+    column: $table.txnId,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get note => $composableBuilder(
+    column: $table.note,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$PaymentNotesTableOrderingComposer
+    extends Composer<_$LedgerDatabase, $PaymentNotesTable> {
+  $$PaymentNotesTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get txnId => $composableBuilder(
+    column: $table.txnId,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get note => $composableBuilder(
+    column: $table.note,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get updatedAt => $composableBuilder(
+    column: $table.updatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$PaymentNotesTableAnnotationComposer
+    extends Composer<_$LedgerDatabase, $PaymentNotesTable> {
+  $$PaymentNotesTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get txnId =>
+      $composableBuilder(column: $table.txnId, builder: (column) => column);
+
+  GeneratedColumn<String> get note =>
+      $composableBuilder(column: $table.note, builder: (column) => column);
+
+  GeneratedColumn<int> get updatedAt =>
+      $composableBuilder(column: $table.updatedAt, builder: (column) => column);
+}
+
+class $$PaymentNotesTableTableManager
+    extends
+        RootTableManager<
+          _$LedgerDatabase,
+          $PaymentNotesTable,
+          PaymentNoteRow,
+          $$PaymentNotesTableFilterComposer,
+          $$PaymentNotesTableOrderingComposer,
+          $$PaymentNotesTableAnnotationComposer,
+          $$PaymentNotesTableCreateCompanionBuilder,
+          $$PaymentNotesTableUpdateCompanionBuilder,
+          (
+            PaymentNoteRow,
+            BaseReferences<
+              _$LedgerDatabase,
+              $PaymentNotesTable,
+              PaymentNoteRow
+            >,
+          ),
+          PaymentNoteRow,
+          PrefetchHooks Function()
+        > {
+  $$PaymentNotesTableTableManager(_$LedgerDatabase db, $PaymentNotesTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$PaymentNotesTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$PaymentNotesTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$PaymentNotesTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> txnId = const Value.absent(),
+                Value<String> note = const Value.absent(),
+                Value<int> updatedAt = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => PaymentNotesCompanion(
+                txnId: txnId,
+                note: note,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String txnId,
+                required String note,
+                required int updatedAt,
+                Value<int> rowid = const Value.absent(),
+              }) => PaymentNotesCompanion.insert(
+                txnId: txnId,
+                note: note,
+                updatedAt: updatedAt,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$PaymentNotesTable, PaymentNoteRow>(table),
+                  BaseReferences<
+                    _$LedgerDatabase,
+                    $PaymentNotesTable,
+                    PaymentNoteRow
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$PaymentNotesTableProcessedTableManager =
+    ProcessedTableManager<
+      _$LedgerDatabase,
+      $PaymentNotesTable,
+      PaymentNoteRow,
+      $$PaymentNotesTableFilterComposer,
+      $$PaymentNotesTableOrderingComposer,
+      $$PaymentNotesTableAnnotationComposer,
+      $$PaymentNotesTableCreateCompanionBuilder,
+      $$PaymentNotesTableUpdateCompanionBuilder,
+      (
+        PaymentNoteRow,
+        BaseReferences<_$LedgerDatabase, $PaymentNotesTable, PaymentNoteRow>,
+      ),
+      PaymentNoteRow,
+      PrefetchHooks Function()
+    >;
 
 class $LedgerDatabaseManager {
   final _$LedgerDatabase _db;
@@ -18238,4 +18677,6 @@ class $LedgerDatabaseManager {
       $$AccountLinksTableTableManager(_db, _db.accountLinks);
   $$OwnMovesTableTableManager get ownMoves =>
       $$OwnMovesTableTableManager(_db, _db.ownMoves);
+  $$PaymentNotesTableTableManager get paymentNotes =>
+      $$PaymentNotesTableTableManager(_db, _db.paymentNotes);
 }

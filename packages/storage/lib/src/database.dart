@@ -587,9 +587,29 @@ class OwnMoves extends Table {
   Set<Column> get primaryKey => {debitTxnId, creditTxnId};
 }
 
+/// The owner's note on a payment (F5, schema 12): one plain text per
+/// transaction id, hanging off the id like a split or a receipt, and
+/// following the payment when it is re-posted under a new id (a hand
+/// entry's new transaction, "Not a payment" then Undo, a re-read, a
+/// statement re-post: `_carryOver`, `_followMessage`). A hand entry's note
+/// lives here too once the entry is a payment (`manual_entries.note` only
+/// holds one waiting for its payment, e.g. an entry on Review).
+@DataClassName('PaymentNoteRow')
+class PaymentNotes extends Table {
+  @override
+  String get tableName => 'payment_notes';
+
+  TextColumn get txnId => text()();
+  TextColumn get note => text()();
+  IntColumn get updatedAt => integer()();
+
+  @override
+  Set<Column> get primaryKey => {txnId};
+}
+
 /// The ledger's schema version ([LedgerDatabase.schemaVersion]); a backup of
 /// a later one is refused (T16).
-const ledgerSchemaVersion = 11;
+const ledgerSchemaVersion = 12;
 
 @DriftDatabase(
   tables: [
@@ -618,6 +638,7 @@ const ledgerSchemaVersion = 11;
     StatementRowImports,
     AccountLinks,
     OwnMoves,
+    PaymentNotes,
   ],
 )
 class LedgerDatabase extends _$LedgerDatabase {
@@ -639,6 +660,8 @@ class LedgerDatabase extends _$LedgerDatabase {
   /// `account_links`: statement import (F4); indexes `observations_txn` and
   /// `observations_review` (partial: reviews by amount and time); and
   /// `own_moves`: the owner's word on moves between their accounts (F4h).
+  /// 12: `payment_notes`: the owner's note on any payment (F5); hand
+  /// entries' notes moved in ([moveEntryNotes]).
   @override
   int get schemaVersion => ledgerSchemaVersion;
 
@@ -722,6 +745,10 @@ class LedgerDatabase extends _$LedgerDatabase {
         await m.createIndex(_ifNotExists(schema.observationsReview));
         await m.create(schema.ownMoves);
       },
+      from11To12: (m, schema) async {
+        await m.create(schema.paymentNotes);
+        await moveEntryNotes(m.database);
+      },
     ),
   );
 }
@@ -746,6 +773,27 @@ Future<void> movePayeeChoices(DatabaseConnectionUser db) async {
   const legacy = " AND substr(key, 1, 12) <> 'payee:debit:' AND substr(key, 1, 13) <> 'payee:credit:'";
   await copy('debit', 'payee:', where: legacy);
   await copy('credit', 'payee:', where: legacy);
+}
+
+/// Schema 12: a hand entry's note becomes its payment's note
+/// (`payment_notes`, one note concept on a payment, F5). Only entries
+/// linked to a transaction move; the note is copied (`INSERT OR IGNORE`,
+/// never over a note already there) and then cleared on the entry only
+/// where the payment's note is that same text, so the note is moved, never
+/// lost: running it again (an upgrade cut short, a second engine at the
+/// same moment) changes nothing. An entry not linked to a payment keeps its
+/// note until it is one (`_followEntry`).
+Future<void> moveEntryNotes(DatabaseConnectionUser db) async {
+  await db.customStatement(
+    'INSERT OR IGNORE INTO payment_notes (txn_id, note, updated_at) '
+    'SELECT txn_id, note, updated_at FROM manual_entries '
+    "WHERE txn_id IS NOT NULL AND note IS NOT NULL AND trim(note) <> '' "
+    'ORDER BY updated_at DESC, id DESC',
+  );
+  await db.customStatement(
+    'UPDATE manual_entries SET note = NULL WHERE txn_id IS NOT NULL AND note IS NOT NULL '
+    'AND (trim(note) = \'\' OR note = (SELECT p.note FROM payment_notes p WHERE p.txn_id = manual_entries.txn_id))',
+  );
 }
 
 /// Schema 8: a share settled before part payments existed was paid in

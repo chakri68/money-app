@@ -31,7 +31,10 @@ final class ManualInput {
   /// A known account's id, `cashAccountId`, or null (not said).
   final String? accountId;
 
-  /// Blank is none.
+  /// The payment's note (F5): blank is none. Kept as the note of the
+  /// entry's payment (`payment_notes`); an edit replaces that note (blank
+  /// clears it). While the entry has no payment (on Review) it waits on the
+  /// entry ([ManualEntry.note]). At most `paymentNoteMaxLength` characters.
   final String? note;
 
   /// A category the user picked (`Category.name`), remembered in the same
@@ -63,6 +66,10 @@ final class ManualEntry {
   final DateTime occurredAt;
   final String? payee;
   final String? accountId;
+
+  /// A note waiting for the entry's payment (given while it had none):
+  /// once the entry is a payment its note is the payment's
+  /// (`LedgerStore.paymentNote`), and this is null.
   final String? note;
 
   /// The transaction it was last linked to (kept after a delete).

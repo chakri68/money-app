@@ -93,6 +93,7 @@ class Txn {
     this.labelOptions = const [],
     bool? modelRead,
     this.upi = false,
+    this.note,
   }) : modelRead = modelRead ?? source == TxnSource.ai;
 
   /// The ledger's transaction id (null in sample data).
@@ -202,6 +203,11 @@ class Txn {
   /// names no UPI id. See `isUpiPayment`.
   final bool upi;
 
+  /// The owner's note on it (F5): plain text, at most [maxNoteLength]
+  /// characters; null: none. One note per payment, a hand entry's too.
+  /// Owner content: shown as is (like a payee's name), never logged.
+  final String? note;
+
   /// The quick labels its sheet offers, most used first (T20): a person-like
   /// UPI payment, or a spend left as Other (T21), not labelled yet
   /// (`labelOffered`); empty: none offered.
@@ -234,6 +240,7 @@ class Txn {
     label: l,
     modelRead: modelRead,
     upi: upi,
+    note: note,
   );
 
   /// This transaction split as [split] (null: not split).
@@ -250,6 +257,7 @@ class Txn {
     List<QuickLabel>? labelOptions,
     bool? transfer,
     TxnMove? Function()? move,
+    String? Function()? note,
   }) => Txn(
     id: id,
     at: at,
@@ -280,6 +288,7 @@ class Txn {
     labelOptions: labelOptions ?? this.labelOptions,
     modelRead: modelRead,
     upi: upi,
+    note: note == null ? this.note : note(),
   );
 
   /// The split as the Splits tab lists it (null when not split or without
@@ -318,9 +327,14 @@ final class TxnLabel {
   String toString() => 'TxnLabel(${remembered ? 'remembered' : 'payment'})';
 }
 
+/// The longest note a payment keeps (F5), in characters (code points, so
+/// an emoji counts once); the ledger refuses a longer one.
+const maxNoteLength = 500;
+
 /// A payment the user entered by hand, as its sheet shows and edits it.
+/// Its note is the payment's ([Txn.note], F5): one note per payment.
 class TxnEntry {
-  const TxnEntry({required this.id, this.payee, this.accountId, this.note});
+  const TxnEntry({required this.id, this.payee, this.accountId});
 
   /// The ledger's message id of the entry (`manual:<id>`).
   final String id;
@@ -330,7 +344,6 @@ class TxnEntry {
 
   /// An [AccountChoice.id], or null when not said.
   final String? accountId;
-  final String? note;
 }
 
 /// An account a payment entered by hand can name: cash, or one the ledger

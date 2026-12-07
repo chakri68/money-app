@@ -9,6 +9,7 @@ import '../../app/snapshot.dart';
 import '../../app/shell.dart' show keepOnLink;
 import '../../app/surfaces.dart';
 import '../../app/theme.dart';
+import '../activity/note_sheet.dart' show NoteLengthFormatter;
 import '../activity/txn_row.dart' show CategoryBadge, hhmm;
 import '../overview/overview_page.dart' show shortDate;
 
@@ -154,7 +155,7 @@ class _EntrySheetState extends State<EntrySheet> {
   late TypedAmount _typed = _old == null ? const TypedAmount() : TypedAmount.of(_old.amountMinor);
   late bool _credit = _old?.credit ?? widget.credit;
   late final _payee = TextEditingController(text: _old != null ? (_old.entry?.payee ?? '') : (widget.payee ?? ''));
-  late final _note = TextEditingController(text: _old?.entry?.note ?? '');
+  late final _note = TextEditingController(text: _old?.note ?? '');
   final _payeeFocus = FocusNode();
   final _noteFocus = FocusNode();
   late DateTime _at = _old?.at ?? (widget.now ?? DateTime.now)();
@@ -464,6 +465,8 @@ class _EntrySheetState extends State<EntrySheet> {
                   textCapitalization: TextCapitalization.sentences,
                   textInputAction: TextInputAction.done,
                   onSubmitted: (_) => _noteFocus.unfocus(),
+                  // The payment's note (F5): the same note its sheet edits.
+                  inputFormatters: const [NoteLengthFormatter()],
                   decoration: InputDecoration(
                     hintText: 'Note (optional)',
                     prefixIcon: Icon(Icons.notes, color: c.muted),

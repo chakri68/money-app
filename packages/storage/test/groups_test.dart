@@ -17,8 +17,15 @@ import 'splits_test.dart' show post;
 const v8Splits =
     'SELECT id, txn_id, total_minor, direction, method, your_minor, your_weight, created_at, updated_at FROM splits';
 
+/// Takes a current ledger file back to schema 11 (before payment notes,
+/// F5). Notes on payments are dropped (a v11 file has none).
+void undoSchema12(Database raw) {
+  raw.execute('DROP TABLE IF EXISTS payment_notes');
+}
+
 /// Takes a current ledger file back to schema 10 (before statements, F4d).
 void undoSchema11(Database raw) {
+  undoSchema12(raw);
   raw.execute('DROP INDEX IF EXISTS observations_review');
   raw.execute('DROP INDEX IF EXISTS observations_txn');
   raw.execute('DROP TABLE IF EXISTS own_moves');

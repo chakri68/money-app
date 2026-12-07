@@ -97,6 +97,8 @@ Future<MoneySnapshot> snapshotFromLedger(
   // Categories chosen for one payment (no payee), and payee memory for the
   // payees of the payments listed.
   final choices = await ledger.categoryChoices();
+  // The owner's notes on payments (F5), one read.
+  final notes = await ledger.paymentNotes();
   final payeeChoices = await payeeChoicesOf(ledger, [for (final p in posted) ?payeeRefOf(p)]);
   // Quick labels (T20): a payment's own label, else the name remembered for
   // the UPI id it was paid to (payee memory keyed by that id); a labelled
@@ -199,9 +201,8 @@ Future<MoneySnapshot> snapshotFromLedger(
         amountMinor: t.amountMinor,
         paidAt: at,
       ),
-      entry: entry == null
-          ? null
-          : TxnEntry(id: entry.messageId, payee: entry.payee, accountId: entry.accountId, note: entry.note),
+      entry: entry == null ? null : TxnEntry(id: entry.messageId, payee: entry.payee, accountId: entry.accountId),
+      note: notes[t.id],
     );
     txns.add(label == null ? txn : txn.labelledAs(label));
   }
@@ -1819,6 +1820,14 @@ class LedgerMoneySource extends ChangeNotifier
   }
 
   PaymentLabels get _labels => PaymentLabels(CaptureKeyValueStore(api));
+
+  // Notes (F5): the owner's text on one payment; no figure changes.
+
+  @override
+  Future<void> setPaymentNote(String txnId, String? note) async {
+    await _read((store) => store.setPaymentNote(txnId, note));
+    changed();
+  }
 
   // Payee memory (PayeeActions): one small write each, then the screens reload.
 

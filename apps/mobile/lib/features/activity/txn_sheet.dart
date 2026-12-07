@@ -2,6 +2,7 @@ import '../../app/statements.dart' show activeStatements;
 import '../statements/txn_statement_actions.dart';
 import '../../app/own_moves.dart' show activeMoves;
 import 'move_actions.dart';
+import 'note_sheet.dart';
 import 'dart:ui' show ImageFilter;
 
 import 'package:material_ui/material_ui.dart';
@@ -160,6 +161,9 @@ class _TxnSheetState extends State<TxnSheet> {
   late TxnLabel? _label = widget.txn.label;
   Undo? _labelUndo;
 
+  /// Its note (F5) as shown: changed here, before the screens reload.
+  late String? _note = widget.txn.note;
+
   /// The name shown: the label's, else the payee's.
   String get _title => switch (_label) {
     final l? => l.name,
@@ -243,6 +247,51 @@ class _TxnSheetState extends State<TxnSheet> {
               await undo();
             } on Object catch (e) {
               debugPrint('Category undo failed: ${e.runtimeType}');
+            }
+          },
+        ),
+      ),
+    );
+  }
+
+  /// A note can be written here: the payment has an id and the sheet can
+  /// save (F5).
+  bool get _canNote => widget.entries != null && widget.txn.id != null;
+
+  /// Adds, changes or removes the payment's note (F5). Removing it offers
+  /// Undo. Nothing of the note is logged.
+  Future<void> _editNote(BuildContext context) async {
+    final (entries, id) = (widget.entries, widget.txn.id);
+    if (entries == null || id == null) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final before = _note;
+    final picked = await showNoteSheet(context, note: before);
+    if (picked == null || !mounted) return;
+    final (note,) = picked;
+    if (note == before) return;
+    try {
+      await entries.setPaymentNote(id, note);
+    } on Object catch (e) {
+      debugPrint('Note not saved: ${e.runtimeType}');
+      messenger?.showSnackBar(const SnackBar(content: Text("Couldn't save the note. Try again.")));
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _note = note);
+    if (note != null) return;
+    messenger?.showSnackBar(
+      SnackBar(
+        content: const Text('Note removed.'),
+        persist: false,
+        duration: const Duration(seconds: 6),
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () async {
+            try {
+              await entries.setPaymentNote(id, before);
+              if (mounted) setState(() => _note = before);
+            } on Object catch (e) {
+              debugPrint('Note undo failed: ${e.runtimeType}');
             }
           },
         ),
@@ -624,7 +673,23 @@ class _TxnSheetState extends State<TxnSheet> {
                   detail: _chosen ? 'Your choice' : null,
                   onTap: _remember == null ? null : () => _changeCategory(context),
                 ),
-                if (txn.entry?.note case final note?) DetailRow(icon: Icons.notes, label: 'Note', value: note),
+                // The owner's note (F5), on any payment: tap to add or edit.
+                if (_note case final note?)
+                  DetailRow(
+                    key: const ValueKey('txn-note'),
+                    icon: Icons.notes,
+                    label: 'Note',
+                    value: note,
+                    onTap: _canNote ? () => _editNote(context) : null,
+                  )
+                else if (_canNote)
+                  DetailRow(
+                    key: const ValueKey('txn-note-add'),
+                    icon: Icons.note_add_outlined,
+                    label: 'Note',
+                    value: Text('Add note', style: TextStyle(color: c.accent)),
+                    onTap: () => _editNote(context),
+                  ),
                 // A friend's payment that settled their split (T13).
                 if (txn.payback case final p?)
                   DetailRow(
@@ -1048,7 +1113,8 @@ class MessageTile extends StatelessWidget {
     final hidden = PrivacyMode.of(context)?.value ?? false;
     Widget text = body == null
         ? Text(
-            m.kind == MessageKind.manual ? 'No note.' : 'The message text is no longer stored.',
+            // A hand entry's note is the payment's (F5), shown above.
+            m.kind == MessageKind.manual ? 'Entered in the app.' : 'The message text is no longer stored.',
             style: t.bodySmall?.copyWith(color: c.muted, fontStyle: FontStyle.italic),
           )
         : SelectableText(body, style: t.bodyMedium?.copyWith(height: 1.4));

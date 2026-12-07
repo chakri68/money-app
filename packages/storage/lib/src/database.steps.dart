@@ -4357,6 +4357,550 @@ i1.GeneratedColumn<int> _column_108(String aliasedName) =>
       type: i1.DriftSqlType.int,
       $customConstraints: 'NOT NULL CHECK (paired IN (0, 1))',
     );
+
+final class Schema12 extends i0.VersionedSchema {
+  Schema12({required super.database}) : super(version: 12);
+  @override
+  late final List<i1.DatabaseSchemaEntity> entities = [
+    observations,
+    accounts,
+    txns,
+    evidence,
+    upcoming,
+    userDecisions,
+    people,
+    splits,
+    splitShares,
+    manualEntries,
+    categoryChoices,
+    payeeProfiles,
+    payeeRawKeys,
+    personVpas,
+    personVpaRefusals,
+    splitGroups,
+    groupMembers,
+    blobFiles,
+    attachments,
+    statementFormats,
+    statementImports,
+    statementRows,
+    statementRowImports,
+    accountLinks,
+    ownMoves,
+    paymentNotes,
+    observationsTxn,
+    observationsReview,
+    evidenceMessage,
+    evidenceTxn,
+    evidenceReference,
+    evidenceTime,
+    peoplePhone,
+    splitsGroup,
+    splitSharesPerson,
+    personVpasPerson,
+    groupMembersPerson,
+    attachmentsBlob,
+    statementFormatsShape,
+    statementRowsAccountDay,
+    statementRowImportsImport,
+  ];
+  late final Shape0 observations = Shape0(
+    source: i0.VersionedTable(
+      entityName: 'observations',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(message_id)'],
+      columns: [
+        _column_0,
+        _column_1,
+        _column_2,
+        _column_3,
+        _column_4,
+        _column_5,
+        _column_6,
+        _column_7,
+        _column_8,
+        _column_9,
+        _column_10,
+        _column_11,
+        _column_12,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape1 accounts = Shape1(
+    source: i0.VersionedTable(
+      entityName: 'accounts',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(id)'],
+      columns: [_column_13, _column_14, _column_15, _column_16],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape2 txns = Shape2(
+    source: i0.VersionedTable(
+      entityName: 'txns',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(n)'],
+      columns: [
+        _column_17,
+        _column_18,
+        _column_19,
+        _column_20,
+        _column_21,
+        _column_22,
+        _column_23,
+        _column_24,
+        _column_7,
+        _column_25,
+        _column_26,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape3 evidence = Shape3(
+    source: i0.VersionedTable(
+      entityName: 'evidence',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: [],
+      columns: [
+        _column_27,
+        _column_0,
+        _column_28,
+        _column_29,
+        _column_1,
+        _column_30,
+        _column_31,
+        _column_32,
+        _column_5,
+        _column_33,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape4 upcoming = Shape4(
+    source: i0.VersionedTable(
+      entityName: 'upcoming',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(message_id)'],
+      columns: [_column_0, _column_19, _column_5, _column_24, _column_14],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape5 userDecisions = Shape5(
+    source: i0.VersionedTable(
+      entityName: 'user_decisions',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(message_id)'],
+      columns: [_column_0, _column_8, _column_9, _column_34],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape13 people = Shape13(
+    source: i0.VersionedTable(
+      entityName: 'people',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: [],
+      columns: [_column_27, _column_35, _column_36, _column_37, _column_62],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape17 splits = Shape17(
+    source: i0.VersionedTable(
+      entityName: 'splits',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: [],
+      columns: [
+        _column_27,
+        _column_38,
+        _column_39,
+        _column_21,
+        _column_40,
+        _column_41,
+        _column_42,
+        _column_37,
+        _column_12,
+        _column_66,
+        _column_67,
+        _column_68,
+        _column_69,
+        _column_5,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape16 splitShares = Shape16(
+    source: i0.VersionedTable(
+      entityName: 'split_shares',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(split_id, person_id)'],
+      columns: [
+        _column_43,
+        _column_44,
+        _column_45,
+        _column_19,
+        _column_46,
+        _column_47,
+        _column_65,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape9 manualEntries = Shape9(
+    source: i0.VersionedTable(
+      entityName: 'manual_entries',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: [],
+      columns: [
+        _column_27,
+        _column_19,
+        _column_21,
+        _column_48,
+        _column_22,
+        _column_23,
+        _column_49,
+        _column_9,
+        _column_37,
+        _column_12,
+        _column_50,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape10 categoryChoices = Shape10(
+    source: i0.VersionedTable(
+      entityName: 'category_choices',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY("key")'],
+      columns: [_column_51, _column_52, _column_12],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape11 payeeProfiles = Shape11(
+    source: i0.VersionedTable(
+      entityName: 'payee_profiles',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(direction, payee_key)'],
+      columns: [
+        _column_21,
+        _column_53,
+        _column_54,
+        _column_55,
+        _column_56,
+        _column_57,
+        _column_58,
+        _column_59,
+        _column_37,
+        _column_12,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape12 payeeRawKeys = Shape12(
+    source: i0.VersionedTable(
+      entityName: 'payee_raw_keys',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(direction, payee_key, raw_key)'],
+      columns: [_column_21, _column_53, _column_60, _column_61],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape14 personVpas = Shape14(
+    source: i0.VersionedTable(
+      entityName: 'person_vpas',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(vpa)'],
+      columns: [_column_63, _column_44, _column_61],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape15 personVpaRefusals = Shape15(
+    source: i0.VersionedTable(
+      entityName: 'person_vpa_refusals',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(vpa, person_id)'],
+      columns: [_column_63, _column_44, _column_64],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape18 splitGroups = Shape18(
+    source: i0.VersionedTable(
+      entityName: 'split_groups',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: [],
+      columns: [
+        _column_27,
+        _column_35,
+        _column_70,
+        _column_71,
+        _column_72,
+        _column_37,
+        _column_12,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape19 groupMembers = Shape19(
+    source: i0.VersionedTable(
+      entityName: 'group_members',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(group_id, person_id)'],
+      columns: [_column_73, _column_44, _column_61],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape20 blobFiles = Shape20(
+    source: i0.VersionedTable(
+      entityName: 'blob_files',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(hash)'],
+      columns: [_column_74, _column_51, _column_75, _column_76, _column_37],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape21 attachments = Shape21(
+    source: i0.VersionedTable(
+      entityName: 'attachments',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(txn_id, blob_hash)'],
+      columns: [_column_29, _column_77, _column_45, _column_61, _column_31],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape22 statementFormats = Shape22(
+    source: i0.VersionedTable(
+      entityName: 'statement_formats',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: [],
+      columns: [
+        _column_27,
+        _column_78,
+        _column_35,
+        _column_79,
+        _column_80,
+        _column_81,
+        _column_82,
+        _column_83,
+        _column_37,
+        _column_12,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape23 statementImports = Shape23(
+    source: i0.VersionedTable(
+      entityName: 'statement_imports',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: [],
+      columns: [
+        _column_27,
+        _column_84,
+        _column_85,
+        _column_86,
+        _column_87,
+        _column_88,
+        _column_89,
+        _column_90,
+        _column_91,
+        _column_92,
+        _column_93,
+        _column_25,
+        _column_94,
+        _column_95,
+        _column_96,
+        _column_37,
+        _column_97,
+        _column_98,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape24 statementRows = Shape24(
+    source: i0.VersionedTable(
+      entityName: 'statement_rows',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(message_id)'],
+      columns: [
+        _column_0,
+        _column_85,
+        _column_99,
+        _column_19,
+        _column_21,
+        _column_100,
+        _column_101,
+        _column_102,
+        _column_7,
+      ],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape25 statementRowImports = Shape25(
+    source: i0.VersionedTable(
+      entityName: 'statement_row_imports',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(message_id, import_id)'],
+      columns: [_column_0, _column_103, _column_45, _column_104],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape26 accountLinks = Shape26(
+    source: i0.VersionedTable(
+      entityName: 'account_links',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(alias_account_id, account_id)'],
+      columns: [_column_105, _column_85, _column_37, _column_31],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape27 ownMoves = Shape27(
+    source: i0.VersionedTable(
+      entityName: 'own_moves',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(debit_txn_id, credit_txn_id)'],
+      columns: [_column_106, _column_107, _column_108, _column_34],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  late final Shape28 paymentNotes = Shape28(
+    source: i0.VersionedTable(
+      entityName: 'payment_notes',
+      withoutRowId: false,
+      isStrict: false,
+      tableConstraints: ['PRIMARY KEY(txn_id)'],
+      columns: [_column_29, _column_109, _column_12],
+      attachedDatabase: database,
+    ),
+    alias: null,
+  );
+  final i1.Index observationsTxn = i1.Index(
+    'observations_txn',
+    'CREATE INDEX observations_txn ON observations (txn_id)',
+  );
+  final i1.Index observationsReview = i1.Index(
+    'observations_review',
+    'CREATE INDEX observations_review ON observations (amount_minor, occurred_at) WHERE decision = \'review\'',
+  );
+  final i1.Index evidenceMessage = i1.Index(
+    'evidence_message',
+    'CREATE INDEX evidence_message ON evidence (message_id)',
+  );
+  final i1.Index evidenceTxn = i1.Index(
+    'evidence_txn',
+    'CREATE INDEX evidence_txn ON evidence (txn_id)',
+  );
+  final i1.Index evidenceReference = i1.Index(
+    'evidence_reference',
+    'CREATE INDEX evidence_reference ON evidence (reference_key)',
+  );
+  final i1.Index evidenceTime = i1.Index(
+    'evidence_time',
+    'CREATE INDEX evidence_time ON evidence (occurred_at)',
+  );
+  final i1.Index peoplePhone = i1.Index(
+    'people_phone',
+    'CREATE UNIQUE INDEX people_phone ON people (phone)',
+  );
+  final i1.Index splitsGroup = i1.Index(
+    'splits_group',
+    'CREATE INDEX splits_group ON splits (group_id)',
+  );
+  final i1.Index splitSharesPerson = i1.Index(
+    'split_shares_person',
+    'CREATE INDEX split_shares_person ON split_shares (person_id)',
+  );
+  final i1.Index personVpasPerson = i1.Index(
+    'person_vpas_person',
+    'CREATE INDEX person_vpas_person ON person_vpas (person_id)',
+  );
+  final i1.Index groupMembersPerson = i1.Index(
+    'group_members_person',
+    'CREATE INDEX group_members_person ON group_members (person_id)',
+  );
+  final i1.Index attachmentsBlob = i1.Index(
+    'attachments_blob',
+    'CREATE INDEX attachments_blob ON attachments (blob_hash)',
+  );
+  final i1.Index statementFormatsShape = i1.Index(
+    'statement_formats_shape',
+    'CREATE UNIQUE INDEX statement_formats_shape ON statement_formats (signature, institution_id, account_mask)',
+  );
+  final i1.Index statementRowsAccountDay = i1.Index(
+    'statement_rows_account_day',
+    'CREATE INDEX statement_rows_account_day ON statement_rows (account_id, day)',
+  );
+  final i1.Index statementRowImportsImport = i1.Index(
+    'statement_row_imports_import',
+    'CREATE INDEX statement_row_imports_import ON statement_row_imports (import_id, position)',
+  );
+}
+
+class Shape28 extends i0.VersionedTable {
+  Shape28({required super.source, required super.alias}) : super.aliased();
+  i1.GeneratedColumn<String> get txnId =>
+      columnsByName['txn_id']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<String> get note =>
+      columnsByName['note']! as i1.GeneratedColumn<String>;
+  i1.GeneratedColumn<int> get updatedAt =>
+      columnsByName['updated_at']! as i1.GeneratedColumn<int>;
+}
+
+i1.GeneratedColumn<String> _column_109(String aliasedName) =>
+    i1.GeneratedColumn<String>(
+      'note',
+      aliasedName,
+      false,
+      type: i1.DriftSqlType.string,
+      $customConstraints: 'NOT NULL',
+    );
 i0.MigrationStepWithVersion migrationSteps({
   required Future<void> Function(i1.Migrator m, Schema2 schema) from1To2,
   required Future<void> Function(i1.Migrator m, Schema3 schema) from2To3,
@@ -4368,6 +4912,7 @@ i0.MigrationStepWithVersion migrationSteps({
   required Future<void> Function(i1.Migrator m, Schema9 schema) from8To9,
   required Future<void> Function(i1.Migrator m, Schema10 schema) from9To10,
   required Future<void> Function(i1.Migrator m, Schema11 schema) from10To11,
+  required Future<void> Function(i1.Migrator m, Schema12 schema) from11To12,
 }) {
   return (currentVersion, database) async {
     switch (currentVersion) {
@@ -4421,6 +4966,11 @@ i0.MigrationStepWithVersion migrationSteps({
         final migrator = i1.Migrator(database, schema);
         await from10To11(migrator, schema);
         return 11;
+      case 11:
+        final schema = Schema12(database: database);
+        final migrator = i1.Migrator(database, schema);
+        await from11To12(migrator, schema);
+        return 12;
       default:
         throw ArgumentError.value('Unknown migration from $currentVersion');
     }
@@ -4438,6 +4988,7 @@ i1.OnUpgrade stepByStep({
   required Future<void> Function(i1.Migrator m, Schema9 schema) from8To9,
   required Future<void> Function(i1.Migrator m, Schema10 schema) from9To10,
   required Future<void> Function(i1.Migrator m, Schema11 schema) from10To11,
+  required Future<void> Function(i1.Migrator m, Schema12 schema) from11To12,
 }) => i0.VersionedSchema.stepByStepHelper(
   step: migrationSteps(
     from1To2: from1To2,
@@ -4450,5 +5001,6 @@ i1.OnUpgrade stepByStep({
     from8To9: from8To9,
     from9To10: from9To10,
     from10To11: from10To11,
+    from11To12: from11To12,
   ),
 );

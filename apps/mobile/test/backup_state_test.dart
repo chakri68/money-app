@@ -83,6 +83,13 @@ void main() {
       ], isEmpty);
     });
 
+    test('notes on payments (F5) are ledger rows, carried with the ledger: no key-value record holds one', () {
+      for (final f in Directory('lib').listSync(recursive: true).whereType<File>()) {
+        if (!f.path.endsWith('.dart')) continue;
+        expect(f.readAsStringSync(), isNot(matches(RegExp(r"'note:"))), reason: f.path);
+      }
+    });
+
     test('filter keeps only what goes in', () {
       expect(
         BackupScope.filter({

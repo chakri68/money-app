@@ -127,7 +127,7 @@ void main() {
       await expectWorks(s);
       expect((await s.split(txn))!.shares.single.amountMinor, 500);
       await s.close();
-      expect(version(), 11);
+      expect(version(), ledgerSchemaVersion);
       // Rows of the v10 tables from before the upgrade are all still there, unchanged.
       expect(dump().toSet().containsAll(before), isTrue);
       expect(schemaOf(path), await freshSchema());
@@ -146,7 +146,7 @@ void main() {
       final s = open(key: _key);
       await expectWorks(s);
       await s.close();
-      expect(version(key: _key), 11);
+      expect(version(key: _key), ledgerSchemaVersion);
       final check = openRaw(key: _key);
       expect(check.select('PRAGMA integrity_check').single.values.single, 'ok');
       check.close();
@@ -187,7 +187,7 @@ void main() {
       expect(await s.statementImports(), hasLength(1));
       await s.close();
       expect(all(), before);
-      expect(version(), 11);
+      expect(version(), ledgerSchemaVersion);
     });
 
     for (final encrypted in [false, true]) {
@@ -211,7 +211,7 @@ void main() {
           for (final x in stores) {
             await x.close();
           }
-          expect(version(key: encrypted ? _key : null), 11);
+          expect(version(key: encrypted ? _key : null), ledgerSchemaVersion);
           expect(dump(key: encrypted ? _key : null), before, reason: 'round $round');
           for (final f in dir.listSync()) {
             f.deleteSync(recursive: true);
@@ -236,7 +236,7 @@ void main() {
       await expectWorks(s);
       expect((await s.split(txn))!.shares.single.person.name, 'Asha');
       await s.close();
-      expect(version(), 11);
+      expect(version(), ledgerSchemaVersion);
       final after = openRaw();
       expect([for (final r in after.select("SELECT * FROM txns WHERE id = '$txn'"))'${r.values}'], before);
       after.close();
@@ -290,7 +290,7 @@ void main() {
       await s.addAccountLink((alias: 'acct:acme:1111', account: f.accountId));
       await s.close();
       final meta = write('${dir.path}/out.moneybackup');
-      expect(meta.schemaVersion, 11);
+      expect(meta.schemaVersion, ledgerSchemaVersion);
       for (final t in ['statement_formats', 'statement_imports', 'statement_rows', 'statement_row_imports', 'account_links', 'own_moves']) {
         expect(meta.hashes.containsKey(t), isTrue, reason: t);
       }
@@ -326,7 +326,7 @@ void main() {
       expect(await back.statementImports(), isEmpty);
       await expectWorks(back);
       await back.close();
-      expect(hashes('${dir.path}/restored.db', 'e2' * 32)['user_version'], '11');
+      expect(hashes('${dir.path}/restored.db', 'e2' * 32)['user_version'], '$ledgerSchemaVersion');
     });
   });
 }

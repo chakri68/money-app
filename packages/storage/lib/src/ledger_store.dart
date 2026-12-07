@@ -21,6 +21,7 @@ import 'people_records.dart';
 import 'split_records.dart';
 import 'statement_records.dart';
 
+part 'notes_store.dart';
 part 'own_moves_store.dart';
 part 'statement_store.dart';
 
@@ -1120,6 +1121,14 @@ final class LedgerStore {
     await _db.into(_db.observations).insertOnConflictUpdate(_observationRow(messageId, o, now, decision: 'pending'));
     final d = await _decideAndApply(messageId, o, now, (mem) => mem.record(messageId, o, reader: manualReader));
     final txnId = await _followEntry(entryId);
+    // An edit's note is the payment's note now (F5): it replaces it, or
+    // clears it when blank (the entry sheet shows and edits that note).
+    if (id != null && input != null && txnId != null) {
+      await _setNote(txnId, input.note);
+      await (_db.update(
+        _db.manualEntries,
+      )..where((m) => m.id.equals(entryId))).write(const ManualEntriesCompanion(note: Value(null)));
+    }
     // A payment deleted takes its attachments off with it (kept for the
     // grace period, so Undo brings them back); one a message still backs
     // keeps them.
@@ -1168,11 +1177,14 @@ final class LedgerStore {
         _db.manualEntries,
       )..where((m) => m.id.equals(entryId))).write(ManualEntriesCompanion(txnId: Value(txnId)));
     }
+    // A note given while the entry had no payment becomes its payment's (F5).
+    if (txnId != null) await _settleEntryNote(entryId, txnId);
     return txnId;
   }
 
   Future<void> _checkManual(ManualInput i) async {
     if (i.amountMinor <= 0) throw ArgumentError.value(i.amountMinor, 'amountMinor', 'must be above zero');
+    cleanPaymentNote(i.note);
     final a = i.accountId;
     if (a == null || a == cashAccountId) return;
     final found = await (_db.select(_db.accounts)..where((r) => r.id.equals(a))).getSingleOrNull();
@@ -1203,9 +1215,10 @@ final class LedgerStore {
   }
 
   /// Moves the split and the category chosen for transaction [from] to [to],
-  /// unless [to] has its own, and its attachments.
+  /// unless [to] has its own, and its attachments and note (F5).
   Future<void> _carryOver(String from, String to) async {
     await _moveAttachments(from, to);
+    await _moveNote(from, to);
     final theirs = await (_db.select(_db.splits)..where((r) => r.txnId.equals(to))).getSingleOrNull();
     if (theirs == null) {
       await (_db.update(_db.splits)..where((r) => r.txnId.equals(from))).write(SplitsCompanion(txnId: Value(to)));
@@ -1253,10 +1266,11 @@ final class LedgerStore {
       '(SELECT max(o.removed_at) FROM evidence o WHERE o.txn_id = e.txn_id) AS last_left '
       'FROM evidence e WHERE e.message_id = ? AND e.txn_id != ? AND e.removed_at IS NOT NULL '
       'AND (EXISTS (SELECT 1 FROM attachments a WHERE a.txn_id = e.txn_id) '
-      'OR EXISTS (SELECT 1 FROM own_moves m WHERE m.debit_txn_id = e.txn_id OR m.credit_txn_id = e.txn_id)) '
+      'OR EXISTS (SELECT 1 FROM own_moves m WHERE m.debit_txn_id = e.txn_id OR m.credit_txn_id = e.txn_id) '
+      'OR EXISTS (SELECT 1 FROM payment_notes n WHERE n.txn_id = e.txn_id)) '
       'GROUP BY e.txn_id',
       variables: [Variable.withString(messageId), Variable.withString(live)],
-      readsFrom: {_db.evidenceRows, _db.attachments, _db.ownMoves},
+      readsFrom: {_db.evidenceRows, _db.attachments, _db.ownMoves, _db.paymentNotes},
     ).get();
     for (final r in rows) {
       final old = r.read<String>('txn_id');
@@ -1271,8 +1285,10 @@ final class LedgerStore {
       if (backed != null) continue;
       if ((await txn(old))?.state != TxnState.void_) continue;
       await _moveAttachments(old, live, addedBy: leftAt);
-      // The owner's word on a move follows the payment too (F4h review M2).
+      // The owner's word on a move follows the payment too (F4h review M2),
+      // and the owner's note (F5).
       await _moveOwnMoves(old, live);
+      await _moveNote(old, live);
     }
   }
 

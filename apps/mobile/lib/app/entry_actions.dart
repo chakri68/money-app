@@ -50,6 +50,12 @@ abstract interface class EntryActions {
   /// the UPI id's remembered name), or, for a label remembered for its UPI
   /// id, forgets it for that payee.
   Future<void> unlabelPayment(Txn txn);
+
+  /// Sets the owner's note on payment [txnId] (F5, any payment: read from
+  /// a message or a statement, entered by hand, a move); null or blank
+  /// clears it. At most [maxNoteLength] characters. The note follows the
+  /// payment when the ledger re-posts it under a new id. Never logged.
+  Future<void> setPaymentNote(String txnId, String? note);
 }
 
 /// What the user entered for a payment.
@@ -74,6 +80,9 @@ class EntryInput {
 
   /// An [AccountChoice.id], or null when not said.
   final String? accountId;
+
+  /// The payment's note (F5, [Txn.note]): an edit replaces it, blank
+  /// clears it.
   final String? note;
 
   /// The category the user picked, when they changed it from the one shown

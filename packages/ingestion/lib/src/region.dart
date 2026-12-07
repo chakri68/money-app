@@ -241,12 +241,22 @@ final india = Region(
     r'\bcash\s+withdrawal\b',
     r'\bnfs\s*/\s*cwdr\b',
   ],
+  // Only next to the withdrawal words (F4h re-review): a "Charges may
+  // apply" footer or "TAX" in a place name never cancels a withdrawal.
   notCashWithdrawalPhrases: const [
-    r'\b(?:charges?|chgs|chrgs?|fees?|gst|commission|tax)\b',
-    r'\bcash\s*-?\s*back\b',
+    // "withdrawal charges", "WDL CHGS", "withdrawal fee", "cash withdrawal
+    // service charge".
+    r'\b(?:withdrawals?|wdl|wdrl|cwdr)\b\W{0,3}(?:[a-z]+\W{1,3})?(?:charges?|chgs|chrgs?|fees?|commission)\b',
+    // "fee for ATM withdrawal", "charges on cash withdrawal".
+    r'\b(?:charges?|chgs|chrgs?|fees?|commission)\b\W{1,3}(?:for|on|towards)\b[^\n]{0,20}?\b(?:withdrawals?|wdl)\b',
   ],
+  // "Premium" only beside an insurance or policy word (F4h re-review):
+  // "YouTube Premium" and "Spotify Premium" are subscriptions.
   loanPaymentPhrases: const [
-    r'\b(?:loans?|emi|insurance|premium|ins\s+prem)\b',
+    r'\b(?:loans?|emi|insurance)\b',
+    r'\blic\b',
+    r'\b(?:policy|ins|life|health|term)\b\.?\W{0,3}prem(?:ium)?\b',
+    r'\bprem(?:ium)?\b\W{0,3}(?:for\s+(?:your\s+)?)?(?:policy|insurance)\b',
   ],
   transferPhrases: const [
     r'\b(?:imps|neft|rtgs)\b',

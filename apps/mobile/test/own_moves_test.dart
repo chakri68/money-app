@@ -223,6 +223,17 @@ void main() {
     }
   });
 
+  test('F4h re-review: a UPI self-transfer to the owner\'s id at another bank is asked; a merchant UPI id still is not', () async {
+    await sms('Rs.7,000.00 paid to me@okotherbank', 700000, Direction.debit, account: '2222', at: DateTime(2026, 12, 7, 9), counterparty: 'me@okotherbank');
+    await sms('Rs.7,000.00 received from me@okotherbank', 700000, Direction.credit, account: '3333', institution: 'north', at: DateTime(2026, 12, 7, 9, 1), counterparty: 'me@okotherbank');
+    await sms('Rs.300.00 paid to shop.x@okbank', 30000, Direction.debit, account: '2222', at: DateTime(2026, 12, 8, 9), counterparty: 'shop.x@okbank');
+    await sms('Rs.300.00 credited to A/c XX3333', 30000, Direction.credit, account: '3333', institution: 'north', at: DateTime(2026, 12, 8, 10));
+    final s = await snap();
+    final q = s.review.where((r) => r.moveDebitId != null).toList();
+    expect(q, hasLength(1));
+    expect(q.single.amountMinor, 700000);
+  });
+
   group('screens', () {
     Future<void> show(WidgetTester t, Widget page) async {
       t.view.physicalSize = const Size(412 * 3, 915 * 3);
@@ -300,4 +311,5 @@ void main() {
       expect(moves.calls, ['not d [c]']);
     });
   });
+
 }

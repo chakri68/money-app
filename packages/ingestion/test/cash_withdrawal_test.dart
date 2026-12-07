@@ -10,6 +10,9 @@ void main() {
       'ATM WDL 0042 SAMPLE CITY',
       'Cash withdrawal of Rs 500 from your account XX2222',
       'NFS/CWDR/612345678901/SAMPLE CITY',
+      // F4h re-review: a footer or a place name never cancels a withdrawal.
+      'Rs.2000 withdrawn at ATM SAMPLE CITY from A/c XX2222. Charges may apply as per bank rules.',
+      'ATM WDL SAMPLE TAX CONSULTANTS ROAD',
     ]) {
       expect(cashWithdrawalIn(body), isTrue, reason: body);
     }
@@ -71,6 +74,28 @@ void main() {
     }
     for (final body in ['Rs.649.00 spent at SAMPLE MART', 'UPI-SAMPLE KITCHEN-kitchen@okbank', 'Paid Rs.500 from your wallet to STORE']) {
       expect(transferWordingIn(body), isFalse, reason: body);
+    }
+  });
+
+  test('F4h re-review: Premium plans stay subscriptions; an insurance or policy premium is Loans & EMIs', () {
+    final at = DateTime(2026, 12, 5, 9);
+    SourceMessage m(String body) =>
+        SourceMessage(id: 'sms:1', source: MessageSource.sms, sender: 'AX-ACMEBK', senderKey: 'acmebk', sentAt: at, receivedAt: at, body: body);
+    const debit = Observation(status: ObservationStatus.parsed, parser: 'ai:g', amountMinor: 12900, direction: Direction.debit);
+    for (final body in [
+      'AutoPay (E-mandate) Successful! Rs 129 for YouTube Premium',
+      'UPI Mandate: Rs 119 debited for Spotify Premium',
+      'e-NACH to Premium Motors service plan',
+    ]) {
+      expect(debit.withMessage(m(body)).loanPayment, isFalse, reason: body);
+    }
+    for (final body in [
+      'UPI Mandate: Rs 2,400 debited for your health insurance premium',
+      'NACH debit: LIC policy premium Rs 5,600',
+      'E-Mandate: premium for policy 0042 debited',
+      'NACH: SAMPLE FINANCE HOME LOAN EMI',
+    ]) {
+      expect(debit.withMessage(m(body)).loanPayment, isTrue, reason: body);
     }
   });
 }

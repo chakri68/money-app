@@ -18,6 +18,7 @@ MoveLeg leg(
   String? paysCard,
   bool transferLike = false,
   bool hasPayee = false,
+  String? vpa,
 }) =>
     MoveLeg(
       id: id,
@@ -30,7 +31,8 @@ MoveLeg leg(
       text: text,
       paysCard: paysCard,
       transferLike: transferLike,
-      hasPayee: hasPayee || text != null,
+      hasPayee: hasPayee || text != null || vpa != null,
+      vpa: vpa,
     );
 
 void main() {
@@ -146,5 +148,34 @@ void main() {
     ]);
     expect(r.moves, isEmpty, reason: 'not clear: a question at most');
     expect(r.questions, hasLength(1));
+  });
+
+  test('F4h re-review: a UPI self-transfer (the same UPI id out of one account and into another) is asked', () {
+    final same = pairOwnMoves([
+      leg('d', true, 'acct:a:2222', text: 'me@okotherbank', vpa: 'me@okotherbank'),
+      leg('c', false, 'acct:b:3333', hours: 1, text: 'me@okotherbank', vpa: 'me@okotherbank'),
+    ]);
+    expect(same.moves, isEmpty, reason: 'not clear: asked');
+    expect(same.questions.single.creditIds, ['c']);
+    // With the same reference (one UPI transfer), it is clear.
+    expect(
+      pairOwnMoves([
+        leg('d', true, 'acct:a:2222', vpa: 'me@okotherbank', ref: '612345678901'),
+        leg('c', false, 'acct:b:3333', vpa: 'me@okotherbank', ref: '612345678901'),
+      ]).moves,
+      hasLength(1),
+    );
+    // Another UPI id on either side: never.
+    expect(
+      pairOwnMoves([
+        leg('d', true, 'acct:a:2222', vpa: 'shop@okbank'),
+        leg('c', false, 'acct:b:3333', vpa: 'asha@okbank'),
+      ]).questions,
+      isEmpty,
+    );
+    expect(
+      pairOwnMoves([leg('d', true, 'acct:a:2222', vpa: 'shop@okbank'), leg('c', false, 'acct:b:3333', transferLike: true)]).questions,
+      isEmpty,
+    );
   });
 }

@@ -752,21 +752,28 @@ ReviewItem _reviewItem(
 /// ledger is the owner's: messages, statements and entries are about their
 /// own accounts). Never (F4h review I3): Cash and a withdrawal (spend in
 /// Cash; cash spent by hand is its own spend), money to or from a known
-/// person ([people]: names and UPI ids, lower case) or another person's
-/// UPI id (not [ownUpiId]), and a purchase or refund at a merchant the
-/// model named, unless it is worded as a transfer or pays a card bill.
+/// person ([people]: names and UPI ids, lower case), and a purchase or
+/// refund at a merchant the model named, unless it is worded as a
+/// transfer or pays a card bill. A leg with a UPI id that is not
+/// [ownUpiId] pairs only with a leg of the same UPI id (insights'
+/// `MoveLeg.vpa`): the owner's id at another bank, moving money by UPI.
 MoveLeg? moveLegOf(PostedTxn p, Set<String> ownCards, {Set<String> people = const {}, String? ownUpiId}) {
   final a = p.account;
   if (a == null || a.id == cashAccountId || p.cashWithdrawal) return null;
   final t = p.txn;
   final payee = t.counterparty?.trim().toLowerCase();
   final paysCard = ownCardPaid(p, ownCards);
-  final transferLike = p.transferWording || paysCard != null;
+  final own = ownUpiId?.trim().toLowerCase();
+  final ownVpa = payee != null && payee.isNotEmpty && payee == own;
+  // Paid to or received from the owner's own UPI id: a self-transfer.
+  final transferLike = p.transferWording || paysCard != null || ownVpa;
+  // Another UPI id: kept, but it pairs only with a leg of the same UPI id
+  // (the owner's other bank's id: a UPI self-transfer; F4h re-review).
+  final vpa = payee != null && !ownVpa && isVpa(payee) ? payee : null;
   if (payee != null && payee.isNotEmpty) {
     if (people.contains(payee) || (p.merchant != null && people.contains(p.merchant!.trim().toLowerCase()))) return null;
-    if (isVpa(payee) && payee != ownUpiId?.trim().toLowerCase()) return null;
   }
-  if (p.merchant != null && !transferLike) return null;
+  if (p.merchant != null && !transferLike && vpa == null) return null;
   return MoveLeg(
     id: t.id,
     at: t.occurredAt,
@@ -779,6 +786,7 @@ MoveLeg? moveLegOf(PostedTxn p, Set<String> ownCards, {Set<String> people = cons
     paysCard: paysCard,
     transferLike: transferLike,
     hasPayee: (payee != null && payee.isNotEmpty) || p.merchant != null,
+    vpa: vpa,
   );
 }
 

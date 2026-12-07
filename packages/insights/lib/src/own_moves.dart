@@ -25,6 +25,7 @@ final class MoveLeg {
     this.paysCard,
     this.transferLike = false,
     this.hasPayee = false,
+    this.vpa,
   });
 
   final String id;
@@ -56,6 +57,14 @@ final class MoveLeg {
 
   /// It names someone it was paid to or came from (a payee, a merchant).
   final bool hasPayee;
+
+  /// The UPI id it was paid to or came from, when that is not the owner's
+  /// known one (lower case). A leg with one pairs only with a leg of the
+  /// same UPI id (F4h re-review): money paid to `me@okotherbank` out of one
+  /// account and received from it on another is the owner moving money by
+  /// UPI between their own banks; anything else with a UPI id is another
+  /// person's money.
+  final String? vpa;
 }
 
 /// The owner's word on a debit and a credit: one move ([paired]), or not.
@@ -190,9 +199,15 @@ OwnMoves pairOwnMoves(
       if (c.account == d.account || c.amountMinor != d.amountMinor) continue;
       if (c.at.difference(d.at).abs() > window) continue;
       if (apart.contains((d.id, c.id))) continue;
-      // Only legs that look like a move (F4h review I3): one worded as a
-      // transfer, or neither naming anyone else.
-      if (!d.transferLike && !c.transferLike && (d.hasPayee || c.hasPayee)) continue;
+      if (d.vpa != null || c.vpa != null) {
+        // A UPI self-transfer: the same UPI id on both legs (asked; paired
+        // by itself only when clear, e.g. the same reference).
+        if (d.vpa != c.vpa) continue;
+      } else if (!d.transferLike && !c.transferLike && (d.hasPayee || c.hasPayee)) {
+        // Only legs that look like a move (F4h review I3): one worded as a
+        // transfer, or neither naming anyone else.
+        continue;
+      }
       (creditsOf[d.id] ??= []).add(c);
       (debitsOf[c.id] ??= []).add(d);
     }

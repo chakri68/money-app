@@ -108,7 +108,7 @@ Continuity checkContinuity(
   int? printedOpening,
   int? leadingBalance,
   int? trailingBalance,
-  BalanceConvention convention = BalanceConvention.held,
+  required BalanceConvention convention,
 }) {
   if (rows.isEmpty) return const Continuity(passed: false);
   final missing = rows.where((r) => r.balanceMinor == null).length;
@@ -201,7 +201,7 @@ final _sumLimit = BigInt.from(maxAbsMinor) * BigInt.from(1000);
 /// an owed balance, `opening - in + out`) when both balances are given,
 /// and each printed sum equals the rows' sum. One printed sum alone runs
 /// (and can fail) but does not pass: the other direction is unchecked.
-TotalsCheck checkTotals(List<StatementRow> rows, PrintedTotals t, {BalanceConvention convention = BalanceConvention.held}) {
+TotalsCheck checkTotals(List<StatementRow> rows, PrintedTotals t, {required BalanceConvention convention}) {
   var out = BigInt.zero, inn = BigInt.zero;
   for (final r in rows) {
     if (r.direction == Direction.debit) {
@@ -328,27 +328,36 @@ final class StatementChecks {
   final Continuity continuity;
   final TotalsCheck? totals;
   final ShapeCheck shape;
-  const StatementChecks({required this.continuity, this.totals, required this.shape});
 
-  /// Checked only when the shape passes, no check that ran failed, and
-  /// continuity or the totals passed.
+  /// The directions rest on the balance convention alone (bare signs, or
+  /// money columns the proof filled) and the owner has not confirmed one
+  /// row's direction for this mapping: never checked (N1).
+  final bool directionUnconfirmed;
+
+  const StatementChecks({required this.continuity, this.totals, required this.shape, this.directionUnconfirmed = false});
+
+  /// Checked only when the shape passes, the direction is confirmed where
+  /// it needs to be, no check that ran failed, and continuity or the
+  /// totals passed.
   ImportMode get mode {
-    if (!shape.passed || continuity.failed || (totals?.failed ?? false)) return ImportMode.matchOnly;
+    if (!shape.passed || directionUnconfirmed || continuity.failed || (totals?.failed ?? false)) return ImportMode.matchOnly;
     return continuity.passed || (totals?.passed ?? false) ? ImportMode.checked : ImportMode.matchOnly;
   }
 }
 
-/// Runs every check on [table] read with a mapping whose balance
-/// convention is [convention]. [printed] adds the totals check; the
-/// table's own opening/closing lines are used where [printed] gives none,
-/// and the opening also leads continuity in.
+/// Runs every check on [table], read with [mapping] (whose balance
+/// convention the checks use: one value, so they cannot disagree).
+/// [printed] adds the totals check; the table's own opening/closing lines
+/// are used where [printed] gives none, and the opening also leads
+/// continuity in.
 StatementChecks checkStatement(
   StatementTable table, {
+  required StatementMapping mapping,
   required Day today,
   PrintedTotals? printed,
   (Day, Day)? period,
-  BalanceConvention convention = BalanceConvention.held,
 }) {
+  final convention = mapping.balance;
   final opening = printed?.opening ?? table.printedOpening;
   final closing = printed?.closing ?? table.printedClosing;
   final totals = PrintedTotals(opening: opening, closing: closing, totalOut: printed?.totalOut, totalIn: printed?.totalIn);
@@ -363,5 +372,6 @@ StatementChecks checkStatement(
     ),
     totals: hasTotals ? checkTotals(table.rows, totals, convention: convention) : null,
     shape: checkShape(table, today: today, period: period),
+    directionUnconfirmed: mapping.needsDirectionConfirm(bareSigns: table.bareSignRows > 0),
   );
 }

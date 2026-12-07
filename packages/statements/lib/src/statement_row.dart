@@ -3,7 +3,6 @@
 library;
 
 import 'package:money_ingestion/money_ingestion.dart';
-import 'package:money_reconciliation/money_reconciliation.dart' show accountIdFor;
 
 import 'checks.dart' show ImportMode, RowOrder;
 import 'keys.dart';

@@ -78,7 +78,9 @@ final class TotalsLabels {
 }
 
 final class StatementMapping {
-  static const version = 1;
+  /// 2: [balance] required, [moneyFromHeaders] and [directionConfirmed]
+  /// added (F4a fix wave 2). No v1 mapping was ever saved.
+  static const version = 2;
 
   /// One role per column, by column index; columns past the end are
   /// [ColumnRole.ignore].
@@ -92,7 +94,20 @@ final class StatementMapping {
   ///
   /// Only bare signs: an explicit Dr/Cr marker on the amount wins.
   final bool negativeIsOut;
+
+  /// Required, never defaulted: from the account's type or the owner.
   final BalanceConvention balance;
+
+  /// The money columns are the ones the header words named. False when the
+  /// continuity proof assigned them: then, as for bare signs, a wrong
+  /// [balance] reads every direction inverted and still balances, so the
+  /// owner must confirm a row's direction ([directionConfirmed]).
+  final bool moneyFromHeaders;
+
+  /// The owner confirmed one row's direction in the preview ("Salary on 1
+  /// Nov shows as money in") for exactly this mapping. Saved with the
+  /// format; any change to the roles, shape, sign or convention clears it.
+  final bool directionConfirmed;
 
   /// A dated row followed by lines with amounts and an empty date cell (a
   /// merged date cell in a spreadsheet): those lines take the date above.
@@ -105,10 +120,22 @@ final class StatementMapping {
     this.dateOrder = DateOrder.dayFirst,
     required this.shape,
     this.negativeIsOut = true,
-    this.balance = BalanceConvention.held,
+    required this.balance,
+    this.moneyFromHeaders = true,
+    this.directionConfirmed = false,
     this.inheritDate = false,
     this.totals,
   });
+
+  /// Whether directions read with this mapping rest on [balance] alone, so
+  /// the import can be checked only after the owner confirms a direction:
+  /// money columns the proof filled, or (when [bareSigns]: the file has
+  /// amounts without a Dr/Cr marker) a signed amount.
+  bool needsDirectionConfirm({required bool bareSigns}) =>
+      !directionConfirmed && (!moneyFromHeaders || (shape == DirectionShape.signed && bareSigns));
+
+  /// This mapping with its direction confirmed by the owner.
+  StatementMapping confirmDirection() => copyWith(directionConfirmed: true);
 
   ColumnRole roleOf(int column) => column < roles.length ? roles[column] : ColumnRole.ignore;
 
@@ -155,19 +182,40 @@ final class StatementMapping {
     DirectionShape? shape,
     bool? negativeIsOut,
     BalanceConvention? balance,
+    bool? moneyFromHeaders,
+    bool? directionConfirmed,
     bool? inheritDate,
     TotalsLabels? totals,
     bool clearTotals = false,
-  }) =>
-      StatementMapping(
-        roles: roles ?? this.roles,
-        dateOrder: dateOrder ?? this.dateOrder,
-        shape: shape ?? this.shape,
-        negativeIsOut: negativeIsOut ?? this.negativeIsOut,
-        balance: balance ?? this.balance,
-        inheritDate: inheritDate ?? this.inheritDate,
-        totals: clearTotals ? null : (totals ?? this.totals),
-      );
+  }) {
+    final next = StatementMapping(
+      roles: roles ?? this.roles,
+      dateOrder: dateOrder ?? this.dateOrder,
+      shape: shape ?? this.shape,
+      negativeIsOut: negativeIsOut ?? this.negativeIsOut,
+      balance: balance ?? this.balance,
+      moneyFromHeaders: moneyFromHeaders ?? this.moneyFromHeaders,
+      inheritDate: inheritDate ?? this.inheritDate,
+      totals: clearTotals ? null : (totals ?? this.totals),
+    );
+    // A confirmation holds only for the mapping that was confirmed.
+    final same = _listEq(next.roles, this.roles) &&
+        next.shape == this.shape &&
+        next.negativeIsOut == this.negativeIsOut &&
+        next.balance == this.balance &&
+        next.moneyFromHeaders == this.moneyFromHeaders;
+    return StatementMapping(
+      roles: next.roles,
+      dateOrder: next.dateOrder,
+      shape: next.shape,
+      negativeIsOut: next.negativeIsOut,
+      balance: next.balance,
+      moneyFromHeaders: next.moneyFromHeaders,
+      directionConfirmed: directionConfirmed ?? (same && this.directionConfirmed),
+      inheritDate: next.inheritDate,
+      totals: next.totals,
+    );
+  }
 
   Map<String, Object?> toJson() => {
         'v': version,
@@ -176,6 +224,8 @@ final class StatementMapping {
         'shape': shape.name,
         'negativeIsOut': negativeIsOut,
         'balance': balance.name,
+        'moneyFromHeaders': moneyFromHeaders,
+        'directionConfirmed': directionConfirmed,
         'inheritDate': inheritDate,
         if (totals != null && !totals!.isEmpty) 'totals': totals!.toJson(),
       };
@@ -196,7 +246,9 @@ final class StatementMapping {
     if (roles is! List) throw bad;
     final neg = j['negativeIsOut'];
     final inherit = j['inheritDate'];
-    if (neg is! bool || inherit is! bool) throw bad;
+    final fromHeaders = j['moneyFromHeaders'];
+    final confirmed = j['directionConfirmed'];
+    if (neg is! bool || inherit is! bool || fromHeaders is! bool || confirmed is! bool) throw bad;
     final totals = j['totals'];
     TotalsLabels? labels;
     if (totals != null) {
@@ -209,6 +261,8 @@ final class StatementMapping {
       shape: byName(DirectionShape.values, j['shape']),
       negativeIsOut: neg,
       balance: byName(BalanceConvention.values, j['balance']),
+      moneyFromHeaders: fromHeaders,
+      directionConfirmed: confirmed,
       inheritDate: inherit,
       totals: labels,
     );
@@ -222,11 +276,13 @@ final class StatementMapping {
       o.shape == shape &&
       o.negativeIsOut == negativeIsOut &&
       o.balance == balance &&
+      o.moneyFromHeaders == moneyFromHeaders &&
+      o.directionConfirmed == directionConfirmed &&
       o.inheritDate == inheritDate &&
       o.totals == totals;
 
   @override
-  int get hashCode => Object.hash(Object.hashAll(roles), dateOrder, shape, negativeIsOut, balance, inheritDate, totals);
+  int get hashCode => Object.hash(Object.hashAll(roles), dateOrder, shape, negativeIsOut, balance, moneyFromHeaders, directionConfirmed, inheritDate, totals);
 }
 
 bool _listEq<T>(List<T> a, List<T> b) {

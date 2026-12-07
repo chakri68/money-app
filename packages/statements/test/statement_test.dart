@@ -12,7 +12,7 @@ const today = Day(2026, 12, 7);
 ({Grid grid, int header, StatementMapping mapping, StatementTable table}) read(String csv) {
   final grid = readCsv(utf8.encode(csv));
   final header = detectHeaderRow(grid)!;
-  final mapping = suggestMapping(grid, header)!.mapping;
+  final mapping = suggestMapping(grid, header, convention: BalanceConvention.held)!.mapping;
   return (grid: grid, header: header, mapping: mapping, table: readRows(grid, header, mapping));
 }
 
@@ -68,7 +68,7 @@ void main() {
         expect(r.mapping.isValid, isTrue);
         expect(r.table.issues, isEmpty);
         expect(signedOf(r.table), expected);
-        expect(checkContinuity(r.table.rows).passed, isTrue);
+        expect(checkContinuity(r.table.rows, convention: BalanceConvention.held).passed, isTrue);
       });
     }
 
@@ -109,7 +109,7 @@ void main() {
         final s = suggestMapping(grid, h, convention: BalanceConvention.owed)!;
         expect(s.mapping.balance, BalanceConvention.owed);
         final t = readRows(grid, h, s.mapping);
-        final c = checkStatement(t, today: today, convention: BalanceConvention.owed);
+        final c = checkStatement(t, mapping: s.mapping, today: today);
         expect(c.mode, ImportMode.checked);
         return signedOf(t);
       }
@@ -136,13 +136,13 @@ void main() {
         for (final shape in ['two', 'suffix']) {
           final grid = readCsv(utf8.encode(cardCsv(shape)));
           final h = detectHeaderRow(grid)!;
-          final s = suggestMapping(grid, h)!;
+          final s = suggestMapping(grid, h, convention: BalanceConvention.held)!;
           // The header words and the markers stand: Debit stays money out,
           // Dr stays a debit; the balances do not follow, so match only.
           expect(s.proved, isFalse, reason: shape);
           final t = readRows(grid, h, s.mapping);
           expect(signedOf(t), truth, reason: shape);
-          final c = checkStatement(t, today: today);
+          final c = checkStatement(t, mapping: s.mapping, today: today);
           expect(c.continuity.failed, isTrue, reason: shape);
           expect(c.mode, ImportMode.matchOnly, reason: shape);
         }
@@ -155,7 +155,7 @@ void main() {
           final m = StatementMapping(
             roles: const [ColumnRole.date, ColumnRole.narration, ColumnRole.amount],
             shape: DirectionShape.signed,
-            negativeIsOut: neg,
+            negativeIsOut: neg, balance: BalanceConvention.held,
           );
           final t = readRows(g, 0, m);
           expect(signedOf(t).sublist(0, 2), [-10000, 5000], reason: 'negativeIsOut $neg');
@@ -172,7 +172,7 @@ void main() {
           '04/11/26,Thing three,50.00,,800.00\n';
       final g = readCsv(utf8.encode(csv));
       final h = detectHeaderRow(g)!;
-      final m = suggestMapping(g, h)!.mapping;
+      final m = suggestMapping(g, h, convention: BalanceConvention.held)!.mapping;
       expect(m.roles, [ColumnRole.date, ColumnRole.narration, ColumnRole.moneyOut, ColumnRole.moneyIn, ColumnRole.balance]);
       final t = readRows(g, h, m);
       expect(t.leadingBalance, 100000); // a dated line with a balance and no amount, before any row
@@ -185,7 +185,7 @@ void main() {
           '02/11/26,b,1.234,,100.00\n'
           '03/11/26,c,10.00,,90.00\n';
       final g = readCsv(utf8.encode(csv));
-      final t = readRows(g, 0, suggestMapping(g, 0)!.mapping);
+      final t = readRows(g, 0, suggestMapping(g, 0, convention: BalanceConvention.held)!.mapping);
       expect(t.issues, [const RowIssue(1, RowProblem.bothDirections), const RowIssue(2, RowProblem.badAmount)]);
       expect(t.rows.single.line, 3);
 
@@ -193,7 +193,7 @@ void main() {
       final g2 = readCsv(utf8.encode(drcr));
       const m = StatementMapping(
         roles: [ColumnRole.date, ColumnRole.narration, ColumnRole.amount, ColumnRole.drCr],
-        shape: DirectionShape.amountWithDrCrColumn,
+        shape: DirectionShape.amountWithDrCrColumn, balance: BalanceConvention.held,
       );
       expect(readRows(g2, 0, m).issues, [const RowIssue(1, RowProblem.noDirection)]);
     });
@@ -243,7 +243,7 @@ void main() {
     late StatementTable t;
     setUp(() {
       final g = readCsv(utf8.encode(csv));
-      t = readRows(g, 0, suggestMapping(g, 0)!.mapping);
+      t = readRows(g, 0, suggestMapping(g, 0, convention: BalanceConvention.held)!.mapping);
     });
 
     test('continuation lines join the narration', () {
@@ -269,7 +269,7 @@ void main() {
           '32/11/26,b,10.00,,80.00\n'
           '03/11/26,c,10.00,,70.00\n';
       final g = readCsv(utf8.encode(broken));
-      final t = readRows(g, 0, suggestMapping(g, 0)!.mapping);
+      final t = readRows(g, 0, suggestMapping(g, 0, convention: BalanceConvention.held)!.mapping);
       expect(t.issues, [const RowIssue(2, RowProblem.badDate)]);
       expect(t.rows.length, 2);
     });
@@ -278,7 +278,7 @@ void main() {
   group('balance continuity', () {
     test('ascending passes; opening and closing derived', () {
       final r = read(synthCsv(month));
-      final c = checkContinuity(r.table.rows);
+      final c = checkContinuity(r.table.rows, convention: BalanceConvention.held);
       expect(c.passed, isTrue);
       expect(c.oldestFirst, isTrue);
       expect(c.opening, 1000000);
@@ -287,7 +287,7 @@ void main() {
 
     test('descending (newest first) passes', () {
       final r = read(synthCsv(month, newestFirst: true));
-      final c = checkContinuity(r.table.rows);
+      final c = checkContinuity(r.table.rows, convention: BalanceConvention.held);
       expect(c.passed, isTrue);
       expect(c.oldestFirst, isFalse);
       expect(c.opening, 1000000);
@@ -296,12 +296,12 @@ void main() {
     test('overdraft: a Dr balance is negative', () {
       final r = read(synthCsv(month, opening: -200000));
       expect(r.table.rows.first.balanceMinor, -200000 + 5000000);
-      final c = checkContinuity(r.table.rows);
+      final c = checkContinuity(r.table.rows, convention: BalanceConvention.held);
       expect(c.passed, isTrue);
       expect(c.opening, -200000);
       final low = read(synthCsv([SynthLine(const Day(2026, 11, 3), -300000, 'ATM')], opening: 100000, footer: false));
       expect(low.table.rows.single.balanceMinor, -200000);
-      expect(checkContinuity(low.table.rows, printedOpening: 100000).passed, isTrue);
+      expect(checkContinuity(low.table.rows, printedOpening: 100000, convention: BalanceConvention.held).passed, isTrue);
     });
 
     test('one broken row is found, in date order either way', () {
@@ -310,7 +310,7 @@ void main() {
         final csv = good.replaceFirst('"10,000.00"', '"10,000.01"');
         expect(csv, isNot(good));
         final r = read(csv);
-        final c = checkContinuity(r.table.rows);
+        final c = checkContinuity(r.table.rows, convention: BalanceConvention.held);
         expect(c.passed, isFalse, reason: 'newestFirst $newestFirst');
         final bad = r.table.rows.firstWhere((row) => row.amountMinor == 1000001);
         // Oldest first, the broken row itself fails; newest first, read in date
@@ -321,13 +321,13 @@ void main() {
 
     test('a printed opening that does not lead in fails', () {
       final r = read(synthCsv(month, preamble: false, footer: false));
-      expect(checkContinuity(r.table.rows, printedOpening: 1000000).passed, isTrue);
-      expect(checkContinuity(r.table.rows, printedOpening: 999999).passed, isFalse);
+      expect(checkContinuity(r.table.rows, printedOpening: 1000000, convention: BalanceConvention.held).passed, isTrue);
+      expect(checkContinuity(r.table.rows, printedOpening: 999999, convention: BalanceConvention.held).passed, isFalse);
     });
 
     test('no balance column: not checked', () {
       final r = read(synthCsv(month, balance: false));
-      final c = checkContinuity(r.table.rows);
+      final c = checkContinuity(r.table.rows, convention: BalanceConvention.held);
       expect(c.passed, isFalse);
       expect(c.rowsWithoutBalance, month.length);
     });
@@ -338,23 +338,23 @@ void main() {
       final r = read(synthCsv(month, balance: false));
       final printed = findPrintedTotals(r.grid, opening: 'Opening Balance', closing: 'Closing Bal', totalOut: 'Debits', totalIn: 'Credits');
       expect(printed.opening, 1000000);
-      final t = checkTotals(r.table.rows, printed);
+      final t = checkTotals(r.table.rows, printed, convention: BalanceConvention.held);
       expect(t.passed, isTrue);
       expect(t.balanceChecked && t.sumsChecked, isTrue);
-      final wrong = checkTotals(r.table.rows, PrintedTotals(opening: printed.opening, closing: printed.closing! + 1));
+      final wrong = checkTotals(r.table.rows, PrintedTotals(opening: printed.opening, closing: printed.closing! + 1), convention: BalanceConvention.held);
       expect(wrong.passed, isFalse);
       expect(wrong.balanceFailed, isTrue);
-      expect(checkTotals(r.table.rows, const PrintedTotals()).passed, isFalse);
+      expect(checkTotals(r.table.rows, const PrintedTotals(), convention: BalanceConvention.held).passed, isFalse);
     });
 
     test('checked with continuity; checked with totals and no balance; else match only', () {
       final withBalance = read(synthCsv(month));
-      expect(checkStatement(withBalance.table, today: today).mode, ImportMode.checked);
+      expect(checkStatement(withBalance.table, mapping: withBalance.mapping, today: today).mode, ImportMode.checked);
 
       final noBalance = read(synthCsv(month, balance: false));
-      expect(checkStatement(noBalance.table, today: today).mode, ImportMode.matchOnly);
+      expect(checkStatement(noBalance.table, mapping: noBalance.mapping, today: today).mode, ImportMode.matchOnly);
       final printed = findPrintedTotals(noBalance.grid, totalOut: 'Debits', totalIn: 'Credits');
-      expect(checkStatement(noBalance.table, today: today, printed: printed).mode, ImportMode.checked);
+      expect(checkStatement(noBalance.table, mapping: noBalance.mapping, today: today, printed: printed).mode, ImportMode.checked);
     });
 
     test('shape: dates out of order, a future row, outside the printed period', () {
@@ -366,30 +366,30 @@ void main() {
       expect(s.problems.map((p) => p.$2), [ShapeProblem.futureDate]);
       final outside = checkShape(future.table, today: today, period: (const Day(2026, 11, 2), const Day(2026, 11, 30)));
       expect(outside.problems.map((p) => p.$2), [ShapeProblem.outsidePeriod]);
-      expect(checkStatement(future.table, today: const Day(2026, 11, 20)).mode, ImportMode.matchOnly);
+      expect(checkStatement(future.table, mapping: future.mapping, today: const Day(2026, 11, 20)).mode, ImportMode.matchOnly);
     });
   });
 
   group('mapping JSON', () {
-    test('round trip, v1', () {
+    test('round trip, v2', () {
       final m = StatementMapping(
         roles: const [ColumnRole.date, ColumnRole.narration, ColumnRole.amount, ColumnRole.balance],
         dateOrder: DateOrder.monthFirst,
         shape: DirectionShape.signed,
         negativeIsOut: false,
-        totals: const TotalsLabels(opening: 'opening balance', closing: 'closing balance'),
+        totals: const TotalsLabels(opening: 'opening balance', closing: 'closing balance'), balance: BalanceConvention.held,
       );
       final j = jsonDecode(jsonEncode(m.toJson())) as Map<String, Object?>;
-      expect(j['v'], 1);
+      expect(j['v'], 2);
       expect(StatementMapping.fromJson(j), m);
     });
 
     test('other versions and damaged values are refused', () {
       for (final j in <Map<String, Object?>>[
-        {'v': 2, 'roles': [], 'dateOrder': 'dayFirst', 'shape': 'signed'},
-        {'v': 1, 'roles': ['nope'], 'dateOrder': 'dayFirst', 'shape': 'signed'},
-        {'v': 1, 'roles': 'x', 'dateOrder': 'dayFirst', 'shape': 'signed'},
-        {'v': 1, 'roles': [], 'dateOrder': 'dayFirst', 'shape': 'sideways'},
+        {'v': 1, 'roles': [], 'dateOrder': 'dayFirst', 'shape': 'signed'},
+        {'v': 2, 'roles': ['nope'], 'dateOrder': 'dayFirst', 'shape': 'signed'},
+        {'v': 2, 'roles': 'x', 'dateOrder': 'dayFirst', 'shape': 'signed'},
+        {'v': 2, 'roles': [], 'dateOrder': 'dayFirst', 'shape': 'sideways'},
       ]) {
         expect(() => StatementMapping.fromJson(j), throwsA(isA<StatementException>()));
       }
@@ -397,7 +397,7 @@ void main() {
 
     test('an invalid mapping is refused by the reader', () {
       final g = readCsv(utf8.encode(synthCsv(month)));
-      expect(() => readRows(g, 4, const StatementMapping(roles: [ColumnRole.narration], shape: DirectionShape.signed)),
+      expect(() => readRows(g, 4, const StatementMapping(roles: [ColumnRole.narration], shape: DirectionShape.signed, balance: BalanceConvention.held)),
           throwsA(isA<StatementException>()));
     });
   });
@@ -428,9 +428,9 @@ void main() {
       ];
       final grid = Grid(StatementFileKind.xls, xlsRows);
       final header = detectHeaderRow(grid)!;
-      final m = suggestMapping(grid, header)!.mapping;
+      final m = suggestMapping(grid, header, convention: BalanceConvention.held)!.mapping;
       final xls = readRows(grid, header, m);
-      expect(checkContinuity(xls.rows).passed, isTrue);
+      expect(checkContinuity(xls.rows, convention: BalanceConvention.held).passed, isTrue);
       expect(rowKeys(account, xls.rows), rowKeys(account, csv.table.rows));
       // And a different format of the same rows (signed, newest first).
       final other = read(synthCsv(month, shape: 'signed', newestFirst: true, dateStyle: 'dd-mmm-yyyy'));

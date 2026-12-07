@@ -3,6 +3,7 @@
 library;
 
 import 'package:money_domain/money_domain.dart';
+import 'package:money_ingestion/money_ingestion.dart' show Region, india;
 
 import 'grid.dart';
 
@@ -213,9 +214,11 @@ int _year(String y) => y.length == 2 ? 2000 + int.parse(y) : int.parse(y);
 /// [text] as a day: `DD/MM/YY`, `DD/MM/YYYY`, `DD-MM-YYYY`, `DD.MM.YYYY`,
 /// `DD-MMM-YYYY`, `DD MMM YY`, `MMM DD, YYYY`, `YYYY-MM-DD`, each with or
 /// without a time. A time without a zone is dropped; with a zone (`Z`,
-/// `+05:30`) the day is the local day of that instant. Two-digit years are 2000 + YY. Numeric parts
+/// `+05:30`) the day is that instant's day in [region]'s time
+/// (`Region.utcOffsetMinutes`), never the device's: keys must not depend
+/// on where the phone is. Two-digit years are 2000 + YY. Numeric parts
 /// are read by [order]. Null when not a real date.
-Day? parseDateText(String text, {DateOrder order = DateOrder.dayFirst}) {
+Day? parseDateText(String text, {DateOrder order = DateOrder.dayFirst, Region? region}) {
   final t = text.trim();
   if (t.isEmpty || t.length > 40) return null;
   final w = _withTime.firstMatch(t);
@@ -238,10 +241,10 @@ Day? parseDateText(String text, {DateOrder order = DateOrder.dayFirst}) {
     final z = zone.replaceAll(':', '');
     offset = (int.parse(z.substring(1, 3)) * 60 + int.parse(z.substring(3, 5))) * (z[0] == '-' ? -1 : 1);
   }
-  final local = DateTime.utc(date.year, date.month, date.day, hour, minute, second)
+  final regional = DateTime.utc(date.year, date.month, date.day, hour, minute, second)
       .subtract(Duration(minutes: offset))
-      .toLocal();
-  return Day.of(local.year, local.month, local.day);
+      .add(Duration(minutes: (region ?? india).utcOffsetMinutes));
+  return Day.of(regional.year, regional.month, regional.day);
 }
 
 Day? _dateOnly(String s, DateOrder order) {
@@ -284,10 +287,10 @@ Day? dayFromSerial(num serial, {bool date1904 = false}) {
 
 /// Any cell as a day: a [DateCell] as is, a [NumberCell] as a serial, text
 /// by [parseDateText].
-Day? readDate(Cell c, {DateOrder order = DateOrder.dayFirst, bool date1904 = false}) => switch (c) {
+Day? readDate(Cell c, {DateOrder order = DateOrder.dayFirst, bool date1904 = false, Region? region}) => switch (c) {
       DateCell(:final year, :final month, :final day) => Day.of(year, month, day),
       NumberCell(:final value) => dayFromSerial(value, date1904: date1904),
-      TextCell() => parseDateText(c.text, order: order),
+      TextCell() => parseDateText(c.text, order: order, region: region),
     };
 
 /// The order of a date column from all its cells: a first part over 12

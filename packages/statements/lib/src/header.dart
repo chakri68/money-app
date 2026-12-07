@@ -97,7 +97,19 @@ final class MappingSuggestion {
   /// names. Continuity cannot catch a swapped date.
   final bool dateOrderAmbiguous;
 
-  const MappingSuggestion(this.mapping, {this.proved = false, this.dateOrderAmbiguous = false});
+  /// The directions rest on the balance convention alone (bare signed
+  /// amounts, or money columns the proof filled): a wrong convention reads
+  /// every direction inverted and still balances. The import is checked
+  /// only after the owner confirms one row's direction in the preview
+  /// ([StatementMapping.confirmDirection], saved with the format).
+  final bool directionNeedsConfirm;
+
+  const MappingSuggestion(
+    this.mapping, {
+    this.proved = false,
+    this.dateOrderAmbiguous = false,
+    this.directionNeedsConfirm = false,
+  });
 }
 
 /// A mapping suggested for [grid] with its header at [headerRow]: roles
@@ -114,10 +126,18 @@ MappingSuggestion? suggestMapping(
   Grid grid,
   int headerRow, {
   Region? region,
-  BalanceConvention convention = BalanceConvention.held,
+  required BalanceConvention convention,
   (Day, Day)? period,
 }) {
   final r = region ?? india;
+  var ambiguousOrder = false;
+  MappingSuggestion result(StatementMapping m, {bool proved = false}) => MappingSuggestion(
+        m,
+        proved: proved,
+        dateOrderAmbiguous: ambiguousOrder,
+        directionNeedsConfirm: m.needsDirectionConfirm(bareSigns: readRows(grid, headerRow, m, region: r).bareSignRows > 0),
+      );
+
   var roles = suggestRoles(grid.rows[headerRow], region: r);
   final dateCol = roles.indexOf(ColumnRole.date);
   if (dateCol < 0) return null;
@@ -127,6 +147,7 @@ MappingSuggestion? suggestMapping(
     fallback: r.datesDayFirst ? DateOrder.dayFirst : DateOrder.monthFirst,
     period: period,
   );
+  ambiguousOrder = ambiguous;
 
   // A Dr/Cr column must hold Dr/Cr words.
   final drCr = roles.indexOf(ColumnRole.drCr);
@@ -161,12 +182,10 @@ MappingSuggestion? suggestMapping(
     shape = DirectionShape.twoColumns;
   }
   final suggested = StatementMapping(roles: roles, dateOrder: order, shape: shape, balance: convention);
-  if (suggested.isValid && _balances(grid, headerRow, suggested, r)) {
-    return MappingSuggestion(suggested, dateOrderAmbiguous: ambiguous);
-  }
+  if (suggested.isValid && _balances(grid, headerRow, suggested, r)) return result(suggested);
   final proved = proveMapping(grid, headerRow, suggested, region: r);
-  if (proved != null) return MappingSuggestion(proved, proved: true, dateOrderAmbiguous: ambiguous);
-  return suggested.isValid ? MappingSuggestion(suggested, dateOrderAmbiguous: ambiguous) : null;
+  if (proved != null) return result(proved, proved: true);
+  return suggested.isValid ? result(suggested) : null;
 }
 
 /// Lines sampled to judge a column (numeric, Dr/Cr words).
@@ -313,14 +332,17 @@ StatementMapping? proveMapping(Grid grid, int headerRow, StatementMapping base, 
         tryMapping(base.copyWith(
           roles: rolesWith({...balRole, o: ColumnRole.moneyOut, i: ColumnRole.moneyIn}),
           shape: DirectionShape.twoColumns,
+          moneyFromHeaders: false,
         ));
       }
       final amountRoles = rolesWith({...balRole, o: ColumnRole.amount});
       if (_hasMarkers(grid, dataLines.take(_sampleLines).toList(), o)) {
+        // Markers set the directions: the column came from the proof, but
+        // a wrong convention fails rather than inverting them.
         tryMapping(base.copyWith(roles: amountRoles, shape: DirectionShape.amountWithSuffix));
       } else {
         for (final neg in [true, false]) {
-          tryMapping(base.copyWith(roles: amountRoles, shape: DirectionShape.signed, negativeIsOut: neg));
+          tryMapping(base.copyWith(roles: amountRoles, shape: DirectionShape.signed, negativeIsOut: neg, moneyFromHeaders: false));
         }
       }
     }

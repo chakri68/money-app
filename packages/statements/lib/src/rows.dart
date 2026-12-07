@@ -75,6 +75,11 @@ enum RowProblem {
   /// No Dr/Cr marker where the shape needs one.
   noDirection,
 
+  /// An opening/closing balance line ("Balance B/F") between rows with its
+  /// figure in a money column: neither a payment nor the statement's
+  /// opening or closing balance.
+  balanceLineMidTable,
+
   /// A dated, amounted line after the table ended (a footer cut the table
   /// short: likely a broken date above it).
   afterEnd,
@@ -116,6 +121,10 @@ final class StatementTable {
 
   /// Lines that repeated the header (a page break): skipped.
   final int repeatedHeaders;
+
+  /// Rows whose direction came from a bare sign (a signed amount with no
+  /// Dr/Cr marker): their direction rests on the balance convention.
+  final int bareSignRows;
   final List<RowIssue> issues;
 
   /// The grid row that ended the table (a footer), or the grid's length.
@@ -130,6 +139,7 @@ final class StatementTable {
     this.zeroRows = 0,
     this.continuationLines = 0,
     this.repeatedHeaders = 0,
+    this.bareSignRows = 0,
     this.issues = const [],
     required this.endLine,
   });
@@ -174,6 +184,7 @@ StatementTable readRows(Grid grid, int headerRow, StatementMapping mapping, {Reg
   final r = region ?? india;
   final openingWords = _compile(r.statementOpeningPhrases);
   final closingWords = _compile(r.statementClosingPhrases);
+  final totalWords = _compile(r.statementTotalPhrases);
   final dateCol = mapping.columnOf(ColumnRole.date)!;
   final valueCol = mapping.columnOf(ColumnRole.valueDate);
   final narrCols = mapping.columnsOf(ColumnRole.narration);
@@ -195,6 +206,12 @@ StatementTable readRows(Grid grid, int headerRow, StatementMapping mapping, {Reg
   var ended = false;
   var lastWasIssue = false;
   Day? lastDay;
+  // The line directly above was a good row (or continued one).
+  var prevWasRow = false;
+  var bareSigns = 0;
+  // Opening/closing lines met after the first row: they count only when no
+  // row follows them (D: "before the first row or after the last").
+  final pendingPhrases = <({int line, bool opening, int value, bool fromBalance, int rowsBefore})>[];
 
   String narrationAt(int line) => collapse(narrCols.map((c) => grid.cell(line, c).text).where((t) => t.isNotEmpty).join(' '));
 
@@ -230,33 +247,46 @@ StatementTable readRows(Grid grid, int headerRow, StatementMapping mapping, {Reg
         return t.isNotEmpty && words.any((x) => x.firstMatch(t)?.start == 0);
       });
 
-  /// The value of an opening/closing line: its balance cell, else (no
-  /// balance there) its first amount cell.
-  int? phraseValue(int line) {
+  /// The value of an opening/closing line, and whether it came from the
+  /// balance cell: its balance cell, else (no balance there) its first
+  /// amount cell.
+  (int, bool)? phraseValue(int line) {
     if (balCol != null) {
       final b = readAmount(grid.cell(line, balCol));
-      if (b is AmountOk) return b.value.signedByMarker;
+      if (b is AmountOk) return (b.value.signedByMarker, true);
     }
     for (final c in moneyCols) {
       final a = readAmount(grid.cell(line, c));
       if (a is AmountOk) {
         // In a money-out column a bare value is a debit balance only when
         // marked so; the printed figure is taken as written.
-        return a.value.marker == null ? a.value.minor : a.value.signedByMarker;
+        return (a.value.marker == null ? a.value.minor : a.value.signedByMarker, false);
       }
     }
     return null;
   }
 
+  void applyPhrase(bool isOpening, int v) {
+    if (isOpening) {
+      opening ??= v;
+    } else {
+      closing = v;
+    }
+  }
+
   for (var line = headerRow + 1; line < grid.length; line++) {
-    if (lineBlank(line)) continue;
+    if (lineBlank(line)) {
+      prevWasRow = false;
+      continue;
+    }
     // The header repeated at a page break.
     if (header.isNotEmpty && _listEq(normalizedCells(grid.rows[line]), header)) {
       repeated++;
+      prevWasRow = false;
       continue;
     }
     final dateCell = grid.cell(line, dateCol);
-    var day = readDate(dateCell, order: mapping.dateOrder, date1904: grid.date1904);
+    var day = readDate(dateCell, order: mapping.dateOrder, date1904: grid.date1904, region: r);
     final narration = narrationAt(line);
     final amounted = hasAmount(line);
 
@@ -270,11 +300,12 @@ StatementTable readRows(Grid grid, int headerRow, StatementMapping mapping, {Reg
       if (!balanceAndAmount) {
         final v = phraseValue(line);
         if (v != null) {
-          if (isOpening) {
-            opening ??= v;
+          if (rows.isEmpty) {
+            applyPhrase(isOpening, v.$1);
           } else {
-            closing = v;
+            pendingPhrases.add((line: line, opening: isOpening, value: v.$1, fromBalance: v.$2, rowsBefore: rows.length));
           }
+          prevWasRow = false;
           continue;
         }
       }
@@ -286,6 +317,13 @@ StatementTable readRows(Grid grid, int headerRow, StatementMapping mapping, {Reg
     }
 
     if (day == null) {
+      // A total or summary line ends the table (an undated line only: a
+      // dated payment may well be to "Total …").
+      if (rows.isNotEmpty && startsWithAny(line, totalWords)) {
+        end = line;
+        ended = true;
+        continue;
+      }
       if (!amounted && onlyNarration(line)) {
         if (lastWasIssue) continue; // continues a line that could not be read
         if (rows.isNotEmpty) {
@@ -301,16 +339,27 @@ StatementTable readRows(Grid grid, int headerRow, StatementMapping mapping, {Reg
         ended = true;
         continue;
       }
-      // An amount without a date: never dropped.
-      if (dateCell.isEmpty && mapping.inheritDate && lastDay != null) {
+      // An amount without a date: never dropped. It takes the date above
+      // only when the mapping says so and it looks like a row of that day:
+      // right under a good row, with a narration, and a balance when the
+      // file has a balance column.
+      final inherits = dateCell.isEmpty &&
+          mapping.inheritDate &&
+          lastDay != null &&
+          prevWasRow &&
+          narration.isNotEmpty &&
+          (balCol == null || readAmount(grid.cell(line, balCol)) is AmountOk);
+      if (inherits) {
         day = lastDay;
       } else if (!dateCell.isEmpty && _looksDateLike(dateCell)) {
         issues.add(RowIssue(line, RowProblem.badDate));
         lastWasIssue = true;
+        prevWasRow = false;
         continue;
       } else if (dateCell.isEmpty || rows.isEmpty) {
         issues.add(RowIssue(line, RowProblem.noDate));
         lastWasIssue = true;
+        prevWasRow = false;
         continue;
       } else {
         // A label in the date column with amounts ("Total"): the footer.
@@ -365,6 +414,7 @@ StatementTable readRows(Grid grid, int headerRow, StatementMapping mapping, {Reg
           } else if (mapping.shape == DirectionShape.amountWithSuffix) {
             problem = RowProblem.noDirection;
           } else {
+            bareSigns++;
             direction = (read.value.minor < 0) == mapping.negativeIsOut ? Direction.debit : Direction.credit;
           }
           amount = read.value.minor.abs();
@@ -383,6 +433,7 @@ StatementTable readRows(Grid grid, int headerRow, StatementMapping mapping, {Reg
     if (problem != null) {
       issues.add(RowIssue(line, problem));
       lastWasIssue = true;
+      prevWasRow = false;
       continue;
     }
     if (direction == null || amount == null || amount == 0) {
@@ -394,6 +445,7 @@ StatementTable readRows(Grid grid, int headerRow, StatementMapping mapping, {Reg
         zero++;
       }
       lastWasIssue = false;
+      prevWasRow = false;
       continue;
     }
     String? ref;
@@ -402,7 +454,7 @@ StatementTable readRows(Grid grid, int headerRow, StatementMapping mapping, {Reg
       if (t.isNotEmpty) ref = t;
     }
     Day? valueDay;
-    if (valueCol != null) valueDay = readDate(grid.cell(line, valueCol), order: mapping.dateOrder, date1904: grid.date1904);
+    if (valueCol != null) valueDay = readDate(grid.cell(line, valueCol), order: mapping.dateOrder, date1904: grid.date1904, region: r);
     rows.add(StatementRow(
       line: line,
       day: day,
@@ -415,7 +467,21 @@ StatementTable readRows(Grid grid, int headerRow, StatementMapping mapping, {Reg
     ));
     lastWasIssue = false;
     lastDay = day;
+    prevWasRow = true;
   }
+
+  // Opening/closing lines after the first row: after the last row they are
+  // the statement's (a newest-first file prints its opening at the end);
+  // between rows, a balance-cell figure is harmless (a page's B/F) and a
+  // money-column figure is an issue, never a balance or a dropped payment.
+  for (final p in pendingPhrases) {
+    if (p.rowsBefore == rows.length) {
+      applyPhrase(p.opening, p.value);
+    } else if (!p.fromBalance) {
+      issues.add(RowIssue(p.line, RowProblem.balanceLineMidTable));
+    }
+  }
+  issues.sort((a, b) => a.line.compareTo(b.line));
 
   // Balance-only lines: the first before any row and the last after the
   // last row bound the table; the rest are zero rows.
@@ -438,6 +504,7 @@ StatementTable readRows(Grid grid, int headerRow, StatementMapping mapping, {Reg
     zeroRows: zero,
     continuationLines: continuation,
     repeatedHeaders: repeated,
+    bareSignRows: bareSigns,
     issues: issues,
     endLine: end,
   );

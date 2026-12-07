@@ -12,13 +12,13 @@ const today = Day(2026, 12, 7);
 
 Grid csv(String text) => readCsv(utf8.encode(text));
 
-StatementTable readSuggested(Grid g, {int header = 0}) => readRows(g, header, suggestMapping(g, header)!.mapping);
+StatementTable readSuggested(Grid g, {int header = 0}) => readRows(g, header, suggestMapping(g, header, convention: BalanceConvention.held)!.mapping);
 
 List<int> signedOf(StatementTable t) => [for (final r in t.rows) r.signedMinor];
 
 const twoCols = StatementMapping(
   roles: [ColumnRole.date, ColumnRole.narration, ColumnRole.moneyOut, ColumnRole.moneyIn, ColumnRole.balance],
-  shape: DirectionShape.twoColumns,
+  shape: DirectionShape.twoColumns, balance: BalanceConvention.held,
 );
 
 void main() {
@@ -30,7 +30,7 @@ void main() {
           '03/12/26,Food,03/12/26,500.00,,73500.00\n');
       final t = readSuggested(g);
       expect(t.issues, [const RowIssue(1, RowProblem.badDate)]);
-      expect(checkStatement(t, today: today).mode, ImportMode.matchOnly);
+      expect(checkStatement(t, mapping: suggestMapping(g, 0, convention: BalanceConvention.held)!.mapping, today: today).mode, ImportMode.matchOnly);
     });
 
     test('an empty date cell on the first line, or after an undated note, is an issue', () {
@@ -38,7 +38,7 @@ void main() {
         final g = csv('Date,Narration,Debit,Credit,Balance\n$first\n02/12/26,Shop,1000.00,,74000.00\n03/12/26,Food,500.00,,73500.00\n');
         final t = readRows(g, 0, twoCols);
         expect(t.issues.map((i) => i.problem), [RowProblem.noDate], reason: first);
-        expect(checkStatement(t, today: today).mode, ImportMode.matchOnly, reason: first);
+        expect(checkStatement(t, mapping: twoCols, today: today).mode, ImportMode.matchOnly, reason: first);
       }
     });
   });
@@ -47,16 +47,16 @@ void main() {
     test('one row with no opening balance is not checked; with one that leads in, it is', () {
       final g = csv('Date,Narration,Debit,Credit,Balance\n02/12/26,Shop,1000.00,,74000.00\n');
       final t = readRows(g, 0, twoCols);
-      final c = checkContinuity(t.rows);
+      final c = checkContinuity(t.rows, convention: BalanceConvention.held);
       expect(c.passed, isFalse);
       expect(c.failed, isFalse);
-      expect(checkStatement(t, today: today).mode, ImportMode.matchOnly);
+      expect(checkStatement(t, mapping: twoCols, today: today).mode, ImportMode.matchOnly);
       // Swapped columns read the same one row: still not checked.
       final swapped = twoCols.copyWith(roles: [ColumnRole.date, ColumnRole.narration, ColumnRole.moneyIn, ColumnRole.moneyOut, ColumnRole.balance]);
-      expect(checkStatement(readRows(g, 0, swapped), today: today).mode, ImportMode.matchOnly);
-      expect(checkContinuity(t.rows, printedOpening: 7500000).passed, isTrue);
-      expect(checkContinuity(t.rows, printedOpening: 7500000).openingChecked, isTrue);
-      expect(checkContinuity(t.rows, printedOpening: 7300000).failed, isTrue);
+      expect(checkStatement(readRows(g, 0, swapped), mapping: swapped, today: today).mode, ImportMode.matchOnly);
+      expect(checkContinuity(t.rows, printedOpening: 7500000, convention: BalanceConvention.held).passed, isTrue);
+      expect(checkContinuity(t.rows, printedOpening: 7500000, convention: BalanceConvention.held).openingChecked, isTrue);
+      expect(checkContinuity(t.rows, printedOpening: 7300000, convention: BalanceConvention.held).failed, isTrue);
     });
 
     test('a printed opening found by label leads continuity in', () {
@@ -68,7 +68,7 @@ void main() {
       final t = readRows(g, 0, twoCols);
       final printed = findPrintedTotals(g, opening: 'Opening');
       expect(printed.opening, 9000000);
-      final c = checkStatement(t, today: today, printed: printed);
+      final c = checkStatement(t, mapping: twoCols, today: today, printed: printed);
       expect(c.continuity.failed, isTrue);
       expect(c.mode, ImportMode.matchOnly);
     });
@@ -82,7 +82,7 @@ void main() {
           '03/12/26,Food,500.00,,73500.00\n'
           '03/12/26,Closing Balance,,,99999.00\n');
       final t = readRows(g, 0, twoCols);
-      final c = checkStatement(t, today: today);
+      final c = checkStatement(t, mapping: twoCols, today: today);
       expect(c.continuity.passed, isTrue);
       expect(c.totals!.failed, isTrue);
       expect(c.mode, ImportMode.matchOnly);
@@ -94,7 +94,7 @@ void main() {
       final t = readRows(g, 0, m);
       final printed = findPrintedTotals(g, totalOut: 'Total debits');
       expect(printed.totalOut, 100000);
-      final c = checkStatement(t, today: today, printed: printed);
+      final c = checkStatement(t, mapping: m, today: today, printed: printed);
       expect(c.totals!.passed, isFalse);
       expect(c.totals!.failed, isFalse);
       expect(c.mode, ImportMode.matchOnly);
@@ -105,7 +105,7 @@ void main() {
         for (var i = 0; i < 9300; i++)
           StatementRow(line: i, day: const Day(2026, 11, 1), direction: Direction.debit, amountMinor: 1000000000000000),
       ];
-      final t = checkTotals(rows, const PrintedTotals(totalOut: 1, totalIn: 0));
+      final t = checkTotals(rows, const PrintedTotals(totalOut: 1, totalIn: 0), convention: BalanceConvention.held);
       expect(t.overflow, isTrue);
       expect(t.failed, isTrue);
     });
@@ -122,7 +122,7 @@ void main() {
       expect(signedOf(t), [-45000]);
       expect(t.printedOpening, 1000000);
       expect(t.printedClosing, 955000);
-      expect(checkStatement(t, today: today).totals!.passed, isTrue);
+      expect(checkStatement(t, mapping: m, today: today).totals!.passed, isTrue);
     });
 
     test('with a balance column, a line that also has an amount is a payment', () {
@@ -142,8 +142,8 @@ void main() {
 
     Map<String, String?> keyToRef(List<SynthLine> lines, {required bool newestFirst, bool balance = true}) {
       final g = csv(synthCsv(lines, newestFirst: newestFirst, preamble: false, footer: false, balance: balance));
-      final t = readRows(g, 0, suggestMapping(g, 0)!.mapping);
-      final c = checkContinuity(t.rows);
+      final t = readRows(g, 0, suggestMapping(g, 0, convention: BalanceConvention.held)!.mapping);
+      final c = checkContinuity(t.rows, convention: BalanceConvention.held);
       final keys = rowKeys('acct:acme:2222', t.rows, order: c.passed ? c.order : null);
       final refs = rowReferences(t.rows);
       return {for (var i = 0; i < keys.length; i++) keys[i]: '${refs[i]}|${t.rows[i].narration}'};
@@ -157,9 +157,9 @@ void main() {
       // The limit of D4 (recorded in decisions): nothing tells the in-day
       // order; the key set is still the same, so nothing counts twice.
       final g = csv(synthCsv(day, preamble: false, footer: false));
-      final t = readRows(g, 0, suggestMapping(g, 0)!.mapping);
+      final t = readRows(g, 0, suggestMapping(g, 0, convention: BalanceConvention.held)!.mapping);
       expect(keyToRef(day, newestFirst: true).keys.toSet(), keyToRef(day, newestFirst: false).keys.toSet());
-      expect(checkContinuity(t.rows.reversed.toList()).passed, isTrue);
+      expect(checkContinuity(t.rows.reversed.toList(), convention: BalanceConvention.held).passed, isTrue);
     });
 
     test('without a balance, dates set the order', () {
@@ -175,14 +175,14 @@ void main() {
         SynthLine(const Day(2026, 11, 3), -100, 'FEE'),
       ];
       final g = csv(synthCsv(lines, preamble: false, footer: false));
-      final asc = readRows(g, 0, suggestMapping(g, 0)!.mapping).rows;
+      final asc = readRows(g, 0, suggestMapping(g, 0, convention: BalanceConvention.held)!.mapping).rows;
       // Rebuild the file: days newest first, rows in a day oldest first.
       final byDay = <Day, List<StatementRow>>{};
       for (final r in asc) {
         byDay.putIfAbsent(r.day, () => []).add(r);
       }
       final mixed = [for (final d in byDay.keys.toList().reversed) ...byDay[d]!];
-      final c = checkContinuity(mixed);
+      final c = checkContinuity(mixed, convention: BalanceConvention.held);
       expect(c.passed, isTrue);
       expect(c.order, RowOrder.daysNewestFirstRowsOldestFirst);
       final keysMixed = rowKeys('a', mixed, order: c.order);
@@ -231,7 +231,7 @@ void main() {
       final inherit = readRows(g, 0, twoCols.copyWith(inheritDate: true));
       expect(inherit.issues, isEmpty);
       expect([for (final r in inherit.rows) r.day], [const Day(2026, 11, 1), const Day(2026, 11, 1), const Day(2026, 11, 2)]);
-      expect(checkContinuity(inherit.rows).passed, isTrue);
+      expect(checkContinuity(inherit.rows, convention: BalanceConvention.held).passed, isTrue);
     });
 
     test('an unlabelled balance line at the top of a newest-first file is not its opening', () {
@@ -244,7 +244,7 @@ void main() {
       final t = readRows(g, 0, twoCols);
       expect(t.leadingBalance, 7000);
       expect(t.trailingBalance, 10000);
-      final c = checkContinuity(t.rows, leadingBalance: t.leadingBalance, trailingBalance: t.trailingBalance);
+      final c = checkContinuity(t.rows, leadingBalance: t.leadingBalance, trailingBalance: t.trailingBalance, convention: BalanceConvention.held);
       expect(c.passed, isTrue);
       expect(c.openingChecked, isTrue);
       expect(c.order, RowOrder.newestFirst);
@@ -259,7 +259,7 @@ void main() {
 
     test('suggestMapping never returns a mapping readRows refuses', () {
       final g = csv('Date,Narration,Col A,Col B\n01/11/26,a,1.00,7.00\n02/11/26,b,2.00,3.00\n03/11/26,c,4.00,1.00\n');
-      final s = suggestMapping(g, 0);
+      final s = suggestMapping(g, 0, convention: BalanceConvention.held);
       expect(s, isNull);
     });
 
@@ -268,14 +268,14 @@ void main() {
       final line = [for (var i = 0; i < 20; i++) '$i.00'].join(',');
       final g = csv('$header\n${List.filled(5, line).join('\n')}\n');
       expect(numericColumns(g, 0, limit: 9), hasLength(9));
-      expect(proveMapping(g, 0, const StatementMapping(roles: [], shape: DirectionShape.twoColumns)), isNull);
+      expect(proveMapping(g, 0, const StatementMapping(roles: [], shape: DirectionShape.twoColumns, balance: BalanceConvention.held)), isNull);
     });
 
     test('a damaged saved mapping throws; totals can be cleared', () {
       final good = const StatementMapping(
         roles: [ColumnRole.date, ColumnRole.amount],
         shape: DirectionShape.signed,
-        totals: TotalsLabels(opening: 'opening'),
+        totals: TotalsLabels(opening: 'opening'), balance: BalanceConvention.held,
       ).toJson();
       expect(StatementMapping.fromJson(good).balance, BalanceConvention.held);
       for (final change in <Map<String, Object?>>[
@@ -291,12 +291,10 @@ void main() {
       expect(StatementMapping.fromJson(good).copyWith(clearTotals: true).totals, isNull);
     });
 
-    test('zoned times are read as the local day of that instant', () {
-      final utcEvening = DateTime.utc(2026, 12, 5, 20).toLocal();
-      expect(parseDateText('2026-12-05T20:00:00Z'), Day(utcEvening.year, utcEvening.month, utcEvening.day));
-      final ist = DateTime.utc(2026, 12, 5, 23, 30).subtract(const Duration(hours: 5, minutes: 30)).toLocal();
-      expect(parseDateText('2026-12-05 23:30:00+05:30'), Day(ist.year, ist.month, ist.day));
-      expect(parseDateText('05/12/2026 11:30 PM +0530'), Day(ist.year, ist.month, ist.day));
+    test('zoned times are read as the region\'s day of that instant (India, +05:30)', () {
+      expect(parseDateText('2026-12-05T20:00:00Z'), const Day(2026, 12, 6));
+      expect(parseDateText('2026-12-05 23:30:00+05:30'), const Day(2026, 12, 5));
+      expect(parseDateText('05/12/2026 11:30 PM +0530'), const Day(2026, 12, 5));
       expect(parseDateText('2026-12-05 25:00:00Z'), isNull);
       expect(parseDateText('2026-12-05 23:30'), const Day(2026, 12, 5)); // no zone: the written day
     });
@@ -338,25 +336,25 @@ void main() {
           'Date,Narration,Debit,Credit\n${[for (final d in dates) '$d,x,1.00,'].join('\n')}\n';
       // Day first spans 1–3 Feb; month first spans 2 Jan–2 Mar.
       final g = csv(file(['01/02/2026', '02/02/2026', '03/02/2026']));
-      final s = suggestMapping(g, 0)!;
+      final s = suggestMapping(g, 0, convention: BalanceConvention.held)!;
       expect(s.dateOrderAmbiguous, isTrue);
       expect(s.mapping.dateOrder, DateOrder.dayFirst);
       // Month first spans 2–4 Jan; day first 1 Feb–1 Apr: the smaller span wins.
-      expect(suggestMapping(csv(file(['01/02/2026', '01/03/2026', '01/04/2026'])), 0)!.mapping.dateOrder, DateOrder.monthFirst);
+      expect(suggestMapping(csv(file(['01/02/2026', '01/03/2026', '01/04/2026'])), 0, convention: BalanceConvention.held)!.mapping.dateOrder, DateOrder.monthFirst);
       // The printed period decides when it can.
-      final within = suggestMapping(g, 0, period: (const Day(2026, 1, 1), const Day(2026, 3, 31)))!;
+      final within = suggestMapping(g, 0, period: (const Day(2026, 1, 1), const Day(2026, 3, 31)), convention: BalanceConvention.held)!;
       expect(within.mapping.dateOrder, DateOrder.dayFirst);
       // The span says month first (2–3 Jan); the period (Feb–Mar) says day
       // first (1 Feb, 1 Mar), and wins.
       final two = csv(file(['01/02/2026', '01/03/2026']));
-      expect(suggestMapping(two, 0)!.mapping.dateOrder, DateOrder.monthFirst);
-      final byPeriod = suggestMapping(two, 0, period: (const Day(2026, 2, 1), const Day(2026, 3, 31)))!;
+      expect(suggestMapping(two, 0, convention: BalanceConvention.held)!.mapping.dateOrder, DateOrder.monthFirst);
+      final byPeriod = suggestMapping(two, 0, period: (const Day(2026, 2, 1), const Day(2026, 3, 31)), convention: BalanceConvention.held)!;
       expect(byPeriod.mapping.dateOrder, DateOrder.dayFirst);
       expect(byPeriod.dateOrderAmbiguous, isTrue);
       // A day over 12 is evidence: not ambiguous.
-      expect(suggestMapping(csv(file(['13/02/2026', '02/02/2026'])), 0)!.dateOrderAmbiguous, isFalse);
+      expect(suggestMapping(csv(file(['13/02/2026', '02/02/2026'])), 0, convention: BalanceConvention.held)!.dateOrderAmbiguous, isFalse);
       // Same day either way (05/05): not ambiguous.
-      expect(suggestMapping(csv(file(['05/05/2026'])), 0)!.dateOrderAmbiguous, isFalse);
+      expect(suggestMapping(csv(file(['05/05/2026'])), 0, convention: BalanceConvention.held)!.dateOrderAmbiguous, isFalse);
     });
 
     test('Q6: bare DR, CR, BAL and CHQNO headers; a rail "Type" column is not Dr/Cr', () {
@@ -373,7 +371,7 @@ void main() {
       expect(suggestRoles([TextCell('Dr/Cr')]), [ColumnRole.drCr]);
       // A Dr/Cr-named column holding rail names is dropped from the mapping.
       final g = csv('Date,Narration,Amount,Dr/Cr\n01/11/26,a,-1.00,UPI\n02/11/26,b,2.00,NEFT\n');
-      final m = suggestMapping(g, 0)!.mapping;
+      final m = suggestMapping(g, 0, convention: BalanceConvention.held)!.mapping;
       expect(m.shape, DirectionShape.signed);
       expect(m.columnOf(ColumnRole.drCr), isNull);
     });
@@ -381,7 +379,7 @@ void main() {
 
   test('statementRows keys with the same account id the readings give', () {
     final g = csv(synthCsv(synthMonth()));
-    final t = readRows(g, 4, suggestMapping(g, 4)!.mapping);
+    final t = readRows(g, 4, suggestMapping(g, 4, convention: BalanceConvention.held)!.mapping);
     final out = statementRows(rows: t.rows, formatId: 'f', formatName: 'F', institutionId: 'acme', accountLast4: '2222', mode: ImportMode.checked);
     expect([for (final e in out) e.$1.id], [for (final k in rowKeys('acct:acme:2222', t.rows)) statementMessageId(k)]);
   });
@@ -408,13 +406,13 @@ void main() {
         for (var i = 0; i < 1 + rnd.nextInt(12); i++) [for (var c = 0; c < 5; c++) values[rnd.nextInt(values.length)]],
       ];
       final g = Grid(StatementFileKind.xls, rows, date1904: rnd.nextBool());
-      final s = suggestMapping(g, 0);
+      final s = suggestMapping(g, 0, convention: BalanceConvention.held);
       if (s == null) continue;
       final t = readRows(g, 0, s.mapping);
       for (final r in t.rows) {
         expect(r.amountMinor, inInclusiveRange(1, 1000000000000000));
       }
-      checkStatement(t, today: today);
+      checkStatement(t, mapping: s.mapping, today: today);
       rowKeys('a', t.rows);
     }
   });

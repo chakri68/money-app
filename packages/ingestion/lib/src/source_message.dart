@@ -14,6 +14,11 @@ String smsMessageId(int eventId) => 'sms:$eventId';
 /// The capture queue event id in an `sms:<id>` message id, else null.
 int? smsEventId(String messageId) => messageId.startsWith('sms:') ? int.tryParse(messageId.substring(4)) : null;
 
+/// Stable account id for (institution, mask): `acct:<institution>:<mask>`.
+/// A null institution is its own key ("unknown institution"). The one
+/// place an account id is made (SMS readings, hand entries, statements).
+String accountIdFor(String? institutionId, String mask) => 'acct:${institutionId ?? '?'}:$mask';
+
 final class SourceMessage {
   final String id;
   final MessageSource source;

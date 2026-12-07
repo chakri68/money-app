@@ -16,7 +16,7 @@ void readAll(List<int> bytes) {
     final header = detectHeaderRow(grid);
     if (header == null) return;
     readPreamble(grid, header);
-    final suggestion = suggestMapping(grid, header);
+    final suggestion = suggestMapping(grid, header, convention: BalanceConvention.held);
     if (suggestion == null) return;
     // A suggestion is always a valid mapping (readRows would throw).
     final mapping = suggestion.mapping;
@@ -25,7 +25,7 @@ void readAll(List<int> bytes) {
       expect(r.amountMinor, greaterThan(0));
       expect(r.amountMinor, isA<int>());
     }
-    checkStatement(table, today: today);
+    checkStatement(table, mapping: mapping, today: today);
     rowKeys('acct:x:1', table.rows);
     rowReferences(table.rows);
     formatSignature(grid.kind, grid.rows[header]);
@@ -73,7 +73,7 @@ void main() {
     expect(detectHeaderRow(readCsv(const [])), isNull);
     final half = readCsv(full.sublist(0, full.length ~/ 2));
     final h = detectHeaderRow(half)!;
-    final t = readRows(half, h, suggestMapping(half, h)!.mapping);
+    final t = readRows(half, h, suggestMapping(half, h, convention: BalanceConvention.held)!.mapping);
     expect(t.rows, isNotEmpty);
   });
 }

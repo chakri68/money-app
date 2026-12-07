@@ -7,6 +7,12 @@ import 'package:money_ingestion/money_ingestion.dart';
 
 import 'decide.dart';
 
+// `accountIdFor` (the stable account id for an institution and mask) lives
+// in money_ingestion, beside the reading's account fields, so statements
+// can make the same id without depending on reconciliation; re-exported
+// here for existing callers.
+export 'package:money_ingestion/money_ingestion.dart' show accountIdFor;
+
 enum AccountType { bank, card, wallet, unknown }
 
 final class Account {
@@ -19,10 +25,6 @@ final class Account {
 
   const Account({required this.id, this.institutionId, this.mask, this.type = AccountType.unknown});
 }
-
-/// Stable account id for (institution, mask). A null institution is its own
-/// key ("unknown institution").
-String accountIdFor(String? institutionId, String mask) => 'acct:${institutionId ?? '?'}:$mask';
 
 /// The account an observation names, or null when it names none.
 Account? accountOf(Observation o) {

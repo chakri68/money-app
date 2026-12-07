@@ -102,9 +102,9 @@ void main() {
   test('a whole file: keys and references over all rows', () {
     final grid = readCsv(utf8.encode(synthCsv(synthMonth())));
     final header = detectHeaderRow(grid)!;
-    final mapping = suggestMapping(grid, header)!.mapping;
+    final mapping = suggestMapping(grid, header, convention: BalanceConvention.held)!.mapping;
     final table = readRows(grid, header, mapping);
-    final checks = checkStatement(table, today: const Day(2026, 12, 7));
+    final checks = checkStatement(table, mapping: mapping, today: const Day(2026, 12, 7));
     final out = statementRows(
       rows: table.rows,
       formatId: 'f1',

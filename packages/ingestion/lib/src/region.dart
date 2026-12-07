@@ -73,9 +73,18 @@ final class Region {
   final List<String> statementOpeningPhrases;
   final List<String> statementClosingPhrases;
 
+  /// Words a statement's total or footer line starts with ("Total",
+  /// "Grand total"): such a line is never a payment row.
+  final List<String> statementTotalPhrases;
+
   /// Numeric dates whose parts are all 12 or less are read day first
   /// (`DD/MM/YYYY`) when this is true.
   final bool datesDayFirst;
+
+  /// The region's offset from UTC in minutes (India: +05:30). A statement
+  /// time with a zone ("…T20:00:00Z") is dated on the region's day, not the
+  /// device's, so a row's key does not depend on where the phone is.
+  final int utcOffsetMinutes;
 
   const Region({
     required this.currency,
@@ -100,7 +109,9 @@ final class Region {
     this.statementHeaders = const {},
     this.statementOpeningPhrases = const [],
     this.statementClosingPhrases = const [],
+    this.statementTotalPhrases = const [],
     this.datesDayFirst = true,
+    this.utcOffsetMinutes = 0,
   });
 }
 
@@ -214,4 +225,10 @@ final india = Region(
   },
   statementOpeningPhrases: const [r'\bopening\s+bal(?:ance)?\b', r'\bbalance\s+(?:b/f|brought\s+forward)\b', r'\bb/f\b'],
   statementClosingPhrases: const [r'\bclosing\s+bal(?:ance)?\b', r'\bbalance\s+(?:c/f|carried\s+forward)\b', r'\bc/f\b'],
+  statementTotalPhrases: const [
+    r'\b(?:grand\s+|sub[\s-]?)?totals?\b',
+    r'\b(?:statement\s+)?summary\b',
+    r'\b(?:dr|cr|debit|credit)\s+count\b',
+  ],
+  utcOffsetMinutes: 330,
 );

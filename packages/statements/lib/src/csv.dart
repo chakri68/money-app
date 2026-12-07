@@ -88,34 +88,38 @@ String _windows1252(Uint8List b) {
   return out.toString();
 }
 
-/// The delimiter of [text]: of [csvDelimiters], the one whose longest run
-/// of consecutive rows of one equal width (wider than one cell) among the
-/// first lines holds the most rows with a date (the table, not a preamble
-/// of addresses full of commas), then the longest run, then the widest,
-/// then list order. Comma when none splits anything.
+/// The delimiter of [text]: of [csvDelimiters], the one that splits the
+/// most dated rows (a row of two or more fields with a date in one) among
+/// the first lines, then the one with the longest run of consecutive rows
+/// of one width, then the widest, then list order; comma when none splits
+/// anything. Widths count fields before trailing empty ones are trimmed,
+/// so a table whose debit and credit rows end in different empty cells
+/// is still one width. Dated rows come first so a preamble of addresses
+/// full of commas cannot beat the table's tabs.
 String sniffDelimiter(String text) {
   var best = ',';
   (int, int, int) bestScore = (0, 0, 0);
+  bool dated(List<String> r) =>
+      r.length > 1 && r.any((f) => f.length <= 40 && (parseDateText(f) ?? parseDateText(f, order: DateOrder.monthFirst)) != null);
   for (final d in csvDelimiters) {
     final List<List<String>> rows;
     try {
-      rows = parseDelimited(text, d, maxRowsToRead: _sniffLines);
+      rows = parseDelimited(text, d, maxRowsToRead: _sniffLines, trimTrailing: false);
     } on StatementException {
       continue; // too wide to be this file's delimiter
     }
-    (int, int, int) score = (0, 0, 0);
+    final datedRows = rows.where(dated).length;
+    var longest = 0, width = 0;
     var runStart = 0;
-    for (var i = 0; i <= rows.length; i++) {
-      final ends = i == rows.length || rows[i].length < 2 || rows[i].length != rows[runStart].length;
-      if (!ends) continue;
-      if (i > runStart && rows[runStart].length > 1) {
-        final run = rows.sublist(runStart, i);
-        final dated = run.where((r) => r.any((f) => f.length <= 40 && (parseDateText(f) ?? parseDateText(f, order: DateOrder.monthFirst)) != null)).length;
-        final s = (dated, run.length, run.first.length);
-        if (_better(s, score)) score = s;
+    for (var i = 1; i <= rows.length; i++) {
+      if (i < rows.length && rows[i].length == rows[runStart].length) continue;
+      if (rows[runStart].length > 1 && i - runStart > longest) {
+        longest = i - runStart;
+        width = rows[runStart].length;
       }
-      runStart = i < rows.length && rows[i].length < 2 ? i + 1 : i;
+      runStart = i;
     }
+    final score = (datedRows, longest, width);
     if (_better(score, bestScore)) {
       best = d;
       bestScore = score;
@@ -131,10 +135,11 @@ bool _better((int, int, int) a, (int, int, int) b) =>
 /// field only at a field's start (elsewhere it is a character); `""` inside
 /// quotes is one quote; CRLF, LF and CR end rows outside quotes. An
 /// unterminated quote runs to the end of the text. Trailing empty fields
-/// are trimmed from each row; blank lines stay as empty rows (they matter
+/// are trimmed from each row (unless [trimTrailing] is false; the column
+/// limit counts filled fields either way); blank lines stay as empty rows (they matter
 /// to "skip a blank row"). Throws [StatementException] (`tooLarge`) past
 /// [maxRows] or [maxColumns]; reads only [maxRowsToRead] rows when given.
-List<List<String>> parseDelimited(String text, String delimiter, {int? maxRowsToRead}) {
+List<List<String>> parseDelimited(String text, String delimiter, {int? maxRowsToRead, bool trimTrailing = true}) {
   final rows = <List<String>>[];
   var row = <String>[];
   final field = StringBuffer();
@@ -154,10 +159,12 @@ List<List<String>> parseDelimited(String text, String delimiter, {int? maxRowsTo
 
   bool endRow() {
     endField();
-    while (row.isNotEmpty && row.last.trim().isEmpty) {
-      row.removeLast();
+    var filled = row.length;
+    while (filled > 0 && row[filled - 1].trim().isEmpty) {
+      filled--;
     }
-    if (row.length > maxColumns) throw const StatementException(StatementError.tooLarge);
+    if (filled > maxColumns) throw const StatementException(StatementError.tooLarge);
+    if (trimTrailing) row.removeRange(filled, row.length);
     rows.add(row);
     row = <String>[];
     if (rows.length > maxRows) throw const StatementException(StatementError.tooLarge);

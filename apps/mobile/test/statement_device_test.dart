@@ -17,7 +17,7 @@ import 'package:money_app/capture/capture_api.dart';
 import 'package:money_app/capture/ledger_snapshot.dart';
 import 'package:money_app/capture/statement_device.dart';
 import 'package:money_app/capture/statement_import.dart' hide StatementStaged;
-import 'package:money_ingestion/money_ingestion.dart' show Direction, MessageSource, Observation, ObservationStatus, SourceMessage;
+import 'package:money_ingestion/money_ingestion.dart' show CardPayment, Direction, MessageSource, Observation, ObservationStatus, SourceMessage;
 import 'package:money_storage/money_storage.dart' hide StatementImportState;
 
 /// The agile-encrypted workbook of the statements package's tests, and its
@@ -370,6 +370,44 @@ void main() {
       expect((b.account, b.day, b.owed), ('Unknown bank ••2222', DateTime(2026, 12, 18), false));
       expect(b.balanceMinor, isPositive);
       expect((b.inSinceMinor, b.outSinceMinor), (9000, 5000));
+    });
+
+    test('I3: two imports of the same rows and no SMS: 0%, fresh; a late SMS raises it', () async {
+      await stage(bankCsv(n: 4, startDay: 13));
+      await runJob();
+      // The same period again, from another export (other narrations: a
+      // changed overlap, imported anyway): its rows match import 1's payments.
+      final d = await open(bankCsv(n: 4, startDay: 13, narration: 'OTHER TEXT'));
+      final r = await device.stage(d, _acme);
+      expect(r, isA<StatementOverlaps>());
+      expect(await device.stage(d, _acme, anyway: true), isA<StatementStaged>());
+      await runJob();
+      await device.refresh();
+      expect([for (final i in device.imports) i.coverage], [0, 0]);
+      expect((await snapshotFromLedger(ledger, trackFrom: DateTime(2026, 11), now: today)).coverage, 0);
+      // A late SMS for the first row: both imports now have it.
+      await sms('sms:late', DateTime(2026, 12, 13, 9), 10000);
+      await device.refresh();
+      expect([for (final i in device.imports) i.coverage], [0.25, 0.25]);
+      expect((await snapshotFromLedger(ledger, trackFrom: DateTime(2026, 11), now: today)).coverage, 0.25);
+    });
+
+    test('M3: a card bill payment is neither money in nor out since the statement', () async {
+      await stage(bankCsv(n: 2, startDay: 13));
+      await runJob();
+      await ledger.record(
+        SourceMessage(id: 'sms:bill', source: MessageSource.sms, sender: 'AX-ACMEBK', senderKey: 'acmebk', institutionId: 'acme', sentAt: DateTime(2026, 12, 20, 9), receivedAt: DateTime(2026, 12, 20, 9), body: ''),
+        const Observation(
+          status: ObservationStatus.parsed,
+          parser: 'ai:g',
+          amountMinor: 250000,
+          direction: Direction.debit,
+          accountLast4: '2222',
+          cardPayment: CardPayment(card: '2391'),
+        ),
+      );
+      await device.refresh();
+      expect((device.balances.single.inSinceMinor, device.balances.single.outSinceMinor), (0, 0));
     });
 
     test('the Overview\'s coverage: of the latest statement\'s rows, the share the messages had', () async {

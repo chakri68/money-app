@@ -359,9 +359,9 @@ Future<MoneySnapshot> snapshotFromLedger(
     incomeMinor: figures.incomeMinor,
     dailySpendMinor: figures.daily,
     upcoming: upcoming,
-    // Of each account's latest statement, the rows the messages had (F4g);
-    // null before any statement.
-    coverage: coverageShare(latestStatementPeriods(await ledger.statementImports())),
+    // Of each account's latest statement, the rows a message backs now
+    // (F4g; never another import or a hand entry); null before any.
+    coverage: coverageShare(latestStatementPeriods(await ledger.statementImports(), await ledger.statementCoverageCounts())),
     people: balancesOf(
       splitPayments,
       ids: {for (final p in people) app.personKey(p.name): p.id},

@@ -593,29 +593,29 @@ extension StatementStore on LedgerStore {
     return StatementCounts(rows: ids.length, matched: matched, added: added, review: review, other: other);
   }
 
+  /// What "Add all" would post for import [importId], by direction: its
+  /// rows waiting as "not on any message" now (the dialog's one line, so a
+  /// swapped mapping shows before it posts; F4f re-review). Counts only, in
+  /// one grouped query (F4g review nit).
+  Future<({int moneyOut, int moneyIn})> addAllSummary(int importId) async {
+    final rows = await _db
+        .customSelect(
+          "SELECT json_extract(o.json, '\$.direction') AS d, COUNT(*) AS n FROM statement_row_imports ri "
+          'JOIN observations o ON o.message_id = ri.message_id '
+          "WHERE ri.import_id = ? AND o.decision = 'review' AND o.reason = ? GROUP BY d",
+          variables: [Variable.withInt(importId), Variable.withString(reviewNotOnAnyMessage)],
+          readsFrom: {_db.statementRowImports, _db.observations},
+        )
+        .get();
+    final by = {for (final r in rows) r.read<String?>('d'): r.read<int>('n')};
+    return (moneyOut: by[Direction.debit.name] ?? 0, moneyIn: by[Direction.credit.name] ?? 0);
+  }
+
   /// "Add all as payments" (owner answer 3) for import [importId]: each row
   /// waiting in Review as "not on any message" is decided again first (a
   /// checked import or a message may have posted it since: F4c R2), and
   /// only a row still waiting so is settled **It's a payment**. Returns how
   /// many were settled.
-  /// What "Add all" would post for import [importId], by direction: its
-  /// rows waiting as "not on any message" now (the dialog's one line, so a
-  /// swapped mapping shows before it posts; F4f re-review). Counts only.
-  Future<({int moneyOut, int moneyIn})> addAllSummary(int importId) async {
-    var out = 0;
-    var into = 0;
-    for (final (m, _) in await importRows(importId)) {
-      final o = await observation(m.id);
-      if (o == null || o.decision != 'review' || o.reason != reviewNotOnAnyMessage) continue;
-      if (o.observation.direction == Direction.debit) {
-        out++;
-      } else if (o.observation.direction == Direction.credit) {
-        into++;
-      }
-    }
-    return (moneyOut: out, moneyIn: into);
-  }
-
   Future<int> addAllStatementRows(int importId) async {
     var settled = 0;
     for (final (m, _) in await importRows(importId)) {
@@ -861,6 +861,25 @@ extension StatementStore on LedgerStore {
     await _decideAndApply(messageId, o, _clock(), (mem) => mem.record(messageId, o, reader: r.reader));
   });
 
+  /// Per import, its rows and how many of them a message backs now: the
+  /// row's payment has live evidence from an SMS, an email or a
+  /// notification (never another statement or a hand entry). One grouped
+  /// query, read fresh each time (F4g review I3: never the counts frozen
+  /// when the import finished).
+  Future<Map<int, ({int rows, int covered})>> statementCoverageCounts() async {
+    final rows = await _db
+        .customSelect(
+          'SELECT ri.import_id AS i, COUNT(*) AS n, SUM(CASE WHEN EXISTS ('
+          'SELECT 1 FROM evidence e WHERE e.txn_id = o.txn_id AND e.removed_at IS NULL '
+          "AND e.source IN ('sms', 'email', 'notification')) THEN 1 ELSE 0 END) AS c "
+          'FROM statement_row_imports ri JOIN observations o ON o.message_id = ri.message_id '
+          'GROUP BY ri.import_id',
+          readsFrom: {_db.statementRowImports, _db.observations, _db.evidenceRows},
+        )
+        .get();
+    return {for (final r in rows) r.read<int>('i'): (rows: r.read<int>('n'), covered: r.read<int>('c'))};
+  }
+
   /// Each account's latest balance a statement gives (F4g): from its
   /// newest finished import (by period end) the last row with a balance,
   /// by the file's own order (newest-first files read backwards). As the
@@ -902,11 +921,27 @@ extension StatementStore on LedgerStore {
             if (!day.any((y) => !identical(x, y) && (y.balance - x.balance).abs() == y.amount)) x,
         ];
         final last = closing.length == 1 ? closing.single : day.last;
-        out.add(StatementBalance(accountId: imp.accountId, day: lastDay, balanceMinor: last.balance, importId: imp.id));
+        out.add(
+          StatementBalance(
+            accountId: imp.accountId,
+            day: lastDay,
+            balanceMinor: last.balance,
+            importId: imp.id,
+            checked: imp.mode == StatementImportMode.checked && !imp.checksFailed,
+          ),
+        );
         seen.add(imp.accountId);
       } else if (imp.closingMinor case final closing? when imp.periodTo != null) {
         // No balance column: the closing balance the statement printed.
-        out.add(StatementBalance(accountId: imp.accountId, day: imp.periodTo!, balanceMinor: closing, importId: imp.id));
+        out.add(
+          StatementBalance(
+            accountId: imp.accountId,
+            day: imp.periodTo!,
+            balanceMinor: closing,
+            importId: imp.id,
+            checked: imp.mode == StatementImportMode.checked && !imp.checksFailed,
+          ),
+        );
         seen.add(imp.accountId);
       }
     }

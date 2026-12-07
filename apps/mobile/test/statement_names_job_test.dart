@@ -23,17 +23,35 @@ const _mapping = '{"v":2,"roles":{},"directionConfirmed":true}';
 class _NamesApi extends JobApi {
   _NamesApi([super.base = const [], int? cancelAfter]) : super(cancelAfter: cancelAfter);
   final names = <String>[];
+
+  /// What the model was asked, in order: 'sms' or 'name'.
+  final order = <String>[];
+
+  /// Called after each names call (the test adds an SMS mid-pass).
+  void Function(int calls)? onName;
   final inputs = <String>[];
   Map<String, String> answers = {};
   Set<String> failNames = {};
+  void Function(String prefix)? aiGetHook;
+
+  @override
+  Future<Map<String, String>> aiGet(String prefix) {
+    aiGetHook?.call(prefix);
+    return super.aiGet(prefix);
+  }
 
   @override
   Future<({String raw, int ms})> llmPropose(String system, String message) async {
-    if (system != statementNamesSystemPrompt) return super.llmPropose(system, message);
+    if (system != statementNamesSystemPrompt) {
+      order.add('sms');
+      return super.llmPropose(system, message);
+    }
     proposeCalls++;
+    order.add('name');
     inputs.add(message);
     final narration = RegExp('<narration>(.*)</narration>').firstMatch(message)!.group(1)!;
     names.add(narration);
+    onName?.call(names.length);
     if (failNames.contains(narration)) throw StateError('model failed');
     return (raw: answers[narration] ?? '{"merchant_name":null,"category":"other"}', ms: 5);
   }
@@ -154,6 +172,9 @@ void main() {
     expect(review.detail, startsWith('Sample City · '));
     expect(review.detail, isNot(contains('ATM WDL')));
     await ledger.nameStatementRow('stmt:matchOnly200000');
+    // As after an undo and a re-import: the imports changed, so the pass
+    // looks again (its done marker no longer holds).
+    api.store.remove(statementNamesDoneKey);
     final calls = api.proposeCalls;
     await runReadJob(api, ledger: ledger, now: true, pause: pause, clock: () => today);
     expect(api.proposeCalls, calls);
@@ -194,5 +215,49 @@ void main() {
     expect(api.inputs.first, contains('- Sample Shop is groceries'));
     expect(api.store.keys.where((k) => k.startsWith(statementNameKey)), isEmpty, reason: 'nothing saved for a failure');
     expect(jsonEncode(logs), isNot(contains('SAMPLE')));
+  });
+
+  test('I1: an SMS arriving mid-pass is read before the next batch of names', () async {
+    await import([for (var i = 0; i < 15; i++) ('UPI-SAMPLE SHOP $i', 1000 + i, Direction.debit)]);
+    final events = <StoredEvent>[];
+    final api = _NamesApi(events)..device = () => const DeviceState(screenOn: false, charging: true);
+    api.onName = (n) {
+      if (n == 2) events.add(stored(99, upiA));
+    };
+    await runReadJob(api, ledger: ledger, pause: pause, clock: () => today);
+    expect(api.order, [for (var i = 0; i < 10; i++) 'name', 'sms', for (var i = 0; i < 5; i++) 'name']);
+  });
+
+  test('I2: Read now never runs a names backlog on battery; a few rows it names at once', () async {
+    await import([for (var i = 0; i < 8; i++) ('UPI-SAMPLE SHOP $i', 1000 + i, Direction.debit)]);
+    final api = _NamesApi();
+    await runReadJob(api, ledger: ledger, now: true, pause: pause, clock: () => today);
+    expect(api.names, isEmpty, reason: 'in use, on battery');
+    expect(api.defers, 1);
+    await ledger.close();
+    ledger = LedgerStore.open(NativeDatabase.memory(), clock: () => today);
+    await import([for (var i = 0; i < 3; i++) ('UPI-SAMPLE SHOP $i', 1000 + i, Direction.debit)]);
+    final few = _NamesApi();
+    await runReadJob(few, ledger: ledger, now: true, pause: pause, clock: () => today);
+    expect(few.names, hasLength(3));
+    expect(pauses, isEmpty);
+  });
+
+  test('M6: once done, a read job skips the names scan until the imports change', () async {
+    await import([('UPI-SAMPLE SHOP', 1000, Direction.debit)]);
+    final api = _NamesApi();
+    await runReadJob(api, ledger: ledger, now: true, pause: pause, clock: () => today);
+    expect(api.names, hasLength(1));
+    var asked = 0;
+    final saved = Map.of(api.store);
+    final again = _NamesApi()..store.addAll(saved);
+    again.aiGetHook = (prefix) {
+      if (prefix == statementNameKey) asked++;
+    };
+    await runReadJob(again, ledger: ledger, now: true, pause: pause, clock: () => today);
+    expect(asked, 0, reason: 'saved answers not even loaded');
+    await import([('UPI-OTHER SHOP', 2000, Direction.debit)]);
+    await runReadJob(again, ledger: ledger, now: true, pause: pause, clock: () => today);
+    expect(again.names, hasLength(1));
   });
 }

@@ -309,6 +309,7 @@ class StatementImportView {
     this.review = 0,
     this.checksFailed = false,
     this.notOnStatement = const [],
+    this.coverage,
   });
   final int id;
 
@@ -316,9 +317,10 @@ class StatementImportView {
   /// does not have (F4g; insights' `statementCoverage`), oldest first.
   final List<StatementMissingView> notOnStatement;
 
-  /// Of its rows, the share the messages had recorded (0..1); null before
-  /// it is done.
-  double? get coverage => state == StatementImportState.done && rows > 0 ? matched / rows : null;
+  /// Of its rows, the share a message (SMS, email, notification) backs now
+  /// (0..1; never another import or a hand entry: F4g review I3); null
+  /// before it is done.
+  final double? coverage;
 
   /// "HDFC Bank ••2222".
   final String account;
@@ -367,6 +369,7 @@ class StatementBalanceView {
     required this.day,
     required this.balanceMinor,
     this.owed = false,
+    this.checked = true,
     this.inSinceMinor = 0,
     this.outSinceMinor = 0,
   });
@@ -376,6 +379,10 @@ class StatementBalanceView {
   final DateTime day;
   final int balanceMinor;
   final bool owed;
+
+  /// From a file whose balances were checked; false: as printed by one
+  /// whose checks failed or could not run (F4g review M4).
+  final bool checked;
   final int inSinceMinor;
   final int outSinceMinor;
 }

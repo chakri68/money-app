@@ -34,6 +34,7 @@ class SampleStatements extends StatementActions {
       matched: 180,
       added: 25,
       review: 7,
+      coverage: 180 / 212,
       notOnStatement: [
         StatementMissingView(title: 'Sample Cafe', at: DateTime(2026, 11, 12, 13, 5), amountMinor: 18500),
         StatementMissingView(title: 'Acme Store', at: DateTime(2026, 11, 21, 19, 40), amountMinor: 64900),
@@ -52,6 +53,7 @@ class SampleStatements extends StatementActions {
       added: 0,
       review: 8,
       checksFailed: true,
+      coverage: 33 / 41,
     ),
     StatementImportView(
       id: 2,
@@ -123,7 +125,13 @@ class SampleStatements extends StatementActions {
       inSinceMinor: 1200000,
       outSinceMinor: 540000,
     ),
-    StatementBalanceView(account: 'Orbit Card ••2391', day: DateTime(2026, 11, 13), balanceMinor: 2318000, owed: true),
+    StatementBalanceView(
+      account: 'Orbit Card ••2391',
+      day: DateTime(2026, 11, 13),
+      balanceMinor: 2318000,
+      owed: true,
+      checked: false,
+    ),
   ];
 
   @override

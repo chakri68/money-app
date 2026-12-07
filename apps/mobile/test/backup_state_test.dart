@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:money_app/capture/statement_names_job.dart' show statementNameKey, statementNamesDoneKey;
 import 'package:money_app/app/backup/backup_service.dart';
 import 'package:money_app/app/backup/backup_state.dart';
 import 'package:money_app/app/home_widget.dart';
@@ -24,6 +25,8 @@ void main() {
         Prefs.ownerUpiId.key,
         '${ReminderLog.prefix}4',
         '${PaybackLog.prefix}txn:12',
+        // F4g review M5: the names pass's answers travel.
+        '${statementNameKey}stmt:0123456789abcdef',
       ]) {
         expect(BackupScope.includes(key), isTrue, reason: key);
       }
@@ -50,6 +53,7 @@ void main() {
         'selftest:m',
         'unknown:thing',
         'statement:run',
+        'statementNames:done',
       ]) {
         expect(BackupScope.includes(key), isFalse, reason: key);
       }
@@ -68,6 +72,8 @@ void main() {
       }
       // Kotlin and the model's stores write these directly.
       declared.addAll(['read:', 'proposal:', 'selftest:', 'settings:privacyMode']);
+      // Top-level key constants (F4g's names pass).
+      declared.addAll([statementNameKey, statementNamesDoneKey]);
       expect(declared, containsAll(['settings:', 'job:', 'nudge:', 'reminded:', 'payback:', 'nudgeAction:']));
       bool classified(String k) =>
           BackupScope.included.any(k.startsWith) || BackupScope.deviceOnly.any((p) => k == p || k.startsWith(p));

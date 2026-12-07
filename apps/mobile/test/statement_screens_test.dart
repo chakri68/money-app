@@ -201,7 +201,8 @@ void main() {
       await show(t, StatementsPage(actions: fake, poll: const Duration(days: 1)), privacy: true);
       expect(find.text('Balances'), findsOneWidget);
       expect(find.text('On 30 Nov 2026, from your statement'), findsOneWidget);
-      expect(find.text('Owed on 13 Nov 2026, from your statement'), findsOneWidget);
+      // M4: from a file whose rows weren't checked: said so.
+      expect(find.text("Owed on 13 Nov 2026, from your statement (as printed: its rows weren't checked)"), findsOneWidget);
       expect(find.text('Recorded since: '), findsOneWidget, reason: 'only where something was recorded since');
       final amounts = find.descendant(of: find.byKey(const ValueKey('statement-balance-0')), matching: find.byType(Amount));
       expect(amounts, findsNWidgets(3));
@@ -216,7 +217,7 @@ void main() {
       await t.scrollUntilVisible(scrollable: _vertical, find.byKey(const ValueKey('statement-import-4')), 200);
       await t.tap(find.byKey(const ValueKey('statement-import-4')));
       await t.pumpAndSettle();
-      expect(find.text('Your messages had 85% of its rows.'), findsOneWidget);
+      expect(find.text('Your messages have 85% of its rows.'), findsOneWidget);
       expect(find.text('Not on this statement'), findsOneWidget);
       expect(find.text('Sample Cafe · 12 Nov 2026'), findsOneWidget);
     });

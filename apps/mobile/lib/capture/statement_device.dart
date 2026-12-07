@@ -12,19 +12,16 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:money_ingestion/money_ingestion.dart' as ingestion show InstitutionType, institutions;
-import 'package:money_ingestion/money_ingestion.dart' show Direction;
-import 'package:money_insights/money_insights.dart'
-    show AccountBalance, MoneyFlow, Payment, balanceSince, statementCoverage;
-import 'package:money_reconciliation/money_reconciliation.dart' show AccountType, ItsPayment, SameAs, isStatementReader;
+import 'package:money_reconciliation/money_reconciliation.dart' show AccountType, ItsPayment, SameAs;
 import 'package:money_statements/money_statements.dart';
 import 'package:money_storage/money_storage.dart' as store;
 
 import '../app/statements.dart' hide StatementStaged;
-import '../app/payee.dart' show displayPayee;
 import '../app/statements.dart' as app show StatementStaged;
 import 'capture_api.dart';
 import 'ledger.dart';
 import 'statement_import.dart';
+import 'off_ui.dart';
 import 'statement_figures.dart';
 import 'statement_prepare.dart' show previewedFileHash;
 import 'track_from.dart';
@@ -48,12 +45,9 @@ class DeviceStatements extends StatementActions {
   var _dateOrderChosen = false;
 
   var _imports = <StatementImportView>[];
-  var _balances = <StatementBalanceView>[];
-
-  /// The figures (balances, payments not on a statement) are computed when
-  /// the imports change state, not on every progress poll.
-  String? _figuresFor;
-  final _missing = <int, List<StatementMissingView>>{};
+  /// Balances, payments not on each statement and coverage: computed fresh
+  /// on each refresh while no import runs (a progress poll keeps the last).
+  var _figuresNow = const StatementFigures();
   var _recent = <StatementAccount>[];
   DateTime? _trackFrom;
   final _formats = <int, store.StatementFormatRecord?>{};
@@ -62,7 +56,7 @@ class DeviceStatements extends StatementActions {
   List<StatementImportView> get imports => _imports;
 
   @override
-  List<StatementBalanceView> get balances => _balances;
+  List<StatementBalanceView> get balances => _figuresNow.balances;
 
   @override
   List<StatementInstitution> get institutions => [
@@ -87,12 +81,13 @@ class DeviceStatements extends StatementActions {
   Future<void> refresh() async {
     try {
       final records = await service.imports();
-      final signature = [for (final r in records) '${r.id}:${r.state.name}'].join(',');
-      if (signature != _figuresFor && !records.any((r) => r.state == store.StatementImportState.deciding ||
-          r.state == store.StatementImportState.undoing || r.state == store.StatementImportState.staged)) {
-        await _figures(records);
-        _figuresFor = signature;
-      }
+      final running = records.any(
+        (r) =>
+            r.state == store.StatementImportState.deciding ||
+            r.state == store.StatementImportState.undoing ||
+            r.state == store.StatementImportState.staged,
+      );
+      if (!running) _figuresNow = await _figures(records);
       final views = <StatementImportView>[];
       final recent = <StatementAccount>[];
       for (final r in records) {
@@ -113,7 +108,8 @@ class DeviceStatements extends StatementActions {
             added: r.counts?.added ?? 0,
             review: r.counts?.review ?? 0,
             checksFailed: r.checksFailed,
-            notOnStatement: _missing[r.id] ?? const [],
+            notOnStatement: _figuresNow.missing[r.id] ?? const [],
+            coverage: _figuresNow.coverage[r.id],
           ),
         );
         if (f != null) {
@@ -134,70 +130,17 @@ class DeviceStatements extends StatementActions {
     notifyListeners();
   }
 
-  /// Balances and the payments not on each statement, from insights
-  /// (`balanceSince`, `statementCoverage`) over the ledger's payments.
-  Future<void> _figures(List<store.StatementImportRecord> records) async {
+  /// The statement figures, fresh: on a worker with its own ledger
+  /// connection on the phone (F4g review M2), on [service]'s ledger in tests.
+  Future<StatementFigures> _figures(List<store.StatementImportRecord> records) async {
     final labels = <String, String>{};
     for (final r in records) {
       final f = _formats[r.formatId] ??= await _format(r.formatId);
       labels[r.accountId] = '${_institution(f?.institutionId).name} ••${f?.accountMask ?? r.accountId.split(':').last}';
     }
-    await withLedger(api, service.ledger, (s) async {
-      if (s == null) return;
-      final posted = await s.postedBetween();
-      final payments = <Payment>[];
-      final onStatement = <String>{};
-      final shown = <String, (String, bool)>{};
-      for (final p in posted) {
-        final t = p.txn;
-        final credit = t.direction == Direction.credit;
-        payments.add(
-          Payment(
-            id: t.id,
-            at: t.occurredAt,
-            amountMinor: t.amountMinor,
-            flow: credit ? MoneyFlow.income : MoneyFlow.spend,
-            category: 'other',
-            account: p.account?.id ?? t.accountId,
-          ),
-        );
-        if (p.readers.any(isStatementReader)) onStatement.add(t.id);
-        shown[t.id] = (displayPayee(t.counterparty, merchant: p.merchant) ?? (credit ? 'Money received' : 'Payment'), credit);
-      }
-      _missing.clear();
-      for (final r in records) {
-        final period = statementPeriodOf(r);
-        if (period == null) continue;
-        _missing[r.id] = [
-          for (final p in statementCoverage(period, payments, onStatement).notOnStatement)
-            StatementMissingView(title: shown[p.id]!.$1, at: p.at, amountMinor: p.amountMinor, credit: shown[p.id]!.$2),
-        ];
-      }
-      final types = {for (final a in await s.accounts()) a.id: a.type};
-      _balances = [
-        for (final b in await s.latestStatementBalances())
-          if (DateTime.tryParse(b.day) case final day?)
-            () {
-              final since = balanceSince(
-                AccountBalance(
-                  account: b.accountId,
-                  day: day,
-                  balanceMinor: b.balanceMinor,
-                  owed: types[b.accountId] == AccountType.card,
-                ),
-                payments,
-              );
-              return StatementBalanceView(
-                account: labels[b.accountId] ?? '••${b.accountId.split(':').last}',
-                day: since.balance.day,
-                balanceMinor: b.balanceMinor,
-                owed: since.balance.owed,
-                inSinceMinor: since.inMinor,
-                outSinceMinor: since.outMinor,
-              );
-            }(),
-      ];
-    });
+    final given = service.ledger;
+    if (given != null) return statementFiguresOf(given, labels);
+    return runOffUi(_figuresOn(api, labels), debugName: 'money-statement');
   }
 
   Future<store.StatementFormatRecord?> _format(int id) =>
@@ -566,3 +509,13 @@ class DeviceStatements extends StatementActions {
 }
 
 String _hashOf((Uint8List, int) f) => previewedFileHash(f.$1, f.$2);
+
+/// [statementFiguresOf] on a worker: its own ledger connection, closed after.
+Future<StatementFigures> Function() _figuresOn(CaptureApi api, Map<String, String> labels) => () async {
+  final store = await openLedger(api, sameIsolate: true);
+  try {
+    return await statementFiguresOf(store, labels);
+  } finally {
+    await store.close();
+  }
+};

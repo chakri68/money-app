@@ -3,10 +3,12 @@
 /// category for statement rows that no message names (payments only
 /// statements back, rows waiting in Review), one row at a time.
 ///
-/// - **Model lane, polite**: it is a phase of the read job (never blocking
-///   SMS reads, which come first), under the same rules: a backlog (more
-///   than [backlogThreshold] rows) only while charging with the screen off,
-///   unless "Read now"; Stop ends it between rows.
+/// - **Model lane, polite**: it is a step of the read job taken only when
+///   no money message waits, [backlogRound] rows at a time, so messages
+///   that arrive meanwhile are read first (F4g review I1). A backlog (more
+///   than [backlogThreshold] rows) runs only while charging with the screen
+///   off, whatever "Read now" says: Read now is for messages, never a
+///   statement's thousands of rows (I2). Stop ends it between rows.
 /// - **Resumable, saved per row**: each answer is saved under
 ///   `stmtname:<message id>` with the model and prompt that made it, then
 ///   applied to the ledger (`nameStatementRow`: the row's display fields,
@@ -31,7 +33,7 @@ import 'package:flutter/foundation.dart';
 import 'package:money_ingestion/money_ingestion.dart';
 import 'package:money_storage/money_storage.dart';
 
-import 'ai_read.dart' show backlogPause, backlogThreshold, loadNotes, maxReadFailures, readPace, ReadPace;
+import 'ai_read.dart' show backlogPause, backlogRound, backlogThreshold, loadNotes, maxReadFailures;
 import 'capture_api.dart';
 
 /// Where a row's answer is saved: `stmtname:<message id>`.
@@ -81,16 +83,41 @@ Future<Map<String, StatementNameRecord>> loadStatementNames(CaptureApi api) asyn
     key.substring(statementNameKey.length): ?StatementNameRecord.fromJson(value),
 };
 
-/// Names the statement rows of [ledger] that still need a name with
-/// [model] (see the library comment). [now]: "Read now", never a backlog.
-/// Returns whether the ledger changed.
-Future<bool> nameStatementRows(
+/// Where the names pass notes it is done for a model, prompt and set of
+/// imports: the next read job skips the scan while it holds (F4g review M6).
+const statementNamesDoneKey = 'statementNames:done';
+
+/// What one batch of the names pass did: whether the ledger [changed], and
+/// whether [more] rows wait (the read job plans its messages again first).
+typedef NamesStep = ({bool changed, bool more});
+
+/// What [nameStatementRows] has done for [model]: the model, the prompt and
+/// the finished imports (a new import, an undo or a re-import changes it).
+Future<String> _namesSignature(LedgerStore ledger, String model) async {
+  final done = [
+    for (final i in await ledger.statementImports())
+      if (i.state == StatementImportState.done) i.id,
+  ]..sort();
+  return '$model|$statementNamesVersion|${done.join(',')}';
+}
+
+/// Names at most [batch] statement rows of [ledger] that still need a name
+/// with [model] (see the library comment), then returns so the read job
+/// can read any message that arrived meanwhile first (F4g review I1).
+/// Polite whatever "Read now" says (I2): more than [backlogThreshold] rows
+/// waiting is a backlog, named only while charging with the screen off,
+/// with [backlogPause] between rows. Rows in [failed] (this run's
+/// failures) are not asked again in this run.
+Future<NamesStep> nameStatementRows(
   CaptureApi api,
   LedgerStore ledger, {
   required String model,
-  required bool now,
   required Future<void> Function(Duration) pause,
+  Set<String>? failed,
+  int batch = backlogRound,
 }) async {
+  final signature = jsonEncode(await _namesSignature(ledger, model));
+  if ((await api.aiGet(statementNamesDoneKey))[statementNamesDoneKey] == signature) return (changed: false, more: false);
   var changed = false;
   final saved = await loadStatementNames(api);
   final todo = <StatementNameCandidate>[];
@@ -104,18 +131,22 @@ Future<bool> nameStatementRows(
       }
       continue;
     }
+    if (failed?.contains(c.messageId) ?? false) continue;
     todo.add(c);
   }
-  if (todo.isEmpty) return changed;
+  if (todo.isEmpty) {
+    if (failed?.isEmpty ?? true) await api.aiPut(statementNamesDoneKey, signature);
+    return (changed: changed, more: false);
+  }
   final notes = await loadNotes(api);
-  final backlog = readPace(todo.length, now: now) == ReadPace.backlog;
+  final backlog = todo.length > backlogThreshold;
   var failures = 0;
-  for (final c in todo) {
-    if (await api.jobCancelled()) return changed;
+  for (final c in todo.take(batch)) {
+    if (await api.jobCancelled()) return (changed: changed, more: false);
     if (backlog && !(await api.deviceState()).allowsBacklog) {
       // Queued again; saved answers make the next run resume.
       await api.jobDefer();
-      return changed;
+      return (changed: changed, more: false);
     }
     try {
       var answer = (merchant: null as String?, category: null as String?);
@@ -142,9 +173,10 @@ Future<bool> nameStatementRows(
     } on Object catch (e) {
       // Never the narration or the answer: only the kind of error.
       debugPrint('Statement name failed: ${e.runtimeType}');
-      if (++failures >= maxReadFailures) return changed;
+      failed?.add(c.messageId);
+      if (++failures >= maxReadFailures) return (changed: changed, more: false);
     }
     if (backlog) await pause(backlogPause);
   }
-  return changed;
+  return (changed: changed, more: true);
 }

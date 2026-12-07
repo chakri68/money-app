@@ -358,6 +358,8 @@ Future<bool> _read(
   NotesReread? reread;
   final errored = <int>{};
   final covered = <int>{};
+  // Statement rows the names pass failed on in this run (F4g).
+  final namesFailed = <String>{};
   while (true) {
     final events = await api.events();
     final reads = await loadReads(api);
@@ -376,7 +378,17 @@ Future<bool> _read(
       reread: notes.reread,
       notes: notes.signature,
     ).where((e) => !skipped.contains(e.id)).toList();
-    if (todo.isEmpty) break;
+    if (todo.isEmpty) {
+      // Every money message is read: statement rows no message names get
+      // the names pass (F4g), one batch at a time, then the loop plans
+      // again, so an SMS that arrived meanwhile is read first (F4g review
+      // I1). Polite whatever "Read now" says (I2).
+      if (ledger == null || await api.jobCancelled()) break;
+      final step = await nameStatementRows(api, ledger, model: model, pause: pause, failed: namesFailed);
+      if (step.changed) readAny = true;
+      if (step.more) continue;
+      break;
+    }
     // A re-read may rename payees: note their raw keys first (once a run).
     if (ledger != null && !payeesNoted && todo.any((e) => reads.containsKey(e.id))) {
       payeesNoted = true;
@@ -461,11 +473,6 @@ Future<bool> _read(
       }
       if (backlog) await pause(backlogPause);
     }
-  }
-  // Every money message is read: statement rows no message names get the
-  // names pass now (F4g), under the same pace and Stop.
-  if (ledger != null && !await api.jobCancelled()) {
-    if (await nameStatementRows(api, ledger, model: model, now: now, pause: pause)) readAny = true;
   }
   // Every message the request covers was read (or failed this run): it is
   // done, so a pass that keeps failing is not made on every later run.

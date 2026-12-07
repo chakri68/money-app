@@ -404,11 +404,16 @@ final class StatementBalance {
     required this.day,
     required this.balanceMinor,
     required this.importId,
+    this.checked = true,
   });
   final String accountId;
   final String day;
   final int balanceMinor;
   final int importId;
+
+  /// From a checked import whose balances followed; false: as printed by
+  /// a file whose checks failed or could not run (F4g review M4).
+  final bool checked;
 
   @override
   String toString() => 'StatementBalance($accountId, $day)';

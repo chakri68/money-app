@@ -31,8 +31,11 @@ abstract final class BackupScope {
   /// which payments were scored for unusual charges (so a restore does not
   /// alert again, T17), and the payments the owner labelled (quick labels,
   /// T20: their choice, as a category is), and the items of splits by a
-  /// receipt's items (F2: the owner's edited items and who had what).
-  static const included = ['settings:', 'reminded:', 'payback:', 'alert:', 'label:', 'itemSplit:'];
+  /// receipt's items (F2: the owner's edited items and who had what), and
+  /// the statement names pass's answers (F4g: `stmtname:<row id>`, keyed by
+  /// the row's content key, so a restore applies them without asking the
+  /// model again for thousands of rows).
+  static const included = ['settings:', 'reminded:', 'payback:', 'alert:', 'label:', 'itemSplit:', 'stmtname:'];
 
   /// Kept on the phone, whatever a backup holds.
   static const deviceOnly = [
@@ -65,6 +68,10 @@ abstract final class BackupScope {
     // a re-read request is this phone's queue (the notes themselves are a
     // setting and go in).
     'modelNotes:',
+    // The names pass's "done for these imports" marker (F4g): this phone's
+    // progress; after a restore the pass looks once and applies the saved
+    // answers without a call.
+    'statementNames:',
   ];
 
   /// Whether [key] goes into a backup (and is replaced by a restore). A key

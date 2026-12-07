@@ -579,6 +579,28 @@ void main() {
       expect(matched.merchant, 'Acme Store');
     });
 
+    test('I3: coverage counts message evidence only, read fresh: another import or a hand entry never covers', () async {
+      final f = await saveFormat(store);
+      final a = await importAll(store, f, [rowOf(f, 'x', day: 5, amount: 700), rowOf(f, 'y', day: 6, amount: 800)]);
+      // Another export of the same rows (other keys): it matches import a's payments.
+      final g = await saveFormat(store, signature: 'shape-2');
+      final b = await importAll(store, g, [rowOf(g, 'x2', day: 5, amount: 700), rowOf(g, 'y2', day: 6, amount: 800)]);
+      expect((await store.statementImport(b))!.counts!.matched, 2, reason: 'matched, but by a statement');
+      var c = await store.statementCoverageCounts();
+      expect((c[a], c[b]), ((rows: 2, covered: 0), (rows: 2, covered: 0)));
+      // A late SMS for the 5th: both imports' row of it is covered now.
+      await recSms(store, 'sms:late', DateTime(2026, 12, 5, 9), smsReading(amount: 700));
+      c = await store.statementCoverageCounts();
+      expect((c[a]!.covered, c[b]!.covered), (1, 1));
+    });
+
+    test('M4: a balance from a file whose checks failed or could not run is marked', () async {
+      final f = await saveFormat(store);
+      await importAll(store, f, [rowOf(f, 'u', day: 3, amount: 100, balance: 900, mode: StatementImportMode.matchOnly)],
+          mode: StatementImportMode.matchOnly);
+      expect((await store.latestStatementBalances()).single.checked, isFalse);
+    });
+
     test('balances: the newest import\'s last balance, in the file\'s own order', () async {
       final f = await saveFormat(store);
       await importAll(store, f, [

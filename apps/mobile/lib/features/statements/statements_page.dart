@@ -333,7 +333,7 @@ class _StatementResultSheetState extends State<StatementResultSheet> {
                             Padding(
                               padding: const EdgeInsets.only(top: Space.xs),
                               child: Text(
-                                'Your messages had ${(share * 100).round()}% of its rows.',
+                                'Your messages have ${(share * 100).round()}% of its rows.',
                                 key: const ValueKey('statement-coverage'),
                                 style: t.bodySmall?.copyWith(color: c.muted),
                               ),
@@ -552,7 +552,8 @@ class StatementBalanceRow extends StatelessWidget {
             ),
             const SizedBox(height: Space.xxs),
             Text(
-              '${b.owed ? 'Owed on' : 'On'} ${statementDay(b.day)}, from your statement',
+              '${b.owed ? 'Owed on' : 'On'} ${statementDay(b.day)}, from your statement'
+              "${b.checked ? '' : " (as printed: its rows weren't checked)"}",
               style: muted,
             ),
             if (b.inSinceMinor > 0 || b.outSinceMinor > 0)
@@ -593,8 +594,8 @@ class _NotOnStatement extends StatelessWidget {
           Text('Not on this statement', style: t.titleSmall),
           const SizedBox(height: Space.xs),
           Text(
-            'Recorded from your messages on this account in this period, but the statement has no row for '
-            "them: a payment that didn't go through, or one recorded twice.",
+            'Recorded in Money on this account in this period, but the statement has no row for them: a '
+            "payment that didn't go through, or one recorded twice.",
             style: t.bodySmall?.copyWith(color: c.muted),
           ),
           const SizedBox(height: Space.sm),

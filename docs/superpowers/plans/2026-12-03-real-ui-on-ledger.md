@@ -1,6 +1,6 @@
 # The real UI on the phone, on the ledger: Implementation Plan
 
-Branch `real-ui` off `main` (f31dd7a). The owner (2026-12-03): the app on the
+Branch `real-ui` off `main` (a28d4f1). The owner (2026-12-03): the app on the
 phone "looks shit"; asked to dive in with the existing glass designs and check
 the result. The designs exist only in the web preview with sample data
 (`lib/main_preview.dart`, `lib/preview/sample_snapshot.dart`); the phone shows

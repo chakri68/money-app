@@ -1,6 +1,6 @@
 # F4 Bank statements to fill gaps and dedupe: Implementation Plan
 
-Branch `everyday` (after `1d18d93`, F3 notes for the model). The owner's request
+Branch `everyday` (after `bcb0289`, F3 notes for the model). The owner's request
 (2026-12-06): "Option to add bank statements to enrich things while also
 deduping". Queued in `docs/TODO.md` ("Queued by the owner", item 4): CSV/XLS
 first, column mapping saved per bank, PDF later through the local model with

@@ -1,5 +1,5 @@
 // Golden test: format signatures and direction evidence captured from the
-// code BEFORE the region/institution refactor (commit 9a604b7). All bodies are
+// code BEFORE the region/institution refactor (commit c722226). All bodies are
 // SYNTHETIC test messages (the ones the ingestion tests and the app self-test
 // set process); none is real SMS content. Each value is
 // [signature, debit, credit, notPosted].

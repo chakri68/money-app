@@ -1,6 +1,6 @@
 # Everyday features on shared foundations: Implementation Plan
 
-Branch `everyday` off `main` (07eea3e). The owner (2026-12-03) asked for all
+Branch `everyday` off `main` (be6cad9). The owner (2026-12-03) asked for all
 fifteen everyday features suggested after `real-ui`, and that "the tech side
 of things aren't messy — make them reusable and clean". So: a few shared
 foundations first, then each feature is a thin layer over them. No feature

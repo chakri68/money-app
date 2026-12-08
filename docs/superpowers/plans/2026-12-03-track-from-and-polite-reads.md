@@ -1,6 +1,6 @@
 # "Track from" date and polite model reads: Implementation Plan
 
-Branch `track-from` off `main` (b197e2c). Approved by the owner in chat on
+Branch `track-from` off `main` (abde446). Approved by the owner in chat on
 2026-12-03. The owner's complaints, on the phone: the 90-day history import
 pulled 829 messages and the full model read made the phone lag a lot. They
 want tracking to start at the beginning of this month (or skip the past

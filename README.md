@@ -14,15 +14,16 @@
   <a href="#docs"><b>Docs</b></a>
 </p>
 
-Local-first personal finance for Android, India first. It reads payment SMS from any bank, card or wallet, checks every reading in code, merges the several messages and statement rows for one payment into a single transaction, and splits bills with friends. Everything stays on the phone: no account, no server, no cloud sync.
+A money app that reads your bank SMS so you don't have to log anything. Any bank, card or wallet; built in India, tested mostly on HDFC. It all runs on your phone: no account, no server, no internet permission.
 
-- **Automatic capture**: any business-sender SMS with an amount is kept (OTPs dropped), in the background, even when the app is closed.
-- **On-device AI reading**: a local model reads each money message; code validates every field before anything is posted ([ADR-003](docs/architecture/adr-003-ai-first-reading.md)). Nothing leaves the phone.
-- **Statements**: import bank and card statements (CSV, XLS/XLSX, password-protected included) to fill the gaps SMS leaves.
-- **Splitting**: weighted bill splits, people and UPI IDs, group trips, reminders with UPI pay links.
-- **Private by default**: encrypted local storage, app lock, encrypted backups.
+- Picks up payment SMS in the background, even with the app closed. OTPs get ignored.
+- A small model on the phone reads each message, and code double-checks every field before anything counts ([ADR-003](docs/architecture/adr-003-ai-first-reading.md)).
+- The SMS, statement row and receipt for one payment end up as one transaction.
+- Imports bank and card statements (CSV, XLS/XLSX, password-protected ones too) for whatever SMS missed.
+- Splits bills: weighted splits, people and UPI IDs, groups and trips, reminders with UPI pay links.
+- Keeps it locked down: encrypted storage, app lock, encrypted backups.
 
-Email capture (bank alert and merchant receipt emails) is planned, not built yet; see [`docs/TODO.md`](docs/TODO.md).
+Email capture isn't here yet; it's [on the list](docs/TODO.md). It's a personal project and still moving.
 
 ## How it works
 
@@ -30,54 +31,51 @@ Email capture (bank alert and merchant receipt emails) is planned, not built yet
   <img src="./assets/readme/how-it-works.svg" width="100%" alt="How a payment is read: a bank SMS arrives; the on-device model reads its amount, account, payee and reference and code checks each one against the message; the result is one transaction, with the SMS, statement row and receipt for the same payment merged into it.">
 </p>
 
-The local model reads each money message and returns where each field sits in the text. Code then checks every field: it must appear in the message word for word, the amount is parsed by code (never by the model), and the direction must match a debit or credit word in the message. Anything that fails waits in Review instead of being posted. Formats you confirm become rules that read the next message of that shape instantly.
+The model points at where each field is in the message. Code checks it's actually there, word for word, parses the amount itself (the model never does maths), and makes sure debit or credit matches the wording. If something's off, it waits in Review instead. Confirm a format once and it becomes a rule, so the next message like it is read instantly.
 
 ## No internet access
 
-The release APKs **do not have Android's `INTERNET` permission**, so the app cannot send or receive anything over the network: no analytics, no crash reports, no cloud, no model downloads. You can check this yourself with `aapt2 dump permissions money-<version>-capture.apk`.
+The release APKs don't have Android's `INTERNET` permission. No analytics, no crash reports, no cloud, no downloads: it can't phone home even if it wanted to. Check for yourself with `aapt2 dump permissions money-<version>-capture.apk`.
 
-- The `capture` APK declares `ACCESS_NETWORK_STATE`, added by Android's WorkManager for scheduling background jobs. It only tells the app whether the phone is connected; without `INTERNET` it cannot open a connection.
-- A library the app uses (ML Kit text recognition, for receipts) declares `INTERNET` for its logging; the app's manifest removes it, and [`android_manifest_test.dart`](apps/mobile/test/android_manifest_test.dart) checks this.
-- Things that look online go through other apps: backups are written to a place you pick (Downloads, Drive, a USB stick) through Android's file picker, and reminders with UPI pay links are shared through your messaging app (the pay page they link to is a static page the recipient's browser opens, not this app).
-- Debug and profile builds (for development only) do have `INTERNET`, which Flutter needs for hot reload.
+The small print:
 
-Status: a personal project in active development. HDFC is the bank it has been tested against most.
+- `capture` has `ACCESS_NETWORK_STATE`. WorkManager adds it for background jobs; it can tell whether you're online, not go online.
+- ML Kit (used for receipts) asks for `INTERNET` for its own logging. The manifest strips it, and [a test](apps/mobile/test/android_manifest_test.dart) keeps it stripped.
+- Backups go wherever you point Android's file picker (Downloads, Drive, a USB stick). Pay-link reminders go out through your messaging app; the pay page is a static page the other person's browser opens, not this app.
+- Debug and profile builds do have `INTERNET`, because Flutter's hot reload needs it.
 
 ## Install
 
-Download an APK from [Releases](../../releases). There are two:
+Grab an APK from [Releases](../../releases):
 
-| APK | What it does | How to install |
-|---|---|---|
-| **`capture`** | The full app: reads bank SMS in the background | From a computer with `adb`, or see [below](#blocked-by-play-protect) |
-| **`core`** | No SMS access: add payments by hand or from statements | Open the downloaded APK on the phone |
+- **`capture`**: the full thing, reads bank SMS. Install it with `adb` ([why](#blocked-by-play-protect)).
+- **`core`**: no SMS access; add payments yourself or import statements. Installs like any APK.
 
-Both can be installed side by side. Check a download against `SHA256SUMS.txt` (`sha256sum -c SHA256SUMS.txt`).
+They can live side by side. `SHA256SUMS.txt` is there if you want to check the download (`sha256sum -c SHA256SUMS.txt`).
 
 ### "Blocked by Play Protect"
 
-If you open the `capture` APK on your phone, Google Play Protect will likely refuse it ("App blocked to protect your device"). This is Google's [enhanced fraud protection](https://blog.google/intl/en-in/products/launching-enhanced-fraud-protection-pilot-in-india/), on in India and a growing list of other countries: it blocks any app that asks for SMS access (or notification or accessibility access) when it is installed from a browser, a messaging app or a file manager, because fake apps use that access to steal OTPs. It is not a malware finding; the app is blocked for the permission it asks for.
+Opening `capture` on the phone will probably get you "App blocked to protect your device". That's Google's [enhanced fraud protection](https://blog.google/intl/en-in/products/launching-enhanced-fraud-protection-pilot-in-india/), on in India and a few other countries: apps that ask for SMS access (or notification or accessibility access) get blocked when installed from a browser, chat app or file manager, since fake apps use that access to steal OTPs. It's about the permission, not a malware hit.
 
-Ways to install it:
+Ways around it:
 
-1. **With `adb` from a computer (recommended).** Installs from `adb` are not blocked.
-   1. On the phone (menu names vary a little by brand): Settings → About phone → tap **Build number** 7 times to turn on Developer options, then Settings → System → Developer options → turn on **USB debugging**.
-   2. On the computer: install [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) (it includes `adb`).
-   3. Connect the phone by USB, accept the "Allow USB debugging?" prompt on the phone, and run:
+1. **`adb` from a computer.** The easy one; installs from `adb` aren't blocked.
+   1. Turn on Developer options (Settings → About phone → tap **Build number** 7 times), then **USB debugging** inside them. Menu names vary a bit by brand.
+   2. Get [Platform-Tools](https://developer.android.com/tools/releases/platform-tools) on your computer.
+   3. Plug the phone in, allow debugging, and run:
       ```sh
       adb install money-<version>-capture.apk
       ```
-   No cable? On Android 11 or later use Developer options → **Wireless debugging** → *Pair device with pairing code*, then `adb pair <ip>:<pairing port>` and `adb connect <ip>:<port>` before `adb install`. You can turn USB debugging off again afterwards; the app stays installed.
-2. **Use `core` instead**, if you do not need automatic SMS capture. It installs from the phone like any APK.
-3. **Pause Play Protect for this one install (not recommended).** If you cannot use a computer:
-   1. Download the APK **only from this repo's Releases page** and check it against `SHA256SUMS.txt` (for example with a checksum app).
-   2. Open the **Play Store** app → your profile picture → **Play Protect** → the settings icon (top right) → turn off **Scan apps with Play Protect**.
-   3. Install the APK.
-   4. **Turn Play Protect back on right away** (same switch).
+   No cable? Android 11+ has **Wireless debugging**: pair with a code, then `adb pair <ip>:<pairing port>` and `adb connect <ip>:<port>`. You can switch debugging off afterwards.
+2. **Use `core`** if you don't need automatic SMS capture.
+3. **Pause Play Protect for one install.** Not great, but it works without a computer:
+   1. Only use the APK from this repo's Releases, and check it against `SHA256SUMS.txt`.
+   2. Play Store → your profile picture → **Play Protect** → settings → turn off **Scan apps with Play Protect**.
+   3. Install it, then turn Play Protect straight back on.
 
-   Play Protect protects the whole phone, and Google [warns](https://developers.google.com/android/play-protect/warning-dev-guidance) that scammers talk people into turning it off. Only do this for an APK you checked yourself, never because someone asked you to on a call or in a message. Once it is back on, Play Protect may show a warning about this app; the app stays unless you choose to remove it.
+   Scammers love talking people into turning this off, so only do it for an APK you checked yourself, never because someone asked you to. Play Protect might grumble about the app afterwards; it stays installed unless you remove it.
 
-**Updating:** releases are signed with the same key, so a newer APK installs over the old one (with `adb install -r` for `capture`) and your data stays. If you installed a build signed with a different key (for example one you built yourself), Android refuses the update: make a backup (Settings → Backup), uninstall, install the release, and restore from the first setup screen.
+Updates install over the previous release and keep your data (`adb install -r` for `capture`). If what you have now was signed with a different key (say, a build of your own), Android won't update it: back up (Settings → Backup), uninstall, install the release, and restore from the first screen.
 
 ## Docs
 
@@ -113,7 +111,7 @@ flutter pub get                                       # resolves the whole works
 
 ## Releasing
 
-Push a tag like `v1.2.0`; [`release-apk.yml`](.github/workflows/release-apk.yml) builds both flavors signed with the release key (repository secrets) and attaches them to a GitHub Release. Locally, release builds are signed from `apps/mobile/android/key.properties` (git-ignored) if present, else with the debug key.
+Push a tag like `v1.2.0` and [`release-apk.yml`](.github/workflows/release-apk.yml) builds both APKs, signs them with the release key (repo secrets) and puts them on a GitHub Release. Locally, release builds use `apps/mobile/android/key.properties` (git-ignored) if it's there, otherwise the debug key.
 
 ## Rules
 - Money is `int` minor units (paise). No `double` anywhere near amounts.
@@ -123,4 +121,4 @@ Push a tag like `v1.2.0`; [`release-apk.yml`](.github/workflows/release-apk.yml)
 
 ## License
 
-Copyright (C) 2026 chakri68. Licensed under the [GNU General Public License v3.0](LICENSE): you may use, study, change and share it; if you distribute a modified version, its source must be available under the same license.
+[GPL-3.0](LICENSE). Use it, change it, share it; if you ship a modified version, share its source too. Copyright (C) 2026 chakri68.

@@ -62,3 +62,7 @@ Push a tag like `v1.2.0`; [`release-apk.yml`](.github/workflows/release-apk.yml)
 - `packages/domain` and `packages/insights` must not import Flutter.
 - Long or must-not-lose work runs in a background job, never in a screen ([ADR-002](docs/architecture/adr-002-background-work.md)).
 - Never commit SMS, email or statement content; nothing from `fixtures/raw/`.
+
+## License
+
+Copyright (C) 2026 chakri68. Licensed under the [GNU General Public License v3.0](LICENSE): you may use, study, change and share it; if you distribute a modified version, its source must be available under the same license.

@@ -4,7 +4,6 @@
 
 <p align="center">
   <a href="https://github.com/chakri68/money-app/releases/latest"><img src="https://img.shields.io/github/v/release/chakri68/money-app?style=flat-square&label=release&color=DDF58A&labelColor=202A20" alt="Latest release"></a>
-  <img src="https://img.shields.io/badge/internet%20permission-none-DDF58A?style=flat-square&labelColor=202A20" alt="No internet permission">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-DDF58A?style=flat-square&labelColor=202A20" alt="License: GPL-3.0"></a>
 </p>
 

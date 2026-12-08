@@ -892,6 +892,60 @@ void main() {
       await store.close();
     });
 
+    test('the model\'s readings go with message texts and come back under the messages\' new ids', () async {
+      // The old phone: sms:5 and sms:10 read by the model; read:99's message
+      // is gone from the queue.
+      await seedLedger();
+      await api.kv.write(Prefs.backupMessages.key, '{"v":true}');
+      api.queue.addAll([_queued(5), _queued(10)]);
+      await api.kv.write('read:5', '{"raw":"five","model":"m","prompt":1,"ms":1}');
+      await api.kv.write('read:10', '{"raw":"ten","model":"m","prompt":1,"ms":1}');
+      await api.kv.write('read:99', '{"raw":"gone","model":"m","prompt":1,"ms":1}');
+      await requestBackup();
+      await backUp();
+      final file = '${Directory.systemTemp.path}/reads-${DateTime.now().microsecondsSinceEpoch}.moneybackup';
+      api.doc('a').copySync(file);
+      addTearDown(() {
+        if (File(file).existsSync()) File(file).deleteSync();
+      });
+
+      // Another install whose queue already gave ids 1..12.
+      again();
+      api.queueMax = 12;
+      await confirm(file);
+      await restore();
+      expect((await log().restore())!.phase, RestorePhase.done);
+      final reads = await api.kv.read('read:');
+      expect(reads.keys.toSet(), {'read:17', 'read:22'}, reason: 'moved by 12 with their messages; read:99 had none');
+      expect(reads['read:17'], contains('"five"'));
+      expect(reads['read:22'], contains('"ten"'));
+    });
+
+    test('without message texts no reading goes in; a reading the phone already has is kept', () async {
+      await seedLedger();
+      api.queue.addAll([_queued(5)]);
+      await api.kv.write('read:5', '{"raw":"old phone","model":"m","prompt":1,"ms":1}');
+      await requestBackup();
+      await backUp();
+      final reader = BackupReader.open(api.doc('a').path, _pass, currentSchema: ledgerSchemaVersion);
+      try {
+        expect(reader.kv().keys.where((k) => k.startsWith('read:')), isEmpty);
+      } finally {
+        reader.close();
+      }
+
+      // Same install, texts on: the phone's newer reading of sms:5 stays.
+      await api.kv.write(Prefs.backupMessages.key, '{"v":true}');
+      await requestBackup();
+      await backUp();
+      final file = '${dir.path}/same.moneybackup';
+      api.doc('b').copySync(file);
+      await api.kv.write('read:5', '{"raw":"newer","model":"m","prompt":1,"ms":1}');
+      await confirm(file);
+      await restore();
+      expect((await api.kv.read('read:'))['read:5'], contains('"newer"'));
+    });
+
     test('the review interleave, drop first: the stale run cannot commit; the old ledger is kept', () async {
       // Run A stalls just before its commit, past its lease. Run B takes
       // over, deletes A's file (Kotlin: not named by the pointer) and then

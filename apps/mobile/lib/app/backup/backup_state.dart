@@ -19,7 +19,8 @@ import '../routes.dart';
 /// Which key-value records a backup carries (and a restore replaces): the
 /// settings and the features' own records. Device-only state stays out:
 /// job runs, the nudge log, waiting notification taps, the widget's
-/// figure, the model's readings and proposals (tied to this phone's queue),
+/// figure, the model's proposals (tied to this phone's queue), the model's
+/// readings unless message texts go in ([BackupScope.readingPrefix]),
 /// backup state itself, and the settings that describe this phone rather
 /// than the owner (the backup place and its automatic schedule, whether
 /// the notification permission was asked, first-run setup, and this
@@ -53,6 +54,7 @@ abstract final class BackupScope {
     'nudgeAction:',
     'backup:',
     'restore:',
+    // The model's readings: carried with message texts, see [readingPrefix].
     'read:',
     'proposal:',
     'selftest:',
@@ -75,6 +77,21 @@ abstract final class BackupScope {
     // answers without a call.
     'statementNames:',
   ];
+
+  /// The model's readings (ADR-003: `read:<message id>`). Not in [included]
+  /// ([filter] never takes them): they travel only with the message texts
+  /// they read, since a reading without its message is no use, and a restore
+  /// moves each to its message's new id. A reading takes the phone's model
+  /// minutes to make, so a restore must not throw them away (v1.0.0: every
+  /// payment fell back to the plain parser after a restore).
+  static const readingPrefix = 'read:';
+
+  /// The readings in [entries] of the messages [messageIds], by message id.
+  static Map<int, String> readings(Map<String, String> entries, Set<int> messageIds) => {
+    for (final e in entries.entries)
+      if (e.key.startsWith(readingPrefix))
+        if (int.tryParse(e.key.substring(readingPrefix.length)) case final id? when messageIds.contains(id)) id: e.value,
+  };
 
   /// Whether [key] goes into a backup (and is replaced by a restore). A key
   /// under no listed prefix stays out: a new record must be classified here

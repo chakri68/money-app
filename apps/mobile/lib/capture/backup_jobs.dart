@@ -93,14 +93,22 @@ Future<void> runBackupJob(CaptureApi api, {DateTime Function() clock = DateTime.
     if (!File(ledger).existsSync()) throw const _Stop(BackupError.nothingYet);
     temp = backupTempPath(dir);
     Directory('$dir/backup').createSync(recursive: true);
+    final records = await store.read('');
+    final messages = await prefs.read(Prefs.backupMessages) ? await _messages(api) : null;
     final meta = writeBackup(
       ledgerPath: ledger,
       ledgerHexKey: target.key,
       outPath: temp,
       passphrase: passphrase,
-      kv: BackupScope.filter(await store.read('')),
+      kv: {
+        ...BackupScope.filter(records),
+        // The model's readings of those messages, with them.
+        if (messages != null)
+          for (final e in BackupScope.readings(records, {for (final m in messages) m.id}).entries)
+            '${BackupScope.readingPrefix}${e.key}': e.value,
+      },
       rules: await _rules(api),
-      messages: await prefs.read(Prefs.backupMessages) ? await _messages(api) : null,
+      messages: messages,
       appVersion: await _appVersion(api),
       now: clock(),
       installId: await installId(store),
@@ -468,7 +476,8 @@ BackupError backupErrorOf(BackupException e) => _errorOf(e);
 /// are never touched, whatever the backup holds), the confirmed formats
 /// (each checked to read as a rule), and message texts added to the queue
 /// under their ids moved by [messageOffset] (one already there is kept;
-/// one that fails a check is skipped). Each write is idempotent, so a run
+/// one that fails a check is skipped), with the model's readings of them
+/// moved the same way. Each write is idempotent, so a run
 /// cut off repeats it. How many were skipped.
 Future<int> _restoreRecords(CaptureApi api, KeyValueStore store, BackupReader reader, {int messageOffset = 0}) async {
   var skipped = 0;
@@ -539,6 +548,18 @@ Future<int> _restoreRecords(CaptureApi api, KeyValueStore store, BackupReader re
             },
         ]),
       );
+    }
+    // The model's readings of those messages, under their new ids; one this
+    // phone already has (a restore onto the same install) is kept.
+    final have = await store.read(BackupScope.readingPrefix);
+    for (final e in BackupScope.readings(reader.kv(), {for (final m in ok) m.id}).entries) {
+      final key = '${BackupScope.readingPrefix}${e.key + messageOffset}';
+      if (have.containsKey(key)) continue;
+      if (e.value.length >= 20000) {
+        skipped++;
+        continue;
+      }
+      await attempt(() => store.write(key, e.value));
     }
   }
   return skipped;

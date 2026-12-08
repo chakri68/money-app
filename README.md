@@ -1,4 +1,20 @@
-# The Money App
+<p align="center">
+  <img src="./assets/readme/hero.svg" width="100%" alt="the money app.: Money, minus the noise. Private personal finance for Android that reads bank SMS on the phone, with on-device AI checked by code and no internet permission.">
+</p>
+
+<p align="center">
+  <a href="https://github.com/chakri68/money-app/releases/latest"><img src="https://img.shields.io/github/v/release/chakri68/money-app?style=flat-square&label=release&color=DDF58A&labelColor=202A20" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/Android-India%20first-DDF58A?style=flat-square&labelColor=202A20" alt="Android, India first">
+  <img src="https://img.shields.io/badge/internet%20permission-none-DDF58A?style=flat-square&labelColor=202A20" alt="No internet permission">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-DDF58A?style=flat-square&labelColor=202A20" alt="License: GPL-3.0"></a>
+</p>
+
+<p align="center">
+  <a href="#install"><b>Install</b></a> &nbsp;·&nbsp;
+  <a href="#how-it-works"><b>How it works</b></a> &nbsp;·&nbsp;
+  <a href="#no-internet-access"><b>No internet</b></a> &nbsp;·&nbsp;
+  <a href="#docs"><b>Docs</b></a>
+</p>
 
 Local-first personal finance for Android, India first. It reads payment SMS from any bank, card or wallet, checks every reading in code, merges the several messages and statement rows for one payment into a single transaction, and splits bills with friends. Everything stays on the phone: no account, no server, no cloud sync.
 
@@ -9,6 +25,14 @@ Local-first personal finance for Android, India first. It reads payment SMS from
 - **Private by default**: encrypted local storage, app lock, encrypted backups.
 
 Email capture (bank alert and merchant receipt emails) is planned, not built yet; see [`docs/TODO.md`](docs/TODO.md).
+
+## How it works
+
+<p align="center">
+  <img src="./assets/readme/how-it-works.svg" width="100%" alt="How a payment is read: a bank SMS arrives; the on-device model reads its amount, account, payee and reference and code checks each one against the message; the result is one transaction, with the SMS, statement row and receipt for the same payment merged into it.">
+</p>
+
+The local model reads each money message and returns where each field sits in the text. Code then checks every field: it must appear in the message word for word, the amount is parsed by code (never by the model), and the direction must match a debit or credit word in the message. Anything that fails waits in Review instead of being posted. Formats you confirm become rules that read the next message of that shape instantly.
 
 ## No internet access
 

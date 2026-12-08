@@ -399,7 +399,7 @@ void main() {
       );
       await lock.start();
       await t.pumpAndSettle();
-      expect(find.text('Money is locked'), findsOneWidget);
+      expect(find.text('The Money App is locked'), findsOneWidget);
       expect(find.text('T0').hitTestable(), findsNothing, reason: 'nothing behind the lock is reachable');
       expect(opened, isEmpty);
 
@@ -418,7 +418,7 @@ void main() {
       await t.pump();
       platform.answer(LockAuthResult.success);
       await t.pumpAndSettle();
-      expect(find.text('Money is locked'), findsNothing);
+      expect(find.text('The Money App is locked'), findsNothing);
       expect(opened, [const ReviewRoute()], reason: 'the newest link, after the unlock');
       expect(find.text('T3').hitTestable(), findsOneWidget);
     });
@@ -462,7 +462,7 @@ void main() {
       // Away past the timeout: locked (and asking).
       platform.trip(const Duration(minutes: 2));
       await t.pump();
-      expect(find.text('Money is locked'), findsOneWidget);
+      expect(find.text('The Money App is locked'), findsOneWidget);
       expect(fieldFocused(), isFalse, reason: 'unfocused: the soft keyboard goes');
       platform.answer(LockAuthResult.cancelled);
       await t.pumpAndSettle();
@@ -503,7 +503,7 @@ void main() {
       expect(await off, isFalse);
       await lifecycle(AppLifecycleState.resumed);
       await t.pumpAndSettle();
-      expect(find.text('Money is locked'), findsOneWidget);
+      expect(find.text('The Money App is locked'), findsOneWidget);
       expect(lock.state, AppLockState.locked);
       expect(platform.asked, hasLength(1), reason: 'asks for the unlock');
       expect(pressed, isEmpty);
@@ -538,7 +538,7 @@ void main() {
       await t.pumpAndSettle();
       expect(lock.state, AppLockState.open);
       expect(platform.asked, isEmpty, reason: 'asked once, not again');
-      expect(find.text('Money is locked'), findsNothing);
+      expect(find.text('The Money App is locked'), findsNothing);
     });
   });
 

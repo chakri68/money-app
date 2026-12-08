@@ -514,14 +514,14 @@ class _MonogramPainter extends CustomPainter {
   bool shouldRepaint(_MonogramPainter old) => old.color != color;
 }
 
-/// The `money.` wordmark ([wordmarkStyle]) at [size]; read as "Money".
+/// The `money.` wordmark ([wordmarkStyle]) at [size]; read as "The Money App".
 class Wordmark extends StatelessWidget {
   const Wordmark({super.key, this.size = 24});
   final double size;
 
   @override
   Widget build(BuildContext context) => Semantics(
-    label: 'Money',
+    label: 'The Money App',
     child: ExcludeSemantics(
       child: Text('money.', style: wordmarkStyle(context).copyWith(fontSize: size)),
     ),

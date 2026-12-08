@@ -126,7 +126,7 @@ class _NewPassphraseSheetState extends State<NewPassphraseSheet> {
                   Expanded(
                     child: Text(
                       [
-                        "Money can't recover a lost passphrase. Without it, this backup can't be opened by anyone.",
+                        "The Money App can't recover a lost passphrase. Without it, this backup can't be opened by anyone.",
                         ?widget.note,
                       ].join(' '),
                       style: t.bodySmall,

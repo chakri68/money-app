@@ -3,7 +3,7 @@
          BiometricPrompt throws and the lock can never be turned on. -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
     <application
-        android:label="Money"
+        android:label="The Money App"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"

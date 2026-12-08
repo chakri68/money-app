@@ -19,6 +19,7 @@ the bottom of the right section, with the date.
 | Decision | Why |
 |---|---|
 | Two flavors: `capture` (SMS permissions) and `core` (no restricted permissions, `.core` id) | Play Protect in India blocks browser-sideloaded apps declaring SMS/notification permissions; adb installs are exempt |
+| **Releases**: pushing a `v1.2.3` tag runs `.github/workflows/release-apk.yml`, which builds both flavors signed with the release key (repo secrets `MONEY_KEYSTORE_BASE64`, `MONEY_KEYSTORE_PASSWORD`, `MONEY_KEY_ALIAS`, `MONEY_KEY_PASSWORD`) and attaches them with `SHA256SUMS.txt` to a GitHub Release; the build number is the run number. `build.gradle.kts` signs release builds from `android/key.properties` or those env vars, else with the debug key; CI refuses to run without the keystore secret (2026-12-08) | Installable APKs without a local build; a release key that never changes, so updates install over earlier releases (a debug-signed install must be reinstalled once) |
 
 ## Money and splitting
 

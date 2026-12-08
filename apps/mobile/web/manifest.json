@@ -1,6 +1,6 @@
 {
-    "name": "money_app",
-    "short_name": "money_app",
+    "name": "The Money App",
+    "short_name": "Money",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",

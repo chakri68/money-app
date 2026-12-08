@@ -93,7 +93,7 @@ class LockScreen extends StatelessWidget {
                     // The app's mark, not a padlock: it is Money asking.
                     const AppMark(),
                     const SizedBox(height: Space.lg),
-                    Text('Money is locked', style: sectionHeadingStyle(context), textAlign: TextAlign.center),
+                    Text('The Money App is locked', style: sectionHeadingStyle(context), textAlign: TextAlign.center),
                     const SizedBox(height: Space.xs),
                     Text(
                       'Unlock with your fingerprint, face or screen lock.',

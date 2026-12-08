@@ -112,7 +112,7 @@ class MoneyApp extends StatelessWidget {
       // Never the platform's initial route (a launching link): links go
       // through LinkSource.
       initialRoute: Navigator.defaultRouteName,
-      title: 'Money',
+      title: 'The Money App',
       debugShowCheckedModeBanner: false,
       theme: buildTheme(Brightness.light),
       darkTheme: buildTheme(Brightness.dark),

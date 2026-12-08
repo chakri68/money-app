@@ -257,7 +257,7 @@ void main() {
       ),
     );
     await t.pumpAndSettle();
-    expect(find.text('Money is locked'), findsOneWidget);
+    expect(find.text('The Money App is locked'), findsOneWidget);
     await t.tap(find.byKey(const ValueKey('restore-choose')), warnIfMissed: false);
     await t.pumpAndSettle();
     expect(find.byKey(const ValueKey('restore-passphrase')), findsNothing, reason: 'taps never reach it');

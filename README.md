@@ -27,7 +27,7 @@ Download an APK from [Releases](../../releases). There are two:
 
 | APK | What it does | How to install |
 |---|---|---|
-| **`capture`** | The full app: reads bank SMS in the background | From a computer with `adb` (below) |
+| **`capture`** | The full app: reads bank SMS in the background | From a computer with `adb`, or see [below](#blocked-by-play-protect) |
 | **`core`** | No SMS access: add payments by hand or from statements | Open the downloaded APK on the phone |
 
 Both can be installed side by side. Check a download against `SHA256SUMS.txt` (`sha256sum -c SHA256SUMS.txt`).
@@ -47,8 +47,13 @@ Ways to install it:
       ```
    No cable? On Android 11 or later use Developer options → **Wireless debugging** → *Pair device with pairing code*, then `adb pair <ip>:<pairing port>` and `adb connect <ip>:<port>` before `adb install`. You can turn USB debugging off again afterwards; the app stays installed.
 2. **Use `core` instead**, if you do not need automatic SMS capture. It installs from the phone like any APK.
+3. **Pause Play Protect for this one install (not recommended).** If you cannot use a computer:
+   1. Download the APK **only from this repo's Releases page** and check it against `SHA256SUMS.txt` (for example with a checksum app).
+   2. Open the **Play Store** app → your profile picture → **Play Protect** → the settings icon (top right) → turn off **Scan apps with Play Protect**.
+   3. Install the APK.
+   4. **Turn Play Protect back on right away** (same switch).
 
-Please do **not** turn off Play Protect to get around the block: it protects the whole phone, and Google [warns](https://developers.google.com/android/play-protect/warning-dev-guidance) that scammers ask people to do exactly that.
+   Play Protect protects the whole phone, and Google [warns](https://developers.google.com/android/play-protect/warning-dev-guidance) that scammers talk people into turning it off. Only do this for an APK you checked yourself, never because someone asked you to on a call or in a message. Once it is back on, Play Protect may show a warning about this app; the app stays unless you choose to remove it.
 
 **Updating:** releases are signed with the same key, so a newer APK installs over the old one (with `adb install -r` for `capture`) and your data stays. If you installed a build signed with a different key (for example one you built yourself), Android refuses the update: make a backup (Settings → Backup), uninstall, install the release, and restore from the first setup screen.
 

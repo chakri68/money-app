@@ -86,8 +86,10 @@ jobs:
         run: |
           cat > "$RUNNER_TEMP/notes.md" <<'EOF'
           **Which APK?**
-          - `capture`: reads bank SMS in the background. Play Protect may block it when installed from a browser; `adb install` works.
-          - `core`: no SMS permission, installs anywhere.
+          - `capture`: the full app, reads bank SMS in the background. Play Protect blocks it when opened on the phone (it asks for SMS access); install it from a computer with `adb install`. Steps: https://github.com/chakri68/money-app#blocked-by-play-protect
+          - `core`: no SMS access; installs from the phone like any APK.
+
+          No internet permission in either: https://github.com/chakri68/money-app#no-internet-access
 
           Verify downloads against `SHA256SUMS.txt`.
           EOF

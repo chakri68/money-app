@@ -23,12 +23,34 @@ Status: a personal project in active development. HDFC is the bank it has been t
 
 ## Install
 
-Download an APK from [Releases](../../releases):
+Download an APK from [Releases](../../releases). There are two:
 
-- **`capture`**: the full app, with background SMS capture. Play Protect may block it when it is installed from a browser; `adb install money-<version>-capture.apk` works.
-- **`core`**: no SMS permission, installs anywhere; add payments by hand or from statements.
+| APK | What it does | How to install |
+|---|---|---|
+| **`capture`** | The full app: reads bank SMS in the background | From a computer with `adb` (below) |
+| **`core`** | No SMS access: add payments by hand or from statements | Open the downloaded APK on the phone |
 
-Both can be installed side by side. Check the download against `SHA256SUMS.txt`.
+Both can be installed side by side. Check a download against `SHA256SUMS.txt` (`sha256sum -c SHA256SUMS.txt`).
+
+### "Blocked by Play Protect"
+
+If you open the `capture` APK on your phone, Google Play Protect will likely refuse it ("App blocked to protect your device"). This is Google's [enhanced fraud protection](https://blog.google/intl/en-in/products/launching-enhanced-fraud-protection-pilot-in-india/), on in India and a growing list of other countries: it blocks any app that asks for SMS access (or notification or accessibility access) when it is installed from a browser, a messaging app or a file manager, because fake apps use that access to steal OTPs. It is not a malware finding; the app is blocked for the permission it asks for.
+
+Ways to install it:
+
+1. **With `adb` from a computer (recommended).** Installs from `adb` are not blocked.
+   1. On the phone (menu names vary a little by brand): Settings → About phone → tap **Build number** 7 times to turn on Developer options, then Settings → System → Developer options → turn on **USB debugging**.
+   2. On the computer: install [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) (it includes `adb`).
+   3. Connect the phone by USB, accept the "Allow USB debugging?" prompt on the phone, and run:
+      ```sh
+      adb install money-<version>-capture.apk
+      ```
+   No cable? On Android 11 or later use Developer options → **Wireless debugging** → *Pair device with pairing code*, then `adb pair <ip>:<pairing port>` and `adb connect <ip>:<port>` before `adb install`. You can turn USB debugging off again afterwards; the app stays installed.
+2. **Use `core` instead**, if you do not need automatic SMS capture. It installs from the phone like any APK.
+
+Please do **not** turn off Play Protect to get around the block: it protects the whole phone, and Google [warns](https://developers.google.com/android/play-protect/warning-dev-guidance) that scammers ask people to do exactly that.
+
+**Updating:** releases are signed with the same key, so a newer APK installs over the old one (with `adb install -r` for `capture`) and your data stays. If you installed a build signed with a different key (for example one you built yourself), Android refuses the update: make a backup (Settings → Backup), uninstall, install the release, and restore from the first setup screen.
 
 ## Docs
 

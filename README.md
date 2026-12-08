@@ -10,6 +10,15 @@ Local-first personal finance for Android, India first. It reads payment SMS from
 
 Email capture (bank alert and merchant receipt emails) is planned, not built yet; see [`docs/TODO.md`](docs/TODO.md).
 
+## No internet access
+
+The release APKs **do not have Android's `INTERNET` permission**, so the app cannot send or receive anything over the network: no analytics, no crash reports, no cloud, no model downloads. You can check this yourself with `aapt2 dump permissions money-<version>-capture.apk`.
+
+- The `capture` APK declares `ACCESS_NETWORK_STATE`, added by Android's WorkManager for scheduling background jobs. It only tells the app whether the phone is connected; without `INTERNET` it cannot open a connection.
+- A library the app uses (ML Kit text recognition, for receipts) declares `INTERNET` for its logging; the app's manifest removes it, and [`android_manifest_test.dart`](apps/mobile/test/android_manifest_test.dart) checks this.
+- Things that look online go through other apps: backups are written to a place you pick (Downloads, Drive, a USB stick) through Android's file picker, and reminders with UPI pay links are shared through your messaging app (the pay page they link to is a static page the recipient's browser opens, not this app).
+- Debug and profile builds (for development only) do have `INTERNET`, which Flutter needs for hot reload.
+
 Status: a personal project in active development. HDFC is the bank it has been tested against most.
 
 ## Install

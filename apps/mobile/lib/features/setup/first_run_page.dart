@@ -285,6 +285,9 @@ class _FirstRunPageState extends State<FirstRunPage> {
                 if (_step != _Step.sms || skip != null) ...[
                   const SizedBox(height: Space.xs),
                   Row(
+                    // The first step has no Back: its skip sits centred under
+                    // the main button rather than alone on the right.
+                    mainAxisAlignment: _step == _Step.sms ? MainAxisAlignment.center : MainAxisAlignment.start,
                     children: [
                       if (_step != _Step.sms)
                         TextButton(
@@ -295,7 +298,7 @@ class _FirstRunPageState extends State<FirstRunPage> {
                           onPressed: _busy ? null : _back,
                           child: const Text('Back'),
                         ),
-                      const Spacer(),
+                      if (_step != _Step.sms) const Spacer(),
                       // Neutral: the accent is for the main button.
                       if (skip != null)
                         TextButton(

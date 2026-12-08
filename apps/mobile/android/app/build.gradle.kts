@@ -86,6 +86,13 @@ android {
             signingConfig = signingConfigs.getByName(
                 if (releaseStoreFile != null) "release" else "debug"
             )
+            // No R8: much of the app is reached only by reflection or from
+            // native code (WorkManager's Room database, LiteRT-LM's JNI, ML
+            // Kit, sqlite3mc), which shrinking breaks at runtime (v1.0.0
+            // crashed at start: WorkDatabase_Impl's constructor was removed).
+            // The code is open source, so obfuscation buys nothing.
+            isMinifyEnabled = false
+            isShrinkResources = false
         }
     }
 }

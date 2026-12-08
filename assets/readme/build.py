@@ -107,24 +107,14 @@ def check(x: float, y: float, colour: str) -> str:
             'stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>')
 
 
-def chip(face: Face, label: str, x: float, y: float, h: float = 44, size: float = 18) -> tuple[str, float]:
-    """A pill with a pear dot; returns the markup and its width."""
-    w = face.width(label, size) + 58
-    out = (f'<rect x="{x}" y="{y}" width="{w:.1f}" height="{h}" rx="{h / 2}" fill="{CARD}" stroke="{BORDER}"/>'
-           f'<circle cx="{x + 24}" cy="{y + h / 2}" r="5" fill="{PEAR}"/>'
-           + text(face, label, size, x + 40, y + h / 2 + size * 0.36, TEXT))
-    return out, w
-
-
 def hero() -> str:
-    W, H = 1200, 440
+    W, H = 1200, 356
     parts = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{W}" height="{H}" viewBox="0 0 {W} {H}" '
         'role="img" aria-labelledby="title desc">',
         '<title id="title">the money app.</title>',
         '<desc id="desc">The app icon, a lowercase m on a pear tile, above the name "the money app." '
-        'and the tagline "Money, minus the noise.": private personal finance for Android that reads '
-        'bank SMS on the phone, with no internet permission.</desc>',
+        'and the tagline "Money, minus the noise."</desc>',
         f'<rect width="{W}" height="{H}" rx="28" fill="{BG}"/>',
         # The m's arches, very faint, as the backdrop.
         f'<path d="M-40 520 V250 C-40 40 300 40 330 250 V520 M330 250 C360 40 700 40 700 250 V520" '
@@ -139,15 +129,6 @@ def hero() -> str:
     parts.append(text(manrope_800, word, size, x0, 250, TEXT))
     parts.append(text(manrope_800, dot, size, x0 + manrope_800.width(word, size), 250, PEAR))
     parts.append(text(manrope_500, 'Money, minus the noise.', 28, W / 2, 298, MUTED, 'middle'))
-    # Chips, centred as a row.
-    labels = ['Reads bank SMS', 'On-device AI, checked by code', 'No internet permission']
-    widths = [geist_500.width(l, 18) + 58 for l in labels]
-    gap = 14
-    x = W / 2 - (sum(widths) + gap * (len(labels) - 1)) / 2
-    for label in labels:
-        markup, w = chip(geist_500, label, x, 340)
-        parts.append(markup)
-        x += w + gap
     parts.append('</svg>')
     return '\n'.join(parts)
 

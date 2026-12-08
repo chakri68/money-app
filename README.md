@@ -1,10 +1,9 @@
 <p align="center">
-  <img src="./assets/readme/hero.svg" width="100%" alt="the money app.: Money, minus the noise. Private personal finance for Android that reads bank SMS on the phone, with on-device AI checked by code and no internet permission.">
+  <img src="./assets/readme/hero.svg" width="100%" alt="the money app.: Money, minus the noise.">
 </p>
 
 <p align="center">
   <a href="https://github.com/chakri68/money-app/releases/latest"><img src="https://img.shields.io/github/v/release/chakri68/money-app?style=flat-square&label=release&color=DDF58A&labelColor=202A20" alt="Latest release"></a>
-  <img src="https://img.shields.io/badge/Android-India%20first-DDF58A?style=flat-square&labelColor=202A20" alt="Android, India first">
   <img src="https://img.shields.io/badge/internet%20permission-none-DDF58A?style=flat-square&labelColor=202A20" alt="No internet permission">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-DDF58A?style=flat-square&labelColor=202A20" alt="License: GPL-3.0"></a>
 </p>

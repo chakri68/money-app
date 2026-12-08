@@ -50,7 +50,10 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   from `web/pay/index.html`; republish by copying the file there and checking the served sha256
   and the CSP hashes). Owner sets it in Settings → Reminders → Tappable pay links. Group
   reminders and Split on WhatsApp (equal splits). Owner-default: members netted against other
-  dealings stay out of group messages.
+  dealings stay out of group messages. Page redesigned (full-height rounded card, amount hero,
+  pill actions; logic unchanged) `fbd86b9`, live as money-pay `d44c2bd`.
+- **Phone checks of T19, F1–F6 passed** (owner, 2026-12-08: "Everything works!") on build
+  `0d6b16d` (schema 12 upgrade clean, first frame ~0.7 s, figures ~2.6 s).
 - **UI redesign in progress** (from `docs/design/philosophy.md`; tabs Overview · Activity ·
   Spaces · Review). Done: UI-1 foundations (`94728e5`, `bad8929`), UI-2 Overview and Activity
   (`da8e9da`, `914f622`, `92fb0fd`), UI-3a surfaces and sheets (`30cdb6e`, `fd3948a`), UI-3b

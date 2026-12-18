@@ -120,6 +120,7 @@ void main() {
     expect(p.category, Category.bills);
     expect(p.choices.usualMinor, 4200);
     expect(p.choices.displayName, 'Renamed');
+    expect(s.txns.where((x) => x.payeeRef == ref).map((x) => x.title).toSet(), {'Renamed'}, reason: 'the name shows');
     expect(p.choices.askedCategoryAt, isNotNull);
     expect(p.isFine(AnomalyReason.farAboveUsual), isTrue);
     expect(

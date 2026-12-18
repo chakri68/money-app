@@ -32,6 +32,7 @@ const categoryWords = <Category, List<String>>{
   Category.subscriptions: ['subscription', 'streaming'],
   Category.investments: ['investment', 'sip', 'sips', 'mutual funds', 'stocks'],
   Category.transfers: ['transfer'],
+  Category.gifts: ['gift', 'present', 'presents'],
   Category.income: ['salary'],
 };
 

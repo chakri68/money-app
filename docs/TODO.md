@@ -592,6 +592,17 @@ Then:
      "2 renewals in 2 days · ₹Y"; never twice; the tap opens Subscriptions.
      Settings → Notifications → Renewals off stops them.
 
+- **Owner list (2026-12-18)**: Gifts category, Rename on the payment sheet and app receipts'
+  struck-through prices: done (see Done). Left:
+  - **Settings frame drops** (owner: "frame drops basically"): profile Settings on the Pixel 8
+    (`MoneyPerf`), likely the frosted sheets or rebuilding every card on each change. Later.
+  - **Own categories (add and remove)**: `Category` is a fixed enum (icon, colours, model
+    names, budgets, Ask, filters, insights keys); owner categories need them stored (schema
+    change), a picker to add/hide, and the model kept to its fixed list (code maps). Plan first.
+  - **Item split when the payment is less than the receipt** (part paid by app wallet or
+    credits): the sheet compares with the bank payment only and offers no way out. Owner's
+    report was cut off; ask what blocked saving before building.
+
 ## Later
 
 - **Budget on your share** (owner decision, with T13 auto-settle): budgets

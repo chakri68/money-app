@@ -29,7 +29,8 @@ Answer with one JSON object only, no other text:
 Rules:
 - Copy every amount exactly as printed, as a string ("1,180.00"). Use null for anything not printed.
 - items: each thing bought, with the line amount printed for it; qty and unit_price only when printed.
-- tax_lines: CGST, SGST, GST, VAT, cess, and other printed charges such as delivery, packing or round off.
+- tax_lines: CGST, SGST, GST, VAT, cess, and other printed charges such as delivery, packing, platform fee or round off.
+- When a price is struck through and another printed beside it, copy only the price charged. A charge printed as FREE is "0".
 - discount: the amount taken off, if printed.
 - Never add, guess or work out a line or an amount. Leave out payment lines (cash, card, UPI, change, balance).''';
 
@@ -44,7 +45,8 @@ Answer with one JSON object only, no other text:
 Rules:
 - Copy every amount exactly as written, as a string ("1,180.00"). Use null for anything not there.
 - items: each thing bought, with its line amount; qty and unit_price only when written.
-- tax_lines: CGST, SGST, GST, VAT, cess, and other charges such as delivery, packing or round off.
+- tax_lines: CGST, SGST, GST, VAT, cess, and other charges such as delivery, packing, platform fee or round off.
+- When two prices are written for one line (an old price and a new one), copy only the last, the price charged. A charge written as FREE is "0".
 - discount: the amount taken off, if written.
 - Never add, guess or work out a line or an amount. Leave out payment lines (cash, card, UPI, change, balance).''';
 

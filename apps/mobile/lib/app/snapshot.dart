@@ -36,6 +36,9 @@ enum Category {
   // Loan EMIs and insurance premiums (owner 2026-12-07): not subscriptions,
   // which are plans that can be cancelled.
   loans('Loans & EMIs', Icons.account_balance_outlined, CategoryColors.loans, CategoryColors.loansDark),
+  // Gifts given (owner 2026-12-18): picked by the owner for one payment;
+  // a payment to a person reads the same whether it is a gift or not.
+  gifts('Gifts', Icons.card_giftcard, CategoryColors.gifts, CategoryColors.giftsDark),
   income('Income', Icons.south_west, CategoryColors.income, CategoryColors.incomeDark),
   other('Other', Icons.more_horiz, CategoryColors.other, CategoryColors.otherDark);
 
@@ -52,11 +55,12 @@ enum Category {
   Color colorIn(BuildContext context) => Theme.of(context).brightness == Brightness.dark ? darkColor : color;
 }
 
-/// Categories only code sets (F4h, owner 2026-12-07): a cash withdrawal
-/// is Cash; a mandate payment worded as a loan, EMI or insurance premium is
-/// Loans & EMIs. The model never picks them (its prompt is at its cap), but
-/// the owner can, and payee memory keeps them.
-const codeOnlyCategories = {Category.cash, Category.loans};
+/// Categories the model never picks (its prompt is at its cap): code sets
+/// Cash and Loans & EMIs (F4h, owner 2026-12-07: a cash withdrawal is Cash;
+/// a mandate payment worded as a loan, EMI or insurance premium is Loans &
+/// EMIs), and only the owner sets Gifts. The owner can pick any of them,
+/// and payee memory keeps them.
+const codeOnlyCategories = {Category.cash, Category.loans, Category.gifts};
 
 /// Where a transaction was read from. [parser]: only the basic parser read
 /// it (a provisional reading, spec §8).
@@ -249,6 +253,7 @@ class Txn {
   /// A copy with the given fields replaced ([split] is a thunk so null can
   /// be given).
   Txn copyWith({
+    String? title,
     TxnSplit? Function()? split,
     Category? category,
     bool? categoryChosen,
@@ -261,7 +266,7 @@ class Txn {
   }) => Txn(
     id: id,
     at: at,
-    title: title,
+    title: title ?? this.title,
     amountMinor: amountMinor,
     category: category ?? this.category,
     credit: credit,
@@ -276,8 +281,9 @@ class Txn {
     payee: payee,
     merchant: merchant,
     entry: entry,
-    named: named,
-    payeeRef: _payeeRef,
+    named: title != null || named,
+    // A new title (a name the owner gave) never changes whom it pays.
+    payeeRef: title != null ? payeeRef : _payeeRef,
     categoryChosen: categoryChosen ?? this.categoryChosen,
     mandate: mandate,
     paysCard: paysCard,

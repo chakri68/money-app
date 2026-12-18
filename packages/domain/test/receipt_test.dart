@@ -49,6 +49,20 @@ void main() {
       expect(receiptAmount(true), isNull);
     });
 
+    test('a struck-through price before the one charged gives the last', () {
+      expect(receiptCharged('₹15 ₹10'), 1000);
+      expect(receiptCharged('₹15.00 ₹10.00'), 1000);
+      expect(receiptCharged('350.00 300.00'), 30000);
+      expect(receiptCharged('Rs.1,200 Rs.999'), 99900);
+      // One amount, however written, is read as before.
+      expect(receiptCharged('₹ 1,18,000'), 11800000);
+      expect(receiptCharged('1 180'), 118000);
+      expect(receiptCharged(10), 1000);
+      // Words between the prices: not a pair, not an amount.
+      expect(receiptCharged('₹15 then ₹10'), isNull);
+      expect(receiptCharged('free'), isNull);
+    });
+
     test('quantities in thousandths', () {
       expect(receiptQuantity(2), 2000);
       expect(receiptQuantity('0.5'), 500);
@@ -410,6 +424,19 @@ Change                  10.00
     test('nothing that looks like an item: null', () {
       expect(parseReceiptText('Thank you\nVisit again'), isNull);
       expect(parseReceiptText('Total 100.00'), isNull);
+    });
+  });
+
+  group('an app receipt (synthetic)', () {
+    test('struck-through prices and a FREE charge read as charged', () {
+      final r = readReceiptAnswer(
+        '{"items":[{"name":"Dal bowl","amount":"₹250.00 ₹220.00"},{"name":"Roti","amount":"₹60"}],'
+        '"tax_lines":[{"name":"Platform fee","amount":"₹15 ₹10"},{"name":"Delivery fee","amount":"FREE"},'
+        '{"name":"Taxes","amount":"₹14"}],"subtotal":"₹280","total":"₹304","currency":"INR"}',
+      )!;
+      expect([for (final i in r.items) i.amountMinor], [22000, 6000]);
+      expect([for (final x in r.extras) x.amountMinor], [1000, 1400]);
+      expect(checkReceipt(r, 30400).balanced, isTrue);
     });
   });
 }

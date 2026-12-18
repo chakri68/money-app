@@ -164,6 +164,33 @@ void main() {
     expect(s.txns.where((t) => t.title == 'Swiggy').map((t) => t.category).toSet(), {Category.food});
   });
 
+  test('a name given to a payee shows on all its payments, keeps its key, and can be forgotten', () async {
+    var s = await source.load();
+    final payee = s.txns.firstWhere((t) => t.title == 'Swiggy').payeeRef!;
+    await source.rename(payee, 'Late dinners');
+    s = await source.load();
+    final named = s.txns.where((t) => t.payeeRef == payee).toList();
+    expect(named, hasLength(2));
+    expect(named.map((t) => t.title).toSet(), {'Late dinners'});
+    expect(named.every((t) => t.named), isTrue);
+    expect(s.txns.where((t) => t.title == 'Swiggy'), isEmpty);
+    await source.rename(payee, null);
+    s = await source.load();
+    expect(s.txns.where((t) => t.title == 'Swiggy'), hasLength(2));
+  });
+
+  test("Gifts on one payment stays on it: the payee's other payments and next suggestion keep theirs", () async {
+    var s = await source.load();
+    final swiggy = s.txns.where((t) => t.title == 'Swiggy').toList()..sort((a, b) => b.at.compareTo(a.at));
+    await source.choosePaymentCategory(swiggy.first.id!, Category.gifts);
+    s = await source.load();
+    final after = {for (final t in s.txns.where((t) => t.title == 'Swiggy')) t.id: t.category};
+    expect(after[swiggy.first.id], Category.gifts);
+    expect(after[swiggy.last.id], Category.food);
+    expect(s.payees.of(swiggy.first.payeeRef!).lastCategory, isNull, reason: 'a gift is not their usual');
+    expect(s.spendByCategory[Category.gifts], swiggy.first.amountMinor);
+  });
+
   test('a category picked while entering is remembered for the payee, or the payment without one', () async {
     await source.addEntry(cash(1000, payee: 'Corner Store', category: Category.groceries));
     await source.addEntry(cash(2000, category: Category.bills));

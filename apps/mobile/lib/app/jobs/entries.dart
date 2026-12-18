@@ -107,9 +107,9 @@ final class InsightsEntry extends JobEntry<SavedInsights> {
 
   /// Categories whose recurrences are never subscriptions: a SIP, money
   /// between your accounts, income, loan EMIs and insurance premiums, cash
-  /// withdrawals (owner 2026-12-07).
+  /// withdrawals (owner 2026-12-07), gifts.
   static final notSubscriptionCategories = {
-    for (final c in [Category.investments, Category.transfers, Category.income, Category.loans, Category.cash]) c.name,
+    for (final c in [Category.investments, Category.transfers, Category.income, Category.loans, Category.cash, Category.gifts]) c.name,
   };
 
   @override

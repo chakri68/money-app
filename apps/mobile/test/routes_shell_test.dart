@@ -149,7 +149,7 @@ void main() {
     // A question about its category (ask once) opens the picker over the payment.
     links.open(const TxnRoute('sample-1', section: TxnSection.category));
     await t.pumpAndSettle();
-    expect(find.text('For every payment to Swiggy.'), findsOneWidget);
+    expect(find.text('For every payment to Swiggy. Gifts: this payment only.'), findsOneWidget);
   });
 
   testWidgets('a quick label\'s "Other…" opens the payment\'s category picker and takes its notification back', (
@@ -198,7 +198,7 @@ void main() {
     expect(other.label, 'Other…');
     links.open(other.route!);
     await t.pumpAndSettle();
-    expect(find.text('For every payment to Swiggy.'), findsOneWidget, reason: 'the picker, over the payment');
+    expect(find.text('For every payment to Swiggy. Gifts: this payment only.'), findsOneWidget, reason: 'the picker, over the payment');
     expect(notifier.cancelled, [NudgeCenter.notificationId(NudgeKind.quickLabel, quickLabelTagOf('sample-1'))]);
   });
 

@@ -168,11 +168,15 @@ Future<MoneySnapshot> snapshotFromLedger(
       text: [?p.merchant, ?t.counterparty].join(' '),
       credit: credit,
     );
+    // A name the owner gave the payee (Rename) over the message's; a
+    // quick label still wins (labelledAs, below).
+    final given = derivedChoices?.displayName?.trim();
+    final shownName = given == null || given.isEmpty ? name : given;
     final txn = Txn(
       id: t.id,
       at: at,
-      title: name ?? (credit ? 'Money received' : 'Payment'),
-      named: name != null,
+      title: shownName ?? (credit ? 'Money received' : 'Payment'),
+      named: shownName != null,
       payeeRef: payee,
       payee: t.counterparty,
       merchant: p.merchant,

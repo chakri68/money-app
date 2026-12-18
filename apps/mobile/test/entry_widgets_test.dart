@@ -233,7 +233,7 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.byKey(const ValueKey('txn-category')));
     await t.pumpAndSettle();
-    expect(find.text('For every payment to Swiggy.'), findsOneWidget);
+    expect(find.text('For every payment to Swiggy. Gifts: this payment only.'), findsOneWidget);
     await t.tap(find.byKey(const ValueKey('pick-groceries')));
     await t.pumpAndSettle();
     expect(find.text('Groceries for every payment to Swiggy.'), findsOneWidget);
@@ -266,6 +266,82 @@ void main() {
     await t.tapAt(const Offset(200, 40));
     await t.pumpAndSettle();
     expect(badge('Swiggy').icon, Category.food.icon);
+  });
+
+  testWidgets('Gifts is for this payment only, not its payee', (t) async {
+    await preview(t);
+    await tab(t, 'Activity');
+    await t.tap(row('Swiggy'));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('txn-category')));
+    await t.pumpAndSettle();
+    await t.ensureVisible(find.byKey(const ValueKey('pick-gifts')));
+    await t.tap(find.byKey(const ValueKey('pick-gifts')));
+    await t.pumpAndSettle();
+    expect(find.text('Gifts.'), findsOneWidget, reason: 'not "for every payment to Swiggy"');
+    await t.tapAt(const Offset(200, 40)); // close the sheet
+    await t.pumpAndSettle();
+    await settle(t);
+    expect(find.descendant(of: row('Swiggy'), matching: find.byIcon(Category.gifts.icon)), findsOneWidget);
+
+    // A new payment to the same payee keeps the payee's category.
+    await t.tap(find.byKey(const ValueKey('add-payment')));
+    await t.pumpAndSettle();
+    await keys(t, '300');
+    await t.enterText(find.byKey(const ValueKey('entry-payee')), 'Swiggy');
+    await t.testTextInput.receiveAction(TextInputAction.done);
+    await t.pumpAndSettle();
+    expect(t.widget<ChoiceChip>(find.byKey(const ValueKey('entry-category-food'))).selected, isTrue);
+  });
+
+  testWidgets("rename a payee from a payment's sheet, then Undo", (t) async {
+    await preview(t);
+    await tab(t, 'Activity');
+    await t.tap(row('Swiggy'));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('txn-name')));
+    await t.pumpAndSettle();
+    expect(t.widget<FilledButton>(find.byKey(const ValueKey('rename-save'))).onPressed, isNull, reason: 'nothing changed yet');
+    await t.enterText(find.byKey(const ValueKey('rename-text')), '  Late dinners ');
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('rename-save')));
+    await t.pumpAndSettle();
+    expect(find.text('Renamed for every payment to them.'), findsOneWidget);
+    expect(find.text('Your name for every payment to them'), findsOneWidget);
+    await t.tapAt(const Offset(200, 40)); // close the sheet; Undo is under it
+    await t.pumpAndSettle();
+    await t.tap(find.text('Undo'));
+    await t.pumpAndSettle();
+    await settle(t);
+    expect(row('Swiggy'), findsOneWidget);
+    expect(row('Late dinners'), findsNothing);
+
+    // Named again: the list shows the name.
+    await t.tap(row('Swiggy'));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('txn-name')));
+    await t.pumpAndSettle();
+    await t.enterText(find.byKey(const ValueKey('rename-text')), 'Late dinners');
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('rename-save')));
+    await t.pumpAndSettle();
+    await t.tapAt(const Offset(200, 40));
+    await t.pumpAndSettle();
+    await settle(t);
+    expect(row('Late dinners'), findsOneWidget);
+    expect(row('Swiggy'), findsNothing);
+
+    // And back to the app's name.
+    await t.tap(row('Late dinners'));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('txn-name')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('rename-reset')));
+    await t.pumpAndSettle();
+    await t.tapAt(const Offset(200, 40));
+    await t.pumpAndSettle();
+    await settle(t);
+    expect(row('Swiggy'), findsOneWidget);
   });
 
   testWidgets('a category picked in the add sheet is sent only when changed', (t) async {

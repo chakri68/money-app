@@ -382,7 +382,10 @@ class SampleMoneySource extends ChangeNotifier
       text: null,
       credit: t.credit,
     );
-    return chosen ? t.copyWith(category: category, categoryChosen: true) : t;
+    // A name the owner gave the payee (Rename) over the sample's.
+    final given = own?.displayName?.trim();
+    final named = given == null || given.isEmpty || t.label != null ? t : t.copyWith(title: given);
+    return chosen ? named.copyWith(category: category, categoryChosen: true) : named;
   }
 
   /// [t] as its quick label names it, if it has one (the loader's rule).

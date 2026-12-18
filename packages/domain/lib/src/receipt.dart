@@ -246,6 +246,28 @@ int? receiptAmount(Object? v) {
   return _inRange(negative ? -minor : minor);
 }
 
+/// Words a receipt prints for a charge it did not take ("Delivery FREE").
+final _waived = RegExp(r'^\s*(free|waived|nil|n/?a)\s*$', caseSensitive: false);
+
+/// A price as the model copied it from a receipt line: like [receiptAmount],
+/// but a struck-through price printed before the one charged ("₹15 ₹10",
+/// "350.00 300.00": app receipts show both) gives the last, the amount
+/// charged; [receiptAmount] alone would join them ("₹1,510"). Only two or
+/// more amounts each marked as money (a currency sign, or paise) count;
+/// "1 180" stays one amount. What it picks is still checked against the
+/// payment ([checkReceipt]), never trusted.
+int? receiptCharged(Object? v) {
+  if (v is String) {
+    final marked = RegExp(r'(?:₹|INR|Rs\.?)\s*-?[\d,]+(?:\.\d{1,2})?|-?[\d,]+\.\d{1,2}', caseSensitive: false)
+        .allMatches(v)
+        .toList();
+    if (marked.length >= 2 && v.replaceAll(RegExp(r'(?:₹|INR|Rs\.?|[\s\d,.\-])', caseSensitive: false), '').isEmpty) {
+      return receiptAmount(marked.last.group(0));
+    }
+  }
+  return receiptAmount(v);
+}
+
 int? _inRange(int minor) => minor.abs() > maxAbsMinor ? null : minor;
 
 /// A quantity as written ("2", 2, "0.5", "1.250") in thousandths; null when
@@ -298,23 +320,23 @@ ReceiptReading? readReceiptAnswer(String raw) {
   final items = <ReceiptItem>[];
   for (final i in rawItems) {
     if (i is! Map) return null;
-    final amount = receiptAmount(i['amount']);
+    final amount = receiptCharged(i['amount']);
     if (amount == null) return null;
     items.add(
       ReceiptItem(
         name: _name(i['name']),
         amountMinor: amount,
         qtyMilli: receiptQuantity(i['qty']),
-        unitMinor: receiptAmount(i['unit_price']),
+        unitMinor: receiptCharged(i['unit_price']),
       ),
     );
   }
   final extras = <ReceiptExtra>[];
-  // An optional line: absent, null, empty or zero is no line; a value that
-  // is not an amount makes the reading unusable.
+  // An optional line: absent, null, empty, zero or waived ("FREE") is no
+  // line; a value that is not an amount makes the reading unusable.
   bool add(ReceiptExtraKind kind, Object? v, {String name = '', bool takeOff = false}) {
-    if (v == null || (v is String && v.trim().isEmpty)) return true;
-    final a = receiptAmount(v);
+    if (v == null || (v is String && (v.trim().isEmpty || _waived.hasMatch(v)))) return true;
+    final a = receiptCharged(v);
     if (a == null) return false;
     if (a != 0) extras.add(ReceiptExtra(kind: kind, name: name, amountMinor: takeOff ? -a.abs() : a));
     return true;
@@ -333,8 +355,8 @@ ReceiptReading? readReceiptAnswer(String raw) {
   if (!add(ReceiptExtraKind.discount, j['discount'], takeOff: true)) return null;
   final subtotal = j['subtotal'];
   final total = j['total'];
-  final s = subtotal == null ? null : receiptAmount(subtotal);
-  final t = total == null ? null : receiptAmount(total);
+  final s = subtotal == null ? null : receiptCharged(subtotal);
+  final t = total == null ? null : receiptCharged(total);
   if ((subtotal != null && subtotal != '' && s == null) || (total != null && total != '' && t == null)) return null;
   final currency = j['currency'];
   return ReceiptReading(

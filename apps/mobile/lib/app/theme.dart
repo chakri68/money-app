@@ -312,6 +312,11 @@ abstract final class CategoryColors {
   static const loans = Color(0xFF7A3E7A);
   static const loansDark = Color(0xFFC98AA0);
 
+  /// Gifts: a berry (an orchid pink in dark), apart from shopping's rose,
+  /// loans' plum and the negative red.
+  static const gifts = Color(0xFFA0358F);
+  static const giftsDark = Color(0xFFF0B8E0);
+
   /// Income: the [AppColors.positive] hues (forest-sage).
   static const income = Color(0xFF366640);
   static const incomeDark = Color(0xFFB9D4AD);

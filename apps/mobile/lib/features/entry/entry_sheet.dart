@@ -546,7 +546,9 @@ Future<(Category?,)?> showCategoryPicker(BuildContext context, Txn txn) => showA
           SheetHeader(
             title: 'Category',
             subtitle: Text(
-              everyPayment ? 'For every payment ${txn.credit ? 'from' : 'to'} ${txn.title}.' : 'For this payment.',
+              everyPayment
+                  ? 'For every payment ${txn.credit ? 'from' : 'to'} ${txn.title}. Gifts: this payment only.'
+                  : 'For this payment.',
             ),
           ),
           LayoutBuilder(

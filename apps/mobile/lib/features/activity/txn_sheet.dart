@@ -3,6 +3,7 @@ import '../statements/txn_statement_actions.dart';
 import '../../app/own_moves.dart' show activeMoves;
 import 'move_actions.dart';
 import 'note_sheet.dart';
+import 'rename_sheet.dart';
 
 import 'dart:ui' show ImageFilter;
 
@@ -177,8 +178,33 @@ class _TxnSheetState extends State<TxnSheet> {
   /// in the sheet (a snackbar would be under it).
   String? _removedNote;
 
+  /// A name given here for its payee (Rename): shown until the screens
+  /// reload; `(null,)` once the app's name is put back.
+  (String?,)? _renamed;
+
+  /// The name the message gives the payee (what "Use the app's name"
+  /// puts back).
+  String get _appName =>
+      displayPayee(widget.txn.payee, merchant: widget.txn.merchant) ?? (widget.txn.credit ? 'Money received' : 'Payment');
+
+  /// The name the owner gave its payee, as shown now.
+  String? get _given => switch (_renamed) {
+    (final n,) => n,
+    null => switch (widget.txn.payeeRef) {
+      final ref? => widget.payeeMemory?.of(ref).choices.displayName?.trim(),
+      null => null,
+    },
+  };
+
+  /// Its payee can be named here: a payee's payment (every payment to them
+  /// takes the name), not one a quick label names, nor one entered by hand
+  /// (its own edit names it).
+  bool get _canRename =>
+      widget.payees != null && widget.txn.payeeRef != null && !widget.txn.byHand && _label == null && widget.txn.label == null;
+
   /// The name shown: the label's, else the payee's.
   String get _title => switch (_label) {
+    null when _renamed != null => _renamed!.$1 ?? _appName,
     final l? => l.name,
     null when widget.txn.label != null =>
       displayPayee(widget.txn.payee, merchant: widget.txn.merchant) ?? (widget.txn.credit ? 'Money received' : 'Payment'),
@@ -202,6 +228,30 @@ class _TxnSheetState extends State<TxnSheet> {
   /// else the payment alone; null when neither can be written.
   /// Remembers a category and completes with its Undo.
   Future<Undo> Function(Category?)? get _remember {
+    final txn = widget.txn;
+    final payeeWide = _payeeOrPayment;
+    final (entries, id) = (widget.entries, txn.id);
+    if (entries == null || id == null || payeeWide == null) return payeeWide;
+    return (c) async {
+      if (_giftOnly(c)) {
+        await entries.choosePaymentCategory(id, c);
+        // A gift on a payee's payment had no choice of its own before (any
+        // payee choice made on it cleared it); a labelled one had [before].
+        final before = txn.payeeRef != null && _label == null && txn.label == null ? null : (_chosen ? _category : null);
+        return () => entries.choosePaymentCategory(id, before);
+      }
+      return payeeWide(c);
+    };
+  }
+
+  /// Gifts is for this payment alone (owner 2026-12-18): a payment to a
+  /// person reads the same whether it is a gift or not. Its own choice wins
+  /// over its payee's; "the app's pick" on a gift forgets only that.
+  bool _giftOnly(Category? c) => c == Category.gifts || (c == null && _chosen && _category == Category.gifts);
+
+  /// [_remember] for any category but Gifts: payee memory for its payee,
+  /// else the payment alone.
+  Future<Undo> Function(Category?)? get _payeeOrPayment {
     final txn = widget.txn;
     // Labelled (T20): this payment alone, as its label set it (other rides
     // with that label keep theirs: "for every payment to Rapido" would not
@@ -244,7 +294,7 @@ class _TxnSheetState extends State<TxnSheet> {
       if (category != null) _category = category;
       _chosen = category != null;
     });
-    final who = widget.txn.payeeRef != null && _label == null && widget.txn.label == null
+    final who = widget.txn.payeeRef != null && _label == null && widget.txn.label == null && !_giftOnly(category)
         ? ' for every payment ${widget.txn.credit ? 'from' : 'to'} $_title'
         : '';
     messenger?.showSnackBar(
@@ -260,6 +310,45 @@ class _TxnSheetState extends State<TxnSheet> {
               await undo();
             } on Object catch (e) {
               debugPrint('Category undo failed: ${e.runtimeType}');
+            }
+          },
+        ),
+      ),
+    );
+  }
+
+  /// Names its payee (payee memory): every payment to them shows the name;
+  /// "Use the app's name" forgets it. Undo in a snackbar.
+  Future<void> _rename(BuildContext context) async {
+    final (payees, payee) = (widget.payees, widget.txn.payeeRef);
+    if (payees == null || payee == null) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final before = _given;
+    final picked = await showRenameSheet(context, name: _title, given: before, credit: widget.txn.credit);
+    if (picked == null || !mounted) return;
+    final (name,) = picked;
+    try {
+      await payees.rename(payee, name);
+    } on Object catch (e) {
+      debugPrint('Rename failed: ${e.runtimeType}');
+      messenger?.showSnackBar(const SnackBar(content: Text("Couldn't change the name. Try again.")));
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _renamed = (name,));
+    messenger?.showSnackBar(
+      SnackBar(
+        content: Text(name == null ? "Back to the app's name." : 'Renamed for every payment ${widget.txn.credit ? 'from' : 'to'} them.'),
+        persist: false,
+        duration: const Duration(seconds: 6),
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () async {
+            try {
+              await payees.rename(payee, before);
+              if (mounted) setState(() => _renamed = (before,));
+            } on Object catch (e) {
+              debugPrint('Rename undo failed: ${e.runtimeType}');
             }
           },
         ),
@@ -706,6 +795,16 @@ class _TxnSheetState extends State<TxnSheet> {
             const SizedBox(height: Space.xl),
             GroupedRows(
               children: [
+                if (_canRename)
+                  DetailRow(
+                    key: const ValueKey('txn-name'),
+                    icon: Icons.edit_outlined,
+                    label: 'Name',
+                    // The name itself is the sheet's title.
+                    value: Text('Change name', style: TextStyle(color: c.accent)),
+                    detail: _given != null ? 'Your name for every payment ${txn.credit ? 'from' : 'to'} them' : null,
+                    onTap: () => _rename(context),
+                  ),
                 DetailRow(
                   key: const ValueKey('txn-category'),
                   icon: _category.icon,

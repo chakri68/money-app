@@ -130,10 +130,11 @@ final class PayeeProfile {
   int? get suggestedMinor => choices.usualMinor ?? facts?.steadyMinor;
 
   /// The category their newest payment shows (the user's choice, else the
-  /// model's or the keyword table's), if any is listed.
+  /// model's or the keyword table's), if any is listed. Not Gifts: a gift
+  /// is chosen for one payment, never what their next one is.
   Category? get lastCategory => switch (facts?.lastCategory) {
-    final key? => categoryOfKey(key),
-    null => null,
+    final key? when categoryOfKey(key) != Category.gifts => categoryOfKey(key),
+    _ => null,
   };
 
   /// The one of [accounts] their newest payment that names an account was

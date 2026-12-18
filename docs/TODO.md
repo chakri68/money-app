@@ -593,7 +593,7 @@ Then:
      Settings → Notifications → Renewals off stops them.
 
 - **Owner list (2026-12-18)**: Gifts category, Rename on the payment sheet and app receipts'
-  struck-through prices: done (see Done). Left:
+  struck-through prices: done (`be95a50`). Left:
   - **Settings frame drops** (owner: "frame drops basically"): profile Settings on the Pixel 8
     (`MoneyPerf`), likely the frosted sheets or rebuilding every card on each change. Later.
   - **Own categories (add and remove)**: `Category` is a fixed enum (icon, colours, model

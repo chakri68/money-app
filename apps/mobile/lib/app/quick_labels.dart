@@ -317,7 +317,7 @@ final class PaymentLabel {
       'paid': final int paid,
       'amount': final int amount,
     }) {
-      final category = Category.values.asNameMap()[cat];
+      final category = Category.byName(cat);
       if (category == null || name.trim().isEmpty) return null;
       final r = (j as Map)['remember'];
       final payee = r is Map && r['payee'] is String
@@ -330,10 +330,10 @@ final class PaymentLabel {
         at: DateTime.fromMillisecondsSinceEpoch(at),
         paidAt: DateTime.fromMillisecondsSinceEpoch(paid),
         amountMinor: amount,
-        categoryBefore: Category.values.asNameMap()[j['before']],
+        categoryBefore: Category.byName(j['before']),
         remembered: payee,
         payeeNameBefore: payee != null && r['name'] is String ? r['name'] as String : null,
-        payeeCategoryBefore: payee == null ? null : Category.values.asNameMap()[r['cat']],
+        payeeCategoryBefore: payee == null ? null : Category.byName(r['cat']),
       );
     }
     return null;

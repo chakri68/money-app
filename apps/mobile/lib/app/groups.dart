@@ -364,7 +364,7 @@ List<GroupCandidate> paymentsToAdd(List<Txn> txns, GroupView g, {required DateTi
   });
 }
 
-bool _rarelyShared(Txn t) => const {Category.investments, Category.bills, Category.subscriptions}.contains(t.category);
+bool _rarelyShared(Txn t) => {Category.investments, Category.bills, Category.subscriptions}.contains(t.category);
 
 /// A payment offered by "Add payments".
 final class GroupCandidate {

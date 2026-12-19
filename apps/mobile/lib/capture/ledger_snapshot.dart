@@ -462,7 +462,7 @@ String? ownCardPaid(PostedTxn p, Set<String> ownCards) {
 }
 
 /// The category stored as [name] (`Category.name`), if this build knows it.
-Category? categoryNamed(String? name) => Category.values.where((c) => c.name == name).firstOrNull;
+Category? categoryNamed(String? name) => Category.byName(name);
 
 /// Payee memory's stored choices for [payees] (one read): each found by its
 /// name, else by one of its raw counterparties (the display name changed).

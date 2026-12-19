@@ -465,7 +465,7 @@ String _grouped(int n) {
   return s.length <= 3 ? s : '${s.substring(0, s.length - 3)},${s.substring(s.length - 3)}';
 }
 
-String _categoryLabel(String? key) => Category.values.asNameMap()[key]?.label ?? Category.other.label;
+String _categoryLabel(String? key) => Category.byName(key)?.label ?? Category.other.label;
 
 /// The try's card: start it, its progress and Stop, and what it found.
 class _TryCard extends StatelessWidget {

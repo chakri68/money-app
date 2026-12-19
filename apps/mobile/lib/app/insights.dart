@@ -38,7 +38,7 @@ Payment paymentOf(Txn t, {int index = 0}) {
 List<Payment> paymentsOf(Iterable<Txn> txns) => [for (final (i, t) in txns.indexed) paymentOf(t, index: i)];
 
 /// The [Category] of a payment's category key (`Category.name`).
-Category categoryOfKey(String key) => Category.values.firstWhere((c) => c.name == key, orElse: () => Category.other);
+Category categoryOfKey(String key) => Category.byName(key) ?? Category.other;
 
 /// A person's id in insights: the name trimmed, lower case.
 String personKey(String name) => name.trim().toLowerCase();

@@ -43,7 +43,7 @@ const askPerDay = 3;
 
 /// Categories never offered or guessed: not what a shop is (income, other)
 /// or never a shop's (transfers, investments: their payees are excluded).
-const _notAsked = {Category.other, Category.income, Category.transfers, Category.investments};
+final _notAsked = {Category.other, Category.income, Category.transfers, Category.investments};
 
 /// The buttons offered when the ledger says little: everyday spending first.
 const _fallbackOrder = [
@@ -109,7 +109,7 @@ List<Category> likelyCategories(List<Payment> payments, {required DateTime now})
     payments,
   ).groups;
   return {
-    for (final g in counted) ?Category.values.where((c) => c.name == g.key).firstOrNull,
+    for (final g in counted) ?Category.byName(g.key),
     ..._fallbackOrder,
   }.where((c) => !_notAsked.contains(c)).toList();
 }

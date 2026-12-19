@@ -23,7 +23,7 @@ import 'snapshot.dart';
 
 /// Other words for the app's categories (the rule reader's and the
 /// resolver's; the model gets the keys).
-const categoryWords = <Category, List<String>>{
+final categoryWords = <Category, List<String>>{
   Category.food: ['restaurant', 'restaurants', 'eating out', 'dining', 'meals', 'food delivery'],
   Category.groceries: ['grocery', 'vegetables'],
   Category.transport: ['cab', 'cabs', 'taxi', 'ride', 'rides', 'auto', 'travel', 'fuel', 'petrol', 'metro'],

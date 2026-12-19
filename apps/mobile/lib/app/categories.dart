@@ -98,7 +98,7 @@ List<String> _vpaLocals(String payee) => [
 /// now (see TODO: classify credits).
 Category categoryOf(String? payee, {required bool credit, String? suggested}) {
   if (credit) return Category.income;
-  final model = Category.values.where((c) => c.name == suggested).firstOrNull;
+  final model = Category.byName(suggested);
   if (model != null && model != Category.other && model != Category.income) return model;
   if (payee == null) return Category.other;
   final words = _words(payee);

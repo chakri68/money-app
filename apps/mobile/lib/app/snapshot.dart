@@ -21,28 +21,150 @@ export 'groups.dart' show GroupView, PersonGroupLine;
 /// (`lib/capture/ledger_snapshot.dart`, through a `MoneySource` in
 /// `money_source.dart`), from sample data in the web preview (`lib/preview/`).
 
-enum Category {
-  food('Food', Icons.restaurant, CategoryColors.food, CategoryColors.foodDark),
-  groceries('Groceries', Icons.local_grocery_store, CategoryColors.groceries, CategoryColors.groceriesDark),
-  transport('Transport', Icons.directions_car, CategoryColors.transport, CategoryColors.transportDark),
-  shopping('Shopping', Icons.shopping_bag, CategoryColors.shopping, CategoryColors.shoppingDark),
-  bills('Bills', Icons.receipt, CategoryColors.bills, CategoryColors.billsDark),
-  subscriptions('Subscriptions', Icons.autorenew, CategoryColors.subscriptions, CategoryColors.subscriptionsDark),
-  investments('Investments', Icons.trending_up, CategoryColors.investments, CategoryColors.investmentsDark),
-  transfers('Transfers', Icons.swap_horiz, CategoryColors.transfers, CategoryColors.transfersDark),
-  // Cash taken out at an ATM or a branch (F4h, owner 2026-12-07): spent the
-  // day it is taken out.
-  cash('Cash', Icons.local_atm, CategoryColors.cash, CategoryColors.cashDark),
-  // Loan EMIs and insurance premiums (owner 2026-12-07): not subscriptions,
-  // which are plans that can be cancelled.
-  loans('Loans & EMIs', Icons.account_balance_outlined, CategoryColors.loans, CategoryColors.loansDark),
-  // Gifts given (owner 2026-12-18): picked by the owner for one payment;
-  // a payment to a person reads the same whether it is a gift or not.
-  gifts('Gifts', Icons.card_giftcard, CategoryColors.gifts, CategoryColors.giftsDark),
-  income('Income', Icons.south_west, CategoryColors.income, CategoryColors.incomeDark),
-  other('Other', Icons.more_horiz, CategoryColors.other, CategoryColors.otherDark);
+/// A category: a built-in one (code's, the model's list, colours chosen to
+/// stay apart) or one the owner made ([own], named `own:<id>`). Equal by
+/// [name], the key every stored choice, budget and total uses, so one the
+/// owner made is the same category in every isolate and after a reload.
+/// [values] are the built-ins and the owner's ([use]: the app, the snapshot
+/// worker and the headless jobs each set them from Prefs before building
+/// anything); [offered] leaves out the hidden ones (pickers, filters,
+/// budgets).
+@immutable
+final class Category {
+  const Category._(this.name, this.label, this.icon, this.color, this.darkColor) : own = false;
 
-  const Category(this.label, this.icon, this.color, this.darkColor);
+  /// One the owner made: [name] is `own:<id>` ([ownPrefix]).
+  const Category.own(this.name, this.label, this.icon, this.color, this.darkColor) : own = true;
+
+  static const food = Category._('food', 'Food', Icons.restaurant, CategoryColors.food, CategoryColors.foodDark);
+  static const groceries = Category._(
+    'groceries',
+    'Groceries',
+    Icons.local_grocery_store,
+    CategoryColors.groceries,
+    CategoryColors.groceriesDark,
+  );
+  static const transport = Category._(
+    'transport',
+    'Transport',
+    Icons.directions_car,
+    CategoryColors.transport,
+    CategoryColors.transportDark,
+  );
+  static const shopping = Category._(
+    'shopping',
+    'Shopping',
+    Icons.shopping_bag,
+    CategoryColors.shopping,
+    CategoryColors.shoppingDark,
+  );
+  static const bills = Category._('bills', 'Bills', Icons.receipt, CategoryColors.bills, CategoryColors.billsDark);
+  static const subscriptions = Category._(
+    'subscriptions',
+    'Subscriptions',
+    Icons.autorenew,
+    CategoryColors.subscriptions,
+    CategoryColors.subscriptionsDark,
+  );
+  static const investments = Category._(
+    'investments',
+    'Investments',
+    Icons.trending_up,
+    CategoryColors.investments,
+    CategoryColors.investmentsDark,
+  );
+  static const transfers = Category._(
+    'transfers',
+    'Transfers',
+    Icons.swap_horiz,
+    CategoryColors.transfers,
+    CategoryColors.transfersDark,
+  );
+
+  /// Cash taken out at an ATM or a branch (F4h, owner 2026-12-07): spent
+  /// the day it is taken out.
+  static const cash = Category._('cash', 'Cash', Icons.local_atm, CategoryColors.cash, CategoryColors.cashDark);
+
+  /// Loan EMIs and insurance premiums (owner 2026-12-07): not
+  /// subscriptions, which are plans that can be cancelled.
+  static const loans = Category._(
+    'loans',
+    'Loans & EMIs',
+    Icons.account_balance_outlined,
+    CategoryColors.loans,
+    CategoryColors.loansDark,
+  );
+
+  /// Gifts given (owner 2026-12-18): picked by the owner for one payment; a
+  /// payment to a person reads the same whether it is a gift or not.
+  static const gifts = Category._('gifts', 'Gifts', Icons.card_giftcard, CategoryColors.gifts, CategoryColors.giftsDark);
+  static const income = Category._('income', 'Income', Icons.south_west, CategoryColors.income, CategoryColors.incomeDark);
+  static const other = Category._('other', 'Other', Icons.more_horiz, CategoryColors.other, CategoryColors.otherDark);
+
+  /// The built-ins, in the order pickers show them.
+  static const builtIns = [
+    food,
+    groceries,
+    transport,
+    shopping,
+    bills,
+    subscriptions,
+    investments,
+    transfers,
+    cash,
+    loans,
+    gifts,
+    income,
+    other,
+  ];
+
+  /// Built-ins that can never be hidden: money in, moves, and where
+  /// everything else falls back to.
+  static const kept = {'other', 'income', 'transfers'};
+
+  /// The prefix of the owner's categories' names.
+  static const ownPrefix = 'own:';
+
+  static var _own = const <Category>[];
+  static var _hidden = const <String>{};
+  static var _byName = {for (final c in builtIns) c.name: c};
+
+  /// The owner's categories and the hidden built-ins, from Prefs (unknown
+  /// or kept names in [hidden] are ignored). Every isolate that builds
+  /// payments or reads stored choices calls it first.
+  static void use({List<Category> own = const [], Set<String> hidden = const {}}) {
+    _own = List.unmodifiable([
+      for (final c in own)
+        if (c.own) c,
+    ]);
+    _hidden = Set.unmodifiable({
+      for (final h in hidden)
+        if (!kept.contains(h) && builtIns.any((c) => c.name == h)) h,
+    });
+    _byName = {for (final c in [...builtIns, ..._own]) c.name: c};
+  }
+
+  /// Every category: the built-ins (hidden ones too), then the owner's.
+  static List<Category> get values => [...builtIns, ..._own];
+
+  /// The owner's own, in the order they made them.
+  static List<Category> get ownCategories => _own;
+
+  /// The categories to choose from: [values] without hidden ones.
+  static List<Category> get offered => [
+    for (final c in values)
+      if (!_hidden.contains(c.name)) c,
+  ];
+
+  /// Whether the owner hid this built-in.
+  bool get hidden => _hidden.contains(name);
+
+  /// The category named [name] (a built-in, hidden or not, or one of the
+  /// owner's), or null (also for a stored value that is not a name).
+  static Category? byName(Object? name) => name is String ? _byName[name] : null;
+
+  /// The stored key (built-ins: their old enum names).
+  final String name;
   final String label;
   final IconData icon;
   final Color color;
@@ -51,8 +173,21 @@ enum Category {
   /// so a new category cannot skip its dark tone.
   final Color darkColor;
 
+  /// One the owner made.
+  final bool own;
+
   /// The colour for the current theme.
   Color colorIn(BuildContext context) => Theme.of(context).brightness == Brightness.dark ? darkColor : color;
+
+  @override
+  bool operator ==(Object other) => other is Category && other.name == name;
+
+  @override
+  int get hashCode => name.hashCode;
+
+  @override
+  // Never the label: an owner's own category's name stays out of logs.
+  String toString() => own ? 'Category(own)' : 'Category($name)';
 }
 
 /// Categories the model never picks (its prompt is at its cap): code sets
@@ -60,7 +195,7 @@ enum Category {
 /// a mandate payment worded as a loan, EMI or insurance premium is Loans &
 /// EMIs), and only the owner sets Gifts. The owner can pick any of them,
 /// and payee memory keeps them.
-const codeOnlyCategories = {Category.cash, Category.loans, Category.gifts};
+final codeOnlyCategories = {Category.cash, Category.loans, Category.gifts};
 
 /// Where a transaction was read from. [parser]: only the basic parser read
 /// it (a provisional reading, spec §8).

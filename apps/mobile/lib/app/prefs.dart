@@ -516,7 +516,7 @@ class QuickLabel {
 
   static QuickLabel? fromJson(Object? j) {
     if (j case {'name': final String name, 'category': final String c}) {
-      final category = Category.values.asNameMap()[c];
+      final category = Category.byName(c);
       final clean = cleanName(name);
       if (category == null || !offered.contains(category) || clean.isEmpty || clean.length > maxName) return null;
       return QuickLabel(clean, category, remember: (j as Map)['remember'] == true);

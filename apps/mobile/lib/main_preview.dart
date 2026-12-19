@@ -94,10 +94,10 @@ final _sampleNow = DateTime(2026, 11, 24, 21);
 ActivityFilters _sampleFilters(String? open) => switch (open) {
   'filters' || 'filtered' => ActivityFilters(
     direction: Direction.spent,
-    categories: const {Category.food, Category.transport},
+    categories: {Category.food, Category.transport},
     amount: AmountRange.from200to1000,
   ),
-  'nomatch' => const ActivityFilters(direction: Direction.received, categories: {Category.food}),
+  'nomatch' => ActivityFilters(direction: Direction.received, categories: {Category.food}),
   _ => ActivityFilters.none,
 };
 

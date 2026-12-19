@@ -141,7 +141,7 @@ void main() {
       final food = txn('a', account: 'Card ••1111');
       final shop = txn('b', category: Category.shopping, account: 'UPI ••2222');
       final cash = txn('c', category: Category.transport);
-      const cats = ActivityFilters(categories: {Category.food, Category.shopping});
+      final cats = ActivityFilters(categories: {Category.food, Category.shopping});
       expect([food, shop, cash].where(on(cats)), [food, shop]);
       const accts = ActivityFilters(accounts: {'UPI ••2222', 'Card ••1111'});
       expect([food, shop, cash].where(on(accts)), [food, shop]);
@@ -212,8 +212,8 @@ void main() {
       final hit = txn('hit', amount: 50000, account: 'Card ••1111', split: true, at: DateTime(2026, 12, 2));
       final f = ActivityFilters(
         direction: Direction.spent,
-        categories: const {Category.food, Category.groceries},
-        accounts: const {'Card ••1111'},
+        categories: {Category.food, Category.groceries},
+        accounts: {'Card ••1111'},
         amount: AmountRange.from200to1000,
         dates: DateRangeFilter(DateTime(2026, 12, 1), DateTime(2026, 12, 3)),
         split: true,
@@ -234,7 +234,7 @@ void main() {
     });
 
     test('value equality: sets as sets; usable as a memo key', () {
-      const a = ActivityFilters(categories: {Category.food, Category.bills}, accounts: {'x'});
+      final a = ActivityFilters(categories: {Category.food, Category.bills}, accounts: {'x'});
       final b = ActivityFilters(categories: {Category.bills, Category.food}, accounts: {'x'});
       expect(a, b);
       expect(a.hashCode, b.hashCode);
@@ -402,7 +402,7 @@ void main() {
     testWidgets('active filters are chips with their own ×; Clear clears all', (t) async {
       await show(
         t,
-        filters: const ActivityFilters(direction: Direction.spent, categories: {Category.food}),
+        filters: ActivityFilters(direction: Direction.spent, categories: {Category.food}),
       );
       expect(shows('coffee') && shows('dinner'), isTrue);
       expect(shows('grocer') || shows('refund') || shows('bill'), isFalse);
@@ -420,7 +420,7 @@ void main() {
     });
 
     testWidgets('a quick chip adds to what is on', (t) async {
-      await show(t, filters: const ActivityFilters(categories: {Category.food}));
+      await show(t, filters: ActivityFilters(categories: {Category.food}));
       await tap(t, find.widgetWithText(ActionChip, 'Split'));
       expect(shows('dinner'), isTrue);
       expect(shows('coffee'), isFalse);
@@ -431,7 +431,7 @@ void main() {
     testWidgets('nothing matching says so, with a way to clear', (t) async {
       await show(
         t,
-        filters: const ActivityFilters(direction: Direction.received, categories: {Category.food}),
+        filters: ActivityFilters(direction: Direction.received, categories: {Category.food}),
       );
       expect(find.text('No payments match these filters.'), findsOneWidget);
       await tap(t, find.byKey(const ValueKey('activity-none-clear')));
@@ -442,7 +442,7 @@ void main() {
     testWidgets('a link replaces filters picked by hand; its days are the date filter and clear from the sheet', (
       t,
     ) async {
-      final focus = await show(t, filters: const ActivityFilters(categories: {Category.groceries}));
+      final focus = await show(t, filters: ActivityFilters(categories: {Category.groceries}));
       focus.open(ActivityRoute(day: DateTime(2026, 12, 3), filter: ActivityFilter.spent.name));
       await t.pumpAndSettle();
       expect(find.widgetWithText(ActiveFilterChip, 'Groceries'), findsNothing, reason: 'the link sets the view');
@@ -674,7 +674,7 @@ void main() {
     });
 
     testWidgets("each chip's × is a 48 px target with a plain tooltip", (t) async {
-      await show(t, filters: const ActivityFilters(categories: {Category.food, Category.groceries}));
+      await show(t, filters: ActivityFilters(categories: {Category.food, Category.groceries}));
       final remove = find.descendant(
         of: find.byKey(const ValueKey('activity-categories')),
         matching: find.byKey(const ValueKey('remove')),
@@ -692,7 +692,7 @@ void main() {
       await show(
         t,
         theme: Brightness.dark,
-        filters: const ActivityFilters(categories: {Category.food}),
+        filters: ActivityFilters(categories: {Category.food}),
       );
       await tap(t, find.byKey(const ValueKey('activity-filters')));
       final c = AppColors.of(t.element(find.byType(FilterSheet)));

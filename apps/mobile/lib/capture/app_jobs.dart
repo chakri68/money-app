@@ -447,7 +447,7 @@ Future<void> _ask(
       center: center,
       payees: LedgerMoneySource(api, ledger: store, jobs: jobs, nudges: center),
       jobs: jobs,
-      isLive: (txnId) => capturedLive(api, store, txnId, now: now),
+      liveEvents: (txnId) => liveEventsOf(api, store, txnId, now: now),
     ).run(s.txns, s.payeeChoices, now: now);
   } on Object catch (e) {
     debugPrint('Ask once failed: ${e.runtimeType}');

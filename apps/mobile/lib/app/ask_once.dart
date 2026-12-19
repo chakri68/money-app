@@ -20,6 +20,7 @@ import 'nudges/nudge_center.dart';
 import 'payee.dart';
 import 'payee_memory.dart';
 import 'prefs.dart';
+import 'quick_labels.dart' show newPaymentTag;
 import 'routes.dart';
 import 'snapshot.dart';
 
@@ -232,12 +233,14 @@ Nudge askNudge(AskCandidate c, {required DateTime now}) {
 /// rate limit), and schedules the `ask` job for the rest. Run by the
 /// insights job after a ledger change and by the `ask` job.
 class AskOnce {
-  AskOnce({required this.center, required this.payees, required this.jobs, required this.isLive});
+  AskOnce({required this.center, required this.payees, required this.jobs, required this.liveEvents});
   final NudgeCenter center;
 
-  /// Whether a payment was captured live ([askLiveWindow]); the job looks
-  /// at its messages in the capture queue.
-  final Future<bool> Function(String txnId) isLive;
+  /// The capture queue events (ids) of a payment that came live
+  /// ([askLiveWindow]); empty when none did (not asked). The question
+  /// replaces their new-payment notifications: one per payment, as quick
+  /// labels do (owner 2026-12-20: two notifications for one SMS).
+  final Future<List<int>> Function(String txnId) liveEvents;
 
   /// Payee memory's writes: `markAsked` once a question is shown or held.
   final PayeeActions payees;
@@ -250,9 +253,10 @@ class AskOnce {
   /// still held for quiet hours).
   Future<NudgeOutcome?> run(List<Txn> txns, Map<PayeeRef, PayeeChoices> stored, {required DateTime now}) async {
     if (!await center.prefs.read(Prefs.nudgeOn(kind))) return null;
+    final live = <String, List<int>>{};
     final candidates = [
       for (final c in askCandidates(txns, stored, now: now))
-        if (await isLive(c.txnId)) c,
+        if ((live[c.txnId] = await liveEvents(c.txnId)).isNotEmpty) c,
     ];
     if (candidates.isEmpty) return null;
     final day = DateTime(now.year, now.month, now.day);
@@ -282,6 +286,15 @@ class AskOnce {
       _ => false,
     };
     if (asked) await payees.markAsked(first.payee);
+    if (outcome == NudgeOutcome.shown) {
+      for (final e in live[first.txnId] ?? const <int>[]) {
+        try {
+          await center.cancel(NudgeKind.newPayment, newPaymentTag(e));
+        } on Object {
+          // The new-payment notification stays: two for one payment, rare.
+        }
+      }
+    }
     final waiting = candidates.length - (asked ? 1 : 0);
     if (waiting > 0 && (asked || outcome == NudgeOutcome.rateLimited)) {
       final from = outcome == NudgeOutcome.deferred ? await center.heldUntil(kind) ?? now : now;

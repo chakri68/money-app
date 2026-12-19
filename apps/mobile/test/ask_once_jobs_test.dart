@@ -202,6 +202,8 @@ void main() {
   test("answering in the app (the payment's sheet, or an entry with the payee) cancels the question", () async {
     await rec('sms:1', spend(42000, DateTime(2026, 12, 15, 10), 'ACMECAFE.40912345@okicici', merchant: 'Acme Cafe'));
     await run(JobKind.insights);
+    // Asking took away the payment's new-payment notification (one per payment).
+    notifier.cancelled.clear();
     final source = LedgerMoneySource(api, now: () => now, ledger: store, jobs: jobs, nudges: nudges);
     final txn = (await snapshotFromLedger(store, trackFrom: DateTime(2026, 8), now: now)).txns.single;
     await source.chooseCategory(txn.payeeRef!, Category.food, on: txn);

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:material_ui/material_ui.dart';
 
@@ -254,5 +256,63 @@ class TrackFromRow extends StatelessWidget {
         ),
       ],
     );
+  }
+}
+
+/// Runs [load] for a page that reloads on every change notice, at most one
+/// at a time: notices that arrive while a load runs become one more load,
+/// [gap] after it ends (a model reading notifies every few messages, and
+/// each load was a whole page rebuild: Settings' frame drops). Each call
+/// completes once a load that started after it has ended (a pull-to-refresh
+/// spinner waits for it); the first load's error goes to its caller, a
+/// follow-up's is dropped (the next notice loads again).
+class CoalescedLoad {
+  CoalescedLoad(this.load, {this.gap = const Duration(seconds: 1)});
+  final Future<void> Function() load;
+  final Duration gap;
+
+  var _running = false;
+
+  /// The load still to start, shared by every notice waiting for it.
+  Completer<void>? _queued;
+  var _closed = false;
+
+  /// Whether a load is running now.
+  bool get running => _running;
+
+  Future<void> call() {
+    if (_closed) return Future.value();
+    if (_queued case final q?) return q.future;
+    if (_running) return (_queued = Completer<void>()).future;
+    return _go();
+  }
+
+  Future<void> _go() async {
+    _running = true;
+    try {
+      await load();
+    } finally {
+      _running = false;
+      if (_queued case final q?) {
+        unawaited(
+          Future<void>.delayed(gap, () async {
+            // Cleared first: a notice during this load queues the next one.
+            _queued = null;
+            try {
+              if (!_closed) await _go();
+            } on Object catch (e) {
+              debugPrint('Reload failed: ${e.runtimeType}');
+            } finally {
+              q.complete();
+            }
+          }),
+        );
+      }
+    }
+  }
+
+  /// No more loads (the page is gone); anyone waiting is let go.
+  void close() {
+    _closed = true;
   }
 }

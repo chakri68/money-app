@@ -594,8 +594,13 @@ Then:
 
 - **Owner list (2026-12-18)**: Gifts category, Rename on the payment sheet and app receipts'
   struck-through prices: done (`be95a50`). Left:
-  - **Settings frame drops** (owner: "frame drops basically"): profile Settings on the Pixel 8
-    (`MoneyPerf`), likely the frosted sheets or rebuilding every card on each change. Later.
+  - **Settings frame drops: code fixes done, phone check left**: "Latest readings" built 300
+    rows on one card (now 20, the rest on a lazy page), every change notice reloaded the
+    whole page (now one load at a time, notices meanwhile become one more), counts worked
+    out in the build (now in the off-UI load). Phone: scroll Settings during a model read
+    (`MoneyPerf`); if it still drops frames, the frosted top bar is next.
+  - **One notification per payment**: ask once's question now replaces the payment's
+    new-payment notification, as quick labels already did (owner: two per SMS).
   - **Own categories (add and remove)**: `Category` is a fixed enum (icon, colours, model
     names, budgets, Ask, filters, insights keys); owner categories need them stored (schema
     change), a picker to add/hide, and the model kept to its fixed list (code maps). Plan first.

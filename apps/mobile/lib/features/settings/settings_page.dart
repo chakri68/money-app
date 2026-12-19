@@ -79,6 +79,9 @@ class _SettingsPageState extends State<SettingsPage> {
   DateTime? _trackFrom;
   String? _message;
   bool _busy = false;
+  int _parsed = 0;
+  int _review = 0;
+  int _total = 0;
   final _notifications = GlobalKey();
   final _security = GlobalKey();
   final _backup = GlobalKey();
@@ -105,6 +108,7 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   void dispose() {
     widget.session.source.removeListener(_onChanged);
+    _loads.close();
     super.dispose();
   }
 
@@ -113,7 +117,13 @@ class _SettingsPageState extends State<SettingsPage> {
     if (!_busy) _refresh();
   }
 
-  Future<void> _refresh() async {
+  /// One load at a time; notices meanwhile become one more (a model
+  /// reading notifies every ten messages).
+  late final _loads = CoalescedLoad(_load);
+
+  Future<void> _refresh() => _loads();
+
+  Future<void> _load() async {
     try {
       final data = await _settingsOffUi(_api);
       if (!mounted) return;
@@ -124,6 +134,9 @@ class _SettingsPageState extends State<SettingsPage> {
       setState(() {
         _status = data.status;
         _items = data.items!;
+        _parsed = data.parsed;
+        _review = data.review;
+        _total = data.total;
         _formats = data.formats;
         _rules = data.rules;
         _hasModel = data.hasModel;
@@ -173,8 +186,7 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget build(BuildContext context) {
     final t = Theme.of(context).textTheme;
     final s = _status;
-    // Money moved: upcoming, failed and reversed payments are not counted.
-    final parsed = _items.where((i) => i.$2.movesMoney).length;
+    final parsed = _parsed;
     return SettingsFrame(
       onRefresh: _refresh,
       focus: _focus,
@@ -264,7 +276,7 @@ class _SettingsPageState extends State<SettingsPage> {
             jobs: _jobs,
             stats: _reads,
             hasModel: _hasModel,
-            review: _items.where((i) => i.$2.status == ObservationStatus.needsReview).length,
+            review: _review,
           ),
           const SectionHeading('Formats'),
           FormatsCard(
@@ -277,13 +289,47 @@ class _SettingsPageState extends State<SettingsPage> {
           const SizedBox(height: 16),
           RulesCard(api: _api, jobs: _jobs, rules: _rules),
         ],
+        // A few here; the rest on their own page, built as they scroll in
+        // (300 rows on one card were built at once: frame drops).
         if (_items.isNotEmpty)
           SettingsSection('Latest readings', children: [
-            for (final (e, o) in _items.take(300)) _ObservationTile(event: e, obs: o),
+            for (final (e, o) in _items.take(latestShown)) _ObservationTile(event: e, obs: o),
+            if (_items.length > latestShown)
+              ListRow(
+                key: const ValueKey('settings-readings-all'),
+                title: 'Show the latest ${_items.length}',
+                subtitle: _total > _items.length ? 'Of $_total readings' : null,
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute<void>(builder: (_) => _ReadingsPage(items: _items)),
+                ),
+              ),
           ]),
       ],
     );
   }
+}
+
+/// Readings shown on Settings itself.
+const latestShown = 20;
+
+/// Readings sent back to Settings (newest first).
+const latestKept = 300;
+
+/// The latest readings, one lazily built list.
+class _ReadingsPage extends StatelessWidget {
+  const _ReadingsPage({required this.items});
+  final List<(StoredEvent, Observation)> items;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Latest readings')),
+    body: ListView.builder(
+      padding: const EdgeInsets.symmetric(horizontal: Space.xl, vertical: Space.md),
+      itemCount: items.length,
+      itemBuilder: (context, i) => _ObservationTile(event: items[i].$1, obs: items[i].$2),
+    ),
+  );
 }
 
 class _ObservationTile extends StatelessWidget {
@@ -347,11 +393,22 @@ final class SettingsData {
     this.reads = const ReadStats(0, 0),
     this.trackFrom,
     this.ledgerLine,
+    this.parsed = 0,
+    this.review = 0,
+    this.total = 0,
   });
 
   final CaptureStatus status;
 
-  /// Null: capture is not supported (nothing else read).
+  /// Readings of money that moved (upcoming, failed and reversed payments
+  /// are not counted), readings waiting for review, and all readings: of
+  /// every stored message, though [items] keeps only the latest.
+  final int parsed;
+  final int review;
+  final int total;
+
+  /// The latest [latestKept] readings, newest first. Null: capture is not
+  /// supported (nothing else read).
   final List<(StoredEvent, Observation)>? items;
   final List<FormatCluster> formats;
   final List<RuleSummary> rules;
@@ -396,7 +453,10 @@ Future<SettingsData> loadSettingsData(CaptureApi api, {bool sameIsolate = false}
   ];
   return SettingsData(
     status,
-    items: items,
+    items: items.take(latestKept).toList(),
+    parsed: items.where((i) => i.$2.movesMoney).length,
+    review: items.where((i) => i.$2.status == ObservationStatus.needsReview).length,
+    total: items.length,
     formats: formatsToConfirm(events, book, from: trackFrom),
     rules: ruleSummaries(items, book),
     hasModel: models.isNotEmpty,

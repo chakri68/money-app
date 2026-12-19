@@ -9,6 +9,7 @@ import 'package:money_app/app/nudges/nudge_actions.dart';
 import 'package:money_app/app/nudges/nudge_center.dart';
 import 'package:money_app/app/payee_memory.dart';
 import 'package:money_app/app/prefs.dart';
+import 'package:money_app/app/quick_labels.dart' show newPaymentTag;
 import 'package:money_app/app/routes.dart';
 import 'package:money_app/app/snapshot.dart';
 
@@ -237,7 +238,14 @@ void main() {
       center = NudgeCenter(prefs: prefs, store: kv, notifier: notifier, jobs: jobs, now: () => clock);
     });
 
-    AskOnce ask() => AskOnce(center: center, payees: payees, jobs: jobs, isLive: (id) async => !notLive.contains(id));
+    /// A payment's live SMS event: one per payment.
+    int eventOf(String id) => id.hashCode & 0xffffff;
+    AskOnce ask() => AskOnce(
+      center: center,
+      payees: payees,
+      jobs: jobs,
+      liveEvents: (id) async => notLive.contains(id) ? const [] : [eventOf(id)],
+    );
 
     final h = now.subtract(const Duration(hours: 3));
     final txns = [
@@ -309,6 +317,14 @@ void main() {
       },
     );
 
+    test("the question replaces that payment's new-payment notification (one per payment)", () async {
+      expect(await ask().run(txns, stored(), now: clock), NudgeOutcome.shown);
+      expect(notifier.shown.single.tag, 'ask:beta bakes');
+      expect(notifier.cancelled, [
+        NudgeCenter.notificationId(NudgeKind.newPayment, newPaymentTag(eventOf(txns[1].id!))),
+      ]);
+    });
+
     test('only payments captured live are asked about', () async {
       notLive.add(txns[1].id!);
       expect(await ask().run(txns, stored(), now: clock), NudgeOutcome.shown);
@@ -319,7 +335,7 @@ void main() {
           center: center,
           payees: FakePayees(),
           jobs: jobs,
-          isLive: (_) async => false,
+          liveEvents: (_) async => const [],
         ).run(txns, const {}, now: clock),
         isNull,
       );
@@ -351,7 +367,7 @@ void main() {
     test('answered in the app: the question goes (shown or held)', () async {
       await ask().run(txns, stored(), now: clock);
       await askAnswered(center, ref('Beta Bakes'));
-      expect(notifier.cancelled, [NudgeCenter.notificationId(NudgeKind.askCategory, 'ask:beta bakes')]);
+      expect(notifier.cancelled.last, NudgeCenter.notificationId(NudgeKind.askCategory, 'ask:beta bakes'));
     });
 
     test('answered in the app: taps on that question not yet applied are dropped', () async {
@@ -384,7 +400,7 @@ void main() {
         await inbox.add(NudgeKind.askCategory, 'ask:beta bakes', 'cat:food', clock);
         expect(await apply(), 1);
         expect(payees.chosen, [(ref('Beta Bakes'), Category.food)]);
-        expect(notifier.cancelled, [NudgeCenter.notificationId(NudgeKind.askCategory, 'ask:beta bakes')]);
+        expect(notifier.cancelled.last, NudgeCenter.notificationId(NudgeKind.askCategory, 'ask:beta bakes'));
         expect(kv.entries.keys.where((k) => k.startsWith(NudgeActionInbox.prefix)), isEmpty);
         // The job runs again: nothing left to apply.
         expect(await apply(), 0);

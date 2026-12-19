@@ -601,9 +601,10 @@ Then:
     (`MoneyPerf`); if it still drops frames, the frosted top bar is next.
   - **One notification per payment**: ask once's question now replaces the payment's
     new-payment notification, as quick labels already did (owner: two per SMS).
-  - **Own categories (add and remove)**: `Category` is a fixed enum (icon, colours, model
-    names, budgets, Ask, filters, insights keys); owner categories need them stored (schema
-    change), a picker to add/hide, and the model kept to its fixed list (code maps). Plan first.
+  - **Own categories: done** (Settings → Categories): add, rename, recolour, remove your own (up to
+    12); hide built-ins except Other, Income, Transfers. Removing or hiding forgets the owner's
+    choices and budget of it (payments show the app's pick), with Undo. Phone: add one, pick it on
+    a payment and a payee, reopen the app (worker load), budget it, remove and Undo.
   - **Item split when the payment is less than the receipt** (part paid by app wallet or
     credits): the sheet compares with the bank payment only and offers no way out. Owner's
     report was cut off; ask what blocked saving before building.

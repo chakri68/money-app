@@ -22,6 +22,7 @@ import '../app/nudges/nudge_actions.dart';
 import '../app/nudges/nudge_center.dart';
 import '../app/payee_memory.dart' show PayeeRef;
 import '../app/paybacks.dart';
+import '../app/own_categories.dart' show useCategoryPrefs;
 import '../app/prefs.dart';
 import '../app/quick_labels.dart';
 import '../app/snapshot.dart';
@@ -70,6 +71,9 @@ Future<void> runAppJob(
 }) async {
   final jobs = scheduler ?? CaptureJobScheduler(api);
   final prefs = prefsOf(api);
+  // The owner's categories, before anything names one (a snapshot, a
+  // notification button's "cat:<name>").
+  await useCategoryPrefs(prefs);
   final center = nudges ?? nudgesOf(api, prefs: prefs);
   final log = JobLog(CaptureKeyValueStore(api));
   switch (kind) {
@@ -289,6 +293,7 @@ Future<MoneySnapshot> _snapshotOf(
   await notePostedPayees(ledger, trackFrom: from);
   final model = countReview && await modelInstalled(api);
   final (:labels, :quickLabels, :ownUpiId) = await quickLabelState(api);
+  await useCategoryPrefs(prefsOf(api));
   return snapshotFromLedger(
     ledger,
     trackFrom: from,

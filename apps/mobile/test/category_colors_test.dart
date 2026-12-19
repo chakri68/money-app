@@ -63,5 +63,27 @@ void main() {
         }
       }
     });
+
+    test('$name: own category colours reach 3:1 on their tint, stay apart, and read as no token', () {
+      final colours = [for (final (l, d) in CategoryColors.own) dark ? d : l];
+      for (final (i, colour) in colours.indexed) {
+        for (final under in [c.card, c.raised]) {
+          expect(_contrast(colour, Color.alphaBlend(c.tint(colour), under)), greaterThanOrEqualTo(3), reason: 'own $i');
+        }
+        for (final other in colours.skip(i + 1)) {
+          expect(_distance(colour, other), greaterThanOrEqualTo(_apart), reason: 'own $i');
+        }
+        for (final (what, token) in [
+          ('accent', c.accent),
+          ('brand', c.brand),
+          ('intelligence', c.intelligence),
+          ('attention', c.attention),
+          ('negative', c.negative),
+          ('positive', c.positive),
+        ]) {
+          expect(_distance(colour, token), greaterThanOrEqualTo(_apart), reason: 'own $i ≈ $what');
+        }
+      }
+    });
   }
 }

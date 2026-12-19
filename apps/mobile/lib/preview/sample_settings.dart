@@ -1,4 +1,5 @@
 import '../app/statements.dart';
+import '../features/categories/categories_page.dart' show CategoriesSettingsSection;
 import '../features/statements/statements_page.dart' show StatementsSettingsSection;
 
 import 'dart:convert';
@@ -19,6 +20,7 @@ import '../app/routes.dart';
 import '../app/security/app_lock.dart';
 import '../app/security/security_section.dart';
 import '../app/settings_frame.dart';
+import '../app/category_actions.dart' show CategoryActions;
 import '../features/budgets/budgets_page.dart' show BudgetsSettingsSection;
 import '../features/model_notes/model_notes_page.dart';
 import '../features/splits/remind.dart' show PayToSettingsSection;
@@ -40,7 +42,11 @@ class SampleSettingsPage extends StatefulWidget {
     this.backup,
     this.modelNotes,
     this.statements,
+    this.categories,
   });
+
+  /// Settings → Categories over the preview's settings and payments.
+  final CategoryActions? categories;
 
   /// The preview's statement imports (Settings → Statements, F4f).
   final StatementActions? statements;
@@ -137,6 +143,7 @@ class _SampleSettingsPageState extends State<SampleSettingsPage> {
           ],
         ),
         if (widget.onBudgets case final open?) BudgetsSettingsSection(prefs: widget.prefs, onOpen: open),
+        if (widget.categories case final actions?) CategoriesSettingsSection(actions: actions),
         if (widget.onSubscriptions case final open?) SubscriptionsSettingsSection(onOpen: open),
         PayToSettingsSection(prefs: widget.prefs),
         if (widget.lock case final lock?) SecuritySection(key: _security, prefs: widget.prefs, lock: lock),

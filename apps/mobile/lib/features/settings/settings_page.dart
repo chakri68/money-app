@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../categories/categories_page.dart' show CategoriesSettingsSection;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:money_domain/money_domain.dart';
@@ -247,6 +248,7 @@ class _SettingsPageState extends State<SettingsPage> {
           ],
         ]),
         if (widget.onBudgets case final open?) BudgetsSettingsSection(prefs: widget.session.prefs, onOpen: open),
+        CategoriesSettingsSection(actions: widget.session.categories),
         if (widget.onSubscriptions case final open?) SubscriptionsSettingsSection(onOpen: open),
         PayToSettingsSection(prefs: widget.session.prefs),
         if (widget.lock case final lock?) SecuritySection(key: _security, prefs: widget.session.prefs, lock: lock),

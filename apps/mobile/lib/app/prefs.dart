@@ -9,6 +9,7 @@ import 'pay_page.dart';
 import 'insights.dart' show MonthlyBudget;
 import 'kv.dart';
 import 'nudges/nudge.dart';
+import 'own_categories.dart' show CategorySettings;
 import 'snapshot.dart' show Category;
 
 /// Prefs (F5, ADR-005): the app's settings, typed, with defaults, in one
@@ -307,6 +308,15 @@ class Prefs extends ChangeNotifier {
   /// encrypted container like every setting. Stored `{"v": [note, ...]}`,
   /// read back cleaned (`cleanOwnerNotes`: within the limits, nothing that
   /// could break the prompt); none: nothing stored.
+  /// The owner's own categories and the built-ins they hid (owner
+  /// 2026-12-20, `own_categories.dart`).
+  static final categories = Pref<CategorySettings>(
+    'categories',
+    CategorySettings.none,
+    (v) => v == CategorySettings.none ? null : v.toJson(),
+    CategorySettings.fromJson,
+  );
+
   static final modelNotes = Pref<List<String>>(
     'model.notes',
     const [],
@@ -488,8 +498,10 @@ class QuickLabel {
 
   /// The categories a label may give: spending ones (never income, a card
   /// bill's transfers or other).
-  static final offered = [
-    for (final c in Category.values)
+  static bool _labelled(Category c) => c != Category.income && c != Category.transfers && c != Category.other;
+
+  static List<Category> get offered => [
+    for (final c in Category.offered)
       if (c != Category.income && c != Category.transfers && c != Category.other) c,
   ];
 
@@ -518,7 +530,8 @@ class QuickLabel {
     if (j case {'name': final String name, 'category': final String c}) {
       final category = Category.byName(c);
       final clean = cleanName(name);
-      if (category == null || !offered.contains(category) || clean.isEmpty || clean.length > maxName) return null;
+      // A hidden category's label is kept (not offered while it is hidden).
+      if (category == null || !_labelled(category) || clean.isEmpty || clean.length > maxName) return null;
       return QuickLabel(clean, category, remember: (j as Map)['remember'] == true);
     }
     return null;

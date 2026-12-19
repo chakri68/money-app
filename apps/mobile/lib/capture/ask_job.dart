@@ -8,6 +8,7 @@ library;
 import 'package:flutter/foundation.dart';
 import 'package:money_storage/money_storage.dart' show LedgerStore;
 
+import '../app/own_categories.dart' show useCategoryPrefs;
 import '../app/ask.dart';
 import '../app/insights.dart' show AskVocabulary;
 import 'ai_jobs.dart';
@@ -61,6 +62,7 @@ Future<void> runQuestionJob(
     final from = await loadTrackFrom(api, now: clock);
     // Labelled payments by their label (T20): "Rapido last month".
     final (:labels, quickLabels: _, ownUpiId: _) = await quickLabelState(api);
+    await useCategoryPrefs(prefsOf(api));
     return askVocabularyOf(await snapshotFromLedger(store, trackFrom: from, now: clock(), labels: labels));
   });
   final AskRun next;

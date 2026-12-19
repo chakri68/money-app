@@ -215,12 +215,13 @@ class _EntrySheetState extends State<EntrySheet> {
 
   Category get _category => _picked ?? _auto;
 
-  /// What a payment with no payee gets first (Income, Other), then the rest.
+  /// What a payment with no payee gets first (Income, Other), then the
+  /// rest the owner has not hidden (and the one shown, hidden or not).
   List<Category> get _chipOrder => [
     Category.income,
     Category.other,
     for (final k in Category.values)
-      if (k != Category.income && k != Category.other) k,
+      if (k != Category.income && k != Category.other && (!k.hidden || k == _category)) k,
   ];
 
   /// The first day a payment can be on: Track-from (the app counts and
@@ -561,16 +562,18 @@ Future<(Category?,)?> showCategoryPicker(BuildContext context, Txn txn) => showA
                 spacing: Space.sm,
                 runSpacing: Space.sm,
                 children: [
+                  // Not hidden ones, unless it is the payment's now.
                   for (final k in Category.values)
-                    SizedBox(
-                      width: width,
-                      child: _CategoryTile(
-                        k,
-                        key: ValueKey('pick-${k.name}'),
-                        selected: k == txn.category,
-                        onTap: () => Navigator.of(context).pop((k,)),
+                    if (!k.hidden || k == txn.category)
+                      SizedBox(
+                        width: width,
+                        child: _CategoryTile(
+                          k,
+                          key: ValueKey('pick-${k.name}'),
+                          selected: k == txn.category,
+                          onTap: () => Navigator.of(context).pop((k,)),
+                        ),
                       ),
-                    ),
                 ],
               );
             },

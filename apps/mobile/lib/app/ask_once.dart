@@ -97,7 +97,7 @@ Category? categoryOfAction(String id) => id.startsWith('cat:')
 
 /// The spending categories the user uses most: insights' count of spends by
 /// category over the last 90 days (most first, ties by key), then
-/// [_fallbackOrder]; never [_notAsked].
+/// [_fallbackOrder]; never [_notAsked], nor one the owner hid.
 List<Category> likelyCategories(List<Payment> payments, {required DateTime now}) {
   final counted = evaluate(
     SpendQuery(
@@ -111,7 +111,7 @@ List<Category> likelyCategories(List<Payment> payments, {required DateTime now})
   return {
     for (final g in counted) ?Category.byName(g.key),
     ..._fallbackOrder,
-  }.where((c) => !_notAsked.contains(c)).toList();
+  }.where((c) => !_notAsked.contains(c) && !c.hidden).toList();
 }
 
 /// Who to ask about, most recent first: payees of spends ([txns], as the

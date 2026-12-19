@@ -1,4 +1,5 @@
 import 'dart:async' show unawaited;
+import 'app/category_actions.dart';
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:material_ui/material_ui.dart';
@@ -19,6 +20,7 @@ import 'app/money_source.dart';
 import 'app/money_view.dart';
 import 'app/nudges/nudge_center.dart';
 import 'app/paybacks.dart';
+import 'app/own_categories.dart';
 import 'app/prefs.dart';
 import 'app/route_focus.dart';
 import 'app/route_opener.dart';
@@ -35,6 +37,7 @@ import 'features/activity/receipt_viewer.dart';
 import 'features/activity/receipts_section.dart' show showAddReceiptSheet;
 import 'features/activity/transactions_page.dart';
 import 'features/activity/txn_sheet.dart';
+import 'features/categories/categories_page.dart' show CategoriesPage;
 import 'features/budgets/budgets_page.dart';
 import 'features/entry/entry_sheet.dart';
 import 'features/overview/overview_page.dart';
@@ -220,6 +223,10 @@ class _PreviewAppState extends State<PreviewApp> {
   @override
   void initState() {
     super.initState();
+    // The owner's categories, now and whenever the settings change (the
+    // device session does the same).
+    unawaited(_useCategories());
+    _prefs.addListener(_categoriesChanged);
     activeStatements = _statements;
     activeMoves = _source;
     // ?open=statements|stmtrunning|stmtfailed|stmtresults|stmtresults-unchecked|stmtpassword|stmtpassword-wrong
@@ -231,11 +238,24 @@ class _PreviewAppState extends State<PreviewApp> {
     // |modelnotes|modelnotes-edit|modelnotes-try (F3)
     // |filters|filtered|nomatch (Activity, set up by the page itself)
     // |note (F5: the note editor over the first payment's sheet)
+    // |categories (own and hidden categories)
     // (&scroll=receipts on txn; &receipt=<n> on receipt)
     // opens that page or sheet (screenshots).
     final open = Uri.base.queryParameters['open'];
     if (open == 'txn' || open == 'receipt') _receipts.warm();
     if (open != null) WidgetsBinding.instance.addPostFrameCallback((_) => _open(open));
+  }
+
+  CategorySettings? _categories;
+
+  Future<void> _useCategories() async => _categories = await useCategoryPrefs(_prefs);
+
+  void _categoriesChanged() {
+    unawaited(() async {
+      final before = _categories;
+      await _useCategories();
+      if (_categories != before && mounted) await _money.refresh();
+    }());
   }
 
   /// The element under [root] with [key] (screenshots scroll to it).
@@ -466,6 +486,12 @@ class _PreviewAppState extends State<PreviewApp> {
         );
       case 'quicklabels':
         unawaited(showQuickLabels(context, prefs: _prefs));
+      case 'categories':
+        unawaited(
+          Navigator.of(
+            context,
+          ).push(MaterialPageRoute<void>(builder: (_) => CategoriesPage(actions: _categoryActions))),
+        );
       case 'modelnotes' || 'modelnotes-edit' || 'modelnotes-try':
         unawaited(showModelNotes(context, notes: _modelNotes, editFirst: what == 'modelnotes-edit'));
       case 'split' when data.txns.isNotEmpty:
@@ -648,9 +674,12 @@ class _PreviewAppState extends State<PreviewApp> {
         onSubscriptions: () => _opener(context, const SubscriptionsRoute()),
         modelNotes: _modelNotes,
         statements: _statements,
+        categories: _categoryActions,
       ),
     ),
   );
+
+  late final _categoryActions = CategoryActions(prefs: _prefs, forgetting: _source, now: () => _sampleNow);
 
   @override
   Widget build(BuildContext context) {

@@ -91,3 +91,19 @@ final class PayeeCategoryChange {
   /// The single-payment choices it cleared, by key, with their category.
   final Map<String, String> payments;
 }
+
+/// What forgetting a category took away ([LedgerStore.forgetCategory]), for
+/// its Undo: the single-payment choices (key → category) and the payees'
+/// (direction, key, when chosen).
+final class CategoryForgotten {
+  const CategoryForgotten(this.category, this.payments, this.payees);
+  final String category;
+  final Map<String, String> payments;
+  final List<({String direction, String key, int? at})> payees;
+
+  bool get isEmpty => payments.isEmpty && payees.isEmpty;
+
+  @override
+  // No payee names in logs.
+  String toString() => 'CategoryForgotten(${payments.length} payments, ${payees.length} payees)';
+}

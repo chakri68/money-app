@@ -2,6 +2,7 @@
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:money_app/app/category_actions.dart';
 import 'package:money_app/app/jobs/job_kind.dart';
 import 'package:money_app/app/prefs.dart';
 import 'package:money_app/app/entry_actions.dart';
@@ -34,6 +35,9 @@ class _Api extends CaptureApi {
 
   @override
   Future<void> aiPut(String key, String json) async => kv[key] = json;
+
+  @override
+  Future<void> aiDelete(String key) async => kv.remove(key);
 }
 
 void main() {
@@ -189,6 +193,35 @@ void main() {
     expect(after[swiggy.last.id], Category.food);
     expect(s.payees.of(swiggy.first.payeeRef!).lastCategory, isNull, reason: 'a gift is not their usual');
     expect(s.spendByCategory[Category.gifts], swiggy.first.amountMinor);
+  });
+
+  test("an own category: the load sets it up itself (a fresh worker), and removing it puts back the app's pick", () async {
+    final api = _Api();
+    final own = LedgerMoneySource(api, now: () => now, ledger: store, jobs: jobs);
+    final actions = CategoryActions(prefs: prefsOf(api), forgetting: own, now: () => now);
+    addTearDown(Category.use);
+    final pets = await actions.add('Pets', icon: 2);
+    var s = await own.load();
+    final swiggy = s.txns.where((t) => t.title == 'Swiggy').toList();
+    await own.choosePaymentCategory(swiggy.first.id!, pets);
+    await own.chooseCategory(swiggy.first.payeeRef!, pets);
+
+    // A worker starts with the built-ins only: the load reads the rest.
+    Category.use();
+    s = await own.load();
+    final shown = s.txns.where((t) => t.title == 'Swiggy').toList();
+    expect(shown.map((t) => t.category.label).toSet(), {'Pets'});
+    expect(shown.every((t) => t.categoryChosen), isTrue);
+    expect(s.spendByCategory[pets], 64800 + 50000);
+
+    final undo = await actions.remove(pets);
+    s = await own.load();
+    expect(s.txns.where((t) => t.title == 'Swiggy').map((t) => (t.category, t.categoryChosen)).toSet(), {
+      (Category.food, false),
+    });
+    await undo();
+    s = await own.load();
+    expect(s.txns.where((t) => t.title == 'Swiggy').map((t) => t.category.label).toSet(), {'Pets'});
   });
 
   test('a category picked while entering is remembered for the payee, or the payment without one', () async {

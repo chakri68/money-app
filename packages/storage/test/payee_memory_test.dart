@@ -30,6 +30,27 @@ void main() {
     });
     tearDown(() => store.close());
 
+    test('forgetting a category clears its payment and payee choices; Undo puts them back', () async {
+      const other = PayeeKey(Direction.debit, 'tea stall');
+      await store.setPayeeCategory(shop, 'own:abc');
+      await store.setPayeeCategory(other, 'food');
+      await store.chooseCategory('txn:1', 'own:abc');
+      await store.chooseCategory('txn:2', 'bills');
+      final gone = await store.forgetCategory('own:abc');
+      expect(gone.payments, {'txn:1': 'own:abc'});
+      expect(gone.payees.single.key, 'corner shop');
+      expect((await store.payeeProfile(shop))?.category, isNull);
+      expect((await store.payeeProfile(other))?.category, 'food');
+      expect(await store.categoryChoices(), {'txn:2': 'bills'});
+
+      // A payment chosen again since keeps its newer choice.
+      await store.chooseCategory('txn:1', 'groceries');
+      await store.undoForgetCategory(gone);
+      expect((await store.payeeProfile(shop))?.category, 'own:abc');
+      expect(await store.categoryChoices(), {'txn:1': 'groceries', 'txn:2': 'bills'});
+      expect((await store.forgetCategory('nothing here')).isEmpty, isTrue);
+    });
+
     test('nothing chosen: no profile', () async {
       expect(await store.payeeProfile(shop), isNull);
       expect(await store.payeeProfiles([shop]), isEmpty);

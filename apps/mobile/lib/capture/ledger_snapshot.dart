@@ -25,6 +25,8 @@ import '../app/perf/perf_log.dart';
 import '../app/payee.dart';
 import '../app/payee_memory.dart';
 import '../app/people.dart';
+import '../app/category_actions.dart' show CategoryForgetting;
+import '../app/own_categories.dart' show useCategoryPrefs;
 import '../app/prefs.dart';
 import '../app/quick_labels.dart';
 import '../app/reminders.dart';
@@ -956,7 +958,8 @@ class LedgerMoneySource extends ChangeNotifier
         BudgetActions,
         CardBillActions,
         GroupActions,
-        MoveActions {
+        MoveActions,
+        CategoryForgetting {
   LedgerMoneySource(
     this.api, {
     this.now = DateTime.now,
@@ -1108,6 +1111,8 @@ class LedgerMoneySource extends ChangeNotifier
     final paid = await _paybackRecords();
     final unusual = await _unusualRecords();
     final (:labels, :quickLabels, :ownUpiId) = await quickLabelState(api);
+    // The owner's categories, in this isolate (the worker's own).
+    await useCategoryPrefs(prefsOf(api));
     return _read((store) async {
       final s = await snapshotFromLedger(
         store,
@@ -1793,6 +1798,16 @@ class LedgerMoneySource extends ChangeNotifier
   Future<void> restoreEntry(String entryId) async {
     await _read((store) => store.restoreManual(_entryId(entryId)));
     await _paymentsChanged();
+  }
+
+  @override
+  Future<Undo> forgetCategory(Category category) async {
+    final gone = await _read((store) => store.forgetCategory(category.name));
+    await _paymentsChanged();
+    return () async {
+      await _read((store) => store.undoForgetCategory(gone));
+      await _paymentsChanged();
+    };
   }
 
   @override

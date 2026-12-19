@@ -35,8 +35,14 @@ BudgetTone toneOf(BudgetState s) => s.shown.over
     : (s.crossed.isNotEmpty || s.aheadOfPace ? BudgetTone.near : BudgetTone.onTrack);
 
 /// Categories a budget can be set for: spending ones (not income or
-/// transfers between your own accounts).
-const budgetCategories = [
+/// transfers between your own accounts), not hidden, and the owner's own.
+List<Category> get budgetCategories => [
+  for (final c in _budgetBuiltIns)
+    if (!c.hidden) c,
+  ...Category.ownCategories,
+];
+
+const _budgetBuiltIns = [
   Category.food,
   Category.groceries,
   Category.transport,

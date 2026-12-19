@@ -37,7 +37,7 @@ final categoryWords = <Category, List<String>>{
 };
 
 /// The app's categories as Ask names them (key, label, other words).
-final askCategories = List<AskName>.unmodifiable([
+List<AskName> get askCategories => List<AskName>.unmodifiable([
   for (final c in Category.values) AskName(c.name, c.label, aliases: categoryWords[c] ?? const []),
 ]);
 

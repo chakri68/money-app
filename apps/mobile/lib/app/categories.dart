@@ -94,18 +94,20 @@ List<String> _vpaLocals(String payee) => [
 /// The category of a payment to or from [payee]. [suggested] is the model's
 /// pick (a `readingCategories` name, display only): it wins for a debit,
 /// unless it is "other" or "income" (a spend is not income), unknown, or
-/// absent; then the keyword table decides. Credits are always income for
-/// now (see TODO: classify credits).
+/// absent, or a category the owner hid; then the keyword table decides
+/// (skipping hidden ones too). Credits are always income for now (see TODO:
+/// classify credits).
 Category categoryOf(String? payee, {required bool credit, String? suggested}) {
   if (credit) return Category.income;
   final model = Category.byName(suggested);
-  if (model != null && model != Category.other && model != Category.income) return model;
+  if (model != null && model != Category.other && model != Category.income && !model.hidden) return model;
   if (payee == null) return Category.other;
   final words = _words(payee);
   // Words outside UPI ids, for keywords that are also given names.
   final plain = _words(payee.toLowerCase().replaceAll(RegExp(r'[a-z0-9._/-]+@[a-z0-9.]+'), ' '));
   final locals = _vpaLocals(payee);
   for (final (keyword, category) in _table) {
+    if (category.hidden) continue;
     final joined = keyword.join();
     if (_containsRun(vpaPrefixExcluded.contains(joined) ? plain : words, keyword)) return category;
     if (joined.length >= vpaPrefixMin &&

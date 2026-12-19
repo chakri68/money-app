@@ -1348,6 +1348,47 @@ final class LedgerStore {
     }
   }
 
+  /// Forgets every choice of [category] (a category the owner removed or
+  /// hid): the single payments' and the payees', in one transaction, so
+  /// those payments show the app's pick again. Returns what
+  /// [undoForgetCategory] needs.
+  Future<CategoryForgotten> forgetCategory(String category) => _db.transaction(() async {
+    await _writeLock();
+    final payments = {
+      for (final r in await (_db.select(_db.categoryChoices)..where((r) => r.category.equals(category))).get())
+        if (!r.key.startsWith('payee:')) r.key: r.category,
+    };
+    for (final key in payments.keys) {
+      await _choose(key, null);
+    }
+    final rows = await (_db.select(_db.payeeProfiles)..where((r) => r.category.equals(category))).get();
+    final now = _clock().millisecondsSinceEpoch;
+    for (final r in rows) {
+      await (_db.update(_db.payeeProfiles)
+            ..where((p) => p.direction.equals(r.direction) & p.payeeKey.equals(r.payeeKey)))
+          .write(PayeeProfilesCompanion(category: const Value(null), categoryAt: const Value(null), updatedAt: Value(now)));
+    }
+    return CategoryForgotten(category, payments, [
+      for (final r in rows) (direction: r.direction, key: r.payeeKey, at: r.categoryAt),
+    ]);
+  });
+
+  /// Puts back what [forgetCategory] took away, in one transaction. A
+  /// payee that has chosen another category since keeps that one.
+  Future<void> undoForgetCategory(CategoryForgotten f) => _db.transaction(() async {
+    await _writeLock();
+    for (final MapEntry(:key, :value) in f.payments.entries) {
+      final row = await (_db.select(_db.categoryChoices)..where((r) => r.key.equals(key))).getSingleOrNull();
+      if (row == null) await _choose(key, value);
+    }
+    final now = _clock().millisecondsSinceEpoch;
+    for (final p in f.payees) {
+      await (_db.update(_db.payeeProfiles)
+            ..where((r) => r.direction.equals(p.direction) & r.payeeKey.equals(p.key) & r.category.isNull()))
+          .write(PayeeProfilesCompanion(category: Value(f.category), categoryAt: Value(p.at), updatedAt: Value(now)));
+    }
+  });
+
   // --- Payee memory (foundation F2): what the user chose per payee ---------
 
   /// The profile of [payee]: the one stored under its name key, else one in

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:money_domain/money_domain.dart' show PersonHandles, checkSplit, splitEqually;
 
+import '../app/category_actions.dart' show CategoryForgetting;
 import '../app/own_moves.dart';
 import '../app/budgets.dart';
 import '../app/card_bills.dart';
@@ -50,7 +51,8 @@ class SampleMoneySource extends ChangeNotifier
         BudgetActions,
         CardBillActions,
         GroupActions,
-        MoveActions {
+        MoveActions,
+        CategoryForgetting {
   /// Budgets live in [prefs] (the preview's in-memory settings, as on the
   /// phone); without it, in this source only.
   SampleMoneySource([this.state = SampleState.data, this.prefs]) {
@@ -534,6 +536,34 @@ class SampleMoneySource extends ChangeNotifier
       _notes[txnId] = text;
     }
     notifyListeners();
+  }
+
+  @override
+  Future<Undo> forgetCategory(Category category) async {
+    final payments = {
+      for (final MapEntry(:key, :value) in _paymentChoices.entries)
+        if (value == category) key: value,
+    };
+    final payees = {
+      for (final MapEntry(:key, :value) in _payees.entries)
+        if (value.category == category) key: value.category,
+    };
+    for (final k in payments.keys) {
+      _paymentChoices.remove(k);
+    }
+    for (final k in payees.keys) {
+      _payees[k] = _with(_payees[k]!, category: () => null);
+    }
+    notifyListeners();
+    return () async {
+      for (final MapEntry(:key, :value) in payments.entries) {
+        _paymentChoices.putIfAbsent(key, () => value);
+      }
+      for (final MapEntry(:key, :value) in payees.entries) {
+        if (_payees[key]?.category == null) _payees[key] = _with(_payees[key] ?? PayeeChoices.none, category: () => value);
+      }
+      notifyListeners();
+    };
   }
 
   @override

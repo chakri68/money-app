@@ -11,7 +11,9 @@ import '../app/jobs/job_runner.dart';
 import '../app/jobs/job_kind.dart';
 import '../app/nudges/nudge_actions.dart';
 import '../app/nudges/nudge_center.dart';
+import '../app/own_categories.dart';
 import '../app/prefs.dart';
+import '../app/category_actions.dart';
 import 'ai_jobs.dart';
 import 'app_jobs.dart';
 import 'ask_job.dart';
@@ -107,6 +109,7 @@ class DeviceSession {
   /// App start and resume: processes the pending queue (so an open app does
   /// not wait for the worker), starts the apply job once, shows new state.
   Future<void> catchUp() async {
+    await _watchCategories();
     try {
       final status = await api.capabilities();
       if (status.supported) {
@@ -183,6 +186,29 @@ class DeviceSession {
 
   late final _widget = homeWidgetOf(api, prefs: prefs);
 
+  /// Settings → Categories (owner 2026-12-20).
+  late final CategoryActions categories = CategoryActions(prefs: prefs, forgetting: source);
+
+  /// The owner's categories in this (the UI) isolate, now and whenever they
+  /// change; a change reloads the screens (the worker reads them itself).
+  Future<void> _watchCategories() async {
+    _categories = await useCategoryPrefs(prefs);
+    if (_watchingCategories) return;
+    _watchingCategories = true;
+    prefs.addListener(_categoriesChanged);
+  }
+
+  var _watchingCategories = false;
+  CategorySettings? _categories;
+
+  void _categoriesChanged() {
+    unawaited(() async {
+      final before = _categories;
+      _categories = await useCategoryPrefs(prefs);
+      if (_categories != before) source.changed();
+    }());
+  }
+
   var _watchingQuiet = false;
   QuietHours? _quiet;
 
@@ -243,6 +269,7 @@ class DeviceSession {
 
   void dispose() {
     _unwatchPrefs?.call();
+    if (_watchingCategories) prefs.removeListener(_categoriesChanged);
     if (_watchingQuiet) {
       prefs.removeListener(_quietChanged);
       prefs.removeListener(_widget.publish);

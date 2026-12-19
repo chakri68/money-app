@@ -323,6 +323,20 @@ abstract final class CategoryColors {
   static const other = Color(0xFF6B7468);
   static const otherDark = Color(0xFFA3ABA6);
 
+  /// The colours an owner's own category can have (light, dark): each
+  /// reaches 3:1 on its tint and stays off the action, brand, model and
+  /// status colours (`test/category_colors_test.dart`).
+  static const own = <(Color, Color)>[
+    (Color(0xFF1F6F8B), Color(0xFF8CCBE0)),
+    (Color(0xFF4B5563), Color(0xFFCBD5E1)),
+    (Color(0xFF5B4BB0), Color(0xFF9C8FE8)),
+    (Color(0xFF2E7D5B), Color(0xFF8ED6B3)),
+    (Color(0xFFB0306A), Color(0xFFF2A2C6)),
+    (Color(0xFF7C2D12), Color(0xFFFB923C)),
+    (Color(0xFF7A4FA0), Color(0xFFD8B4FE)),
+    (Color(0xFF86198F), Color(0xFFE879F9)),
+  ];
+
   /// Cover hues for spaces (a group or trip, UI-3b): the category set
   /// without income (it reads as money coming in) and the greys, ordered so
   /// neighbouring ids get far-apart hues. Light tones, then dark tones.

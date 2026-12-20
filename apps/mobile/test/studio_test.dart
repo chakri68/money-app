@@ -21,7 +21,9 @@ void main() {
   );
 
   double angle(WidgetTester t) {
-    final m = t.widget<Transform>(find.descendant(of: find.byType(StudioLoader), matching: find.byType(Transform))).transform;
+    final m = t
+        .widget<Transform>(find.descendant(of: find.byType(StudioLoader), matching: find.byType(Transform)))
+        .transform;
     return math.atan2(m.entry(1, 0), m.entry(0, 0));
   }
 
@@ -86,7 +88,12 @@ void main() {
       theme: buildTheme(Brightness.light),
       home: Scaffold(
         body: StudioFinale(
-          child: ListView(children: [for (var i = 0; i < 30; i++) SizedBox(height: 80, child: Text('row $i')), const StudioSignOff()]),
+          child: ListView(
+            children: [
+              for (var i = 0; i < 30; i++) SizedBox(height: 80, child: Text('row $i')),
+              const StudioSignOff(),
+            ],
+          ),
         ),
       ),
     );
@@ -96,9 +103,58 @@ void main() {
     Future<void> toEnd(WidgetTester t) async {
       await t.pumpWidget(page());
       final pos = t.state<ScrollableState>(find.byType(Scrollable).first).position;
-      pos.jumpTo(pos.maxScrollExtent);
-      await t.pumpAndSettle();
+      // The list is lazy: its end is known once the last child is laid out.
+      for (var i = 0; i < 3; i++) {
+        pos.jumpTo(pos.maxScrollExtent);
+        await t.pumpAndSettle();
+      }
     }
+
+    Future<void> pull(WidgetTester t, {double by = 360, bool back = false}) async {
+      final gesture = await t.startGesture(t.getCenter(find.byType(ListView)));
+      for (var moved = 0.0; moved < by; moved += 30) {
+        await gesture.moveBy(const Offset(0, -30));
+        await t.pump(const Duration(milliseconds: 16));
+      }
+      if (back) {
+        for (var moved = 0.0; moved < by; moved += 30) {
+          await gesture.moveBy(const Offset(0, 30));
+          await t.pump(const Duration(milliseconds: 16));
+        }
+      }
+      await gesture.up();
+    }
+
+    testWidgets('never by accident: a swipe that runs into the end, or a pull taken back', (t) async {
+      await t.pumpWidget(page());
+      final pos = t.state<ScrollableState>(find.byType(Scrollable).first).position;
+      pos.jumpTo(pos.maxScrollExtent - 300);
+      await t.pump();
+      // One long swipe from above the end, well past it.
+      await pull(t, by: 900);
+      await t.pump(const Duration(milliseconds: 2000));
+      expect(finale, findsNothing);
+      await t.pumpAndSettle();
+      // From the end, armed, then slid back before letting go.
+      await pull(t, back: true);
+      await t.pump(const Duration(milliseconds: 2000));
+      expect(finale, findsNothing);
+    });
+
+    testWidgets('it plays on release, not on crossing the threshold', (t) async {
+      await toEnd(t);
+      final gesture = await t.startGesture(t.getCenter(find.byType(ListView)));
+      for (var i = 0; i < 12; i++) {
+        await gesture.moveBy(const Offset(0, -30));
+        await t.pump(const Duration(milliseconds: 16));
+      }
+      await t.pump(const Duration(milliseconds: 1500));
+      expect(finale, findsNothing);
+      await gesture.up();
+      await t.pump(const Duration(milliseconds: 2500));
+      expect(finale, findsOneWidget);
+      await t.pumpAndSettle();
+    });
 
     testWidgets('a short pull winds the mark and lets it settle back; nothing plays', (t) async {
       await toEnd(t);
@@ -116,6 +172,7 @@ void main() {
         await t.pump(const Duration(milliseconds: 16));
       }
       await gesture.up();
+      await t.pump(); // the finale's clock starts on its first frame
       await t.pump(const Duration(milliseconds: 3000));
       expect(finale, findsOneWidget);
       expect(find.byType(StudioWordmark), findsWidgets);

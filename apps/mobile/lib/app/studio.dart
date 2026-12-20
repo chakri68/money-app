@@ -75,8 +75,7 @@ class StudioMarkPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(StudioMarkPainter old) =>
-      old.ink != ink || old.accent != accent || old.cut != cut;
+  bool shouldRepaint(StudioMarkPainter old) => old.ink != ink || old.accent != accent || old.cut != cut;
 }
 
 /// The studio's mark at [size], on [surface] (default: the page background).
@@ -147,7 +146,11 @@ class _StudioLoaderState extends State<StudioLoader> with SingleTickerProviderSt
           animation: _orbit,
           builder: (context, child) => Transform.rotate(angle: 2 * math.pi * _orbit.value, child: child),
           child: CustomPaint(
-            painter: StudioMarkPainter(ink: widget.ink ?? c.text, accent: c.markAccent, cut: widget.surface ?? c.background),
+            painter: StudioMarkPainter(
+              ink: widget.ink ?? c.text,
+              accent: c.markAccent,
+              cut: widget.surface ?? c.background,
+            ),
           ),
         ),
       ),
@@ -188,7 +191,10 @@ class StudioWordmark extends StatelessWidget {
             style: style,
             children: [
               const TextSpan(text: 'things '),
-              const TextSpan(text: 'in theory', style: TextStyle(fontStyle: FontStyle.italic)),
+              const TextSpan(
+                text: 'in theory',
+                style: TextStyle(fontStyle: FontStyle.italic),
+              ),
               WidgetSpan(
                 alignment: PlaceholderAlignment.aboveBaseline,
                 baseline: TextBaseline.alphabetic,
@@ -196,15 +202,15 @@ class StudioWordmark extends StatelessWidget {
                   scale: stopScale,
                   alignment: Alignment.bottomCenter,
                   child: Padding(
-                  padding: EdgeInsets.only(left: size * 0.06),
-                  child: size >= 24
-                      ? StudioMark(size: dot, surface: surface)
-                      : Container(
-                          width: size * 0.2,
-                          height: size * 0.2,
-                          margin: EdgeInsets.only(bottom: size * 0.02),
-                          decoration: BoxDecoration(color: c.markAccent, shape: BoxShape.circle),
-                        ),
+                    padding: EdgeInsets.only(left: size * 0.06),
+                    child: size >= 24
+                        ? StudioMark(size: dot, surface: surface)
+                        : Container(
+                            width: size * 0.2,
+                            height: size * 0.2,
+                            margin: EdgeInsets.only(bottom: size * 0.02),
+                            decoration: BoxDecoration(color: c.markAccent, shape: BoxShape.circle),
+                          ),
                   ),
                 ),
               ),
@@ -292,13 +298,7 @@ class StudioSignOff extends StatelessWidget {
       padding: const EdgeInsets.only(top: Space.section * 2, bottom: Space.section),
       child: Column(
         children: [
-          Row(
-            children: [
-              rule(),
-              const _TurningMark(),
-              rule(),
-            ],
-          ),
+          Row(children: [rule(), const _TurningMark(), rule()]),
           const SizedBox(height: Space.lg),
           _StudioLink(
             opener: opener,
@@ -411,17 +411,20 @@ class _FinaleScope extends InheritedWidget {
   bool updateShouldNotify(_FinaleScope old) => old.pull != pull || old.markKey != markKey;
 }
 
-/// The Overview's easter egg, around its list: pull on past the end (past
-/// [StudioSignOff]) and the sign-off's mark winds up with the finger; at
-/// [threshold] the app fades into the page, the mark flies to the middle
+/// The Overview's easter egg, around its list: from the very end, pull on
+/// past it (past [StudioSignOff]) and the sign-off's mark winds up with the
+/// finger; past [threshold] it arms (a tick), and letting go there plays
+/// it: the app fades into the page, the mark flies to the middle
 /// and breathes, the studio's signature writes itself in, and the page
-/// opens again at the top. Let go early and the mark settles back.
+/// opens again at the top. Let go early, or slide back first, and the mark
+/// settles back. Never by accident: only a drag that starts at the end
+/// counts (not a swipe that runs into it, nor a fling), and only on release.
 class StudioFinale extends StatefulWidget {
   const StudioFinale({super.key, required this.child});
   final Widget child;
 
-  /// How far past the end, in logical pixels, a pull plays the finale.
-  static const threshold = 200.0;
+  /// How far past the end, in logical pixels, a pull arms the finale.
+  static const threshold = 220.0;
 
   @override
   State<StudioFinale> createState() => _StudioFinaleState();
@@ -436,6 +439,14 @@ class _StudioFinaleState extends State<StudioFinale> with SingleTickerProviderSt
   var _pulled = 0.0;
   OverlayEntry? _playing;
 
+  /// This drag began with the list already at its end: only such a pull
+  /// counts, never a swipe that runs into the end.
+  var _fromEnd = false;
+
+  /// Pulled past [StudioFinale.threshold] and not back: letting go plays it.
+  var _armed = false;
+  BuildContext? _scrollContext;
+
   @override
   void dispose() {
     _playing?.remove();
@@ -448,16 +459,24 @@ class _StudioFinaleState extends State<StudioFinale> with SingleTickerProviderSt
     if (n.depth != 0 || n.metrics.axis != Axis.vertical || _playing != null) return false;
     final m = n.metrics;
     switch (n) {
+      case ScrollStartNotification(dragDetails: final d):
+        _fromEnd = d != null && m.pixels >= m.maxScrollExtent - 1;
+        _scrollContext = n.context;
+      // Only a finger pulling (never a fling or its momentum), and only from
+      // the end.
+      case _ when !_fromEnd:
+        break;
       // Android's stretch and glow: the list stays at its end and reports
       // the finger's travel past it.
       case OverscrollNotification(dragDetails: _?, overscroll: final o) when o > 0:
-        _pullTo(_pulled + o, n.context);
+        _pullTo(_pulled + o);
       // A bouncing list (iOS, the web): the list itself goes past its end,
       // against resistance, so its travel counts double.
       case ScrollUpdateNotification(dragDetails: _?) when m.pixels > m.maxScrollExtent:
-        _pullTo((m.pixels - m.maxScrollExtent) * 2, n.context);
+        _pullTo((m.pixels - m.maxScrollExtent) * 2);
+      // Back up: unwinds (and disarms) as the finger returns.
       case ScrollUpdateNotification(dragDetails: _?):
-        if (_pulled > 0) _pullTo(0, n.context);
+        if (_pulled > 0) _pullTo(0);
       case ScrollEndNotification():
         _release();
       default:
@@ -465,15 +484,24 @@ class _StudioFinaleState extends State<StudioFinale> with SingleTickerProviderSt
     return false;
   }
 
-  void _pullTo(double pulled, BuildContext? scrollContext) {
+  void _pullTo(double pulled) {
     _pulled = pulled;
     _settle.stop();
     _pull.value = (pulled / StudioFinale.threshold).clamp(0.0, 1.0);
-    if (pulled >= StudioFinale.threshold) _play(scrollContext);
+    final armed = pulled >= StudioFinale.threshold;
+    // A tick as it arms; none as it disarms.
+    if (armed && !_armed) HapticFeedback.selectionClick();
+    _armed = armed;
   }
 
   void _release() {
     _pulled = 0;
+    _fromEnd = false;
+    if (_armed) {
+      _armed = false;
+      _play(_scrollContext);
+      return;
+    }
     if (_pull.value == 0 || _playing != null) return;
     _settleFrom = _pull.value;
     _settle.forward(from: 0);
@@ -485,7 +513,11 @@ class _StudioFinaleState extends State<StudioFinale> with SingleTickerProviderSt
     final box = _markKey.currentContext?.findRenderObject() as RenderBox?;
     final origin = box == null || !box.hasSize
         ? null
-        : Rect.fromCenter(center: box.localToGlobal(box.size.center(Offset.zero)), width: 24 * 4 / 3, height: 24 * 4 / 3);
+        : Rect.fromCenter(
+            center: box.localToGlobal(box.size.center(Offset.zero)),
+            width: 24 * 4 / 3,
+            height: 24 * 4 / 3,
+          );
     late final OverlayEntry entry;
     entry = OverlayEntry(
       builder: (_) => _Finale(
@@ -545,15 +577,16 @@ class _FinaleState extends State<_Finale> with SingleTickerProviderStateMixin {
     super.didChangeDependencies();
     if (_tReady) return;
     _still = Motion.of(context, Motion.orbit) == Motion.instant;
-    _t = AnimationController(
-      vsync: this,
-      duration: _still ? const Duration(milliseconds: 2500) : Duration(milliseconds: _total.round()),
-    )
-      ..addListener(_cues)
-      ..addStatusListener((s) {
-        if (s == AnimationStatus.completed) _end();
-      })
-      ..forward();
+    _t =
+        AnimationController(
+            vsync: this,
+            duration: _still ? const Duration(milliseconds: 2500) : Duration(milliseconds: _total.round()),
+          )
+          ..addListener(_cues)
+          ..addStatusListener((s) {
+            if (s == AnimationStatus.completed) _end();
+          })
+          ..forward();
     _tReady = true;
   }
 
@@ -607,54 +640,63 @@ class _FinaleState extends State<_Finale> with SingleTickerProviderStateMixin {
       child: Material(
         type: MaterialType.transparency,
         child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: _skip,
-        child: AnimatedBuilder(
-          animation: _t,
-          builder: (context, _) {
-            // The overlay's own box (the preview draws the app in a phone
-            // frame, smaller than the window): sizes and the mark's start
-            // in its coordinates.
-            final box = context.findRenderObject() as RenderBox?;
-            final laidOut = box != null && box.hasSize;
-            final screen = laidOut ? box.size : MediaQuery.sizeOf(context);
-            final at = laidOut ? box.localToGlobal(Offset.zero) : Offset.zero;
-            final cover = _span(0, 650, Motion.enter);
-            final lift = _still ? 0.0 : _span(_lift, _total, Motion.exit);
-            final fly = _span(100, 950, Motion.enter);
-            final turn = _span(100, 1050, Motion.spring);
-            // Settled, it breathes as one: a slow swell of 4%, twice.
-            final breath = _still || _ms < 1050 ? 0.0 : (1 - math.cos(2 * math.pi * (_ms - 1050) / 1750)) / 2;
-            final center = Offset(screen.width / 2, screen.height * 0.36);
-            final to = Rect.fromCenter(center: center, width: 120, height: 120);
-            final from = widget.origin?.shift(-at) ?? Rect.fromCenter(center: center, width: 0, height: 0);
-            final mark = Rect.lerp(from, to, fly)!;
-            Widget rise(double at, Widget child) {
-              final p = _span(at, at + 550, Motion.enter);
-              return Opacity(
-                opacity: p,
-                child: Transform.translate(offset: Offset(0, 14 * (1 - p)), child: child),
-              );
-            }
+          behavior: HitTestBehavior.opaque,
+          onTap: _skip,
+          child: AnimatedBuilder(
+            animation: _t,
+            builder: (context, _) {
+              // The overlay's own box (the preview draws the app in a phone
+              // frame, smaller than the window): sizes and the mark's start
+              // in its coordinates.
+              final box = context.findRenderObject() as RenderBox?;
+              final laidOut = box != null && box.hasSize;
+              final screen = laidOut ? box.size : MediaQuery.sizeOf(context);
+              final at = laidOut ? box.localToGlobal(Offset.zero) : Offset.zero;
+              final cover = _span(0, 650, Motion.enter);
+              final lift = _still ? 0.0 : _span(_lift, _total, Motion.exit);
+              final fly = _span(100, 950, Motion.enter);
+              final turn = _span(100, 1050, Motion.spring);
+              // Settled, it breathes as one: a slow swell of 4%, twice.
+              final breath = _still || _ms < 1050 ? 0.0 : (1 - math.cos(2 * math.pi * (_ms - 1050) / 1750)) / 2;
+              final center = Offset(screen.width / 2, screen.height * 0.36);
+              final to = Rect.fromCenter(center: center, width: 120, height: 120);
+              final from = widget.origin?.shift(-at) ?? Rect.fromCenter(center: center, width: 0, height: 0);
+              final mark = Rect.lerp(from, to, fly)!;
+              Widget rise(double at, Widget child) {
+                final p = _span(at, at + 550, Motion.enter);
+                return Opacity(
+                  opacity: p,
+                  child: Transform.translate(offset: Offset(0, 14 * (1 - p)), child: child),
+                );
+              }
 
-            return Opacity(
-              opacity: 1 - lift,
-              child: Stack(
+              // On the way out the signature goes first, then the page: they
+              // never cross the app coming back underneath.
+              final gone = _still ? 0.0 : _span(_lift, _lift + 380, Motion.exit);
+              return Stack(
                 children: [
                   Positioned.fill(
-                    child: BackdropFilter(
-                      filter: ImageFilter.blur(sigmaX: 16 * cover, sigmaY: 16 * cover),
-                      child: ColoredBox(color: c.background.withValues(alpha: cover)),
+                    child: Opacity(
+                      opacity: 1 - lift,
+                      child: BackdropFilter(
+                        filter: ImageFilter.blur(sigmaX: 16 * cover, sigmaY: 16 * cover),
+                        child: ColoredBox(color: c.background.withValues(alpha: cover)),
+                      ),
                     ),
                   ),
                   Positioned.fromRect(
                     rect: mark,
-                    child: Transform.rotate(
-                      // In from a quarter turn, springing into the logo's own pose.
-                      angle: (1 - turn) * math.pi / 2,
-                      child: Transform.scale(
-                        scale: 1 + 0.04 * breath,
-                        child: CustomPaint(painter: StudioMarkPainter(ink: c.text, accent: c.markAccent)),
+                    child: Opacity(
+                      opacity: 1 - gone,
+                      child: Transform.rotate(
+                        // In from a quarter turn, springing into the logo's own pose.
+                        angle: (1 - turn) * math.pi / 2,
+                        child: Transform.scale(
+                          scale: 1 + 0.04 * breath,
+                          child: CustomPaint(
+                            painter: StudioMarkPainter(ink: c.text, accent: c.markAccent),
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -662,24 +704,26 @@ class _FinaleState extends State<_Finale> with SingleTickerProviderStateMixin {
                     left: Space.xl,
                     right: Space.xl,
                     top: to.bottom + Space.section * 1.5,
-                    child: Transform.scale(
-                      scale: 1 - 0.04 * lift,
-                      child: Column(
-                        children: [
-                          rise(1300, const _MadeBy()),
-                          const SizedBox(height: Space.xs),
-                          rise(
-                            1450,
-                            StudioWordmark(size: 36, stopScale: Motion.spring.transform(_span(_stop, _stop + 450))),
-                          ),
-                        ],
+                    child: Opacity(
+                      opacity: 1 - gone,
+                      child: Transform.scale(
+                        scale: 1 - 0.04 * gone,
+                        child: Column(
+                          children: [
+                            rise(1300, const _MadeBy()),
+                            const SizedBox(height: Space.xs),
+                            rise(
+                              1450,
+                              StudioWordmark(size: 36, stopScale: Motion.spring.transform(_span(_stop, _stop + 450))),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 ],
-              ),
-            );
-          },
+              );
+            },
           ),
         ),
       ),

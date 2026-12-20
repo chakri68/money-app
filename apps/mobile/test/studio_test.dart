@@ -125,78 +125,79 @@ void main() {
       await gesture.up();
     }
 
+    /// From the end: far enough past it to arm the finale (and let go).
+    Future<TestGesture> armed(WidgetTester t, {bool release = true}) async {
+      final gesture = await t.startGesture(t.getCenter(find.byType(ListView)));
+      for (var moved = 0.0; moved < StudioFinale.threshold + 90; moved += 30) {
+        await gesture.moveBy(const Offset(0, -30));
+        await t.pump(const Duration(milliseconds: 16));
+      }
+      if (release) {
+        await gesture.up();
+        await t.pump(); // the finale's clock starts on its first frame
+      }
+      return gesture;
+    }
+
     testWidgets('never by accident: a swipe that runs into the end, or a pull taken back', (t) async {
       await t.pumpWidget(page());
       final pos = t.state<ScrollableState>(find.byType(Scrollable).first).position;
       pos.jumpTo(pos.maxScrollExtent - 300);
       await t.pump();
       // One long swipe from above the end, well past it.
-      await pull(t, by: 900);
+      await pull(t, by: 1200);
       await t.pump(const Duration(milliseconds: 2000));
       expect(finale, findsNothing);
       await t.pumpAndSettle();
       // From the end, armed, then slid back before letting go.
-      await pull(t, back: true);
+      await pull(t, by: StudioFinale.threshold + 90, back: true);
       await t.pump(const Duration(milliseconds: 2000));
       expect(finale, findsNothing);
     });
 
-    testWidgets('it plays on release, not on crossing the threshold', (t) async {
+    testWidgets('a pull just short of the threshold springs back; nothing plays', (t) async {
       await toEnd(t);
-      final gesture = await t.startGesture(t.getCenter(find.byType(ListView)));
-      for (var i = 0; i < 12; i++) {
-        await gesture.moveBy(const Offset(0, -30));
-        await t.pump(const Duration(milliseconds: 16));
-      }
-      await t.pump(const Duration(milliseconds: 1500));
-      expect(finale, findsNothing);
-      await gesture.up();
-      await t.pump(const Duration(milliseconds: 2500));
-      expect(finale, findsOneWidget);
-      await t.pumpAndSettle();
-    });
-
-    testWidgets('a short pull winds the mark and lets it settle back; nothing plays', (t) async {
-      await toEnd(t);
-      await t.drag(find.byType(ListView), const Offset(0, -120));
+      await pull(t, by: StudioFinale.threshold - 60);
       await t.pumpAndSettle();
       expect(finale, findsNothing);
       expect(find.text('row 29'), findsOneWidget);
     });
 
-    testWidgets('a long pull plays it, then the page opens at the top', (t) async {
+    testWidgets('it plays on release, not on crossing the threshold', (t) async {
       await toEnd(t);
-      final gesture = await t.startGesture(t.getCenter(find.byType(ListView)));
-      for (var i = 0; i < 12; i++) {
-        await gesture.moveBy(const Offset(0, -30));
-        await t.pump(const Duration(milliseconds: 16));
-      }
+      final gesture = await armed(t, release: false);
+      await t.pump(const Duration(milliseconds: 1500));
+      expect(finale, findsNothing);
       await gesture.up();
-      await t.pump(); // the finale's clock starts on its first frame
-      await t.pump(const Duration(milliseconds: 3000));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 2500));
       expect(finale, findsOneWidget);
-      expect(find.byType(StudioWordmark), findsWidgets);
-      await t.pump(const Duration(milliseconds: 1700));
+    });
+
+    testWidgets('it waits, orbiting, until a tap opens the app at its top', (t) async {
+      await toEnd(t);
+      await armed(t);
+      await t.pump(const Duration(milliseconds: 3500));
+      expect(find.text('tap to open'), findsOneWidget);
+      // Still there long after: it waits for the owner.
+      await t.pump(const Duration(seconds: 10));
+      expect(finale, findsOneWidget);
+      expect(t.binding.hasScheduledFrame, isTrue); // the orbit
+      await t.tapAt(const Offset(20, 20));
+      await t.pump();
       expect(find.text('row 0'), findsOneWidget);
       await t.pumpAndSettle();
       expect(finale, findsNothing);
     });
 
-    testWidgets('a tap skips to the end', (t) async {
+    testWidgets('Back opens the app too, without leaving the page', (t) async {
       await toEnd(t);
-      final gesture = await t.startGesture(t.getCenter(find.byType(ListView)));
-      for (var i = 0; i < 12; i++) {
-        await gesture.moveBy(const Offset(0, -30));
-        await t.pump(const Duration(milliseconds: 16));
-      }
-      await gesture.up();
+      await armed(t);
       await t.pump(const Duration(milliseconds: 1000));
-      await t.tapAt(const Offset(20, 20));
-      await t.pump();
-      expect(find.text('row 0'), findsOneWidget);
-      await t.pump(const Duration(milliseconds: 900));
+      await t.binding.handlePopRoute();
       await t.pumpAndSettle();
       expect(finale, findsNothing);
+      expect(find.text('row 0'), findsOneWidget);
     });
   });
 }

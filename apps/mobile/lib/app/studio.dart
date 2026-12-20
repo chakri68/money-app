@@ -254,29 +254,49 @@ Future<void> _openStudio(BuildContext context, StudioSiteOpener opener) async {
 }
 
 /// The studio's signature, tappable when [opener] is set: [child] in a
-/// link that reads "Made by things in theory. Opens thingsintheory.com".
-class _StudioLink extends StatelessWidget {
+/// link that reads "Made with care by things in theory. Opens
+/// thingsintheory.com". No ripple or highlight behind it: pressed, it only
+/// softens.
+class _StudioLink extends StatefulWidget {
   const _StudioLink({required this.opener, required this.child});
   final StudioSiteOpener? opener;
   final Widget child;
 
   @override
+  State<_StudioLink> createState() => _StudioLinkState();
+}
+
+class _StudioLinkState extends State<_StudioLink> {
+  var _down = false;
+
+  void _press(bool down) {
+    if (_down != down) setState(() => _down = down);
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final open = opener;
-    if (open == null) return child;
+    final open = widget.opener;
+    if (open == null) return widget.child;
     return Semantics(
       link: true,
       label: 'Made with care by things in theory. Opens $studioSite',
       excludeSemantics: true,
-      child: InkWell(
+      child: GestureDetector(
         key: const ValueKey('studio-footer'),
-        borderRadius: BorderRadius.circular(Radii.tile),
+        behavior: HitTestBehavior.opaque,
+        onTapDown: (_) => _press(true),
+        onTapUp: (_) => _press(false),
+        onTapCancel: () => _press(false),
         onTap: () => _openStudio(context, open),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: Sizes.target),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.sm),
-            child: child,
+        child: AnimatedOpacity(
+          opacity: _down ? 0.55 : 1,
+          duration: Motion.of(context, Motion.micro),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: Sizes.target),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.sm),
+              child: widget.child,
+            ),
           ),
         ),
       ),
@@ -285,7 +305,9 @@ class _StudioLink extends StatelessWidget {
 }
 
 /// The end of Overview: a colophon. A hairline either side of the studio's
-/// mark, then "made with care by" over the studio's wordmark; it opens [studioSite].
+/// mark, then "made with care by" over the studio's wordmark; it opens
+/// [studioSite]. As the owner pulls on past it ([StudioFinale]) the mark
+/// gathers itself up out of the line and the rest steps back.
 class StudioSignOff extends StatelessWidget {
   const StudioSignOff({super.key, this.opener});
   final StudioSiteOpener? opener;
@@ -293,22 +315,36 @@ class StudioSignOff extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = AppColors.of(context);
-    Widget rule() => Expanded(child: Container(height: 1, color: c.border));
+    final pull = _FinaleScope.maybeOf(context)?.pull ?? const AlwaysStoppedAnimation(0.0);
+    Widget rule() => Container(height: 1, color: c.border);
+    Widget recede(Widget child) => ValueListenableBuilder<double>(
+      valueListenable: pull,
+      builder: (context, p, child) => Opacity(opacity: (1 - 0.8 * p).clamp(0.0, 1.0), child: child),
+      child: child,
+    );
     return Padding(
       padding: const EdgeInsets.only(top: Space.section * 2, bottom: Space.section),
       child: Column(
         children: [
-          Row(children: [rule(), const _TurningMark(), rule()]),
+          Row(
+            children: [
+              Expanded(child: recede(rule())),
+              const _TurningMark(),
+              Expanded(child: recede(rule())),
+            ],
+          ),
           const SizedBox(height: Space.lg),
-          _StudioLink(
-            opener: opener,
-            child: const Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _MadeBy(),
-                SizedBox(height: Space.xxs),
-                StudioWordmark(size: 28),
-              ],
+          recede(
+            _StudioLink(
+              opener: opener,
+              child: const Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _MadeBy(),
+                  SizedBox(height: Space.xxs),
+                  StudioWordmark(size: 28),
+                ],
+              ),
             ),
           ),
         ],
@@ -318,8 +354,10 @@ class StudioSignOff extends StatelessWidget {
 }
 
 /// The sign-off's mark: a tap turns it a quarter, springing past and back
-/// (the brand's hover, `Motion.spring`); still under reduced motion. It
-/// winds up as the owner pulls past the end of Overview ([StudioFinale]).
+/// (the brand's hover, `Motion.spring`); still under reduced motion. As the
+/// owner pulls past the end of Overview ([StudioFinale]) it winds up: a
+/// quarter turn, half again its size and rising out of the line, where the
+/// finale takes it from.
 class _TurningMark extends StatefulWidget {
   const _TurningMark();
 
@@ -331,35 +369,39 @@ class _TurningMarkState extends State<_TurningMark> {
   var _turns = 0;
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    excludeSemantics: true,
-    child: GestureDetector(
-      key: const ValueKey('studio-mark'),
-      behavior: HitTestBehavior.opaque,
-      onTap: () => setState(() => _turns++),
-      child: SizedBox.square(
-        key: _FinaleScope.maybeOf(context)?.markKey,
-        dimension: Sizes.target,
-        child: Center(
-          child: AnimatedRotation(
-            turns: -_turns / 4,
-            duration: Motion.of(context, Motion.celebration),
-            curve: Motion.spring,
-            // Pulling past the end of Overview winds it up (StudioFinale):
-            // a quarter turn and a third larger at the finale's threshold.
-            child: ValueListenableBuilder<double>(
-              valueListenable: _FinaleScope.maybeOf(context)?.pull ?? const AlwaysStoppedAnimation(0.0),
-              builder: (context, p, child) => Transform.rotate(
-                angle: -p * math.pi / 2,
-                child: Transform.scale(scale: 1 + p / 3, child: child),
+  Widget build(BuildContext context) {
+    final scope = _FinaleScope.maybeOf(context);
+    return Semantics(
+      excludeSemantics: true,
+      child: GestureDetector(
+        key: const ValueKey('studio-mark'),
+        behavior: HitTestBehavior.opaque,
+        onTap: () => setState(() => _turns++),
+        child: SizedBox.square(
+          dimension: Sizes.target,
+          child: Center(
+            child: AnimatedRotation(
+              turns: -_turns / 4,
+              duration: Motion.of(context, Motion.celebration),
+              curve: Motion.spring,
+              child: ValueListenableBuilder<double>(
+                valueListenable: scope?.pull ?? const AlwaysStoppedAnimation(0.0),
+                builder: (context, p, child) => Transform.translate(
+                  // Rising slowly at first, then faster: the lift builds.
+                  offset: Offset(0, -StudioFinale.rise * math.pow(math.max(p, 0), 2)),
+                  child: Transform.rotate(
+                    angle: -p * math.pi / 2,
+                    child: Transform.scale(scale: 1 + p / 2, child: child),
+                  ),
+                ),
+                child: KeyedSubtree(key: scope?.markKey, child: const StudioMark(size: 24)),
               ),
-              child: const StudioMark(size: 24),
             ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 /// The end of Settings: the app's wordmark, then "made with care by" over the
@@ -411,20 +453,25 @@ class _FinaleScope extends InheritedWidget {
   bool updateShouldNotify(_FinaleScope old) => old.pull != pull || old.markKey != markKey;
 }
 
-/// The Overview's easter egg, around its list: from the very end, pull on
-/// past it (past [StudioSignOff]) and the sign-off's mark winds up with the
-/// finger; past [threshold] it arms (a tick), and letting go there plays
-/// it: the app fades into the page, the mark flies to the middle
-/// and breathes, the studio's signature writes itself in, and the page
-/// opens again at the top. Let go early, or slide back first, and the mark
-/// settles back. Never by accident: only a drag that starts at the end
-/// counts (not a swipe that runs into it, nor a fling), and only on release.
+/// The Overview's easter egg, around its list. From the very end, pull on
+/// past it and the sign-off's mark gathers itself up with the finger
+/// (turning, growing, rising out of the line as the rest steps back); past
+/// [threshold] it arms (a tick), and letting go there plays the finale: the
+/// app fades into the page, the mark carries on from where the finger left
+/// it to the middle and settles into orbit, the studio's signature writes
+/// itself in, and a tap (or Back) opens the app again at its top. Let go
+/// early, or slide back first, and the mark springs back into the line.
+/// Never by accident: only a drag that starts at the end counts (not a
+/// swipe that runs into it, nor a fling), and only on release.
 class StudioFinale extends StatefulWidget {
   const StudioFinale({super.key, required this.child});
   final Widget child;
 
   /// How far past the end, in logical pixels, a pull arms the finale.
-  static const threshold = 220.0;
+  static const threshold = 340.0;
+
+  /// How far the sign-off's mark has risen out of its line when armed.
+  static const rise = 56.0;
 
   @override
   State<StudioFinale> createState() => _StudioFinaleState();
@@ -433,11 +480,13 @@ class StudioFinale extends StatefulWidget {
 class _StudioFinaleState extends State<StudioFinale> with SingleTickerProviderStateMixin {
   final _markKey = GlobalKey();
   final _pull = ValueNotifier(0.0);
-  late final AnimationController _settle = AnimationController(vsync: this, duration: Motion.standard)
-    ..addListener(() => _pull.value = _settleFrom * (1 - Motion.enter.transform(_settle.value)));
+
+  /// Let go early: the mark springs back into its line, unhurried.
+  late final AnimationController _settle = AnimationController(vsync: this, duration: const Duration(milliseconds: 700))
+    ..addListener(() => _pull.value = _settleFrom * (1 - Motion.spring.transform(_settle.value)));
   var _settleFrom = 0.0;
   var _pulled = 0.0;
-  OverlayEntry? _playing;
+  var _playing = false;
 
   /// This drag began with the list already at its end: only such a pull
   /// counts, never a swipe that runs into the end.
@@ -449,14 +498,13 @@ class _StudioFinaleState extends State<StudioFinale> with SingleTickerProviderSt
 
   @override
   void dispose() {
-    _playing?.remove();
     _settle.dispose();
     _pull.dispose();
     super.dispose();
   }
 
   bool _onScroll(ScrollNotification n) {
-    if (n.depth != 0 || n.metrics.axis != Axis.vertical || _playing != null) return false;
+    if (n.depth != 0 || n.metrics.axis != Axis.vertical || _playing) return false;
     final m = n.metrics;
     switch (n) {
       case ScrollStartNotification(dragDetails: final d):
@@ -502,7 +550,7 @@ class _StudioFinaleState extends State<StudioFinale> with SingleTickerProviderSt
       _play(_scrollContext);
       return;
     }
-    if (_pull.value == 0 || _playing != null) return;
+    if (_pull.value == 0 || _playing) return;
     _settleFrom = _pull.value;
     _settle.forward(from: 0);
   }
@@ -510,31 +558,33 @@ class _StudioFinaleState extends State<StudioFinale> with SingleTickerProviderSt
   void _play(BuildContext? scrollContext) {
     HapticFeedback.mediumImpact();
     final position = scrollContext == null ? null : Scrollable.maybeOf(scrollContext)?.position;
+    // Where the wound-up mark is on screen now (risen, turned, grown): the
+    // finale carries on from exactly there.
     final box = _markKey.currentContext?.findRenderObject() as RenderBox?;
-    final origin = box == null || !box.hasSize
-        ? null
-        : Rect.fromCenter(
-            center: box.localToGlobal(box.size.center(Offset.zero)),
-            width: 24 * 4 / 3,
-            height: 24 * 4 / 3,
-          );
-    late final OverlayEntry entry;
-    entry = OverlayEntry(
-      builder: (_) => _Finale(
-        origin: origin,
-        onCovered: () {
-          if (mounted && position != null && position.hasPixels) position.jumpTo(position.minScrollExtent);
-          _pull.value = 0;
-          _pulled = 0;
-        },
-        onDone: () {
-          entry.remove();
-          _playing = null;
-        },
-      ),
-    );
-    _playing = entry;
-    Overlay.of(context, rootOverlay: true).insert(entry);
+    Rect? origin;
+    if (box != null && box.hasSize && box.attached) {
+      final center = box.localToGlobal(box.size.center(Offset.zero));
+      final side = box.size.shortestSide * (1 + _pull.value / 2);
+      origin = Rect.fromCenter(center: center, width: side, height: side);
+    }
+    _playing = true;
+    Navigator.of(context, rootNavigator: true)
+        .push(
+          PageRouteBuilder<void>(
+            opaque: false,
+            transitionDuration: Duration.zero,
+            reverseTransitionDuration: Duration.zero,
+            pageBuilder: (_, _, _) => _Finale(
+              origin: origin,
+              onCovered: () {
+                if (mounted && position != null && position.hasPixels) position.jumpTo(position.minScrollExtent);
+                _pull.value = 0;
+                _pulled = 0;
+              },
+            ),
+          ),
+        )
+        .whenComplete(() => _playing = false);
   }
 
   @override
@@ -545,185 +595,208 @@ class _StudioFinaleState extends State<StudioFinale> with SingleTickerProviderSt
   );
 }
 
-/// The finale itself, over the whole app (the root overlay), in one
-/// timeline (ms): the page draws over the app (0–650), the mark flies from
-/// the sign-off to the middle, springing a quarter turn into its own pose
-/// (100–1050), and breathes
-/// twice as one (1050–4550); "made with care by" rises in (1300), the wordmark
-/// (1450), its full stop lands last (2150, a tick). At 4550 the list underneath is back at its top ([onCovered]) and
-/// the page lifts away (to 5350). A tap skips to the lift. Reduced motion:
-/// the still signature for 2.5 s, then gone.
+/// The finale, a see-through route over the whole app. In (ms): the page
+/// draws over the app (0–650); the mark carries on from where the pull left
+/// it to the middle, springing a quarter turn into its own pose (0–950),
+/// and settles into a slow orbit; "made with care by" rises in (1300), the
+/// wordmark (1450), its full stop lands last (2150, a tick), then "tap to
+/// open" (2900). It waits there, orbiting, for a tap or Back: then the
+/// signature fades, the list underneath is back at its top ([onCovered])
+/// and the page lifts away. Reduced motion: the still signature, and a tap
+/// closes it at once.
 class _Finale extends StatefulWidget {
-  const _Finale({required this.origin, required this.onCovered, required this.onDone});
+  const _Finale({required this.origin, required this.onCovered});
 
   /// Where the sign-off's mark is on screen; null: it grows from the middle.
   final Rect? origin;
   final VoidCallback onCovered;
-  final VoidCallback onDone;
 
   @override
   State<_Finale> createState() => _FinaleState();
 }
 
-class _FinaleState extends State<_Finale> with SingleTickerProviderStateMixin {
-  static const _total = 5350.0, _lift = 4550.0, _stop = 2150.0;
-  late final AnimationController _t;
+class _FinaleState extends State<_Finale> with TickerProviderStateMixin {
+  static const _introMs = 3400.0, _stopMs = 2150.0, _orbitFrom = 950.0;
+
+  /// One slow turn of the settled mark: calmer than the loader's.
+  static const _orbitTurn = Duration(milliseconds: 7200);
+
+  late final _intro = AnimationController(
+    vsync: this,
+    duration: Duration(milliseconds: _introMs.round()),
+  )..addListener(_cues);
+  late final _orbit = AnimationController(vsync: this, duration: _orbitTurn);
+  late final _exit = AnimationController(vsync: this, duration: const Duration(milliseconds: 900))
+    ..addStatusListener((s) {
+      if (s == AnimationStatus.completed && mounted) Navigator.of(context).pop();
+    });
   var _still = false;
-  var _covered = false;
+  var _started = false;
   var _ticked = false;
+  var _leaving = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (_tReady) return;
+    if (_started) return;
+    _started = true;
     _still = Motion.of(context, Motion.orbit) == Motion.instant;
-    _t =
-        AnimationController(
-            vsync: this,
-            duration: _still ? const Duration(milliseconds: 2500) : Duration(milliseconds: _total.round()),
-          )
-          ..addListener(_cues)
-          ..addStatusListener((s) {
-            if (s == AnimationStatus.completed) _end();
-          })
-          ..forward();
-    _tReady = true;
+    if (_still) {
+      _intro.value = 1;
+    } else {
+      _intro.forward();
+    }
   }
 
-  var _tReady = false;
-
-  double get _ms => _t.value * _total;
+  double get _ms => _intro.value * _introMs;
 
   void _cues() {
-    if (_still) return;
-    if (!_ticked && _ms >= _stop) {
+    if (!_ticked && _ms >= _stopMs) {
       _ticked = true;
       HapticFeedback.selectionClick();
     }
-    if (!_covered && _ms >= _lift) _cover();
+    if (!_orbit.isAnimating && _ms >= _orbitFrom) _orbit.repeat();
   }
 
-  void _cover() {
-    _covered = true;
+  /// A tap or Back: open the app again.
+  void _open() {
+    if (_leaving) return;
+    _leaving = true;
     widget.onCovered();
-  }
-
-  void _end() {
-    if (!_covered) _cover();
-    widget.onDone();
-  }
-
-  void _skip() {
     if (_still) {
-      _t.forward(from: 1);
+      Navigator.of(context).pop();
       return;
     }
-    if (_ms < _lift) _t.forward(from: _lift / _total);
+    _intro.stop();
+    _exit.forward();
   }
 
   @override
   void dispose() {
-    _t.dispose();
+    _intro.dispose();
+    _orbit.dispose();
+    _exit.dispose();
     super.dispose();
   }
 
-  /// [a]..[b] of the timeline as 0..1 through [curve].
+  /// [a]..[b] ms of the intro as 0..1 through [curve].
   double _span(double a, double b, [Curve curve = Curves.linear]) =>
       _still ? 1 : curve.transform(((_ms - a) / (b - a)).clamp(0.0, 1.0));
 
   @override
   Widget build(BuildContext context) {
     final c = AppColors.of(context);
-    return Semantics(
-      label: 'Made with care by things in theory',
-      liveRegion: true,
-      child: Material(
-        type: MaterialType.transparency,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: _skip,
-          child: AnimatedBuilder(
-            animation: _t,
-            builder: (context, _) {
-              // The overlay's own box (the preview draws the app in a phone
-              // frame, smaller than the window): sizes and the mark's start
-              // in its coordinates.
-              final box = context.findRenderObject() as RenderBox?;
-              final laidOut = box != null && box.hasSize;
-              final screen = laidOut ? box.size : MediaQuery.sizeOf(context);
-              final at = laidOut ? box.localToGlobal(Offset.zero) : Offset.zero;
-              final cover = _span(0, 650, Motion.enter);
-              final lift = _still ? 0.0 : _span(_lift, _total, Motion.exit);
-              final fly = _span(100, 950, Motion.enter);
-              final turn = _span(100, 1050, Motion.spring);
-              // Settled, it breathes as one: a slow swell of 4%, twice.
-              final breath = _still || _ms < 1050 ? 0.0 : (1 - math.cos(2 * math.pi * (_ms - 1050) / 1750)) / 2;
-              final center = Offset(screen.width / 2, screen.height * 0.36);
-              final to = Rect.fromCenter(center: center, width: 120, height: 120);
-              final from = widget.origin?.shift(-at) ?? Rect.fromCenter(center: center, width: 0, height: 0);
-              final mark = Rect.lerp(from, to, fly)!;
-              Widget rise(double at, Widget child) {
-                final p = _span(at, at + 550, Motion.enter);
-                return Opacity(
-                  opacity: p,
-                  child: Transform.translate(offset: Offset(0, 14 * (1 - p)), child: child),
-                );
-              }
+    final t = Theme.of(context).textTheme;
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _open();
+      },
+      child: Semantics(
+        button: true,
+        label: 'Made with care by things in theory. Tap to open money',
+        excludeSemantics: true,
+        child: Material(
+          type: MaterialType.transparency,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _open,
+            child: AnimatedBuilder(
+              animation: Listenable.merge([_intro, _orbit, _exit]),
+              builder: (context, _) {
+                // The overlay's own box (the preview draws the app in a
+                // phone frame, smaller than the window): sizes and the
+                // mark's start in its coordinates.
+                final box = context.findRenderObject() as RenderBox?;
+                final laidOut = box != null && box.hasSize;
+                final screen = laidOut ? box.size : MediaQuery.sizeOf(context);
+                final at = laidOut ? box.localToGlobal(Offset.zero) : Offset.zero;
+                final cover = _span(0, 650, Motion.enter);
+                // Out: the signature goes first, then the page, so they
+                // never cross the app coming back underneath.
+                final gone = Motion.exit.transform((_exit.value / 0.45).clamp(0.0, 1.0));
+                final lift = Motion.exit.transform(_exit.value);
+                final fly = _span(0, 950, Motion.enter);
+                final turn = _span(0, 1050, Motion.spring);
+                final orbit = _orbit.isAnimating || _orbit.value > 0 ? 2 * math.pi * _orbit.value : 0.0;
+                final center = Offset(screen.width / 2, screen.height * 0.36);
+                final to = Rect.fromCenter(center: center, width: 120, height: 120);
+                final from = widget.origin?.shift(-at) ?? Rect.fromCenter(center: center, width: 0, height: 0);
+                final mark = Rect.lerp(from, to, fly)!;
+                Widget rise(double at, Widget child) {
+                  final p = _span(at, at + 550, Motion.enter);
+                  return Opacity(
+                    opacity: p,
+                    child: Transform.translate(offset: Offset(0, 14 * (1 - p)), child: child),
+                  );
+                }
 
-              // On the way out the signature goes first, then the page: they
-              // never cross the app coming back underneath.
-              final gone = _still ? 0.0 : _span(_lift, _lift + 380, Motion.exit);
-              return Stack(
-                children: [
-                  Positioned.fill(
-                    child: Opacity(
-                      opacity: 1 - lift,
-                      child: BackdropFilter(
-                        filter: ImageFilter.blur(sigmaX: 16 * cover, sigmaY: 16 * cover),
-                        child: ColoredBox(color: c.background.withValues(alpha: cover)),
+                return Stack(
+                  children: [
+                    Positioned.fill(
+                      child: Opacity(
+                        opacity: 1 - lift,
+                        child: BackdropFilter(
+                          filter: ImageFilter.blur(sigmaX: 16 * cover, sigmaY: 16 * cover),
+                          child: ColoredBox(color: c.background.withValues(alpha: cover)),
+                        ),
                       ),
                     ),
-                  ),
-                  Positioned.fromRect(
-                    rect: mark,
-                    child: Opacity(
-                      opacity: 1 - gone,
-                      child: Transform.rotate(
-                        // In from a quarter turn, springing into the logo's own pose.
-                        angle: (1 - turn) * math.pi / 2,
-                        child: Transform.scale(
-                          scale: 1 + 0.04 * breath,
+                    Positioned.fromRect(
+                      rect: mark,
+                      child: Opacity(
+                        opacity: 1 - gone,
+                        child: Transform.rotate(
+                          // On from the pull's quarter turn, springing into
+                          // the logo's own pose; then the orbit.
+                          angle: -(1 - turn) * math.pi / 2 + orbit,
                           child: CustomPaint(
                             painter: StudioMarkPainter(ink: c.text, accent: c.markAccent),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                  Positioned(
-                    left: Space.xl,
-                    right: Space.xl,
-                    top: to.bottom + Space.section * 1.5,
-                    child: Opacity(
-                      opacity: 1 - gone,
-                      child: Transform.scale(
-                        scale: 1 - 0.04 * gone,
-                        child: Column(
-                          children: [
-                            rise(1300, const _MadeBy()),
-                            const SizedBox(height: Space.xs),
-                            rise(
-                              1450,
-                              StudioWordmark(size: 36, stopScale: Motion.spring.transform(_span(_stop, _stop + 450))),
-                            ),
-                          ],
+                    Positioned(
+                      left: Space.xl,
+                      right: Space.xl,
+                      top: to.bottom + Space.section * 1.5,
+                      child: Opacity(
+                        opacity: 1 - gone,
+                        child: Transform.scale(
+                          scale: 1 - 0.04 * gone,
+                          child: Column(
+                            children: [
+                              rise(1300, const _MadeBy()),
+                              const SizedBox(height: Space.xs),
+                              rise(
+                                1450,
+                                StudioWordmark(
+                                  size: 36,
+                                  stopScale: Motion.spring.transform(_span(_stopMs, _stopMs + 450)),
+                                ),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                ],
-              );
-            },
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: Space.section * 3,
+                      child: Opacity(
+                        opacity: (1 - gone) * _span(2900, 3400, Motion.enter),
+                        child: Text(
+                          'tap to open',
+                          textAlign: TextAlign.center,
+                          style: t.labelMedium?.copyWith(color: c.faint, letterSpacing: 0.4),
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
           ),
         ),
       ),

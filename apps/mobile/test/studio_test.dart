@@ -178,7 +178,13 @@ void main() {
       await toEnd(t);
       await armed(t);
       await t.pump(const Duration(milliseconds: 3500));
-      expect(find.text('tap to open'), findsOneWidget);
+      // The hint comes a few seconds after the signature, not with it.
+      final hint = find.text('tap to go back to the money app');
+      Opacity hintOpacity() => t.widget<Opacity>(find.ancestor(of: hint, matching: find.byType(Opacity)).first);
+      expect(hintOpacity().opacity, 0);
+      await t.pump(const Duration(milliseconds: 2500));
+      expect(hintOpacity().opacity, greaterThan(0.9));
+      expect(find.byIcon(Icons.touch_app_outlined), findsOneWidget);
       // Still there long after: it waits for the owner.
       await t.pump(const Duration(seconds: 10));
       expect(finale, findsOneWidget);

@@ -599,8 +599,9 @@ class _StudioFinaleState extends State<StudioFinale> with SingleTickerProviderSt
 /// draws over the app (0–650); the mark carries on from where the pull left
 /// it to the middle, springing a quarter turn into its own pose (0–950),
 /// and settles into a slow orbit; "made with care by" rises in (1300), the
-/// wordmark (1450), its full stop lands last (2150, a tick), then "tap to
-/// open" (2900). It waits there, orbiting, for a tap or Back: then the
+/// wordmark (1450), its full stop lands last (2150, a tick), then, a few
+/// seconds on, a quiet "tap to go back to the money app" with a finger
+/// pressing ([_TapHint], 5000). It waits there, orbiting, for a tap or Back: then the
 /// signature fades, the list underneath is back at its top ([onCovered])
 /// and the page lifts away. Reduced motion: the still signature, and a tap
 /// closes it at once.
@@ -616,7 +617,7 @@ class _Finale extends StatefulWidget {
 }
 
 class _FinaleState extends State<_Finale> with TickerProviderStateMixin {
-  static const _introMs = 3400.0, _stopMs = 2150.0, _orbitFrom = 950.0;
+  static const _introMs = 5700.0, _stopMs = 2150.0, _orbitFrom = 950.0, _hintFrom = 5000.0;
 
   /// One slow turn of the settled mark: calmer than the loader's.
   static const _orbitTurn = Duration(milliseconds: 7200);
@@ -694,7 +695,7 @@ class _FinaleState extends State<_Finale> with TickerProviderStateMixin {
       },
       child: Semantics(
         button: true,
-        label: 'Made with care by things in theory. Tap to open money',
+        label: 'Made with care by things in theory. Tap to go back to the money app',
         excludeSemantics: true,
         child: Material(
           type: MaterialType.transparency,
@@ -785,11 +786,21 @@ class _FinaleState extends State<_Finale> with TickerProviderStateMixin {
                       right: 0,
                       bottom: Space.section * 3,
                       child: Opacity(
-                        opacity: (1 - gone) * _span(2900, 3400, Motion.enter),
-                        child: Text(
-                          'tap to open',
-                          textAlign: TextAlign.center,
-                          style: t.labelMedium?.copyWith(color: c.faint, letterSpacing: 0.4),
+                        opacity: (1 - gone) * _span(_hintFrom, _hintFrom + 700, Motion.enter),
+                        child: Transform.translate(
+                          offset: Offset(0, 8 * (1 - _span(_hintFrom, _hintFrom + 700, Motion.enter))),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              _TapHint(still: _still, ink: c.faint),
+                              const SizedBox(height: Space.sm),
+                              Text(
+                                'tap to go back to the money app',
+                                textAlign: TextAlign.center,
+                                style: t.labelMedium?.copyWith(color: c.faint, letterSpacing: 0.4),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -799,6 +810,84 @@ class _FinaleState extends State<_Finale> with TickerProviderStateMixin {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// The finale's hint: a finger pressing, softly, again and again. It dips
+/// and the ring at its fingertip spreads and fades, then it rests before
+/// the next press. Still under reduced motion.
+class _TapHint extends StatefulWidget {
+  const _TapHint({required this.still, required this.ink});
+  final bool still;
+  final Color ink;
+
+  @override
+  State<_TapHint> createState() => _TapHintState();
+}
+
+class _TapHintState extends State<_TapHint> with SingleTickerProviderStateMixin {
+  late final _press = AnimationController(vsync: this, duration: const Duration(milliseconds: 2200));
+
+  @override
+  void initState() {
+    super.initState();
+    if (!widget.still) _press.repeat();
+  }
+
+  @override
+  void dispose() {
+    _press.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    const size = 30.0;
+    return SizedBox(
+      width: size * 2,
+      height: size * 1.5,
+      child: AnimatedBuilder(
+        animation: _press,
+        builder: (context, _) {
+          final v = _press.value;
+          // Down over 0–0.18, up by 0.36, resting after.
+          final down = v < 0.18
+              ? Motion.enter.transform(v / 0.18)
+              : 1 - Motion.exit.transform(((v - 0.18) / 0.18).clamp(0.0, 1.0));
+          // The ring starts as the finger touches and spreads for a while.
+          final ring = Motion.enter.transform(((v - 0.14) / 0.5).clamp(0.0, 1.0));
+          final ringOn = v >= 0.14 && ring < 1;
+          // Where the fingertip is in the hand icon.
+          const tip = Offset(size, size * 0.42);
+          return Stack(
+            clipBehavior: Clip.none,
+            children: [
+              if (ringOn)
+                Positioned(
+                  left: tip.dx - 6 - 12 * ring,
+                  top: tip.dy - 6 - 12 * ring,
+                  child: Container(
+                    width: 12 + 24 * ring,
+                    height: 12 + 24 * ring,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(color: widget.ink.withValues(alpha: 0.7 * (1 - ring)), width: 1.2),
+                    ),
+                  ),
+                ),
+              Positioned(
+                left: size / 2,
+                top: 2 + 3 * down,
+                child: Transform.scale(
+                  scale: 1 - 0.08 * down,
+                  child: Icon(Icons.touch_app_outlined, size: size, color: widget.ink),
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }

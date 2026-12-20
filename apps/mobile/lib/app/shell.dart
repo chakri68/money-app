@@ -112,42 +112,44 @@ class _AppShellState extends State<AppShell> with SingleTickerProviderStateMixin
   /// Page [i] in the slide: offstage unless showing or leaving.
   Widget _page(int i, Widget page) {
     final leaving = i == _previous && i != _index;
-    return Offstage(
-      offstage: i != _index && !(leaving && _slide.value < 1),
+    // Visibility, not a bare Offstage: a hidden tab reads `Visibility.of`
+    // as false and skips snapshot rebuilds until it shows (MoneyView).
+    return Visibility(
+      visible: i == _index || (leaving && _slide.value < 1),
+      maintainState: true,
       child: TickerMode(
         enabled: i == _index,
         child: AnimatedBuilder(
           animation: _slide,
           builder: (context, child) {
-            if (_slide.value >= 1) return child!;
+            // One structure before, during and after a slide (only values
+            // change), so a page is never rebuilt from scratch and keeps
+            // its state.
+            final c = AppColors.of(context);
+            final moving = _slide.value < 1;
             final dir = _index > _previous ? 1.0 : -1.0;
             final width = MediaQuery.sizeOf(context).width;
-            final p = Motion.glide.transform(_slide.value);
-            final c = AppColors.of(context);
-            if (leaving) {
-              // Beneath: back a third of the way, dimming.
-              return IgnorePointer(
-                child: Transform.translate(
-                  offset: Offset(-dir * width * 0.3 * p, 0),
-                  child: Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      child!,
-                      ColoredBox(color: c.scrim.withValues(alpha: c.scrim.a * 0.35 * p)),
-                    ],
+            final p = moving ? Motion.glide.transform(_slide.value) : 1.0;
+            // On top: the whole width, on its own solid page, edge shadowed.
+            // Beneath (leaving): back a third of the way, dimming.
+            final dx = !moving ? 0.0 : (leaving ? -dir * width * 0.3 * p : dir * width * (1 - p));
+            final shadow = moving && !leaving ? c.shadow.a * (1 - p) : 0.0;
+            final dim = moving && leaving ? c.scrim.a * 0.35 * p : 0.0;
+            return IgnorePointer(
+              ignoring: leaving && moving,
+              child: Transform.translate(
+                offset: Offset(dx, 0),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: moving ? c.background : null,
+                    boxShadow: [BoxShadow(color: c.shadow.withValues(alpha: shadow), blurRadius: 24)],
+                  ),
+                  child: DecoratedBox(
+                    position: DecorationPosition.foreground,
+                    decoration: BoxDecoration(color: c.scrim.withValues(alpha: dim)),
+                    child: child,
                   ),
                 ),
-              );
-            }
-            // On top: the whole width, on its own solid page, edge shadowed.
-            return Transform.translate(
-              offset: Offset(dir * width * (1 - p), 0),
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: c.background,
-                  boxShadow: [BoxShadow(color: c.shadow.withValues(alpha: c.shadow.a * (1 - p)), blurRadius: 24)],
-                ),
-                child: child,
               ),
             );
           },

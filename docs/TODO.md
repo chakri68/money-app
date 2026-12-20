@@ -640,6 +640,8 @@ Then:
 
 ## Done
 
+- Studio signature: Settings footer linking to thingsintheory.com, the breathing loader (`3568b44`)
+
 Branch `model-json`:
 - A bad model answer no longer withdraws a counted payment; tolerant model
   JSON (`3fb8a1d`)

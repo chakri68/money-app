@@ -48,8 +48,15 @@ abstract interface class PayLinkOpener {
   Future<void> openPayLink(String link);
 }
 
+/// Opens the studio's site (`studioSite`, `lib/app/studio.dart`) in the
+/// browser: the only web page the app opens. Throws [ShareUnavailable] when
+/// nothing opens it.
+abstract interface class StudioSiteOpener {
+  Future<void> openStudioSite();
+}
+
 /// The phone's share sheet, WhatsApp and UPI apps, through `Share.kt`.
-class PlatformTextSharer implements TextSharer, PayLinkOpener {
+class PlatformTextSharer implements TextSharer, PayLinkOpener, StudioSiteOpener {
   const PlatformTextSharer();
   static const _ch = MethodChannel('money/people');
 
@@ -80,6 +87,12 @@ class PlatformTextSharer implements TextSharer, PayLinkOpener {
     await _call('openUpi', {'link': link});
   }
 
+  /// `Share.kt` opens its own fixed address; nothing is sent from here.
+  @override
+  Future<void> openStudioSite() async {
+    await _call('openStudio', const {});
+  }
+
   Future<String?> _call(String method, Map<String, String> args) async {
     try {
       return await _ch.invokeMethod<String>(method, args);
@@ -95,7 +108,7 @@ class PlatformTextSharer implements TextSharer, PayLinkOpener {
 
 /// Records what would be shared (the preview, tests); [whatsAppInstalled]
 /// false: [whatsApp] falls back to the share sheet, as on a phone without it.
-class MemoryTextSharer implements TextSharer, PayLinkOpener {
+class MemoryTextSharer implements TextSharer, PayLinkOpener, StudioSiteOpener {
   MemoryTextSharer({this.whatsAppInstalled = true});
   final bool whatsAppInstalled;
 
@@ -110,6 +123,12 @@ class MemoryTextSharer implements TextSharer, PayLinkOpener {
 
   @override
   Future<void> openPayLink(String link) async => opened.add(link);
+
+  /// How many times the studio's site was opened.
+  var studioSiteOpened = 0;
+
+  @override
+  Future<void> openStudioSite() async => studioSiteOpened++;
 
   @override
   Future<SharedVia> whatsApp(String phone, String text) async {

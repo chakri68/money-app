@@ -14,6 +14,7 @@ import '../../app/snapshot.dart';
 import '../../app/surfaces.dart';
 import '../../app/theme.dart';
 import 'paybacks_card.dart';
+import '../../app/studio.dart';
 
 /// A person's sheet from the Splits tab (their row, or
 /// `money://splits/<id>`): the people sheet (F7) with their balance on top
@@ -229,9 +230,9 @@ class _RemindSheetState extends State<RemindSheet> {
           children: [
             SheetHeader(title: 'Remind $first'),
             if (!_loaded)
-              const Padding(
-                padding: EdgeInsets.all(Space.xl),
-                child: Center(child: CircularProgressIndicator()),
+              Padding(
+                padding: const EdgeInsets.all(Space.xl),
+                child: Center(child: BreatheIndicator(surface: AppColors.of(context).sheet)),
               )
             else if (_editing) ...[
               const SizedBox(height: Space.lg),
@@ -477,9 +478,9 @@ class _GroupRemindSheetState extends State<GroupRemindSheet> {
           children: [
             const SheetHeader(title: 'Remind the group'),
             if (!_loaded)
-              const Padding(
-                padding: EdgeInsets.all(Space.xl),
-                child: Center(child: CircularProgressIndicator()),
+              Padding(
+                padding: const EdgeInsets.all(Space.xl),
+                child: Center(child: BreatheIndicator(surface: AppColors.of(context).sheet)),
               )
             else if (_editing) ...[
               const SizedBox(height: Space.lg),

@@ -14,6 +14,7 @@ import 'package:money_app/features/activity/txn_sheet.dart';
 import 'package:money_app/features/overview/overview_page.dart';
 import 'package:money_app/main_preview.dart';
 import 'package:money_app/preview/sample_source.dart';
+import 'package:money_app/app/studio.dart' show BreatheIndicator;
 
 const body = 'Synthetic: Rs 648.00 spent on card x2391 at TESTSHOP.';
 
@@ -267,7 +268,7 @@ void main() {
     await t.tap(find.text('open'));
     await t.pump();
     await t.pump(const Duration(milliseconds: 500));
-    expect(inSheet(find.byType(CircularProgressIndicator)), findsOneWidget);
+    expect(inSheet(find.byType(BreatheIndicator)), findsOneWidget);
     gate.complete(const TxnDetail());
     await t.pumpAndSettle();
     expect(inSheet(find.text('No messages linked to this payment.')), findsOneWidget);

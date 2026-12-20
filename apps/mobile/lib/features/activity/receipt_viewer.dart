@@ -8,6 +8,7 @@ import '../../app/amount.dart' show PrivacyMode;
 import '../../app/controls.dart';
 import '../../app/receipts.dart';
 import '../../app/theme.dart';
+import '../../app/studio.dart';
 
 /// What the owner asked for in the viewer.
 sealed class ViewerAction {
@@ -304,7 +305,10 @@ class _Waiting extends StatelessWidget {
   const _Waiting();
 
   @override
-  Widget build(BuildContext context) => Center(child: CircularProgressIndicator(color: AppColors.of(context).onScrim));
+  Widget build(BuildContext context) {
+    final c = AppColors.of(context);
+    return Center(child: BreatheIndicator(ink: c.onScrim, surface: c.scrim));
+  }
 }
 
 class _Unreadable extends StatelessWidget {

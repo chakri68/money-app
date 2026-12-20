@@ -19,7 +19,8 @@ import java.net.URLEncoder
  * anything itself. F6: WhatsApp's chat picker with a text (`whatsAppChats`,
  * `ACTION_SEND` to WhatsApp: the user picks a group; else the share sheet),
  * and WhatsApp itself (`openWhatsApp`, its launcher activity: Payments →
- * Split). No `<queries>` are needed
+ * Split). The studio's site, a fixed address (`openStudio`, Settings'
+ * footer). No `<queries>` are needed
  * (starting an activity is not limited by package visibility); nothing is
  * logged or stored here.
  */
@@ -74,9 +75,27 @@ object Share {
                     else -> result.error("NO_APP", "No UPI app", null)
                 }
             }
+            "openStudio" ->
+                if (openStudio(activity)) result.success("site") else result.error("NO_APP", "No browser", null)
             else -> return false
         }
         return true
+    }
+
+    /**
+     * The studio's site (Settings' footer, "made by things in theory"). The
+     * only web page the app opens: a fixed address, nothing taken from Dart.
+     */
+    const val STUDIO_SITE = "https://thingsintheory.com/"
+
+    private fun openStudio(activity: Activity): Boolean {
+        val view = Intent(Intent.ACTION_VIEW, Uri.parse(STUDIO_SITE)).addCategory(Intent.CATEGORY_BROWSABLE)
+        return try {
+            activity.startActivity(view)
+            true
+        } catch (e: ActivityNotFoundException) {
+            false
+        }
     }
 
     /** Longest pay link opened (a `UpiLink` is well under this). */

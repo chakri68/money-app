@@ -40,6 +40,7 @@ class AppColors extends ThemeExtension<AppColors> {
     required this.intelligence,
     required this.onIntelligence,
     required this.chart,
+    required this.markAccent,
     required this.chrome,
     required this.sheet,
     required this.shadow,
@@ -116,6 +117,11 @@ class AppColors extends ThemeExtension<AppColors> {
   /// Chart bars that are not highlighted.
   final Color chart;
 
+  /// The second shape of the studio's mark (things in theory, `lib/app/studio.dart`),
+  /// beside [text]: a sage, the studio's own accent in the app's organic tones.
+  /// Decoration and the breathing loader only, never text.
+  final Color markAccent;
+
   /// Fill of frosted chrome (tab bar, scrolled top bar): mostly opaque.
   final Color chrome;
 
@@ -159,6 +165,7 @@ class AppColors extends ThemeExtension<AppColors> {
     intelligence: Color(0xFFBDB1E1),
     onIntelligence: Color(0xFF202A20),
     chart: Color(0xFF364238),
+    markAccent: Color(0xFFB5C9AE),
     chrome: Color(0xF5202720),
     sheet: Color(0xFC202720),
     shadow: Color(0x52000000),
@@ -193,6 +200,7 @@ class AppColors extends ThemeExtension<AppColors> {
     intelligence: Color(0xFFBDB1E1),
     onIntelligence: Color(0xFF202A20),
     chart: Color(0xFFDDE1D0),
+    markAccent: Color(0xFF8EA889),
     chrome: Color(0xF5FFFFFF),
     sheet: Color(0xFCFFFFFF),
     shadow: Color(0x24202A20),
@@ -264,6 +272,7 @@ class AppColors extends ThemeExtension<AppColors> {
       intelligence: l(intelligence, other.intelligence),
       onIntelligence: l(onIntelligence, other.onIntelligence),
       chart: l(chart, other.chart),
+      markAccent: l(markAccent, other.markAccent),
       chrome: l(chrome, other.chrome),
       sheet: l(sheet, other.sheet),
       shadow: l(shadow, other.shadow),

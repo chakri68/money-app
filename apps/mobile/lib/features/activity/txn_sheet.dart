@@ -32,6 +32,7 @@ import '../splits/split_editor.dart';
 import 'quick_label_card.dart';
 import 'receipts_section.dart';
 import 'txn_row.dart';
+import '../../app/studio.dart';
 
 const _days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -929,9 +930,9 @@ class _TxnSheetState extends State<TxnSheet> {
                 }
                 final detail = snap.data;
                 if (detail == null) {
-                  return const Padding(
-                    padding: EdgeInsets.all(Space.md),
-                    child: Center(child: CircularProgressIndicator()),
+                  return Padding(
+                    padding: const EdgeInsets.all(Space.md),
+                    child: Center(child: BreatheIndicator(surface: AppColors.of(context).sheet)),
                   );
                 }
                 final statements = activeStatements;
@@ -1091,7 +1092,7 @@ class _MessageSheetState extends State<_MessageSheet> {
                 ],
               );
             } else if (snap.connectionState != ConnectionState.done) {
-              body = const Center(child: CircularProgressIndicator());
+              body = Center(child: BreatheIndicator(surface: AppColors.of(context).sheet));
             } else if (snap.data == null) {
               body = Text('This message is no longer stored.', style: t.bodyMedium);
             } else {

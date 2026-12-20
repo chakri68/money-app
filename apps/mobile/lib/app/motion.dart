@@ -31,6 +31,11 @@ abstract final class Motion {
   /// An optional success flourish; the longest a UI animation runs.
   static const celebration = Duration(milliseconds: 500);
 
+  /// One breath of the loader (`BreatheIndicator`, `lib/app/studio.dart`):
+  /// the studio mark's shapes apart and back. A loop, not a transition, so
+  /// longer than [celebration]; still under reduced motion ([of]).
+  static const breathe = Duration(milliseconds: 2400);
+
   /// Between related elements in a small group.
   static const stagger = Duration(milliseconds: 40);
 

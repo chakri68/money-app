@@ -51,6 +51,14 @@ Think of warm editorial layouts, a distinctive electric-green accent, modern typ
 
 The brand should remain currency-independent. INR is the initial locale, not the visual identity. Do not rely on a rupee or dollar symbol to make the app recognizable.
 
+### The studio's signature
+
+The app is made by **things in theory** (thingsintheory.com), and it says so, quietly. The app keeps its own identity: `money.`, Manrope and Geist, pear and forest. The studio's own fonts (Cormorant Garamond, Jost) and colours (slate, sage) are **not** brought in: a serif and a blue-slate would fight Manrope and pear, and slate is close to the banking blue this guide avoids. What carries over is the studio's mark, drawn in the app's own colours (`lib/app/studio.dart`):
+
+- **The mark**: two soft, tilted shapes with the overlap cut out. In the app the first shape is the text colour and the second is `markAccent`, a sage in the app's organic tones. It is decoration only, never text, so it has no contrast floor. The ink shape carries it.
+- **The breathing loader** (`BreatheIndicator`): the mark's shapes drift apart and back, one breath every 2.4 s (`Motion.breathe`). It is the loader for a sheet or page waiting on its data, replacing the generic circular spinner. It holds still, at rest, under reduced motion. Inline busy states in buttons and progress bars with a known fraction stay as they are: they report progress, not waiting.
+- **The footer** at the end of Settings: `money.`, then "made by [mark] things in theory", opening thingsintheory.com in the browser. It is the only web page the app opens, and its address is fixed in `Share.kt` (`openStudio`); nothing is sent.
+
 ## 3. App icon and monogram
 
 ### Preferred concept: The Monogram

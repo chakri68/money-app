@@ -20,6 +20,8 @@ import '../app/routes.dart';
 import '../app/security/app_lock.dart';
 import '../app/security/security_section.dart';
 import '../app/settings_frame.dart';
+import '../app/share.dart' show MemoryTextSharer;
+import '../app/studio.dart';
 import '../app/category_actions.dart' show CategoryActions;
 import '../features/budgets/budgets_page.dart' show BudgetsSettingsSection;
 import '../features/model_notes/model_notes_page.dart';
@@ -84,6 +86,8 @@ class SampleSettingsPage extends StatefulWidget {
 }
 
 class _SampleSettingsPageState extends State<SampleSettingsPage> {
+  /// The studio footer's link (the preview opens nothing).
+  final _studio = MemoryTextSharer();
   var _choice = 0;
   final _notifications = GlobalKey();
   final _security = GlobalKey();
@@ -174,6 +178,7 @@ class _SampleSettingsPageState extends State<SampleSettingsPage> {
             Text('9 confirmed formats', style: t.bodySmall),
           ],
         ),
+        StudioFooter(opener: _studio),
       ],
     );
   }

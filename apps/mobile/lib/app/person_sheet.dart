@@ -6,6 +6,7 @@ import 'people.dart';
 import 'shell.dart' show keepOnLink;
 import 'surfaces.dart';
 import 'theme.dart';
+import 'studio.dart';
 
 /// Opens the sheet of the person named [name] (foundation F7): rename them,
 /// change or clear their phone, remove a UPI id that is not theirs, or merge
@@ -218,9 +219,9 @@ class _PersonSheetState extends State<PersonSheet> {
           children: [
             SheetHeader(title: p?.name ?? widget.name, leading: PersonAvatar(p?.name ?? widget.name)),
             if (!_loaded)
-              const Padding(
-                padding: EdgeInsets.all(Space.xl),
-                child: Center(child: CircularProgressIndicator()),
+              Padding(
+                padding: const EdgeInsets.all(Space.xl),
+                child: Center(child: BreatheIndicator(surface: AppColors.of(context).sheet)),
               )
             else if (p == null)
               Padding(

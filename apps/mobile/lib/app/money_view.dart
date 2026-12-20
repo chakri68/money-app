@@ -5,6 +5,7 @@ import 'money_source.dart';
 import 'snapshot.dart';
 import 'surfaces.dart';
 import 'theme.dart';
+import 'studio.dart';
 
 /// A screen's title row: [title] (Manrope, [PageHeader.style]) and its
 /// actions (e.g. the Settings gear). The one page title: the tabs' and, as
@@ -96,11 +97,7 @@ class StateCard extends StatelessWidget {
       child: Column(
         children: [
           if (busy)
-            const SizedBox(
-              width: 56,
-              height: 56,
-              child: Padding(padding: EdgeInsets.all(14), child: CircularProgressIndicator(strokeWidth: 2.5)),
-            )
+            const SizedBox(width: 56, height: 56, child: Center(child: BreatheIndicator(size: 40)))
           else if (mark case final m?)
             m
           else

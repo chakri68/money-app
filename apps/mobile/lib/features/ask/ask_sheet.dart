@@ -12,6 +12,7 @@ import '../../app/surfaces.dart';
 import '../../app/theme.dart';
 import '../activity/txn_row.dart';
 import '../subscriptions/subscriptions_page.dart' show OpenPayment;
+import '../../app/studio.dart';
 
 /// The most payments an answer lists (the rest are counted).
 const askPaymentsShown = 30;
@@ -129,10 +130,10 @@ class _AskSheetState extends State<AskSheet> {
         onEdit: _edit,
         onOpen: (txn) => widget.openPayment(context, txn),
       ),
-      null => const SheetFrame(
+      null => SheetFrame(
         child: Padding(
-          padding: EdgeInsets.all(Space.xxl),
-          child: Center(child: CircularProgressIndicator()),
+          padding: const EdgeInsets.all(Space.xxl),
+          child: Center(child: BreatheIndicator(surface: AppColors.of(context).sheet)),
         ),
       ),
     },

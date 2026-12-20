@@ -611,6 +611,12 @@ Then:
 
 ## Later
 
+- **Studio signature, next pieces** (after the Settings footer and breathing loader):
+  Pebbles (the studio's three-stone graphic, accent stone in the middle, in the app's
+  colours) as empty-state illustrations; a footer on the money-pay page, "money. · by
+  things in theory"; optionally a line on first-run setup, "a things in theory app".
+  Keep the app's own fonts and colours (`docs/design/philosophy.md` §2).
+
 - **Budget on your share** (owner decision, with T13 auto-settle): budgets
   count full amounts like "Spent this month"; maybe show "₹X of this is owed
   to you" on the Budgets page (insights `Measure.ownShare`), or budget your

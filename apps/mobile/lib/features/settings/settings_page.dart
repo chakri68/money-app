@@ -14,6 +14,8 @@ import '../../app/security/app_lock.dart';
 import '../../app/security/security_section.dart';
 import '../../app/surfaces.dart';
 import '../../app/settings_frame.dart';
+import '../../app/share.dart' show PlatformTextSharer;
+import '../../app/studio.dart';
 import '../../app/theme.dart';
 import '../../capture/ai_jobs.dart';
 import '../../capture/ai_read.dart';
@@ -307,6 +309,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
               ),
           ]),
+        const StudioFooter(opener: PlatformTextSharer()),
       ],
     );
   }

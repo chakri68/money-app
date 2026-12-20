@@ -36,6 +36,10 @@ abstract final class Motion {
   /// [celebration]; still under reduced motion ([of]).
   static const orbit = Duration(milliseconds: 2400);
 
+  /// A tab switch: the screens and the tab bar's pill glide across
+  /// together, unhurried (iOS-like), with [glide].
+  static const tab = Duration(milliseconds: 600);
+
   /// Between related elements in a small group.
   static const stagger = Duration(milliseconds: 40);
 
@@ -51,6 +55,10 @@ abstract final class Motion {
 
   /// Moves within the same layout.
   static const Curve move = Curves.easeInOutCubic;
+
+  /// Gliding across: eases off the mark and a long way into place, the
+  /// travel spread evenly enough to follow.
+  static const Curve glide = Cubic(0.4, 0, 0.2, 1);
 
   /// [d], or [instant] when the system asks for less motion
   /// (`MediaQuery.disableAnimations`, e.g. "Remove animations" on Android).

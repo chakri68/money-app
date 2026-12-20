@@ -10,6 +10,7 @@ import 'prefs.dart';
 import 'routes.dart';
 import 'security/privacy.dart';
 import 'surfaces.dart';
+import 'theme.dart';
 
 /// Builds the four tab pages; [go] switches tab (e.g. Overview → Review).
 typedef ShellPages = List<Widget> Function(void Function(int tab) go);
@@ -81,18 +82,79 @@ class _AppShellState extends State<AppShell> with SingleTickerProviderStateMixin
   };
   late final List<Widget> _pages = widget.pages(_select);
 
-  /// The tab content fades in on a switch ([Motion.standard]; none with
-  /// reduced motion). Each tab keeps its state (IndexedStack).
-  late final _fade = AnimationController(vsync: this, value: 1);
-  late final _fadeIn = CurvedAnimation(parent: _fade, curve: Motion.enter);
+  /// A tab switch is a layered push, as on iOS: the new screen slides in
+  /// over the old from the side of the tab picked, with a soft shadow on
+  /// its leading edge, while the old one drifts back a third of the way
+  /// and dims beneath it ([Motion.tab], [Motion.glide]; none with reduced
+  /// motion). Each
+  /// tab keeps its state: all stay built, offstage when not showing.
+  late final _slide = AnimationController(vsync: this, value: 1, duration: Motion.tab);
+  late int _previous = _index;
 
   void _select(int i) {
     if (i == _index) return;
-    setState(() => _index = i);
+    setState(() {
+      _previous = _index;
+      _index = i;
+    });
     PerfLog.instance.tab = _tabs[i].$3;
-    _fade
-      ..duration = Motion.of(context, Motion.standard)
-      ..forward(from: 0);
+    _slide
+      ..duration = Motion.of(context, Motion.tab)
+      ..value = 0;
+    // The first frame of a switch can be slow (a page drawn for the first
+    // time in a while): draw it at the start, then start the clock, so the
+    // glide never skips ahead.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _slide.value == 0) _slide.forward();
+    });
+  }
+
+  /// Page [i] in the slide: offstage unless showing or leaving.
+  Widget _page(int i, Widget page) {
+    final leaving = i == _previous && i != _index;
+    return Offstage(
+      offstage: i != _index && !(leaving && _slide.value < 1),
+      child: TickerMode(
+        enabled: i == _index,
+        child: AnimatedBuilder(
+          animation: _slide,
+          builder: (context, child) {
+            if (_slide.value >= 1) return child!;
+            final dir = _index > _previous ? 1.0 : -1.0;
+            final width = MediaQuery.sizeOf(context).width;
+            final p = Motion.glide.transform(_slide.value);
+            final c = AppColors.of(context);
+            if (leaving) {
+              // Beneath: back a third of the way, dimming.
+              return IgnorePointer(
+                child: Transform.translate(
+                  offset: Offset(-dir * width * 0.3 * p, 0),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      child!,
+                      ColoredBox(color: c.scrim.withValues(alpha: c.scrim.a * 0.35 * p)),
+                    ],
+                  ),
+                ),
+              );
+            }
+            // On top: the whole width, on its own solid page, edge shadowed.
+            return Transform.translate(
+              offset: Offset(dir * width * (1 - p), 0),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: c.background,
+                  boxShadow: [BoxShadow(color: c.shadow.withValues(alpha: c.shadow.a * (1 - p)), blurRadius: 24)],
+                ),
+                child: child,
+              ),
+            );
+          },
+          child: page,
+        ),
+      ),
+    );
   }
 
   /// How far each tab's list is scrolled (the top bar frosts past its top).
@@ -121,8 +183,7 @@ class _AppShellState extends State<AppShell> with SingleTickerProviderStateMixin
   void dispose() {
     _links?.cancel();
     _privacy.dispose();
-    _fadeIn.dispose();
-    _fade.dispose();
+    _slide.dispose();
     super.dispose();
   }
 
@@ -165,14 +226,17 @@ class _AppShellState extends State<AppShell> with SingleTickerProviderStateMixin
           children: [
             NotificationListener<ScrollNotification>(
               onNotification: _onScroll,
-              // IndexedStack keeps each tab's state and scroll position; a
-              // hidden tab's animations stop (it no longer mutes them).
-              child: FadeTransition(
-                opacity: _fadeIn,
-                child: IndexedStack(
-                  index: _index,
+              // Every tab stays built (its state and scroll position kept);
+              // a hidden tab's animations stop. The leaving one is drawn
+              // under the arriving one while they slide.
+              child: AnimatedBuilder(
+                animation: _slide,
+                builder: (context, _) => Stack(
+                  fit: StackFit.expand,
                   children: [
-                    for (final (i, page) in _pages.indexed) TickerMode(enabled: i == _index, child: page),
+                    for (final (i, page) in _pages.indexed)
+                      if (i != _index) KeyedSubtree(key: ValueKey(i), child: _page(i, page)),
+                    KeyedSubtree(key: ValueKey(_index), child: _page(_index, _pages[_index])),
                   ],
                 ),
               ),

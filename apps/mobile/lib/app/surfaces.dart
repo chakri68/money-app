@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
 import 'package:material_ui/material_ui.dart';
@@ -230,17 +231,55 @@ double? pageScrollOffset(ScrollNotification n) {
   return n.metrics.pixels;
 }
 
-/// Floating frosted bottom navigation.
-class FrostedNavBar extends StatelessWidget {
+/// Floating frosted bottom navigation. The selected tab's pill glides
+/// over to a newly picked tab with the screens ([Motion.tab],
+/// [Motion.glide]), stretching a little on the way; instant under reduced
+/// motion.
+class FrostedNavBar extends StatefulWidget {
   const FrostedNavBar({super.key, required this.index, required this.onSelect, required this.items});
   final int index;
   final ValueChanged<int> onSelect;
   final List<(IconData, IconData, String)> items;
 
   @override
+  State<FrostedNavBar> createState() => _FrostedNavBarState();
+}
+
+class _FrostedNavBarState extends State<FrostedNavBar> with SingleTickerProviderStateMixin {
+  late final _slide = AnimationController(vsync: this, value: 1, duration: Motion.tab);
+  late double _from = widget.index.toDouble();
+
+  @override
+  void didUpdateWidget(FrostedNavBar old) {
+    super.didUpdateWidget(old);
+    if (old.index == widget.index) return;
+    // From wherever the pill is now, on its way to the old tab (it may be
+    // mid-slide).
+    _from = _from + (old.index - _from) * Motion.glide.transform(_slide.value);
+    _slide
+      ..duration = Motion.of(context, Motion.tab)
+      ..value = 0;
+    // With the screens (AppShell): the clock starts after the first frame.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _slide.value == 0) _slide.forward();
+    });
+  }
+
+  @override
+  void dispose() {
+    _slide.dispose();
+    super.dispose();
+  }
+
+  /// The pill's position, in tabs.
+  double get _at => _from + (widget.index - _from) * Motion.glide.transform(_slide.value);
+
+  @override
   Widget build(BuildContext context) {
     final c = AppColors.of(context);
     final t = Theme.of(context).textTheme;
+    final index = widget.index;
+    final items = widget.items;
     // The side margin past any side system bar (landscape).
     final insets = MediaQuery.paddingOf(context);
     return SafeArea(
@@ -260,54 +299,89 @@ class FrostedNavBar extends StatelessWidget {
             borderRadius: BorderRadius.circular(Radii.pill),
             child: Padding(
               padding: const EdgeInsets.all(6),
-              child: Row(
-                children: [
-                  for (final (i, (icon, selected, label)) in items.indexed)
-                    Expanded(
-                      child: Semantics(
-                        button: true,
-                        selected: i == index,
-                        label: label,
-                        child: InkWell(
-                          customBorder: const StadiumBorder(),
-                          onTap: () => onSelect(i),
-                          child: AnimatedContainer(
-                            duration: Motion.of(context, Motion.fast),
-                            curve: Motion.enter,
-                            padding: const EdgeInsets.symmetric(vertical: 7),
-                            decoration: ShapeDecoration(
-                              shape: const StadiumBorder(),
-                              color: i == index ? c.accentSoft : Colors.transparent,
-                            ),
-                            child: ExcludeSemantics(
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    i == index ? selected : icon,
-                                    size: 22,
-                                    color: i == index ? c.onAccentSoft : c.muted,
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  final slot = box.maxWidth / items.length;
+                  return Stack(
+                    children: [
+                      // The pill, under the row.
+                      Positioned.fill(
+                        child: AnimatedBuilder(
+                          animation: _slide,
+                          builder: (context, _) {
+                            // Stretches in its direction of travel, most at
+                            // mid-way, and gathers back as it lands.
+                            final travel = (widget.index - _from).abs();
+                            final stretch = travel == 0
+                                ? 0.0
+                                : 0.25 * slot * math.sin(math.pi * Motion.move.transform(_slide.value.clamp(0.0, 1.0)));
+                            final left = _at * slot - (widget.index > _from ? 0 : stretch);
+                            return Stack(
+                              children: [
+                                Positioned(
+                                  left: left,
+                                  top: 0,
+                                  bottom: 0,
+                                  width: slot + stretch,
+                                  child: DecoratedBox(
+                                    decoration: ShapeDecoration(shape: const StadiumBorder(), color: c.accentSoft),
                                   ),
-                                  const SizedBox(height: 2),
-                                  // One line at any text size: shrinks rather than wraps.
-                                  FittedBox(
-                                    fit: BoxFit.scaleDown,
-                                    child: Text(
-                                      label,
-                                      style: t.labelSmall?.copyWith(
-                                        color: i == index ? c.onAccentSoft : c.muted,
-                                        fontWeight: i == index ? FontWeight.w700 : FontWeight.w500,
+                                ),
+                              ],
+                            );
+                          },
+                        ),
+                      ),
+                      Row(
+                        children: [
+                          for (final (i, (icon, selected, label)) in items.indexed)
+                            Expanded(
+                              child: Semantics(
+                                button: true,
+                                selected: i == index,
+                                label: label,
+                                child: InkWell(
+                                  customBorder: const StadiumBorder(),
+                                  // The pill is the feedback: no ripple under it.
+                                  splashFactory: NoSplash.splashFactory,
+                                  highlightColor: Colors.transparent,
+                                  onTap: () => widget.onSelect(i),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(vertical: 7),
+                                    child: ExcludeSemantics(
+                                      child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            i == index ? selected : icon,
+                                            size: 22,
+                                            color: i == index ? c.onAccentSoft : c.muted,
+                                          ),
+                                          const SizedBox(height: 2),
+                                          // One line at any text size: shrinks rather than wraps.
+                                          FittedBox(
+                                            fit: BoxFit.scaleDown,
+                                            child: AnimatedDefaultTextStyle(
+                                              duration: Motion.of(context, Motion.fast),
+                                              style: t.labelSmall!.copyWith(
+                                                color: i == index ? c.onAccentSoft : c.muted,
+                                                fontWeight: i == index ? FontWeight.w700 : FontWeight.w500,
+                                              ),
+                                              child: Text(label),
+                                            ),
+                                          ),
+                                        ],
                                       ),
                                     ),
                                   ),
-                                ],
+                                ),
                               ),
                             ),
-                          ),
-                        ),
+                        ],
                       ),
-                    ),
-                ],
+                    ],
+                  );
+                },
               ),
             ),
           ),

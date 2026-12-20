@@ -19,6 +19,7 @@ import 'routes.dart';
 import 'security/lock_screen.dart';
 import 'setup_actions.dart';
 import 'shell.dart';
+import 'share.dart' show PlatformTextSharer;
 
 /// The device app: the four tabs on the ledger, and Settings from the
 /// Overview gear. Device entry point only (imported by lib/main.dart): this
@@ -176,6 +177,7 @@ class _DeviceShellState extends State<DeviceShell> {
             onBill: (bill) => _opener(context, bill.route),
             onAsk: () => _opener(context, const AskRoute()),
             reminders: _session.source.reminders,
+            studio: const PlatformTextSharer(),
           ),
         ),
       ),

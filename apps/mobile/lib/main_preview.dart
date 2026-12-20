@@ -66,6 +66,7 @@ import 'preview/sample_security.dart';
 import 'preview/sample_settings.dart';
 import 'preview/sample_setup.dart';
 import 'preview/sample_source.dart';
+import 'app/share.dart' show MemoryTextSharer;
 
 /// UI preview with made-up data, for working on screens without a phone:
 ///   flutter run -d chrome -t lib/main_preview.dart
@@ -108,6 +109,8 @@ ActivityFilters _sampleFilters(String? open) => switch (open) {
 const _phoneWidth = 412.0;
 
 class _PreviewAppState extends State<PreviewApp> {
+  /// The studio sign-off's link (the preview opens nothing).
+  final _studio = MemoryTextSharer();
   // ?theme=light and ?tab=1 open the preview in that state (screenshots).
   late final _mode = ValueNotifier(Uri.base.queryParameters['theme'] == 'light' ? ThemeMode.light : ThemeMode.dark)
     ..addListener(() => setState(() {}));
@@ -764,6 +767,7 @@ class _PreviewAppState extends State<PreviewApp> {
                       onBill: (bill) => _opener(context, bill.route),
                       onAsk: () => _opener(context, const AskRoute()),
                       reminders: _source.reminders,
+                      studio: _studio,
                     ),
                   ),
                 ),

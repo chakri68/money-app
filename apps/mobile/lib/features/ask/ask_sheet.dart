@@ -133,7 +133,7 @@ class _AskSheetState extends State<AskSheet> {
       null => SheetFrame(
         child: Padding(
           padding: const EdgeInsets.all(Space.xxl),
-          child: Center(child: BreatheIndicator(surface: AppColors.of(context).sheet)),
+          child: Center(child: StudioLoader(surface: AppColors.of(context).sheet)),
         ),
       ),
     },

@@ -29,6 +29,8 @@ import '../activity/txn_row.dart';
 import '../budgets/budget_widgets.dart';
 import '../activity/txn_sheet.dart';
 import '../entry/entry_sheet.dart';
+import '../../app/share.dart' show StudioSiteOpener;
+import '../../app/studio.dart';
 
 const _months = [
   'January', 'February', 'March', 'April', 'May', 'June',
@@ -66,6 +68,7 @@ class OverviewPage extends StatelessWidget {
     this.onSubscriptions,
     this.onBill,
     this.onAsk,
+    this.studio,
     this.reminders,
   });
   final MoneySnapshot data;
@@ -117,6 +120,10 @@ class OverviewPage extends StatelessWidget {
 
   /// Opens Ask (`money://ask`, T18): the Ask card. Null: no card.
   final VoidCallback? onAsk;
+
+  /// Opens the studio's site from the sign-off at the end; null: the
+  /// sign-off is not a link (tests).
+  final StudioSiteOpener? studio;
 
   void _add(BuildContext context) => showEntrySheet(
     context,
@@ -202,145 +209,149 @@ class OverviewPage extends StatelessWidget {
     // Renewals by their expected date (insights' recurrences, as saved),
     // then the reminders the ledger noticed.
     final upcoming = upcomingOf(data);
-    return ListView(
-      padding: pagePadding(context),
-      children: [
-        header,
-        const SizedBox(height: Space.xxl),
-        _SpendSummary(data: data),
-        // The overall budget as the pear card; none set: no card (never a
-        // fake one), only the way to set one.
-        if (total case final b?) ...[
+    // Pull on past the sign-off at the end: the studio's finale.
+    return StudioFinale(
+      child: ListView(
+        padding: pagePadding(context),
+        children: [
+          header,
           const SizedBox(height: Space.xxl),
-          BudgetHeroCard(b, onTap: onBudget),
-        ] else if (onBudget != null) ...[
-          const SizedBox(height: Space.md),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              key: const ValueKey('overview-set-budget'),
-              style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
-              onPressed: onBudget,
-              icon: const Icon(Icons.flag_outlined, size: 18),
-              label: const Text('Set a budget'),
+          _SpendSummary(data: data),
+          // The overall budget as the pear card; none set: no card (never a
+          // fake one), only the way to set one.
+          if (total case final b?) ...[
+            const SizedBox(height: Space.xxl),
+            BudgetHeroCard(b, onTap: onBudget),
+          ] else if (onBudget != null) ...[
+            const SizedBox(height: Space.md),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                key: const ValueKey('overview-set-budget'),
+                style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                onPressed: onBudget,
+                icon: const Icon(Icons.flag_outlined, size: 18),
+                label: const Text('Set a budget'),
+              ),
             ),
-          ),
-        ],
-        if (onAsk != null) ...[
-          const SizedBox(height: Space.xxl),
-          AskCard(onTap: onAsk!),
-        ],
-        // Nothing to look at: no card ("all caught up" is not news here).
-        if (toLookAt > 0) ...[
-          SizedBox(height: onAsk != null ? Space.md : Space.xxl),
-          _ReviewNudge(count: toLookAt, onTap: onReview),
-        ],
-        SectionHeading(
-          'Recent',
-          action: TextButton(key: const ValueKey('overview-see-all'), onPressed: onSeeAll, child: const Text('See all')),
-        ),
-        if (data.txns.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: Space.md),
-            child: Text('No payments yet.', style: t.bodyMedium?.copyWith(color: c.muted)),
-          )
-        else
-          for (final tx in data.txns.take(5)) _txnRow(context, tx),
-        if (categoryBudgets.isNotEmpty) ...[
+          ],
+          if (onAsk != null) ...[
+            const SizedBox(height: Space.xxl),
+            AskCard(onTap: onAsk!),
+          ],
+          // Nothing to look at: no card ("all caught up" is not news here).
+          if (toLookAt > 0) ...[
+            SizedBox(height: onAsk != null ? Space.md : Space.xxl),
+            _ReviewNudge(count: toLookAt, onTap: onReview),
+          ],
           SectionHeading(
-            'Budgets',
-            action: onBudget == null ? null : TextButton(onPressed: onBudget, child: const Text('Edit')),
+            'Recent',
+            action: TextButton(key: const ValueKey('overview-see-all'), onPressed: onSeeAll, child: const Text('See all')),
           ),
-          Surface(
-            padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.xs),
-            child: RowGroup(
-              indent: 44,
-              children: [
-                for (final l in categoryBudgets)
-                  CategoryBudgetRow(
-                    l,
-                    key: ValueKey('overview-budget-${l.budget.id}'),
-                    badge: CategoryBadge(categoryOfBudget(l.budget)!, size: 32),
-                    onTap: onBudget,
-                  ),
-              ],
+          if (data.txns.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: Space.xs, vertical: Space.md),
+              child: Text('No payments yet.', style: t.bodyMedium?.copyWith(color: c.muted)),
+            )
+          else
+            for (final tx in data.txns.take(5)) _txnRow(context, tx),
+          if (categoryBudgets.isNotEmpty) ...[
+            SectionHeading(
+              'Budgets',
+              action: onBudget == null ? null : TextButton(onPressed: onBudget, child: const Text('Edit')),
             ),
-          ),
-        ],
-        if (data.monthByCategory.all.totalMinor > 0) ...[
-          const SectionHeading('By category'),
-          _CategoryBreakdown(data: data),
-        ],
-        const SectionHeading('This month'),
-        Row(children: [
-          Expanded(
-            child: _StatTile(
-              icon: Icons.south_west,
-              label: 'Income',
-              minor: data.incomeMinor,
-              color: c.positive,
-              credit: true,
-            ),
-          ),
-          const SizedBox(width: Space.md),
-          Expanded(child: _NetTile(netMinor: data.figures.leftShownMinor)),
-        ]),
-        SectionHeading(
-          'Upcoming',
-          action: onSubscriptions == null
-              ? null
-              : TextButton(
-                  key: const ValueKey('upcoming-see-all'),
-                  onPressed: onSubscriptions,
-                  child: const Text('See all'),
-                ),
-        ),
-        if (upcoming.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: Space.xs),
-            child: Text('Nothing coming up that we know of.', style: t.bodyMedium?.copyWith(color: c.muted)),
-          )
-        else
-          // Sized from the tiles' content (any font scale); tiles in a row
-          // share the tallest one's height.
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            clipBehavior: Clip.none,
-            child: IntrinsicHeight(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+            Surface(
+              padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.xs),
+              child: RowGroup(
+                indent: 44,
                 children: [
-                  for (final (i, u) in upcoming.indexed) ...[
-                    if (i > 0) const SizedBox(width: Space.md),
-                    _UpcomingTile(
-                      u,
-                      now: data.asOf,
-                      onTap: switch (u.bill) {
-                        final bill? => onBill == null ? null : () => onBill!(bill),
-                        null => u.due == null ? null : onSubscriptions,
-                      },
+                  for (final l in categoryBudgets)
+                    CategoryBudgetRow(
+                      l,
+                      key: ValueKey('overview-budget-${l.budget.id}'),
+                      badge: CategoryBadge(categoryOfBudget(l.budget)!, size: 32),
+                      onTap: onBudget,
                     ),
-                  ],
                 ],
               ),
             ),
-          ),
-        const SectionHeading('People and coverage'),
-        // Coverage needs a statement: no card until there is one.
-        if (coverage == null)
-          _PeopleCard(people: data.people, onTap: onSplits)
-        else
-          IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(child: _CoverageCard(coverage: coverage)),
-                const SizedBox(width: Space.md),
-                Expanded(child: _PeopleCard(people: data.people, onTap: onSplits)),
-              ],
+          ],
+          if (data.monthByCategory.all.totalMinor > 0) ...[
+            const SectionHeading('By category'),
+            _CategoryBreakdown(data: data),
+          ],
+          const SectionHeading('This month'),
+          Row(children: [
+            Expanded(
+              child: _StatTile(
+                icon: Icons.south_west,
+                label: 'Income',
+                minor: data.incomeMinor,
+                color: c.positive,
+                credit: true,
+              ),
             ),
+            const SizedBox(width: Space.md),
+            Expanded(child: _NetTile(netMinor: data.figures.leftShownMinor)),
+          ]),
+          SectionHeading(
+            'Upcoming',
+            action: onSubscriptions == null
+                ? null
+                : TextButton(
+                    key: const ValueKey('upcoming-see-all'),
+                    onPressed: onSubscriptions,
+                    child: const Text('See all'),
+                  ),
           ),
-      ],
+          if (upcoming.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: Space.xs),
+              child: Text('Nothing coming up that we know of.', style: t.bodyMedium?.copyWith(color: c.muted)),
+            )
+          else
+            // Sized from the tiles' content (any font scale); tiles in a row
+            // share the tallest one's height.
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              clipBehavior: Clip.none,
+              child: IntrinsicHeight(
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final (i, u) in upcoming.indexed) ...[
+                      if (i > 0) const SizedBox(width: Space.md),
+                      _UpcomingTile(
+                        u,
+                        now: data.asOf,
+                        onTap: switch (u.bill) {
+                          final bill? => onBill == null ? null : () => onBill!(bill),
+                          null => u.due == null ? null : onSubscriptions,
+                        },
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          const SectionHeading('People and coverage'),
+          // Coverage needs a statement: no card until there is one.
+          if (coverage == null)
+            _PeopleCard(people: data.people, onTap: onSplits)
+          else
+            IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(child: _CoverageCard(coverage: coverage)),
+                  const SizedBox(width: Space.md),
+                  Expanded(child: _PeopleCard(people: data.people, onTap: onSplits)),
+                ],
+              ),
+            ),
+          StudioSignOff(opener: studio),
+        ],
+      ),
     );
   }
 }

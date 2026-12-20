@@ -17,7 +17,7 @@ import 'package:money_storage/money_storage.dart';
 
 import 'ledger_snapshot_test.dart' show message, now, reading;
 import 'review_settle_test.dart' show reviewLedger;
-import 'package:money_app/app/studio.dart' show BreatheIndicator;
+import 'package:money_app/app/studio.dart' show StudioLoader;
 
 /// The native side of a capture build with nothing pending and no jobs.
 class _Api extends CaptureApi {
@@ -64,7 +64,7 @@ Future<void> settleLoads(WidgetTester t, {Finder? until, int max = 250}) async {
     await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
     await t.pump();
     final busy = find.byType(CircularProgressIndicator).evaluate().isNotEmpty ||
-        find.byType(BreatheIndicator).evaluate().isNotEmpty;
+        find.byType(StudioLoader).evaluate().isNotEmpty;
     if (i >= 3 && !busy && (until == null || until.evaluate().isNotEmpty)) break;
   }
   await t.pumpAndSettle();

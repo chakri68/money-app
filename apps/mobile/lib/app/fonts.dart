@@ -16,4 +16,5 @@ void registerFontLicences() {
 const fontLicenceAssets = [
   ('Manrope', 'assets/fonts/manrope/OFL.txt'),
   ('Geist', 'assets/fonts/geist/OFL.txt'),
+  ('Cormorant Garamond', 'assets/fonts/cormorant/OFL.txt'),
 ];

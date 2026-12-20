@@ -307,7 +307,7 @@ class _Waiting extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = AppColors.of(context);
-    return Center(child: BreatheIndicator(ink: c.onScrim, surface: c.scrim));
+    return Center(child: StudioLoader(ink: c.onScrim, surface: c.scrim));
   }
 }
 

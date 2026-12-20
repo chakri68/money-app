@@ -932,7 +932,7 @@ class _TxnSheetState extends State<TxnSheet> {
                 if (detail == null) {
                   return Padding(
                     padding: const EdgeInsets.all(Space.md),
-                    child: Center(child: BreatheIndicator(surface: AppColors.of(context).sheet)),
+                    child: Center(child: StudioLoader(surface: AppColors.of(context).sheet)),
                   );
                 }
                 final statements = activeStatements;
@@ -1092,7 +1092,7 @@ class _MessageSheetState extends State<_MessageSheet> {
                 ],
               );
             } else if (snap.connectionState != ConnectionState.done) {
-              body = Center(child: BreatheIndicator(surface: AppColors.of(context).sheet));
+              body = Center(child: StudioLoader(surface: AppColors.of(context).sheet));
             } else if (snap.data == null) {
               body = Text('This message is no longer stored.', style: t.bodyMedium);
             } else {

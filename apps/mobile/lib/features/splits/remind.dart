@@ -232,7 +232,7 @@ class _RemindSheetState extends State<RemindSheet> {
             if (!_loaded)
               Padding(
                 padding: const EdgeInsets.all(Space.xl),
-                child: Center(child: BreatheIndicator(surface: AppColors.of(context).sheet)),
+                child: Center(child: StudioLoader(surface: AppColors.of(context).sheet)),
               )
             else if (_editing) ...[
               const SizedBox(height: Space.lg),
@@ -480,7 +480,7 @@ class _GroupRemindSheetState extends State<GroupRemindSheet> {
             if (!_loaded)
               Padding(
                 padding: const EdgeInsets.all(Space.xl),
-                child: Center(child: BreatheIndicator(surface: AppColors.of(context).sheet)),
+                child: Center(child: StudioLoader(surface: AppColors.of(context).sheet)),
               )
             else if (_editing) ...[
               const SizedBox(height: Space.lg),

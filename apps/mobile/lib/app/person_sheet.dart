@@ -221,7 +221,7 @@ class _PersonSheetState extends State<PersonSheet> {
             if (!_loaded)
               Padding(
                 padding: const EdgeInsets.all(Space.xl),
-                child: Center(child: BreatheIndicator(surface: AppColors.of(context).sheet)),
+                child: Center(child: StudioLoader(surface: AppColors.of(context).sheet)),
               )
             else if (p == null)
               Padding(

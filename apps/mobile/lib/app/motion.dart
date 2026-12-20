@@ -31,10 +31,10 @@ abstract final class Motion {
   /// An optional success flourish; the longest a UI animation runs.
   static const celebration = Duration(milliseconds: 500);
 
-  /// One breath of the loader (`BreatheIndicator`, `lib/app/studio.dart`):
-  /// the studio mark's shapes apart and back. A loop, not a transition, so
-  /// longer than [celebration]; still under reduced motion ([of]).
-  static const breathe = Duration(milliseconds: 2400);
+  /// One turn of the loader (`StudioLoader`, `lib/app/studio.dart`): the
+  /// studio's mark in orbit. A loop, not a transition, so longer than
+  /// [celebration]; still under reduced motion ([of]).
+  static const orbit = Duration(milliseconds: 2400);
 
   /// Between related elements in a small group.
   static const stagger = Duration(milliseconds: 40);
@@ -44,6 +44,10 @@ abstract final class Motion {
 
   /// Exits: accelerate away.
   static const Curve exit = Cubic(0.3, 0, 0.8, 0.15);
+
+  /// A playful turn that springs past its end and settles (the studio
+  /// mark's quarter turn, `lib/app/studio.dart`).
+  static const Curve spring = Cubic(0.3, 1.5, 0.5, 1);
 
   /// Moves within the same layout.
   static const Curve move = Curves.easeInOutCubic;

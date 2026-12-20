@@ -523,6 +523,10 @@ abstract final class AppFonts {
 
   /// Body text, labels, lists, forms.
   static const body = 'Geist';
+
+  /// The studio's wordmark only ("things in theory", `lib/app/studio.dart`),
+  /// 600 upright and italic. Never app text.
+  static const studio = 'Cormorant Garamond';
 }
 
 /// The type scale (guide §5): Manrope for display / headline / title, Geist

@@ -97,7 +97,7 @@ class StateCard extends StatelessWidget {
       child: Column(
         children: [
           if (busy)
-            const SizedBox(width: 56, height: 56, child: Center(child: BreatheIndicator(size: 40)))
+            const SizedBox(width: 56, height: 56, child: Center(child: StudioLoader(size: 40)))
           else if (mark case final m?)
             m
           else

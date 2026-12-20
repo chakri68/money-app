@@ -641,6 +641,7 @@ Then:
 ## Done
 
 - Studio signature: Settings footer linking to thingsintheory.com, the breathing loader (`3568b44`)
+- Studio signature in its own face, Overview colophon and pull-past-the-end finale, orbit loader (`7887285`)
 
 Branch `model-json`:
 - A bad model answer no longer withdraws a counted payment; tolerant model

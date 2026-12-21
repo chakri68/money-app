@@ -122,3 +122,12 @@ Push a tag like `v1.2.0` and [`release-apk.yml`](.github/workflows/release-apk.y
 ## License
 
 [GPL-3.0](LICENSE). Use it, change it, share it; if you ship a modified version, share its source too. Copyright (C) 2026 chakri68.
+
+<p align="center">
+  <a href="https://thingsintheory.com">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="./assets/readme/studio-dark.svg">
+      <img src="./assets/readme/studio-light.svg" width="220" alt="Made with care by things in theory">
+    </picture>
+  </a>
+</p>

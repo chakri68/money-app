@@ -6,6 +6,12 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
 
 ## Next
 
+- **Google Play (capture app, India): local prep done** (`docs/play.md`):
+  the AAB in the release workflow, a 64-bit-only capture app, the shared SMS disclosure
+  (first run and Settings), the privacy page at thingsintheory.com/money/privacy/ (site
+  repo). Owner, in Play Console: create the app, upload the signing key
+  (PEPK), fill in the forms, record the demo video, start the closed test (14–15 testers,
+  14 days), submit the SMS declaration.
 - **T19 receipt photos: done and reviewed** (`858c458`, fix waves `160426f`, `12445d5`):
   encrypted blob store F8, schema v10, add/view/share/remove, backup with receipts. Phone
   checks: camera, photo picker (GPS stripped), a PDF, two PDFs on one payment (swipe both

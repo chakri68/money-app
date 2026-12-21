@@ -6,6 +6,7 @@ import '../../app/controls.dart';
 import '../../app/setup_actions.dart';
 import '../../app/surfaces.dart';
 import '../../app/theme.dart';
+import 'sms_disclosure.dart';
 
 /// First-run setup for a new install: SMS permission → Track from → import
 /// → local model → done. Every step can be skipped (the app works with no
@@ -329,9 +330,9 @@ class _FirstRunPageState extends State<FirstRunPage> {
       'Read your bank messages',
       [
         // What is read, and that it stays here.
-        const _Fact(Icons.sms_outlined, 'Money records your payments from the SMS your banks, cards and wallets send.'),
+        const _Fact(Icons.sms_outlined, '$smsDisclosureWhat $smsDisclosureSkipped'),
         const SizedBox(height: Space.md),
-        const _Fact(Icons.phone_android, 'It reads them on this phone only. Nothing is uploaded.'),
+        const _Fact(Icons.phone_android, smsDisclosureWhere),
         const SizedBox(height: Space.lg),
         if (_restored) ...[
           _Status(Icons.settings_backup_restore, 'Restored from your backup. Now let Money read new messages.'),

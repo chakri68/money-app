@@ -26,6 +26,7 @@ import '../../capture/off_ui.dart';
 import '../../capture/process_queue.dart';
 import '../../capture/session.dart';
 import '../../capture/setup.dart' show requestSmsAndNotifications;
+import '../setup/sms_disclosure.dart';
 import '../../capture/track_from.dart';
 import '../budgets/budgets_page.dart' show BudgetsSettingsSection;
 import '../statements/statements_page.dart' show StatementsSettingsSection;
@@ -207,6 +208,11 @@ class _SettingsPageState extends State<SettingsPage> {
               style: t.bodySmall,
             ),
             if (_ledgerLine != null) Text(_ledgerLine!, style: t.bodySmall),
+            // Said before Android's prompt, here as on first run (Play's disclosure rule).
+            if (!s.smsGranted) ...[
+              const SizedBox(height: 12),
+              Text('$smsDisclosureWhat $smsDisclosureSkipped $smsDisclosureWhere', style: t.bodyMedium),
+            ],
             const SizedBox(height: 12),
             Wrap(spacing: 8, runSpacing: 8, children: [
               // Notifications have their own section (asked in context there).

@@ -47,12 +47,21 @@ android {
     // capture: adds SMS (and later notification-listener) capture. See spec §2.
     flavorDimensions += "distribution"
     productFlavors {
+        // Each flavor lists its CPUs (gradle.properties turns off Flutter's
+        // own list, which Android merged with a flavor's and so kept 32-bit).
         create("core") {
             dimension = "distribution"
             applicationIdSuffix = ".core"
+            // Flutter's own list, as before.
+            ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a", "x86_64") }
         }
         create("capture") {
             dimension = "distribution"
+            // 64-bit only: LiteRT-LM (the on-device model) has no 32-bit
+            // build. Without this the APK and Play bundle carried other
+            // libraries' 32-bit ARM copies, and Play would offer the app to
+            // 32-bit phones it can't run on. x86_64: emulators.
+            ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         }
     }
 

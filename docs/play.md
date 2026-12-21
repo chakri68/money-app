@@ -1,0 +1,125 @@
+# Google Play: the capture app
+
+The capture app (`app.money.money_app`) goes on Play, **in India only**. The core
+app stays on GitHub. If Play refuses SMS access, both stay on GitHub only.
+Decided 2026-12-21. Policy as read that day:
+[SMS and Call Log permissions](https://support.google.com/googleplay/android-developer/answer/10208820),
+[the declaration form](https://support.google.com/googleplay/android-developer/answer/9214102).
+
+Nothing below is done in Play Console by an agent: the owner clicks each step.
+
+## The policy, in short
+
+- Reading SMS is allowed only for listed uses. Ours is **"SMS-based money
+  management"** ("apps that track and manage budget"), which allows READ_SMS and
+  RECEIVE_SMS. We don't use SEND_SMS.
+- The store description must say plainly that the app reads SMS.
+- The app has to show its own disclosure before Android's prompt (first run and
+  Settings, `lib/features/setup/sms_disclosure.dart`).
+- Budgeting apps may not export or share non-financial SMS. We keep nothing
+  that isn't from a business sender with an amount (`SmsFilter.kt`), and the
+  release app has no INTERNET permission.
+- Google reviews every release that declares these permissions. A review can
+  take several weeks.
+
+## Builds
+
+- The release workflow (`.github/workflows/release-apk.yml`) also builds the
+  capture app's AAB, with the same version code (the run number) as the GitHub
+  APKs. It's kept as the run's `play-bundle-<tag>` artifact. Download it there
+  and upload it to Play.
+- The capture app is 64-bit only (arm64-v8a, x86_64): LiteRT-LM has no 32-bit
+  build. Each flavour lists its own CPUs (`app/build.gradle.kts`;
+  `disable-abi-filtering` in `gradle.properties`).
+- targetSdk comes from Flutter (36 in Flutter 3.50.1). That's Play's minimum
+  for new apps and updates from 31 August 2026.
+
+## Signing: the GitHub key stays the app's key
+
+Installed GitHub copies update from Play with their data, because Play signs
+with the same key (SHA-256 `7C:38:…:FD:0D`, verified for developer verification
+2026-12-21).
+
+1. Create the app in Play Console. Under **Test and release → App integrity →
+   App signing**, choose **Use a different key → Export and upload a key from
+   Java keystore**.
+2. Download Google's `pepk.jar` and the encryption public key from that page.
+   Run, on your machine (it asks for the passwords; never paste them anywhere):
+   `java -jar pepk.jar --keystore=$HOME/.money-release/money-release.jks --alias=money --output=money-signing-key.zip --include-cert --rsa-aes-encryption --encryption-key-path=encryption_public_key.pem`
+3. Upload `money-signing-key.zip`, then delete it.
+4. Upload key: the simplest choice is the same key, so the CI-built AAB uploads
+   as it is. Play can reset a lost upload key, but not a leaked app key, so a
+   separate upload key (`keytool -genkeypair -keystore
+   ~/.money-release/money-upload.jks -alias upload -keyalg RSA -keysize 4096
+   -validity 10000`) is safer. If you use one, the workflow needs it as
+   another secret.
+5. Every Play version code must be above every GitHub one, and the other way
+   round. One sequence (the workflow's run number) keeps it that way. Never
+   build a Play AAB by hand with a lower number.
+
+## Store listing (draft)
+
+- Name: **money.**
+- Short description: "Your spending, read from bank SMS on your phone. No
+  internet access."
+- Full description, opening (the SMS use must come first):
+  "money. records your payments from the SMS your banks, cards and wallets send,
+  and shows where your money goes. It reads those messages on your phone only:
+  the app has no internet access, so nothing is uploaded. One-time passwords
+  and messages from people are skipped and never saved."
+  Then: monthly spending, categories, splits with friends, receipts, encrypted
+  backups, and the on-device model you choose.
+- Category: Finance. Countries: India. Price: free. No ads.
+- Screenshots: from the preview build (`flutter run -d chrome -t
+  lib/main_preview.dart`, sample data only), 390 px wide at 3×. Never from the
+  phone.
+- Privacy policy: https://thingsintheory.com/money/privacy/ (the
+  thingsintheory site repo, `public/money/privacy/`).
+- Contact email: Play requires one and shows it publicly. Choose an address
+  you're happy to publish.
+
+## App content forms
+
+- **Data safety**: no data collected, no data shared. Everything is processed
+  on the phone, and the app can't connect to the internet. Data is encrypted
+  (at rest). Users can delete it by uninstalling.
+- **Financial features**: personal finance tracking only. No loans, payments,
+  trading or banking.
+- **Target audience**: 18 and over. **Ads**: none. **Content rating**: the
+  questionnaire, nothing to declare.
+- **Sensitive permissions → SMS**: use case "SMS-based money management".
+  Explain that the app reads bank, card and wallet alerts to record payments,
+  on the phone, with no network, that it skips OTPs and messages from people,
+  and that it's the app's core function with no alternative (banks in India
+  send alerts by SMS). Add the demo video link and the reviewer steps below.
+
+## Demo video (for the declaration)
+
+Record on an emulator (release build, capture), with made-up messages only:
+
+1. Fresh install → first run → the SMS step's disclosure → Allow → Android's
+   prompt.
+2. Send a made-up bank alert from a business-style sender:
+   `adb emu sms send AXDEMOBK "Rs 450.00 debited from a/c XX0000 to DEMO CAFE on 21-12-26"`
+   If the emulator refuses a letters-only sender, check the emulator console's
+   `sms` command for another way before recording.
+3. The payment shows on Overview and Activity.
+4. Send a made-up OTP and a message from a phone number. Neither shows anywhere.
+5. Settings → Messages, and Android's app settings → turn SMS access off.
+
+Upload to YouTube as **unlisted**. Reviewer steps: no sign-in needed; the
+model is optional (payments are recorded without one).
+
+## Closed test (new personal account)
+
+At least 12 testers must stay opted in for 14 days in a row before production
+can be requested. Invite 14–15 friends and the owner. Don't count the owner
+toward the 12, so one dropout doesn't restart the clock. Testers join by
+Google account email on the closed track, keep the app installed and open it
+now and then. Play may want the SMS declaration before a closed-track build that
+reads SMS goes out; submit it with the first upload either way.
+
+## If SMS is refused
+
+Appeal with more detail (the video, the filter, no network). Meanwhile both
+apps stay on GitHub. We don't ship a Play build without SMS.

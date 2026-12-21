@@ -154,7 +154,8 @@ void main() {
     expect(find.byType(AppMark), findsOneWidget);
     expect(find.text('money.'), findsOneWidget);
     expect(find.text('Money, minus the noise.'), findsOneWidget);
-    expect(find.text('Money records your payments from the SMS your banks, cards and wallets send.'), findsOneWidget);
+    expect(find.text('Money records your payments from the SMS your banks, cards and wallets send. '
+        'OTPs and messages from people are skipped and never saved.'), findsOneWidget);
     expect(find.text('It reads them on this phone only. Nothing is uploaded.'), findsOneWidget);
     // One full-width primary button for the step.
     final primary = find.widgetWithText(FilledButton, 'Allow SMS access');

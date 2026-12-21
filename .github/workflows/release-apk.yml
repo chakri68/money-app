@@ -1,5 +1,9 @@
 # Builds signed release APKs (both flavors) and attaches them to a GitHub
-# Release. Trigger: push a tag like v1.2.0 (`git tag v1.2.0 && git push origin
+# Release, and the capture app's Play bundle (AAB) with the same version
+# code, kept as a workflow artifact for uploading to Play by hand (an AAB
+# can't be installed, so it isn't a release asset). One version-code
+# sequence (the run number) for GitHub and Play, so neither is ever a
+# downgrade of the other. Trigger: push a tag like v1.2.0 (`git tag v1.2.0 && git push origin
 # v1.2.0`), or run it by hand from the Actions tab with a tag name.
 #
 # Needs these repository secrets (Settings > Secrets and variables > Actions):
@@ -79,6 +83,20 @@ jobs:
               "$RUNNER_TEMP/out/money-$VERSION-$flavor.apk"
           done
           (cd "$RUNNER_TEMP/out" && sha256sum *.apk > SHA256SUMS.txt)
+          # Play: the capture app only (docs/play.md), signed with the same
+          # key, which Play App Signing keeps as the app's key.
+          flutter build appbundle --release --flavor capture -t lib/main.dart \
+            --build-name "$NAME" --build-number "${{ github.run_number }}"
+          mkdir -p "$RUNNER_TEMP/play"
+          cp build/app/outputs/bundle/captureRelease/app-capture-release.aab \
+            "$RUNNER_TEMP/play/money-$VERSION-capture.aab"
+
+      - name: Keep the Play bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: play-bundle-${{ env.TAG }}
+          path: ${{ runner.temp }}/play/*.aab
+          if-no-files-found: error
 
       - name: Publish release
         env:

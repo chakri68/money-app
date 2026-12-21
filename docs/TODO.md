@@ -6,7 +6,7 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
 
 ## Next
 
-- **Google Play (capture app, India): local prep done** (`docs/play.md`):
+- **Google Play (capture app, India): local prep done** (`3312142`, `docs/play.md`):
   the AAB in the release workflow, a 64-bit-only capture app, the shared SMS disclosure
   (first run and Settings), the privacy page at thingsintheory.com/money/privacy/ (site
   repo). Owner, in Play Console: create the app, upload the signing key

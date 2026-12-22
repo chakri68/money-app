@@ -11,7 +11,16 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   (first run and Settings), the privacy page at thingsintheory.com/money/privacy/ (site
   repo). Owner, in Play Console: create the app, upload the signing key
   (PEPK), fill in the forms, record the demo video, start the closed test (14–15 testers,
-  14 days), submit the SMS declaration.
+  14 days), submit the SMS declaration. **Submitted 2026-12-22** (closed test Alpha,
+  1.0.6 / code 7); **published the same day**. Next: testers join, 14 days, apply for production.
+- **Turn R8 back on before Feb 2027** (Play: "DEX code optimisation below threshold",
+  obfuscation 4%; fix-by Feb 2027 or visibility and publishing may suffer). R8 is off in
+  `android/app/build.gradle.kts` because v1.0.0 crashed at start (WorkManager's Room
+  `WorkDatabase_Impl` was stripped). Add keep rules for WorkManager/Room, LiteRT-LM JNI, ML
+  Kit and sqlite3mc; enable minify (and resource shrinking if safe); upload `mapping.txt`
+  with each Play release from the workflow (also clears the deobfuscation warning). Test on
+  the phone: first run, SMS read, local model + self-test, receipts, backup/restore,
+  statements. Not during the 14-day closed test. Play's edge-to-edge note needs no change.
 - **T19 receipt photos: done and reviewed** (`858c458`, fix waves `160426f`, `12445d5`):
   encrypted blob store F8, schema v10, add/view/share/remove, backup with receipts. Phone
   checks: camera, photo picker (GPS stripped), a PDF, two PDFs on one payment (swipe both

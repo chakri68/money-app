@@ -185,40 +185,18 @@ class _CandidateRow extends StatelessWidget {
 }
 
 /// A row that is a button: at least [Sizes.target] tall, no ripple or
-/// highlight (it dims while pressed).
-class PressableRow extends StatefulWidget {
+/// highlight ([Pressable]: it dims while pressed).
+class PressableRow extends StatelessWidget {
   const PressableRow({super.key, required this.child, required this.onTap});
   final Widget child;
   final VoidCallback onTap;
 
   @override
-  State<PressableRow> createState() => _PressableRowState();
-}
-
-class _PressableRowState extends State<PressableRow> {
-  var _down = false;
-
-  void _press(bool down) {
-    if (_down != down) setState(() => _down = down);
-  }
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    button: true,
-    child: GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTapDown: (_) => _press(true),
-      onTapUp: (_) => _press(false),
-      onTapCancel: () => _press(false),
-      onTap: widget.onTap,
-      child: AnimatedOpacity(
-        opacity: _down ? 0.55 : 1,
-        duration: const Duration(milliseconds: 90),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: Sizes.target + Space.sm),
-          child: Padding(padding: const EdgeInsets.symmetric(vertical: Space.md), child: widget.child),
-        ),
-      ),
+  Widget build(BuildContext context) => Pressable(
+    onTap: onTap,
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: Sizes.target + Space.sm),
+      child: Padding(padding: const EdgeInsets.symmetric(vertical: Space.md), child: child),
     ),
   );
 }

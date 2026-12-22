@@ -74,7 +74,6 @@ class SettingsPage extends StatefulWidget {
 
 class _SettingsPageState extends State<SettingsPage> {
   CaptureStatus? _status;
-  List<(StoredEvent, Observation)> _items = const [];
   List<FormatCluster> _formats = const [];
   List<RuleSummary> _rules = const [];
   bool _hasModel = false;
@@ -137,7 +136,6 @@ class _SettingsPageState extends State<SettingsPage> {
       }
       setState(() {
         _status = data.status;
-        _items = data.items!;
         _parsed = data.parsed;
         _review = data.review;
         _total = data.total;
@@ -298,47 +296,74 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           const SizedBox(height: 16),
           RulesCard(api: _api, jobs: _jobs, rules: _rules),
-        ],
-        // A few here; the rest on their own page, built as they scroll in
-        // (300 rows on one card were built at once: frame drops).
-        if (_items.isNotEmpty)
-          SettingsSection('Latest readings', children: [
-            for (final (e, o) in _items.take(latestShown)) _ObservationTile(event: e, obs: o),
-            if (_items.length > latestShown)
-              ListRow(
-                key: const ValueKey('settings-readings-all'),
-                title: 'Show the latest ${_items.length}',
-                subtitle: _total > _items.length ? 'Of $_total readings' : null,
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(builder: (_) => _ReadingsPage(items: _items)),
+          // Read only when opened: 300 readings with Settings made it lag
+          // (tester feedback, 2026-12-22).
+          if (_total > 0) ...[
+            const SizedBox(height: 16),
+            GroupedRows(
+              children: [
+                ListRow(
+                  key: const ValueKey('settings-readings-all'),
+                  title: 'Latest readings',
+                  subtitle: _total == 1 ? '1 message read' : '$_total messages read',
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(builder: (_) => _ReadingsPage(api: _api)),
+                  ),
                 ),
-              ),
-          ]),
+              ],
+            ),
+          ],
+        ],
         const StudioFooter(opener: PlatformTextSharer()),
       ],
     );
   }
 }
 
-/// Readings shown on Settings itself.
-const latestShown = 20;
-
-/// Readings sent back to Settings (newest first).
+/// Readings shown on the Latest readings page (newest first).
 const latestKept = 300;
 
-/// The latest readings, one lazily built list.
-class _ReadingsPage extends StatelessWidget {
-  const _ReadingsPage({required this.items});
-  final List<(StoredEvent, Observation)> items;
+/// The latest [latestKept] readings, newest first, read off the UI thread.
+@visibleForTesting
+Future<List<(StoredEvent, Observation)>> loadLatestReadings(CaptureApi api) => runOffUiOrHere(
+  (_) async => [
+    for (final e in (await api.events()).take(latestKept))
+      (e, Observation.fromJson(jsonDecode(e.resultJson) as Map<String, Object?>)),
+  ],
+  debugName: 'money-readings',
+);
+
+/// The latest readings, loaded when opened, one lazily built list.
+class _ReadingsPage extends StatefulWidget {
+  const _ReadingsPage({required this.api});
+  final CaptureApi api;
+
+  @override
+  State<_ReadingsPage> createState() => _ReadingsPageState();
+}
+
+class _ReadingsPageState extends State<_ReadingsPage> {
+  late final _items = loadLatestReadings(widget.api);
 
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Latest readings')),
-    body: ListView.builder(
-      padding: const EdgeInsets.symmetric(horizontal: Space.xl, vertical: Space.md),
-      itemCount: items.length,
-      itemBuilder: (context, i) => _ObservationTile(event: items[i].$1, obs: items[i].$2),
+    body: FutureBuilder(
+      future: _items,
+      builder: (context, snap) {
+        final items = snap.data;
+        if (items == null) {
+          return snap.hasError
+              ? const Center(child: Text("Couldn't load the readings."))
+              : const Center(child: CircularProgressIndicator());
+        }
+        return ListView.builder(
+          padding: const EdgeInsets.symmetric(horizontal: Space.xl, vertical: Space.md),
+          itemCount: items.length,
+          itemBuilder: (context, i) => _ObservationTile(event: items[i].$1, obs: items[i].$2),
+        );
+      },
     ),
   );
 }
@@ -418,8 +443,8 @@ final class SettingsData {
   final int review;
   final int total;
 
-  /// The latest [latestKept] readings, newest first. Null: capture is not
-  /// supported (nothing else read).
+  /// Always empty when capture is supported (the readings load on their own
+  /// page); null: capture is not supported (nothing else read).
   final List<(StoredEvent, Observation)>? items;
   final List<FormatCluster> formats;
   final List<RuleSummary> rules;
@@ -464,7 +489,8 @@ Future<SettingsData> loadSettingsData(CaptureApi api, {bool sameIsolate = false}
   ];
   return SettingsData(
     status,
-    items: items.take(latestKept).toList(),
+    // Only the counts: the readings themselves load on their own page.
+    items: const [],
     parsed: items.where((i) => i.$2.movesMoney).length,
     review: items.where((i) => i.$2.status == ObservationStatus.needsReview).length,
     total: items.length,

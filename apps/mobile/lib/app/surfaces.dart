@@ -111,6 +111,49 @@ class Surface extends StatelessWidget {
   }
 }
 
+/// A tappable area with no ripple or grey highlight: its content fades a
+/// little while pressed (tester feedback: the ripple behind rows looked bad).
+/// Keeps a button's semantics, and a long press.
+class Pressable extends StatefulWidget {
+  const Pressable({super.key, required this.child, this.onTap, this.onLongPress});
+  final Widget child;
+  final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
+
+  @override
+  State<Pressable> createState() => _PressableState();
+}
+
+class _PressableState extends State<Pressable> {
+  var _down = false;
+
+  void _set(bool v) {
+    if (_down != v && mounted) setState(() => _down = v);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = widget.onTap != null || widget.onLongPress != null;
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    return Semantics(
+      button: widget.onTap != null,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        onLongPress: widget.onLongPress,
+        onTapDown: enabled ? (_) => _set(true) : null,
+        onTapUp: enabled ? (_) => _set(false) : null,
+        onTapCancel: enabled ? () => _set(false) : null,
+        child: AnimatedOpacity(
+          opacity: _down ? 0.55 : 1,
+          duration: reduce ? Duration.zero : Duration(milliseconds: _down ? 60 : 160),
+          child: widget.child,
+        ),
+      ),
+    );
+  }
+}
+
 /// Frosted glass for floating chrome only: a mostly opaque fill over a soft
 /// blur. Never for cards or lists (blur is costly and hurts legibility).
 class Frosted extends StatelessWidget {

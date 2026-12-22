@@ -13,6 +13,17 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   (PEPK), fill in the forms, record the demo video, start the closed test (14–15 testers,
   14 days), submit the SMS declaration. **Submitted 2026-12-22** (closed test Alpha,
   1.0.6 / code 7); **published the same day**. Next: testers join, 14 days, apply for production.
+- **Tester feedback, wave 1 (2026-12-22), for 1.0.7:** (1) Delete on every payment: one
+  read from SMS asks why first (Not a payment / Duplicate / Wrong amount or details) and
+  hides it, with Undo; never comes back on a re-read. (2) Activity rows: no grey ripple
+  (press fade, ui-ux conventions). (3) Categories: "New category" in a payment's category
+  picker (name, icon, colour), same sheet as Settings -> Categories. (4) Model nudge: a sheet
+  once after setup when no model is installed (Download opens the browser at the official
+  file, then Import) and a dismissible Overview card until one is. (5) Intro carousel before
+  setup: 4 slides (SMS spending; stays on your phone; splits and trips; optional AI), Skip on
+  each. (6) Latest readings: off Settings, behind one row that loads them when opened (the
+  300 readings loaded with Settings were the lag). (7) A payment's message: "Fix how this is
+  read" (the fix-format page for its format) and "Tell the AI" (a model note prefilled).
 - **Turn R8 back on before Feb 2027** (Play: "DEX code optimisation below threshold",
   obfuscation 4%; fix-by Feb 2027 or visibility and publishing may suffer). R8 is off in
   `android/app/build.gradle.kts` because v1.0.0 crashed at start (WorkManager's Room

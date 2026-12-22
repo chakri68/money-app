@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
 import '../../app/snapshot.dart';
+import '../../app/surfaces.dart';
 import '../../app/theme.dart';
 
 String hhmm(DateTime t) => '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
@@ -82,10 +83,9 @@ class TxnRow extends StatelessWidget {
     // At large text the line may wrap so the markers are never cut.
     final lines = MediaQuery.textScalerOf(context).scale(1) >= 1.3 ? 3 : 1;
     final secondary = t.bodySmall?.copyWith(color: c.muted);
-    return InkWell(
+    return Pressable(
       onTap: onTap,
       onLongPress: onLongPress,
-      borderRadius: BorderRadius.circular(Radii.tile),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: Space.md),
         child: Row(

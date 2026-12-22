@@ -650,14 +650,15 @@ class _NewCategoryTile extends StatelessWidget {
                 decoration: BoxDecoration(color: fillOn(context), borderRadius: BorderRadius.circular(Radii.tile)),
                 child: Column(
                   children: [
+                    // The same size and shape as the category badges around it.
                     Container(
                       width: Sizes.avatar,
                       height: Sizes.avatar,
                       decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        border: Border.all(color: c.muted, width: 1.5),
+                        borderRadius: BorderRadius.circular(Radii.avatar),
+                        border: Border.all(color: c.muted),
                       ),
-                      child: Icon(Icons.add, color: c.text),
+                      child: Icon(Icons.add, size: Sizes.avatar * 0.48, color: c.text),
                     ),
                     const SizedBox(height: Space.sm),
                     FittedBox(

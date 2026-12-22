@@ -17,7 +17,7 @@ How to edit (scripts/changelog.py reads this file; keep the shape):
 - Website page: python3 scripts/changelog.py html <site>/public/money/changes/index.html
 -->
 
-## 1.0.7 (unreleased)
+## 1.0.7 (22 December 2026)
 
 - Activity rows don't flash grey when tapped. — from tester feedback
 - Settings opens faster: latest readings load only when opened. — from tester feedback

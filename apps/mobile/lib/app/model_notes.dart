@@ -43,21 +43,49 @@ const notesRereadDays = 30;
 /// new readings only, unless the owner asks again).
 @immutable
 final class NotesReread {
-  const NotesReread({required this.since, required this.notes});
+  const NotesReread({required this.since, required this.notes, this.terms = const []});
   final DateTime since;
   final String notes;
 
-  /// Whether a message received at [receivedAt], read with the notes
-  /// [readWith] names, is read again.
-  bool covers(DateTime receivedAt, String readWith) => !receivedAt.isBefore(since) && readWith != notes;
+  /// Only messages that mention one of these (lower case: a payee's name or
+  /// UPI id, from the payment a note was written on); empty: every message.
+  /// A note about one payee re-reads that payee's messages, not a month of
+  /// all of them (owner, 2026-12-22: hundreds of payments a month).
+  final List<String> terms;
 
-  Map<String, Object?> toJson() => {'since': since.millisecondsSinceEpoch, 'notes': notes};
+  /// Whether a message received at [receivedAt], read with the notes
+  /// [readWith] names, with text [body], is read again.
+  bool covers(DateTime receivedAt, String readWith, {String body = ''}) =>
+      !receivedAt.isBefore(since) && readWith != notes && (terms.isEmpty || _mentions(body));
+
+  bool _mentions(String body) {
+    final b = body.toLowerCase();
+    return terms.any(b.contains);
+  }
+
+  /// [about] cleaned into [terms]: lower case, spaces collapsed, each once,
+  /// at least 3 characters; empty when none is left (then every message).
+  static List<String> termsOf(Iterable<String?> about) => {
+    for (final a in about)
+      if (a?.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ') case final t? when t.length >= 3) t,
+  }.toList();
+
+  Map<String, Object?> toJson() => {
+    'since': since.millisecondsSinceEpoch,
+    'notes': notes,
+    if (terms.isNotEmpty) 'terms': terms,
+  };
 
   static NotesReread? fromJson(String s) {
     try {
       final j = jsonDecode(s);
       if (j case {'since': final int since, 'notes': final String notes}) {
-        return NotesReread(since: DateTime.fromMillisecondsSinceEpoch(since), notes: notes);
+        final t = j['terms'];
+        return NotesReread(
+          since: DateTime.fromMillisecondsSinceEpoch(since),
+          notes: notes,
+          terms: t is List ? [for (final x in t) if (x is String && x.isNotEmpty) x] : const [],
+        );
       }
     } on FormatException {
       return null;
@@ -66,9 +94,10 @@ final class NotesReread {
   }
 
   @override
-  bool operator ==(Object other) => other is NotesReread && other.since == since && other.notes == notes;
+  bool operator ==(Object other) =>
+      other is NotesReread && other.since == since && other.notes == notes && other.terms.join('\n') == terms.join('\n');
   @override
-  int get hashCode => Object.hash(since, notes);
+  int get hashCode => Object.hash(since, notes, terms.join('\n'));
 }
 
 /// The re-read request in the shared store (`modelNotes:reread`).
@@ -87,6 +116,12 @@ class NotesRereadLog {
   }
 
   Future<void> save(NotesReread r) => store.write(key, jsonEncode(r.toJson()));
+
+  /// The request not yet done, whatever notes it was for.
+  Future<NotesReread?> pending() async {
+    final s = (await store.read(key))[key];
+    return s == null ? null : NotesReread.fromJson(s);
+  }
 
   /// A read run went through every message [r] covers: the request is
   /// done (a pass that keeps failing is not tried on every later run).
@@ -515,15 +550,25 @@ class ModelNotes extends ChangeNotifier {
   /// Asks for the payments of the last [notesRereadDays] days to be read
   /// again with the saved notes (the read job; the owner's choices still
   /// win). With no notes saved, without them: what earlier notes changed
-  /// goes back, with no model call.
-  Future<NotesStart> rereadRecent() async {
+  /// goes back, with no model call. With [about] (a note written on one
+  /// payment: its payee's names), only the messages that mention one of
+  /// them; a request still waiting is widened to cover both.
+  Future<NotesStart> rereadRecent({Iterable<String?> about = const []}) async {
     final j = jobs;
     if (j == null) return NotesStart.unavailable;
     // With no notes saved this undoes what earlier notes did, with no
     // model call (the stored first readings stand again).
     final sig = ownerNotesSignature(await saved());
     final now = clock();
-    await rereads.save(NotesReread(since: DateTime(now.year, now.month, now.day - notesRereadDays), notes: sig));
+    var terms = NotesReread.termsOf(about);
+    final waiting = await rereads.pending();
+    if (waiting != null && terms.isNotEmpty) {
+      // A waiting request for every message stays so; else both payees'.
+      terms = waiting.terms.isEmpty ? const [] : {...waiting.terms, ...terms}.toList();
+    }
+    await rereads.save(
+      NotesReread(since: DateTime(now.year, now.month, now.day - notesRereadDays), notes: sig, terms: terms),
+    );
     return _startReread(j);
   }
 

@@ -369,7 +369,9 @@ class Txn {
     payee: payee,
     merchant: merchant,
     entry: entry,
-    payeeRef: PayeeRef.named(l.name, credit: credit),
+    // A name given to it alone keeps its payee (its category, insights);
+    // a quick label is its own payee.
+    payeeRef: l.nameOnly ? payeeRef : PayeeRef.named(l.name, credit: credit),
     categoryChosen: categoryChosen,
     mandate: mandate,
     paysCard: paysCard,
@@ -1076,6 +1078,7 @@ class MoneySnapshot {
     this.recurrencesSaved = true,
     this.cardBills = const [],
     this.groups = const [],
+    this.hiddenPayees = const [],
     DateTime? asOf,
   }) : _asOf = asOf; // ignore: prefer_initializing_formals
 
@@ -1100,6 +1103,7 @@ class MoneySnapshot {
       recurrencesSaved = true,
       cardBills = const [],
       groups = const [],
+      hiddenPayees = const [],
       _asOf = null;
 
   final DateTime month;
@@ -1172,6 +1176,10 @@ class MoneySnapshot {
   /// Messages the user settled as not a payment, newest first.
   final List<SettledItem> settled;
 
+  /// Payees whose payments are hidden ("Not a payment" for them), with how
+  /// many of the loaded payments that hides: Settings lists them.
+  final List<HiddenPayee> hiddenPayees;
+
   /// The Track-from date: nothing before it is counted (null in sample data).
   final DateTime? trackedFrom;
 
@@ -1221,3 +1229,13 @@ class MoneySnapshot {
   );
 }
 
+/// A payee whose payments "Not a payment" hides (all, or from [from] on),
+/// and how many of the loaded payments it hides.
+class HiddenPayee {
+  const HiddenPayee(this.payee, this.name, {this.all = true, this.from, this.count = 0});
+  final PayeeRef payee;
+  final String name;
+  final bool all;
+  final DateTime? from;
+  final int count;
+}

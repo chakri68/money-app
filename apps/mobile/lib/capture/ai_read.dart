@@ -119,7 +119,7 @@ Observation readingFor(String body, RuleBook book, AiRead? read, {DateTime? sent
 /// re-read request covers it, or its read was stopped before the pass
 /// while notes ([notes], their signature) are saved.
 bool notesStale(StoredEvent e, AiRead r, {NotesReread? reread, String notes = ''}) =>
-    (reread != null && reread.covers(e.receivedAt, r.notes)) || (r.notesPending && notes.isNotEmpty);
+    (reread != null && reread.covers(e.receivedAt, r.notes, body: e.body)) || (r.notesPending && notes.isNotEmpty);
 
 /// Messages the model should (re-)read with [model]: those from a known
 /// institution first, then unlabelled senders, each newest first. Formats the

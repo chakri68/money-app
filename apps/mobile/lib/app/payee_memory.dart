@@ -71,6 +71,8 @@ final class PayeeChoices {
     this.fine = const {},
     this.fineUpTo = const {},
     this.notSubscriptionAt,
+    this.hiddenFrom,
+    this.hiddenAll = false,
   });
 
   static const none = PayeeChoices();
@@ -103,7 +105,24 @@ final class PayeeChoices {
   final DateTime? notSubscriptionAt;
 
   bool get notSubscription => notSubscriptionAt != null;
+
+  /// "Not a payment" for them (tester feedback wave 2): every payment
+  /// ([hiddenAll]), or those made from [hiddenFrom] on, leave the lists.
+  final DateTime? hiddenFrom;
+  final bool hiddenAll;
+
+  /// Their payment made at [at] is hidden ("Not a payment" for them).
+  bool hides(DateTime at) => hiddenAll || (hiddenFrom != null && !at.isBefore(hiddenFrom!));
+
+  bool get hidden => hiddenAll || hiddenFrom != null;
 }
+
+/// The flag payee memory stores "Not a payment" for a payee under (beside
+/// the unusual-charge reasons, no new column): its time is when it was
+/// said; its amount [hiddenAllAmount] means every payment, else only those
+/// from then on.
+const hiddenFlag = 'notPayment';
+const hiddenAllAmount = 1;
 
 /// The flag name payee memory stores "Not a subscription" under, in the
 /// profile's flags beside the unusual-charge reasons (`payee_profiles.fine`,
@@ -319,6 +338,10 @@ abstract interface class PayeeActions {
   /// The user said [payee]'s payments are not a subscription (T10); [not]
   /// false takes it back (Undo).
   Future<void> setNotSubscription(PayeeRef payee, {required bool not});
+
+  /// "Not a payment" for every payment with [payee] ([all]), or those made
+  /// from now on; [hide] false shows them again. Completes with the Undo.
+  Future<Undo> hidePayee(PayeeRef payee, {bool all = true, bool hide = true});
 }
 
 /// The category a payment shows, and whether it is the user's choice: the

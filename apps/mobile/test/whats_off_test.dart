@@ -388,6 +388,9 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.byKey(const ValueKey('off-notPayment')));
     await t.pumpAndSettle();
+    // Its payee has others: which ones. This one only.
+    await t.tap(find.byKey(const ValueKey('scope-thisOne')));
+    await t.pumpAndSettle();
     expect(rapido, findsNothing);
     await t.tap(find.text('Undo'));
     await t.pumpAndSettle();

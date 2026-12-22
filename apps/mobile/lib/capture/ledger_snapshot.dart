@@ -133,6 +133,9 @@ Future<MoneySnapshot> snapshotFromLedger(
   }
 
   var txns = <Txn>[];
+  // "Not a payment" for a payee: its payments read from messages leave the
+  // lists (all, or from when it was said); counted for Settings.
+  final hiddenCounts = <PayeeRef, (String, int)>{};
   for (final p in posted) {
     final t = p.txn;
     final at = t.occurredAt.toLocal();
@@ -140,9 +143,15 @@ Future<MoneySnapshot> snapshotFromLedger(
     final name = _nameOf(p);
     final payee = payeeRefOf(p);
     final entry = p.manual;
+    if (payee != null && entry == null && (payeeChoices[payee]?.hides(at) ?? false)) {
+      final (shown, n) = hiddenCounts[payee] ?? (payeeChoices[payee]?.displayName ?? name ?? payee.key, 0);
+      hiddenCounts[payee] = (shown, n + 1);
+      continue;
+    }
     final paysCard = ownCardPaid(p, ownCards);
     final label = labelled[t.id];
-    final labelRef = label == null ? null : PayeeRef.named(label.name, credit: credit);
+    // A name given to it alone keeps its payee's choices.
+    final labelRef = label == null || label.nameOnly ? null : PayeeRef.named(label.name, credit: credit);
     final derivedChoices = payee == null ? null : payeeChoices[payee];
     // A labelled payment's payee is the label: its choice first, then the
     // one remembered for the UPI id.
@@ -401,6 +410,10 @@ Future<MoneySnapshot> snapshotFromLedger(
   final groups = groupViewsOf(await ledger.groups(), await ledger.groupEntries(), splitPayments);
 
   return MoneySnapshot(
+    hiddenPayees: [
+      for (final MapEntry(key: ref, value: (name, n)) in hiddenCounts.entries)
+        HiddenPayee(ref, name, all: payeeChoices[ref]!.hiddenAll, from: payeeChoices[ref]!.hiddenFrom, count: n),
+    ],
     month: figures.month.start,
     spentMinor: figures.spentMinor,
     spentLastMonthMinor: figures.spentBeforeMinor,
@@ -582,6 +595,10 @@ PayeeChoices payeeChoicesFrom(PayeeRecord p) => PayeeChoices(
       if (p.fine.containsKey(r.name) && p.fineAmounts[r.name] != null) r: p.fineAmounts[r.name]!,
   },
   notSubscriptionAt: p.fine[notSubscriptionFlag]?.toLocal(),
+  hiddenAll: p.fine.containsKey(hiddenFlag) && p.fineAmounts[hiddenFlag] == hiddenAllAmount,
+  hiddenFrom: p.fine.containsKey(hiddenFlag) && p.fineAmounts[hiddenFlag] != hiddenAllAmount
+      ? p.fine[hiddenFlag]!.toLocal()
+      : null,
 );
 
 /// Stored groups as the screens show them: each with its payments (the
@@ -1839,12 +1856,32 @@ class LedgerMoneySource extends ChangeNotifier
   }
 
   @override
-  Future<Undo> namePayment(Txn txn, String name) async {
-    final undo = await applyName(_labels, txn, name, now: now());
-    // Its title and payee key change: insights follows.
+  Future<Undo> namePayments(List<(Txn, String?)> names) async {
+    final undo = await applyNames(_labels, names, now: now());
+    // Their titles change: insights follows.
     await _paymentsChanged();
     return () async {
       await undo();
+      await _paymentsChanged();
+    };
+  }
+
+  @override
+  Future<Undo> choosePaymentCategories(Map<String, Category?> choices) async {
+    final before = await _read((store) async {
+      final had = await store.categoryChoices();
+      for (final MapEntry(:key, :value) in choices.entries) {
+        await store.chooseCategory(txnCategoryKey(key), value?.name);
+      }
+      return {for (final id in choices.keys) id: had[txnCategoryKey(id)]};
+    });
+    await _paymentsChanged();
+    return () async {
+      await _read((store) async {
+        for (final MapEntry(:key, :value) in before.entries) {
+          await store.chooseCategory(txnCategoryKey(key), value);
+        }
+      });
       await _paymentsChanged();
     };
   }
@@ -1908,6 +1945,21 @@ class LedgerMoneySource extends ChangeNotifier
 
   /// Not a subscription (T10): a flag in the profile; screens reload. The
   /// reminders job reads it from the snapshot it loads, so nothing chains.
+  /// "Not a payment" for a payee: a flag in its profile (all its payments,
+  /// or those from now on); the screens and insights reload without them.
+  @override
+  Future<Undo> hidePayee(PayeeRef payee, {bool all = true, bool hide = true}) async {
+    final before = (await _read((store) => payeeChoicesOf(store, [payee])))[payee] ?? PayeeChoices.none;
+    Future<void> set(bool on, bool every) => _payeeWrite(
+      (store) => store.setPayeeFine(payeeKeyOf(payee), hiddenFlag, fine: on, amountMinor: every ? hiddenAllAmount : 0),
+      chain: true,
+    );
+    await set(hide, all);
+    // Undo puts back the flag as it was (its time becomes now: "from now
+    // on" undone that way starts again from the Undo, rare and harmless).
+    return () => set(before.hidden, before.hiddenAll);
+  }
+
   @override
   Future<void> setNotSubscription(PayeeRef payee, {required bool not}) =>
       _payeeWrite((store) => store.setPayeeFine(payeeKeyOf(payee), notSubscriptionFlag, fine: not));

@@ -14,7 +14,11 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   payment, showing the name: its payee's (every payment to them), the remembered UPI id's,
   this payment alone (no payee, or labelled: a name-only `PaymentLabel`), or one entered
   by hand's edit. (5) Ask knows the owner's payment notes (a `note` filter, a Notes line in
-  the prompt, the rule reader). Phone checks: a name given to a payment with no payee
+  the prompt, the rule reader). (6) "Which payments?" after a name, a category or Not a
+  a payment: only this one, all with its payee, or this one and new ones (earlier ones
+  pinned as they show; a payee hidden all or from a day on, Settings → Hidden payees).
+  (7) A note for the AI from a payment re-reads only messages that mention its payee
+  (`NotesReread.terms`). Phone checks: a name given to a payment with no payee
   survives a re-read and restart; Ask "hill trip"-style questions on the device's model.
 - **Tester feedback, wave 1 (2026-12-22)**, the reading-and-fixing part: **done** (`b234a45`).
   A payment's sheet opens with its message (what was read marked in place, how it was read),

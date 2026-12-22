@@ -53,6 +53,13 @@ class _Payees implements PayeeActions {
   Future<void> markAsked(PayeeRef payee) => throw UnimplementedError();
   @override
   Future<void> setNotSubscription(PayeeRef payee, {required bool not}) => throw UnimplementedError();
+
+  final hidden = <(PayeeRef, bool, bool)>[];
+  @override
+  Future<Undo> hidePayee(PayeeRef payee, {bool all = true, bool hide = true}) async {
+    hidden.add((payee, all, hide));
+    return () async {};
+  }
 }
 
 final now = DateTime(2026, 12, 15, 12);

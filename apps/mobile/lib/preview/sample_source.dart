@@ -287,10 +287,20 @@ class SampleMoneySource extends ChangeNotifier
     ];
     // A payment whose message the owner settled from its sheet (Not a
     // payment, Duplicate) leaves the lists, as on the ledger.
-    bool hidden(Txn t) => switch (_decisions[sampleMessageId(t.id)]?.kind) {
-      SettleKind.notPayment || SettleKind.sameAs => true,
-      _ => false,
-    };
+    // "Not a payment" for a payee hides its payments too (all, or from then
+    // on), counted for Settings.
+    final hiddenCounts = <PayeeRef, (String, int)>{};
+    bool hidden(Txn t) {
+      if (t.payeeRef case final p? when _payees[p]?.hides(t.at) ?? false) {
+        final (name, n) = hiddenCounts[p] ?? (_payees[p]?.displayName ?? t.title, 0);
+        hiddenCounts[p] = (name, n + 1);
+        return true;
+      }
+      return switch (_decisions[sampleMessageId(t.id)]?.kind) {
+        SettleKind.notPayment || SettleKind.sameAs => true,
+        _ => false,
+      };
+    }
     final listed = [
       for (final t in [...paid, ...entries, ...s.txns.where((t) => !hidden(t))]..sort((a, b) => b.at.compareTo(a.at)))
         _chosen(_labelled(t.id != null && _splits.containsKey(t.id) ? t.withSplit(_splits[t.id]) : t, labels))
@@ -339,6 +349,10 @@ class SampleMoneySource extends ChangeNotifier
       }
     }
     return MoneySnapshot(
+      hiddenPayees: [
+        for (final MapEntry(key: ref, value: (name, n)) in hiddenCounts.entries)
+          HiddenPayee(ref, name, all: _payees[ref]!.hiddenAll, from: _payees[ref]!.hiddenFrom, count: n),
+      ],
       month: s.month,
       spentMinor: s.spentMinor + extra.spentMinor,
       spentLastMonthMinor: s.spentLastMonthMinor,
@@ -437,8 +451,8 @@ class SampleMoneySource extends ChangeNotifier
   }
 
   @override
-  Future<Undo> namePayment(Txn txn, String name) async {
-    final undo = await applyName(_labels, txn, name, now: sampleSnapshot().asOf);
+  Future<Undo> namePayments(List<(Txn, String?)> names) async {
+    final undo = await applyNames(_labels, names, now: sampleSnapshot().asOf);
     notifyListeners();
     return () async {
       await undo();
@@ -583,6 +597,24 @@ class SampleMoneySource extends ChangeNotifier
   }
 
   @override
+  Future<Undo> choosePaymentCategories(Map<String, Category?> choices) async {
+    final before = {for (final id in choices.keys) id: _paymentChoices[id]};
+    void set(Map<String, Category?> m) {
+      for (final MapEntry(:key, :value) in m.entries) {
+        if (value == null) {
+          _paymentChoices.remove(key);
+        } else {
+          _paymentChoices[key] = value;
+        }
+      }
+      notifyListeners();
+    }
+
+    set(choices);
+    return () async => set(before);
+  }
+
+  @override
   Future<void> choosePaymentCategory(String txnId, Category? category) async {
     if (category == null) {
       _paymentChoices.remove(txnId);
@@ -662,6 +694,16 @@ class SampleMoneySource extends ChangeNotifier
   }
 
   @override
+  Future<Undo> hidePayee(PayeeRef payee, {bool all = true, bool hide = true}) async {
+    final before = _payees[payee] ?? PayeeChoices.none;
+    _update(
+      payee,
+      (c) => _with(c, hiddenAll: hide && all, hiddenFrom: () => hide && !all ? sampleSnapshot().asOf : null),
+    );
+    return () async => _update(payee, (c) => _with(c, hiddenAll: before.hiddenAll, hiddenFrom: () => before.hiddenFrom));
+  }
+
+  @override
   Future<void> setNotSubscription(PayeeRef payee, {required bool not}) async =>
       _update(payee, (c) => _with(c, notSubscriptionAt: () => not ? DateTime.now() : null));
 
@@ -679,6 +721,8 @@ class SampleMoneySource extends ChangeNotifier
     Set<AnomalyReason>? fine,
     Map<AnomalyReason, int>? fineUpTo,
     DateTime? Function()? notSubscriptionAt,
+    bool? hiddenAll,
+    DateTime? Function()? hiddenFrom,
   }) => PayeeChoices(
     category: category == null ? c.category : category(),
     usualMinor: usualMinor == null ? c.usualMinor : usualMinor(),
@@ -687,6 +731,8 @@ class SampleMoneySource extends ChangeNotifier
     fine: fine ?? c.fine,
     fineUpTo: fineUpTo ?? c.fineUpTo,
     notSubscriptionAt: notSubscriptionAt == null ? c.notSubscriptionAt : notSubscriptionAt(),
+    hiddenAll: hiddenAll ?? c.hiddenAll,
+    hiddenFrom: hiddenFrom == null ? c.hiddenFrom : hiddenFrom(),
   );
 
   static Txn _paymentTxn(String itemId, ReviewItem item) => Txn(

@@ -67,6 +67,62 @@ class WhatsOffSheet extends StatelessWidget {
   }
 }
 
+/// Which payments a change is for (tester feedback wave 2): this one,
+/// every payment with its payee (earlier and new), or new ones only.
+enum FixScope { thisOne, all, future }
+
+/// After a change is picked (a name, a category, "Not a payment"): which
+/// payments it is for. [change] says what was picked ("Category: Food");
+/// [payee] is who they are with. Completes with the scope, or null when
+/// closed (nothing changes).
+Future<FixScope?> showScopeSheet(
+  BuildContext context, {
+  required String change,
+  required String payee,
+  required bool credit,
+}) => showAppSheet<FixScope>(
+  context,
+  builder: (context) {
+    final toThem = credit ? 'from' : 'to';
+    return SheetFrame(
+      child: ListView(
+        key: const ValueKey('scope-sheet'),
+        shrinkWrap: true,
+        padding: const EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.xxl),
+        children: [
+          SheetHeader(title: 'Which payments?', subtitle: Text(change)),
+          GroupedRows(
+            indent: Sizes.icon + Space.md,
+            children: [
+              OffChoiceRow(
+                key: const ValueKey('scope-thisOne'),
+                icon: Icons.looks_one_outlined,
+                title: 'Only this payment',
+                detail: 'Other payments $toThem $payee stay as they are',
+                onTap: () => Navigator.of(context).pop(FixScope.thisOne),
+              ),
+              OffChoiceRow(
+                key: const ValueKey('scope-all'),
+                icon: Icons.select_all,
+                title: 'All payments $toThem $payee',
+                detail: 'Earlier ones and new ones',
+                onTap: () => Navigator.of(context).pop(FixScope.all),
+              ),
+              OffChoiceRow(
+                key: const ValueKey('scope-future'),
+                icon: Icons.update,
+                title: 'This one and new ones',
+                detail: 'Earlier payments $toThem $payee stay as they are',
+                onTap: () => Navigator.of(context).pop(FixScope.future),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  },
+);
+
 /// One choice: an icon, what it is and what it does. The whole row is the
 /// button ([PressableRow]).
 class OffChoiceRow extends StatelessWidget {
@@ -202,10 +258,17 @@ class PressableRow extends StatelessWidget {
 }
 
 /// "Tell the AI": a note for the model (F3) started from [prefill], added
-/// to the saved notes, then recent payments read again with them (the
-/// read job, ADR-002). Completes with what to tell the owner, or null when
-/// they closed the note.
-Future<String?> tellTheAi(BuildContext context, ModelNotes notes, {String prefill = ''}) async {
+/// to the saved notes, then recent messages read again with them (the
+/// read job, ADR-002): only those that mention [about] (the payee's names;
+/// [aboutName] says whose), else every one. Completes with what to tell the
+/// owner, or null when they closed the note.
+Future<String?> tellTheAi(
+  BuildContext context,
+  ModelNotes notes, {
+  String prefill = '',
+  Iterable<String?> about = const [],
+  String? aboutName,
+}) async {
   final List<String> saved;
   try {
     saved = await notes.saved();
@@ -222,7 +285,8 @@ Future<String?> tellTheAi(BuildContext context, ModelNotes notes, {String prefil
     if (!kept.any((k) => k.toLowerCase() == note.toLowerCase())) {
       return "Your notes are full. Make room under Settings → Notes for the model.";
     }
-    return noteSaidFor(await notes.rereadRecent());
+    final scoped = NotesReread.termsOf(about).isNotEmpty;
+    return noteSaidFor(await notes.rereadRecent(about: about), about: scoped ? aboutName : null);
   } on Object catch (e) {
     debugPrint('Note not saved: ${e.runtimeType}');
     return "Couldn't save your note. Try again.";

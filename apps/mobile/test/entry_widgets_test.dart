@@ -81,10 +81,17 @@ class FakeEntries implements EntryActions {
   @override
   Future<void> unlabelPayment(Txn txn) async => unlabelled.add(txn.id);
 
-  final named = <(String?, String)>[];
+  final named = <(String?, String?)>[];
   @override
-  Future<Undo> namePayment(Txn txn, String name) async {
-    named.add((txn.id, name));
+  Future<Undo> namePayments(List<(Txn, String?)> names) async {
+    named.addAll([for (final (t, n) in names) (t.id, n)]);
+    return () async {};
+  }
+
+  final paymentCategoryBatches = <Map<String, Category?>>[];
+  @override
+  Future<Undo> choosePaymentCategories(Map<String, Category?> choices) async {
+    paymentCategoryBatches.add(choices);
     return () async {};
   }
 }
@@ -243,8 +250,11 @@ void main() {
     await t.pumpAndSettle();
     await tapInSheet(t, const ValueKey('txn-category'));
     await t.pumpAndSettle();
-    expect(find.text('For every payment to Swiggy. Gifts: this payment only.'), findsOneWidget);
+    expect(find.text('Next, pick which payments. Gifts: this payment only.'), findsOneWidget);
     await t.tap(find.byKey(const ValueKey('pick-groceries')));
+    await t.pumpAndSettle();
+    expect(find.text('Which payments?'), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('scope-all')));
     await t.pumpAndSettle();
     expect(find.text('Category set to Groceries for every payment to Swiggy.'), findsOneWidget);
     expect(find.text('Your choice'), findsOneWidget);
@@ -316,6 +326,8 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.byKey(const ValueKey('rename-save')));
     await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('scope-all')));
+    await t.pumpAndSettle();
     // Said in the sheet, under the rows, with Undo; the row shows the name.
     expect(find.text('Renamed for every payment to them.'), findsOneWidget);
     expect(find.text('Your name for every payment to them'), findsOneWidget);
@@ -337,6 +349,8 @@ void main() {
     await t.enterText(find.byKey(const ValueKey('rename-text')), 'Late dinners');
     await t.pumpAndSettle();
     await t.tap(find.byKey(const ValueKey('rename-save')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('scope-all')));
     await t.pumpAndSettle();
     await t.tapAt(const Offset(200, 40));
     await t.pumpAndSettle();

@@ -548,8 +548,10 @@ class _ChipRow extends StatelessWidget {
 
 /// Opens a grid of categories to pick one for [txn]. Completes with the
 /// category picked, `null` inside a record for "the app's pick" (forget the
-/// user's choice), or null when closed.
-Future<(Category?,)?> showCategoryPicker(BuildContext context, Txn txn) => showAppSheet<(Category?,)>(
+/// user's choice), or null when closed. [scoped]: "Which payments?" comes
+/// next (this one, all theirs, or new ones), so the picker doesn't say.
+Future<(Category?,)?> showCategoryPicker(BuildContext context, Txn txn, {bool scoped = false}) =>
+    showAppSheet<(Category?,)>(
   context,
   builder: (context) {
     // A labelled payment's category is its own (T20).
@@ -562,7 +564,9 @@ Future<(Category?,)?> showCategoryPicker(BuildContext context, Txn txn) => showA
           SheetHeader(
             title: 'Category',
             subtitle: Text(
-              everyPayment
+              scoped
+                  ? 'Next, pick which payments. Gifts: this payment only.'
+                  : everyPayment
                   ? 'For every payment ${txn.credit ? 'from' : 'to'} ${txn.title}. Gifts: this payment only.'
                   : 'For this payment.',
             ),

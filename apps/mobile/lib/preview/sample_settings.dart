@@ -1,4 +1,6 @@
 import '../app/statements.dart';
+import '../features/hidden_payees/hidden_payees.dart';
+import 'sample_source.dart' show SampleMoneySource;
 import '../features/categories/categories_page.dart' show CategoriesSettingsSection;
 import '../features/statements/statements_page.dart' show StatementsSettingsSection;
 
@@ -45,7 +47,11 @@ class SampleSettingsPage extends StatefulWidget {
     this.modelNotes,
     this.statements,
     this.categories,
+    this.source,
   });
+
+  /// The preview's payments (Settings → Hidden payees).
+  final SampleMoneySource? source;
 
   /// Settings → Categories over the preview's settings and payments.
   final CategoryActions? categories;
@@ -148,6 +154,7 @@ class _SampleSettingsPageState extends State<SampleSettingsPage> {
         ),
         if (widget.onBudgets case final open?) BudgetsSettingsSection(prefs: widget.prefs, onOpen: open),
         if (widget.categories case final actions?) CategoriesSettingsSection(actions: actions),
+        if (widget.source case final source?) HiddenPayeesSettingsSection(source: source, payees: source),
         if (widget.onSubscriptions case final open?) SubscriptionsSettingsSection(onOpen: open),
         PayToSettingsSection(prefs: widget.prefs),
         if (widget.lock case final lock?) SecuritySection(key: _security, prefs: widget.prefs, lock: lock),

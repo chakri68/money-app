@@ -255,7 +255,7 @@ class _TxnSheetState extends State<TxnSheet> {
         await entries.choosePaymentCategory(id, c);
         // A gift on a payee's payment had no choice of its own before (any
         // payee choice made on it cleared it); a labelled one had [before].
-        final before = txn.payeeRef != null && _label == null && txn.label == null ? null : (_chosen ? _category : null);
+        final before = txn.payeeRef != null && !_labelled ? null : (_chosen ? _category : null);
         return () => entries.choosePaymentCategory(id, before);
       }
       return payeeWide(c);
@@ -274,8 +274,7 @@ class _TxnSheetState extends State<TxnSheet> {
     // Labelled (T20): this payment alone, as its label set it (other rides
     // with that label keep theirs: "for every payment to Rapido" would not
     // hold).
-    final labelled = _label != null || txn.label != null;
-    final payee = labelled ? null : txn.payeeRef;
+    final payee = _labelled ? null : txn.payeeRef;
     final payees = widget.payees;
     // Chosen on this payment: its own earlier choice goes (the newer shows).
     if (payee != null) return payees == null ? null : (c) => payees.chooseCategory(payee, c, on: txn);
@@ -294,22 +293,42 @@ class _TxnSheetState extends State<TxnSheet> {
     final remember = _remember;
     if (remember == null) return;
     final shown = _label != null && widget.txn.label == null ? widget.txn.labelledAs(_label!) : widget.txn;
-    final picked = await showCategoryPicker(context, shown.copyWith(category: _category, categoryChosen: _chosen));
-    if (picked == null || !mounted) return;
+    final picked = await showCategoryPicker(
+      context,
+      shown.copyWith(category: _category, categoryChosen: _chosen),
+      scoped: _scopePayee != null,
+    );
+    if (picked == null || !mounted || !context.mounted) return;
     final (category,) = picked;
     final (was, wasChosen) = (_category, _chosen);
+    // A category for a payee's payment: which payments it is for.
+    final scoped = category != null && !_giftOnly(category) && _scopePayee != null;
+    final scope = scoped
+        ? await showScopeSheet(
+            context,
+            change: 'Category: ${category.label}',
+            payee: _title,
+            credit: widget.txn.credit,
+          )
+        : FixScope.all;
+    if (scope == null || !mounted) return;
     final Undo undo;
     try {
-      undo = await remember(category);
+      undo = scoped ? await _categoryFor(scope, category) : await remember(category);
     } on Object catch (e) {
       debugPrint('Category change failed: ${e.runtimeType}');
       _say("Couldn't change the category. Try again.", at: at);
       return;
     }
     if (!mounted) return;
-    final who = widget.txn.payeeRef != null && _label == null && widget.txn.label == null && !_giftOnly(category)
-        ? ' for every payment ${widget.txn.credit ? 'from' : 'to'} $_title'
-        : ' for this payment';
+    final toThem = widget.txn.credit ? 'from' : 'to';
+    final who = !scoped && (widget.txn.payeeRef == null || _labelled || _giftOnly(category))
+        ? ' for this payment'
+        : switch (scope) {
+            FixScope.thisOne => ' for this payment',
+            FixScope.all => ' for every payment $toThem $_title',
+            FixScope.future => ' for this and new payments $toThem $_title',
+          };
     // "The app's pick" shows once the screens reload.
     setState(() {
       if (category != null) _category = category;
@@ -330,6 +349,66 @@ class _TxnSheetState extends State<TxnSheet> {
     );
   }
 
+  /// A quick label names it (its own payee); a name given to it alone does
+  /// not.
+  bool get _labelled => !((_label ?? widget.txn.label)?.nameOnly ?? true);
+
+  /// Its payee, when a change can be for this payment, all theirs or new
+  /// ones only ([showScopeSheet]): a payee's payment, not labelled, with
+  /// both payee memory and per-payment choices to write.
+  PayeeRef? get _scopePayee => widget.payees != null && widget.entries != null && widget.txn.id != null && !_labelled
+      ? widget.txn.payeeRef
+      : null;
+
+  /// The other loaded payments with the same payee.
+  List<Txn> get _samePayee => [
+    for (final p in widget.payments)
+      if (p.id != null && p.id != widget.txn.id && p.payeeRef == widget.txn.payeeRef && !p.byHand) p,
+  ];
+
+  /// A payment's category is its own choice: chosen, and not what its
+  /// payee's choice gives (Gifts always is).
+  bool _ownCategory(Txn p, Category? payeeChoice) =>
+      p.categoryChosen && (p.category == Category.gifts || p.category != payeeChoice);
+
+  /// [category] for this payment ([FixScope.thisOne]), every payment with
+  /// its payee ([FixScope.all]: their own choices go, Gifts aside), or this
+  /// and new ones ([FixScope.future]: the others keep what they show, as
+  /// their own choice). Completes with the Undo of it all.
+  Future<Undo> _categoryFor(FixScope scope, Category category) async {
+    final (payees, entries, payee, txn) = (widget.payees!, widget.entries!, _scopePayee!, widget.txn);
+    final stored = widget.payeeMemory?.of(payee).choices.category;
+    final ownBefore = _ownCategory(txn, stored) ? txn.category : null;
+    switch (scope) {
+      case FixScope.thisOne:
+        return entries.choosePaymentCategories({txn.id!: category});
+      case FixScope.all:
+        final undoPayee = await payees.chooseCategory(payee, category, on: txn);
+        final own = {
+          for (final p in _samePayee)
+            if (_ownCategory(p, stored) && p.category != Category.gifts) p.id!: null,
+        };
+        final undoOwn = own.isEmpty ? null : await entries.choosePaymentCategories(own);
+        return () async {
+          await undoOwn?.call();
+          await undoPayee();
+          if (ownBefore != null) await entries.choosePaymentCategories({txn.id!: ownBefore});
+        };
+      case FixScope.future:
+        final keep = {
+          for (final p in _samePayee)
+            if (!_ownCategory(p, stored)) p.id!: p.category,
+        };
+        final undoKeep = keep.isEmpty ? null : await entries.choosePaymentCategories(keep);
+        final undoPayee = await payees.chooseCategory(payee, category, on: txn);
+        return () async {
+          await undoPayee();
+          await undoKeep?.call();
+          if (ownBefore != null) await entries.choosePaymentCategories({txn.id!: ownBefore});
+        };
+    }
+  }
+
   /// How "Name" names this payment, or null when it cannot: its payee
   /// (every payment to them), the UPI id a label was remembered for, this
   /// payment alone (no payee to name, or labelled), or its own edit (one
@@ -339,7 +418,7 @@ class _TxnSheetState extends State<TxnSheet> {
     if (txn.byHand) return widget.entries == null ? null : _NameScope.entry;
     if (widget.payees != null) {
       if (_label case TxnLabel(remembered: true, payee: _?)) return _NameScope.upi;
-      if (_label == null && txn.label == null && txn.payeeRef != null) return _NameScope.payee;
+      if (!_labelled && txn.payeeRef != null) return _NameScope.payee;
     }
     if (widget.entries != null && txn.id != null && (_label == null || !_label!.remembered)) return _NameScope.payment;
     return null;
@@ -349,6 +428,7 @@ class _TxnSheetState extends State<TxnSheet> {
   String? _nameDetail(_NameScope scope) {
     final toThem = widget.txn.credit ? 'from' : 'to';
     return switch (scope) {
+      _NameScope.payee when _label?.nameOnly ?? false => 'Your name for this payment',
       _NameScope.payee when _given != null => 'Your name for every payment $toThem them',
       _NameScope.upi => 'Your name for every payment $toThem this UPI ID',
       _NameScope.payment when _label?.nameOnly ?? false => 'Your name for this payment',
@@ -374,28 +454,79 @@ class _TxnSheetState extends State<TxnSheet> {
         _ => label?.name,
       },
       about: switch (scope) {
+        _NameScope.payee when widget.entries != null && txn.id != null =>
+          'Next, pick which payments ${txn.credit ? 'from' : 'to'} them show it.',
         _NameScope.payee => 'Every payment $toThem them shows this name.',
         _NameScope.upi => 'Every payment $toThem this UPI ID shows this name.',
         _ => 'Only this payment shows this name.',
       },
     );
-    if (picked == null || !mounted) return;
+    if (picked == null || !mounted || !context.mounted) return;
     final (name,) = picked;
     try {
       switch (scope) {
         case _NameScope.payee:
           final (payees, payee, before) = (widget.payees!, txn.payeeRef!, _given);
-          await payees.rename(payee, name);
-          if (!mounted) return;
-          setState(() => _renamed = (name,));
-          _say(
-            name == null ? "Back to the app's name." : 'Renamed for every payment $toThem them.',
-            at: at,
-            undo: () async {
-              await payees.rename(payee, before);
-              if (mounted) setState(() => _renamed = (before,));
-            },
-          );
+          // A name: which payments it is for (back to the app's name is
+          // for all of them).
+          final scope = name == null || widget.entries == null || txn.id == null
+              ? FixScope.all
+              : await showScopeSheet(context, change: 'Name: $name', payee: _title, credit: txn.credit);
+          if (scope == null || !mounted) return;
+          final entries = widget.entries;
+          final own = label?.nameOnly ?? false ? label : null;
+          switch (scope) {
+            case FixScope.thisOne:
+              final undo = await entries!.namePayments([(txn, name)]);
+              if (!mounted) return;
+              setState(() => _label = TxnLabel(name!, payee: label?.payee, nameOnly: true));
+              _say(
+                'Renamed for this payment only.',
+                at: at,
+                undo: () async {
+                  await undo();
+                  if (mounted) setState(() => _label = own);
+                },
+              );
+            case FixScope.all || FixScope.future:
+              final all = scope == FixScope.all;
+              // All: names given to single payments go (this one's too);
+              // new ones only: the others keep the name they show.
+              final pins = <(Txn, String?)>[
+                if (all) ...[
+                  if (own != null) (txn, null),
+                  for (final p in _samePayee)
+                    if (p.label?.nameOnly ?? false) (p, null),
+                ] else
+                  for (final p in _samePayee)
+                    if (p.label == null) (p, p.title),
+              ];
+              final undoPins = pins.isEmpty || entries == null ? null : await entries.namePayments(pins);
+              await payees.rename(payee, name);
+              if (!mounted) return;
+              setState(() {
+                _renamed = (name,);
+                if (all) _label = null;
+              });
+              _say(
+                name == null
+                    ? "Back to the app's name."
+                    : all
+                    ? 'Renamed for every payment $toThem them.'
+                    : 'Renamed for this and new payments $toThem them.',
+                at: at,
+                undo: () async {
+                  await payees.rename(payee, before);
+                  await undoPins?.call();
+                  if (mounted) {
+                    setState(() {
+                      _renamed = (before,);
+                      _label = label;
+                    });
+                  }
+                },
+              );
+          }
         case _NameScope.upi:
           final payee = label!.payee!;
           await widget.payees!.rename(payee, name);
@@ -416,7 +547,7 @@ class _TxnSheetState extends State<TxnSheet> {
             _say("Back to the app's name.", at: at);
             return;
           }
-          final undo = await widget.entries!.namePayment(txn, name);
+          final undo = await widget.entries!.namePayments([(txn, name)]);
           if (!mounted) return;
           setState(
             () => _label = TxnLabel(name, payee: label?.payee, nameOnly: label == null || label.nameOnly),
@@ -757,7 +888,16 @@ class _TxnSheetState extends State<TxnSheet> {
         final said = await fixTheFormat(context, fixes, id);
         if (said != null) _say(said, at: _SaidAt.fix);
       case OffChoice.notPayment:
-        await _hide(context, detail, const Settlement.notPayment(), 'Hidden: not a payment.');
+        final payee = _scopePayee;
+        final scope = payee == null
+            ? FixScope.thisOne
+            : await showScopeSheet(context, change: 'Not a payment', payee: _title, credit: widget.txn.credit);
+        if (scope == null || !context.mounted) return;
+        if (scope == FixScope.thisOne) {
+          await _hide(context, detail, const Settlement.notPayment(), 'Hidden: not a payment.');
+          return;
+        }
+        await _hidePayee(context, detail, payee!, all: scope == FixScope.all);
       case OffChoice.duplicate:
         final picked = await showDuplicatePicker(context, duplicateCandidates(widget.txn, widget.payments));
         if (picked == null || !context.mounted) return;
@@ -779,9 +919,60 @@ class _TxnSheetState extends State<TxnSheet> {
             credit: widget.txn.credit,
             sender: source?.institution ?? source?.sender,
           ),
+          // Only messages about this payee are read again (as the message
+          // writes them, and as the app names them), not a month of all.
+          about: [widget.txn.payee, if (widget.txn.named) _appName],
+          aboutName: _title,
         );
         if (said != null) _say(said, at: _SaidAt.fix);
     }
+  }
+
+  /// "Not a payment" for its payee: all their payments ([all]), or this one
+  /// (settled, as [_hide]) and new ones. The sheet closes; Undo in a
+  /// snackbar (over the list now) puts it all back. Settings → Hidden
+  /// payees shows them again later.
+  Future<void> _hidePayee(BuildContext context, TxnDetail detail, PayeeRef payee, {required bool all}) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final navigator = Navigator.of(context);
+    final toThem = widget.txn.credit ? 'from' : 'to';
+    setState(() => _busy = true);
+    final Undo undo;
+    try {
+      final settled = all || widget.decisions == null
+          ? null
+          : await settleMessages(widget.decisions!, widget.txn.id!, detail, const Settlement.notPayment());
+      final unhide = await widget.payees!.hidePayee(payee, all: all);
+      undo = () async {
+        await unhide();
+        await settled?.call();
+      };
+    } on Object catch (e) {
+      debugPrint('Payee not hidden: ${e.runtimeType}');
+      if (mounted) setState(() => _busy = false);
+      _say("Couldn't hide them. Try again.", at: _SaidAt.fix);
+      return;
+    }
+    if (navigator.mounted) navigator.pop();
+    messenger?.showSnackBar(
+      SnackBar(
+        content: Text(
+          all ? 'Hidden: every payment $toThem $_title.' : 'Hidden: this and new payments $toThem $_title.',
+        ),
+        persist: false,
+        duration: const Duration(seconds: 6),
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () async {
+            try {
+              await undo();
+            } on Object catch (e) {
+              debugPrint('Hide undo failed: ${e.runtimeType}');
+            }
+          },
+        ),
+      ),
+    );
   }
 
   /// Not a payment, or Duplicate: every message behind it is settled

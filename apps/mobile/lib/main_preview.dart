@@ -782,6 +782,7 @@ class _PreviewAppState extends State<PreviewApp> {
         modelNotes: _modelNotes,
         statements: _statements,
         categories: _categoryActions,
+        source: _source,
       ),
     ),
   );

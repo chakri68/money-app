@@ -345,7 +345,14 @@ class _ReviewCardState extends State<_ReviewCard> {
           debugPrint('Message read failed: ${e.runtimeType}');
         }
         if (!mounted) return;
-        said = await tellTheAi(context, fixes!.notes!, prefill: notePrefill(sender: m?.institution ?? m?.sender));
+        said = await tellTheAi(
+          context,
+          fixes!.notes!,
+          prefill: notePrefill(sender: m?.institution ?? m?.sender),
+          // Only this message's payee's messages are read again.
+          about: [widget.item.title],
+          aboutName: widget.item.title,
+        );
       default:
         return;
     }

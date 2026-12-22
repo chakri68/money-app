@@ -62,8 +62,9 @@ class FakePayees implements PayeeActions {
     return () async {};
   }
 
+  final renamed = <(PayeeRef, String?)>[];
   @override
-  Future<void> rename(PayeeRef payee, String? name) async {}
+  Future<void> rename(PayeeRef payee, String? name) async => renamed.add((payee, name));
   @override
   Future<void> setFine(PayeeRef payee, AnomalyReason reason, {required bool fine, int? amountMinor}) async {}
 
@@ -73,6 +74,13 @@ class FakePayees implements PayeeActions {
   Future<void> setUsualAmount(PayeeRef payee, int? amountMinor) async {}
   @override
   Future<void> setNotSubscription(PayeeRef payee, {required bool not}) async {}
+
+  final hidden = <(PayeeRef, bool, bool)>[];
+  @override
+  Future<Undo> hidePayee(PayeeRef payee, {bool all = true, bool hide = true}) async {
+    hidden.add((payee, all, hide));
+    return () async {};
+  }
 }
 
 void main() {

@@ -473,37 +473,55 @@ Future<PaymentLabel> applyLabel(
   return record;
 }
 
-/// Names payment [txn] [name], this payment alone ("Name" on its sheet):
-/// its own label's name changes (its category and what it remembered
-/// stay); else a name-only record, its category untouched. Completes with
-/// the Undo: the record as it was, or none.
-Future<Future<void> Function()> applyName(
+/// Names each payment its name, that payment alone ("Name" on its sheet,
+/// or "From now on" keeping earlier payments' names): its own label's name
+/// changes (its category and what it remembered stay); else a name-only
+/// record, its payee and category untouched. A null name takes back a
+/// name-only record (a quick label stays). Completes with the Undo: each
+/// record as it was.
+Future<Future<void> Function()> applyNames(
   PaymentLabels log,
-  Txn txn,
-  String name, {
+  List<(Txn, String?)> names, {
   required DateTime now,
 }) async {
-  final id = txn.id ?? (throw ArgumentError.value(txn, 'txn', 'no id'));
-  final clean = name.trim().replaceAll(RegExp(r'\s+'), ' ');
-  if (clean.isEmpty) throw ArgumentError.value(name, 'name');
-  final had = await log.of(id);
-  final mine = had != null && had.matches(amountMinor: txn.amountMinor, paidAt: txn.at) ? had : null;
-  await log.save(
-    PaymentLabel(
-      txnId: id,
-      name: clean,
-      category: mine?.category ?? txn.category,
-      at: now,
-      paidAt: txn.at,
-      amountMinor: txn.amountMinor,
-      categoryBefore: mine?.categoryBefore,
-      remembered: mine?.remembered,
-      payeeNameBefore: mine?.payeeNameBefore,
-      payeeCategoryBefore: mine?.payeeCategoryBefore,
-      nameOnly: mine?.nameOnly ?? true,
-    ),
-  );
-  return () => mine == null ? log.delete(id) : log.save(mine);
+  final before = <String, PaymentLabel?>{};
+  for (final (txn, name) in names) {
+    final id = txn.id ?? (throw ArgumentError.value(txn, 'txn', 'no id'));
+    final had = await log.of(id);
+    final mine = had != null && had.matches(amountMinor: txn.amountMinor, paidAt: txn.at) ? had : null;
+    final clean = name?.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (clean == null || clean.isEmpty) {
+      if (mine == null || !mine.nameOnly) continue;
+      before.putIfAbsent(id, () => mine);
+      await log.delete(id);
+      continue;
+    }
+    before.putIfAbsent(id, () => mine);
+    await log.save(
+      PaymentLabel(
+        txnId: id,
+        name: clean,
+        category: mine?.category ?? txn.category,
+        at: now,
+        paidAt: txn.at,
+        amountMinor: txn.amountMinor,
+        categoryBefore: mine?.categoryBefore,
+        remembered: mine?.remembered,
+        payeeNameBefore: mine?.payeeNameBefore,
+        payeeCategoryBefore: mine?.payeeCategoryBefore,
+        nameOnly: mine?.nameOnly ?? true,
+      ),
+    );
+  }
+  return () async {
+    for (final MapEntry(:key, :value) in before.entries) {
+      if (value == null) {
+        await log.delete(key);
+      } else {
+        await log.save(value);
+      }
+    }
+  };
 }
 
 /// Undo of a label on [txn], back to how it was: its own label's record

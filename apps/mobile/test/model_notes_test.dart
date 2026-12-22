@@ -470,6 +470,28 @@ void main() {
       expect(await model.rereads.current(ownerNotesSignature(const ['other'])), isNull);
     });
 
+    test('a note from one payment re-reads only messages about its payee; waiting ones widen', () async {
+      await model.save(notes);
+      expect(await model.rereadRecent(about: ['TESTMART', ' Test  Mart ', null, 'ab']), NotesStart.started);
+      final sig = ownerNotesSignature(notes);
+      var r = (await model.rereads.current(sig))!;
+      expect(r.terms, ['testmart', 'test mart']);
+      final at = DateTime(2026, 12, 1);
+      expect(r.covers(at, 'old', body: 'Rs.10 spent at TESTMART'), isTrue);
+      expect(r.covers(at, 'old', body: 'Rs.10 spent at OTHERSHOP'), isFalse);
+      expect(r.covers(at, sig, body: 'Rs.10 spent at TESTMART'), isFalse, reason: 'already read with these notes');
+      // Another payee's note while the first waits: both.
+      await model.rereadRecent(about: ['OTHERSHOP']);
+      r = (await model.rereads.current(sig))!;
+      expect(r.terms, ['testmart', 'test mart', 'othershop']);
+      expect(NotesReread.fromJson(jsonEncode(r.toJson())), r);
+      // A full one (Settings → Re-read) covers every message.
+      await model.rereadRecent();
+      expect((await model.rereads.current(sig))!.terms, isEmpty);
+      await model.rereadRecent(about: ['TESTMART']);
+      expect((await model.rereads.current(sig))!.terms, isEmpty, reason: 'a waiting full re-read stays full');
+    });
+
     test('without capture nothing runs', () async {
       final none = ModelNotes(prefs: Prefs(kv), store: kv);
       expect(none.canRun, isFalse);

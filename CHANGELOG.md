@@ -24,6 +24,9 @@ How to edit (scripts/changelog.py reads this file; keep the shape):
 - Change the name on any payment, and see its current name as you do its category. — from tester feedback
 - The new category screen lines up its icons and colours evenly. — from tester feedback
 - Ask about your payments by what your notes say, like "how much did the hill trip cost". — from tester feedback
+- Changing a name or category, or marking something not a payment, asks which payments: only this one, all from that payee, or this one and new ones. — from tester feedback
+- A note for the AI written on a payment re-reads only messages about that payee, not a whole month of them. — from tester feedback
+- Settings lists payees you hid, so you can show them again.
 
 ## 1.0.7 (22 December 2026)
 

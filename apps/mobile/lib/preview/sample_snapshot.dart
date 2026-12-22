@@ -460,6 +460,9 @@ List<BillSeen> sampleBillsSeen() => [
 /// Made-up linked messages for a sample transaction's detail sheet: an SMS
 /// worded from its fields (a statement row for a statement transaction, none
 /// for one entered by hand), plus an email receipt for split ones.
+/// The made-up SMS id of sample payment [txnId] (its sheet's message).
+String sampleMessageId(String? txnId) => 'sms:$txnId';
+
 TxnDetail sampleDetail(Txn t) {
   final rs = 'Rs.${formatInr(t.amountMinor, symbol: false).replaceAll(',', '')}';
   final mask = t.account?.split('••').last ?? '0000';
@@ -473,6 +476,7 @@ TxnDetail sampleDetail(Txn t) {
         LinkedMessage(
           at: t.at,
           sender: 'Account statement',
+          messageId: 'stmt:${t.id}',
           kind: MessageKind.statement,
           reader: TxnSource.statement,
           body: '$date  $payee  $rs Dr (sample row)',
@@ -483,6 +487,7 @@ TxnDetail sampleDetail(Txn t) {
           at: t.at,
           sender: 'VM-MYBANK',
           institution: 'My Bank',
+          messageId: sampleMessageId(t.id),
           kind: MessageKind.sms,
           reader: t.source,
           body: t.credit

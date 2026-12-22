@@ -110,15 +110,21 @@ void main() {
     expect(inSheet(find.text('Thu, 3 Dec 2026 · 19:42')), findsOneWidget);
     expect(inSheet(find.text('Test Bank ••2391')), findsOneWidget);
     expect(inSheet(find.text('Food')), findsWidgets);
-    expect(inSheet(find.text('AI')), findsWidgets);
-    expect(inSheet(find.text('Not yet')), findsOneWidget);
-
-    // Linked messages: time, sender, kind, reader and the text.
-    expect(inSheet(find.text('Messages')), findsOneWidget);
-    // The institution heads the tile; the sender's code is in the meta line.
-    expect(inSheet(find.text('Test Bank')), findsOneWidget);
-    expect(inSheet(find.text('SMS · XX-TESTBK · 3 Dec 19:42 · Parser')), findsOneWidget);
+    // Where it came from, at the top: the message, who sent it and when,
+    // and how it was read.
+    expect(inSheet(find.text("From your bank's message")), findsOneWidget);
+    expect(inSheet(find.text('Test Bank · XX-TESTBK · 3 Dec 19:42')), findsOneWidget);
     expect(inSheet(find.text(body)), findsOneWidget);
+    expect(inSheet(find.text('Read by AI. Not checked yet.')), findsOneWidget);
+    // What was read is marked: the amount and the account (the payee is
+    // not in this text).
+    expect(inSheet(find.text('Amount')), findsOneWidget);
+    expect(inSheet(find.text('Account')), findsOneWidget);
+    expect(inSheet(find.text('Payee')), findsNothing);
+
+    // The other linked messages: time, sender, kind, reader and the text.
+    final also = inSheet(find.text('Also linked'));
+    await t.scrollUntilVisible(also, 200, scrollable: inSheet(find.byType(Scrollable)).first);
     expect(inSheet(find.text('receipts@shop.test')), findsOneWidget);
     expect(inSheet(find.text('Email · 3 Dec 19:50 · AI')), findsOneWidget);
     expect(inSheet(find.text('The message text is no longer stored.')), findsOneWidget);
@@ -130,8 +136,7 @@ void main() {
     await t.pumpAndSettle();
     expect(inSheet(find.text('+₹1,00,000.00')), findsOneWidget);
     expect(inSheet(find.text('Received')), findsOneWidget);
-    expect(inSheet(find.text('Your format')), findsOneWidget);
-    expect(inSheet(find.text('Verified')), findsWidgets);
+    expect(inSheet(find.text('Read by your format.')), findsOneWidget);
     // No last 4 digits: the linked message names a card.
     expect(inSheet(find.text('Test Bank card')), findsOneWidget);
     expect(inSheet(find.text('Account not named')), findsNothing);
@@ -281,7 +286,7 @@ void main() {
     await t.tap(find.text('Cash'));
     await t.pumpAndSettle();
     expect(details.asked, isEmpty);
-    // Messages sit at the foot of the sheet, under how it was read.
+    // Where its message would be, under the amount.
     final none = inSheet(find.text('No messages linked to this payment.'));
     await t.scrollUntilVisible(none, 200, scrollable: inSheet(find.byType(Scrollable)).first);
     expect(none, findsOneWidget);
@@ -333,7 +338,7 @@ void main() {
     // The sheet's list is lazy: scroll down to the messages.
     final list = find.descendant(of: find.byType(TxnSheet), matching: find.byType(Scrollable)).first;
     await t.scrollUntilVisible(inSheet(find.textContaining('RAPIDO')), 200, scrollable: list);
-    expect(inSheet(find.text('Messages')), findsOneWidget);
+    expect(inSheet(find.text("From your bank's message")), findsOneWidget);
     expect(inSheet(find.textContaining('RAPIDO')), findsOneWidget);
   });
 }

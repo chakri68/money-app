@@ -1,7 +1,8 @@
 # Builds signed release APKs (both flavors) and attaches them to a GitHub
 # Release, and the capture app's Play bundle (AAB) with the same version
-# code, kept as a workflow artifact for uploading to Play by hand (an AAB
-# can't be installed, so it isn't a release asset). One version-code
+# code, kept as a workflow artifact (an AAB can't be installed, so it isn't
+# a release asset) and, when PLAY_SERVICE_ACCOUNT_JSON is set, uploaded to
+# Play's closed testing track (Alpha) and sent for review. One version-code
 # sequence (the run number) for GitHub and Play, so neither is ever a
 # downgrade of the other. Trigger: push a tag like v1.2.0 (`git tag v1.2.0 && git push origin
 # v1.2.0`), or run it by hand from the Actions tab with a tag name.
@@ -12,6 +13,14 @@
 #   MONEY_KEY_ALIAS          key alias
 #   MONEY_KEY_PASSWORD       key password
 # Keep the keystore backed up: every update must be signed with the same key.
+#
+# Optional, for the Play upload (docs/play.md, "Releasing from CI"):
+#   PLAY_SERVICE_ACCOUNT_JSON  the JSON key of a Google Cloud service account
+#                              with the Play Android Developer API enabled and
+#                              release rights on money. in Play Console.
+# Without it the Play step is skipped: upload the play-bundle artifact by hand.
+# A run started by hand can set the in-app update priority (0-5; 4 or more
+# makes the update one the app requires, lib/app/updates/app_updates.dart).
 #
 # Release notes come from CHANGELOG.md (scripts/changelog.py): the tag's
 # section is the GitHub release body, and Play's "What's new" for it goes
@@ -27,6 +36,14 @@ on:
       tag:
         description: 'Tag to release (created at the selected commit if it does not exist), e.g. v1.2.0'
         required: true
+      update_priority:
+        description: 'Play in-app update priority, 0-5 (4 or more: the app requires the update)'
+        required: false
+        default: '0'
+      play_track:
+        description: 'Play track to upload to'
+        required: false
+        default: 'alpha'
 
 permissions:
   contents: write
@@ -134,3 +151,39 @@ jobs:
             gh release create "$TAG" "$RUNNER_TEMP"/out/* --target "$GITHUB_SHA" \
               --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" --generate-notes
           fi
+
+      # Play: the same AAB to the closed testing track, with "What's new"
+      # from CHANGELOG.md, sent for review. After the GitHub release, so a
+      # Play problem never holds that back. The action is pinned to a commit
+      # (v1.1.5): it is handed the service account's key.
+      - name: Check for the Play key
+        id: play
+        env:
+          PLAY_KEY: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          PRIORITY: ${{ inputs.update_priority || '0' }}
+        run: |
+          if [ -z "$PLAY_KEY" ]; then
+            echo "::notice::PLAY_SERVICE_ACCOUNT_JSON is not set: upload the play-bundle artifact to Play by hand."
+            echo "upload=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [[ "$PRIORITY" =~ ^[0-5]$ ]] || { echo "update_priority must be 0-5, got $PRIORITY"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/whatsnew"
+          # The action wants files named whatsnew-<locale>, no extension.
+          cp "$RUNNER_TEMP/play/whatsnew-en-US.txt" "$RUNNER_TEMP/whatsnew/whatsnew-en-US"
+          echo "upload=true" >> "$GITHUB_OUTPUT"
+          echo "priority=$PRIORITY" >> "$GITHUB_OUTPUT"
+
+      - name: Upload to Play
+        if: steps.play.outputs.upload == 'true'
+        uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: app.money.money_app
+          releaseFiles: ${{ runner.temp }}/play/*.aab
+          releaseName: ${{ env.TAG }} (${{ github.run_number }})
+          tracks: ${{ inputs.play_track || 'alpha' }}
+          status: completed
+          inAppUpdatePriority: ${{ steps.play.outputs.priority }}
+          whatsNewDirectory: ${{ runner.temp }}/whatsnew
+          changesNotSentForReview: false

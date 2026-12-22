@@ -26,8 +26,36 @@ Nothing below is done in Play Console by an agent: the owner clicks each step.
 
 - The release workflow (`.github/workflows/release-apk.yml`) also builds the
   capture app's AAB, with the same version code (the run number) as the GitHub
-  APKs. It's kept as the run's `play-bundle-<tag>` artifact. Download it there
-  and upload it to Play.
+  APKs. It's kept as the run's `play-bundle-<tag>` artifact and, once the
+  Play key is set up (below), uploaded to Play by the same run.
+
+## Releasing from CI
+
+With the repository secret `PLAY_SERVICE_ACCOUNT_JSON` set, a `v*` tag
+uploads the AAB to the closed testing track (`alpha`) with its "What's new",
+status completed, sent for review: no Console steps. Without the secret the
+step is skipped with a notice, and the artifact is uploaded by hand as before.
+The upload runs after the GitHub release, so a Play failure never holds that
+back (re-run the job, or upload the artifact by hand).
+
+Setting up the key (owner, once; the key can publish the app, so it never
+goes in the repo or a chat):
+
+1. Google Cloud console: a project (any), with the **Google Play Android
+   Developer API** enabled.
+2. IAM → Service accounts: create one (no Cloud roles needed), then Keys →
+   Add key → JSON.
+3. Play Console → Users and permissions → Invite new users: the service
+   account's email, app permissions for money. only: release to testing
+   tracks (and production, later), manage testing tracks.
+4. GitHub → the repo's Settings → Secrets and variables → Actions → New
+   secret `PLAY_SERVICE_ACCOUNT_JSON`, the JSON file's whole text. Then delete
+   the downloaded file (or keep it only in `~/.money-release/`).
+
+The action (`r0adkll/upload-google-play`) is pinned to a commit, since it is
+handed the key; bump the pin deliberately. A run started by hand (Actions →
+Release APKs → Run workflow) can set the **in-app update priority** (0–5) and
+the track.
 - The capture app is 64-bit only (arm64-v8a, x86_64): LiteRT-LM has no 32-bit
   build. Each flavour lists its own CPUs (`app/build.gradle.kts`;
   `disable-abi-filtering` in `gradle.properties`).
@@ -47,8 +75,8 @@ Play; see its header for how to write it.
   artifact as the AAB (`scripts/changelog.py whatsnew`: the lines as
   bullets, at most 500 characters; if they don't all fit, whole lines and a
   link to the changes page).
-- When uploading the bundle to the closed track in Play Console, paste that
-  file's text into the release notes, between `<en-US>` and `</en-US>`.
+- The Play upload from CI sends that file as the release notes. Uploading by
+  hand instead, paste its text between `<en-US>` and `</en-US>`.
 - Website: regenerate the page with `python3 scripts/changelog.py html
   <site repo>/public/money/changes/index.html` and deploy the site.
 - `python3 scripts/changelog.py check` checks the file (and the script).
@@ -151,8 +179,10 @@ is added (the merged-manifest test pins the list).
 
 **Marking a release urgent.** The priority (0–5, default 0) is set only
 through the Play Developer API, when the release is created, and can't be
-changed afterwards; Play Console has no field for it. So an urgent release is
-made through the API instead of the Console's "Create release". You need a
+changed afterwards; Play Console has no field for it. With CI releasing
+(above): Actions → Release APKs → Run workflow, the tag, and
+`update_priority` 4 or 5. By hand, through the API instead of the Console's
+"Create release". You need a
 Google Cloud service account invited in Play Console (Users and permissions)
 with release rights, and its key file (keep it out of the repo):
 

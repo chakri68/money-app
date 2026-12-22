@@ -1,6 +1,9 @@
+import 'dart:async' show unawaited;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../capture/session.dart';
+import 'category_actions.dart' show activeCategories;
 import 'own_moves.dart' show activeMoves;
 import 'statements.dart' show activeStatements;
 import 'device_fixes.dart';
@@ -11,9 +14,11 @@ import '../features/overview/overview_page.dart';
 import '../features/review/review_page.dart';
 import '../features/settings/settings_page.dart';
 import '../features/setup/first_run_page.dart';
+import '../features/setup/model_nudge_sheet.dart';
 import '../features/splits/splits_page.dart';
 import 'links.dart';
 import 'money_source.dart';
+import 'model_nudge.dart';
 import 'money_view.dart';
 import 'route_focus.dart';
 import 'route_opener.dart';
@@ -79,6 +84,9 @@ class _DeviceShellState extends State<DeviceShell> {
     openSettings: _openSettings,
   );
 
+  /// The local model's sheet (once, after setup) and Overview card.
+  late final _modelNudge = ModelNudge(prefs: _session.prefs, model: DeviceModel(_session.api));
+
   /// Made when the tabs first show (after setup), so nothing loads before.
   MoneyModel? _model;
   MoneyModel get _money => _model ??= MoneyModel(_session.source);
@@ -95,12 +103,16 @@ class _DeviceShellState extends State<DeviceShell> {
     activeMoves = _session.source;
     // "Something wrong?" on a payment and on Review (wave 1).
     activeFixes = DeviceMessageFixes(api: _session.api, jobs: _session.jobs, notes: _session.modelNotes);
+    activeCategories = _session.categories;
     final state = WidgetsBinding.instance.lifecycleState;
     _session.foreground = state == null || state == AppLifecycleState.resumed;
     _lifecycle = AppLifecycleListener(
       onStateChange: (s) => _session.foreground = s == AppLifecycleState.resumed,
       onResume: () {
-        if (_ready) _session.catchUp();
+        if (!_ready) return;
+        _session.catchUp();
+        // A model imported in Settings, or a download finished meanwhile.
+        unawaited(_modelNudge.refresh());
       },
     );
     _start();
@@ -116,12 +128,21 @@ class _DeviceShellState extends State<DeviceShell> {
     final s = await loadSetupState(_session.api);
     if (!mounted) return;
     setState(() => _setup = s);
-    if (_ready) await _session.catchUp();
+    if (_ready) {
+      unawaited(_modelNudge.refresh());
+      await _session.catchUp();
+    }
   }
 
   void _setupDone() {
     setState(() => _setup = SetupState.done);
     _session.catchUp();
+    // No model yet: offered once, over the app's first screen.
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (await _modelNudge.takeAfterSetup() && mounted) {
+        await showModelNudgeSheet(context, nudge: _modelNudge);
+      }
+    });
   }
 
   @override
@@ -132,20 +153,27 @@ class _DeviceShellState extends State<DeviceShell> {
     _updates.dispose();
     _play.dispose();
     _model?.dispose();
+    _modelNudge.dispose();
+    if (activeCategories == _session.categories) activeCategories = null;
     if (widget.session == null) _session.dispose();
     super.dispose();
   }
 
-  void _openSettings(BuildContext context, {String? section}) => Navigator.of(context).push(
-    MaterialPageRoute<void>(
-      builder: (_) => SettingsPage(
-        session: _session,
-        lock: AppLockScope.maybeOf(context),
-        section: section,
-        onBudgets: () => _opener(context, const BudgetRoute()),
-        onSubscriptions: () => _opener(context, const SubscriptionsRoute()),
-      ),
-    ),
+  void _openSettings(BuildContext context, {String? section}) => unawaited(
+    Navigator.of(context)
+        .push(
+          MaterialPageRoute<void>(
+            builder: (_) => SettingsPage(
+              session: _session,
+              lock: AppLockScope.maybeOf(context),
+              section: section,
+              onBudgets: () => _opener(context, const BudgetRoute()),
+              onSubscriptions: () => _opener(context, const SubscriptionsRoute()),
+            ),
+          ),
+        )
+        // A model added or removed there: the Overview card follows.
+        .then((_) => _modelNudge.refresh()),
   );
 
   @override
@@ -153,6 +181,7 @@ class _DeviceShellState extends State<DeviceShell> {
     null => const Scaffold(body: SizedBox.expand()),
     SetupState.show => FirstRunPage(
       actions: _setupActions,
+      prefs: _session.prefs,
       onDone: _setupDone,
       backup: _session.backup,
       onRestored: _session.restored,
@@ -191,6 +220,7 @@ class _DeviceShellState extends State<DeviceShell> {
             onAsk: () => _opener(context, const AskRoute()),
             reminders: _session.source.reminders,
             studio: const PlatformTextSharer(),
+            modelNudge: _modelNudge,
           ),
         ),
       ),

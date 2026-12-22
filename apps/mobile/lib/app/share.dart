@@ -49,14 +49,20 @@ abstract interface class PayLinkOpener {
 }
 
 /// Opens the studio's site (`studioSite`, `lib/app/studio.dart`) in the
-/// browser: the only web page the app opens. Throws [ShareUnavailable] when
-/// nothing opens it.
+/// browser. Throws [ShareUnavailable] when nothing opens it.
 abstract interface class StudioSiteOpener {
   Future<void> openStudioSite();
 }
 
+/// Opens the local model's download in the browser (`model_nudge.dart`):
+/// the only other web page the app opens, a fixed address in `Share.kt`.
+/// Throws [ShareUnavailable] when nothing opens it.
+abstract interface class ModelDownloadOpener {
+  Future<void> openModelDownload();
+}
+
 /// The phone's share sheet, WhatsApp and UPI apps, through `Share.kt`.
-class PlatformTextSharer implements TextSharer, PayLinkOpener, StudioSiteOpener {
+class PlatformTextSharer implements TextSharer, PayLinkOpener, StudioSiteOpener, ModelDownloadOpener {
   const PlatformTextSharer();
   static const _ch = MethodChannel('money/people');
 
@@ -93,6 +99,12 @@ class PlatformTextSharer implements TextSharer, PayLinkOpener, StudioSiteOpener 
     await _call('openStudio', const {});
   }
 
+  /// `Share.kt` opens its own fixed address; nothing is sent from here.
+  @override
+  Future<void> openModelDownload() async {
+    await _call('openModelDownload', const {});
+  }
+
   Future<String?> _call(String method, Map<String, String> args) async {
     try {
       return await _ch.invokeMethod<String>(method, args);
@@ -108,7 +120,7 @@ class PlatformTextSharer implements TextSharer, PayLinkOpener, StudioSiteOpener 
 
 /// Records what would be shared (the preview, tests); [whatsAppInstalled]
 /// false: [whatsApp] falls back to the share sheet, as on a phone without it.
-class MemoryTextSharer implements TextSharer, PayLinkOpener, StudioSiteOpener {
+class MemoryTextSharer implements TextSharer, PayLinkOpener, StudioSiteOpener, ModelDownloadOpener {
   MemoryTextSharer({this.whatsAppInstalled = true});
   final bool whatsAppInstalled;
 
@@ -129,6 +141,12 @@ class MemoryTextSharer implements TextSharer, PayLinkOpener, StudioSiteOpener {
 
   @override
   Future<void> openStudioSite() async => studioSiteOpened++;
+
+  /// How many times the model's download was opened.
+  var modelDownloadOpened = 0;
+
+  @override
+  Future<void> openModelDownload() async => modelDownloadOpened++;
 
   @override
   Future<SharedVia> whatsApp(String phone, String text) async {

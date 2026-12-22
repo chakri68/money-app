@@ -35,6 +35,12 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   each. (6) Latest readings: off Settings, behind one row that loads them when opened (the
   300 readings loaded with Settings were the lag). (7) A payment's message: "Fix how this is
   read" (the fix-format page for its format) and "Tell the AI" (a model note prefilled).
+  **(3), (4), (5) done** (`bc3fd77`): "New category" at the end of the payment's picker and
+  a "New" chip in the add sheet; 36 icons (appended); the intro slides (`?state=firstrun`,
+  `?open=intro`); the model sheet (`?open=modelnudge`) and Overview card
+  (`?tab=0&model=none`). Phone checks: Download opens the browser and the 2.5 GB file
+  downloads, then Import from Downloads; the card goes once a model is in (Settings too,
+  on return); the intro's back gesture; the core build shows no card.
 - **Turn R8 back on before Feb 2027** (Play: "DEX code optimisation below threshold",
   obfuscation 4%; fix-by Feb 2027 or visibility and publishing may suffer). R8 is off in
   `android/app/build.gradle.kts` because v1.0.0 crashed at start (WorkManager's Room

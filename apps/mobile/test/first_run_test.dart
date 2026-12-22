@@ -13,6 +13,7 @@ import 'package:money_app/capture/session.dart';
 import 'package:money_app/capture/setup.dart';
 import 'package:money_app/capture/track_from.dart';
 import 'package:money_app/features/setup/first_run_page.dart';
+import 'package:money_app/features/setup/intro_carousel.dart';
 import 'package:money_app/main_preview.dart';
 import 'package:money_storage/money_storage.dart';
 
@@ -121,6 +122,8 @@ void main() {
     return (s, store);
   }
 
+  /// Opens the app; a new install's intro slides are skipped (their own
+  /// tests are in onboarding_test.dart), once, as a person would.
   Future<void> open(WidgetTester t, DeviceSession s) async {
     t.view.physicalSize = const Size(412 * 2, 915 * 2);
     t.view.devicePixelRatio = 2;
@@ -131,7 +134,11 @@ void main() {
         home: DeviceShell(session: s),
       ),
     );
-    await settleLoads(t, until: find.textContaining(RegExp('Set up Money|No payments yet')));
+    await settleLoads(t, until: find.textContaining(RegExp('Set up Money|No payments yet|from your bank SMS')));
+    if (find.byType(IntroCarousel).evaluate().isNotEmpty) {
+      await t.tap(find.byKey(const ValueKey('intro-skip')));
+      await t.pumpAndSettle();
+    }
   }
 
   testWidgets('a new install walks the flow; each step calls its API; the flag persists', (t) async {
@@ -188,8 +195,11 @@ void main() {
     await t.tap(find.text('Start'));
     await settleLoads(t, until: find.text('No payments yet'));
     expect(api.kv[Prefs.setupDone.key], '{"done":true}');
+    expect(api.kv[Prefs.introSeen.key], '{"v":true}', reason: 'the intro was skipped: not again');
     expect(find.byType(FirstRunPage), findsNothing);
     expect(api.calls.where((c) => c == 'start apply'), hasLength(1), reason: 'the session starts after setup');
+    expect(find.text('Add the AI model?'), findsNothing, reason: 'a model is installed: no offer');
+    expect(find.byKey(const ValueKey('model-nudge-card')), findsNothing);
 
     // The next start skips it.
     await t.pumpWidget(const SizedBox());
@@ -241,6 +251,12 @@ void main() {
     expect(api.calls, isNot(contains('llmImport')));
     expect(api.kv[Prefs.setupDone.key], '{"done":true}');
     expect(find.byType(FirstRunPage), findsNothing);
+    // No model: offered once, over the first screen; the card stays after.
+    expect(find.text('Add the AI model?'), findsOneWidget);
+    expect(api.kv[Prefs.modelSheetShown.key], '{"v":true}');
+    await t.tap(find.byKey(const ValueKey('model-not-now')));
+    await t.pumpAndSettle();
+    expect(find.byKey(const ValueKey('model-nudge-card')), findsOneWidget);
   });
 
   testWidgets('after a restart mid-setup, the saved Track-from date is the one shown and imported', (t) async {
@@ -292,6 +308,9 @@ void main() {
     t.view.devicePixelRatio = 2;
     addTearDown(t.view.reset);
     await t.pumpWidget(const PreviewApp(firstRun: true));
+    await t.pumpAndSettle();
+    // The intro slides first.
+    await t.tap(find.text('Skip'));
     await t.pumpAndSettle();
     expect(find.text('Read your bank messages'), findsOneWidget);
     for (final step in ['Allow SMS access', 'Continue', 'Import', 'Continue', 'Import a model', 'Continue']) {

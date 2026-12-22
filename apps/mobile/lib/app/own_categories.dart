@@ -22,7 +22,9 @@ const maxOwnCategories = 12;
 const maxCategoryName = 24;
 
 /// The icons an own category can have (constant, so the icon font keeps
-/// them).
+/// them). A category stores its icon's index: only ever append (tester
+/// feedback 2026-12-22 asked for more; the second sixteen cover common
+/// Indian spending: groceries, delivery, fuel, bills, EMIs, help at home).
 const ownCategoryIcons = <IconData>[
   Icons.label_outline,
   Icons.home_outlined,
@@ -40,6 +42,67 @@ const ownCategoryIcons = <IconData>[
   Icons.work_outline,
   Icons.favorite_border,
   Icons.celebration_outlined,
+  // Appended 2026-12-22.
+  Icons.shopping_cart_outlined,
+  Icons.delivery_dining_outlined,
+  Icons.restaurant_outlined,
+  Icons.local_gas_station_outlined,
+  Icons.directions_car_outlined,
+  Icons.two_wheeler,
+  Icons.train_outlined,
+  Icons.medication_outlined,
+  Icons.receipt_long_outlined,
+  Icons.bolt_outlined,
+  Icons.smartphone_outlined,
+  Icons.subscriptions_outlined,
+  Icons.shopping_bag_outlined,
+  Icons.card_giftcard_outlined,
+  Icons.movie_outlined,
+  Icons.content_cut,
+  Icons.savings_outlined,
+  Icons.account_balance_outlined,
+  Icons.volunteer_activism_outlined,
+  Icons.cleaning_services_outlined,
+];
+
+/// What a screen reader says for each of [ownCategoryIcons], in order.
+const ownCategoryIconNames = <String>[
+  'Label',
+  'Home',
+  'Pets',
+  'School',
+  'Fitness',
+  'Hospital',
+  'Flight',
+  'Kids',
+  'Games',
+  'Cafe',
+  'Drinks',
+  'Spa',
+  'Repairs',
+  'Work',
+  'Heart',
+  'Celebration',
+  'Groceries',
+  'Delivery',
+  'Restaurant',
+  'Fuel',
+  'Car',
+  'Two-wheeler',
+  'Train',
+  'Medicines',
+  'Bills',
+  'Electricity',
+  'Phone',
+  'Subscriptions',
+  'Shopping',
+  'Gifts',
+  'Movies',
+  'Haircut',
+  'Savings',
+  'Bank and EMIs',
+  'Donations',
+  'Help at home',
 ];
 
 /// One the owner made: its id (the name is `own:<id>`), what it is called,

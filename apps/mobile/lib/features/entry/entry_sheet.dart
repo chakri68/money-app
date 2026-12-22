@@ -1,14 +1,17 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
+import '../../app/category_actions.dart' show CategoryActions, activeCategories;
 import '../../app/controls.dart';
 import '../../app/entry_actions.dart';
 import '../../app/keypad.dart';
+import '../../app/own_categories.dart' show maxOwnCategories;
 import '../../app/payee_memory.dart';
 import '../../app/snapshot.dart';
 import '../../app/shell.dart' show keepOnLink;
 import '../../app/surfaces.dart';
 import '../../app/theme.dart';
+import '../categories/categories_page.dart' show makeCategory;
 import '../activity/note_sheet.dart' show NoteCounter, NoteLengthFormatter;
 import '../activity/txn_row.dart' show CategoryBadge, hhmm;
 import '../overview/overview_page.dart' show shortDate;
@@ -432,6 +435,18 @@ class _EntrySheetState extends State<EntrySheet> {
                           selected: category == k,
                           onSelected: (_) => setState(() => _picked = k),
                         ),
+                    // A category of the owner's own, made here and picked.
+                    if (!_credit)
+                      if (activeCategories case final actions?)
+                        ActionChip(
+                          key: const ValueKey('entry-category-new'),
+                          avatar: Icon(Icons.add, size: 16, color: c.muted),
+                          label: const Text('New'),
+                          onPressed: () async {
+                            final made = await makeCategory(context, actions);
+                            if (made != null && mounted) setState(() => _picked = made);
+                          },
+                        ),
                   ],
                 ),
                 const SizedBox(height: Space.sm),
@@ -574,6 +589,16 @@ Future<(Category?,)?> showCategoryPicker(BuildContext context, Txn txn) => showA
                           onTap: () => Navigator.of(context).pop((k,)),
                         ),
                       ),
+                  // Testers could not find how to make one (2026-12-22): the
+                  // same sheet as Settings → Categories, picked at once.
+                  if (activeCategories case final actions?)
+                    SizedBox(
+                      width: width,
+                      child: _NewCategoryTile(
+                        actions: actions,
+                        onMade: (made) => Navigator.of(context).pop((made,)),
+                      ),
+                    ),
                 ],
               );
             },
@@ -591,6 +616,69 @@ Future<(Category?,)?> showCategoryPicker(BuildContext context, Txn txn) => showA
     );
   },
 );
+
+/// The picker's last tile: "New category" (name, icon, colour); greyed
+/// when there are as many of the owner's own as there can be.
+class _NewCategoryTile extends StatelessWidget {
+  const _NewCategoryTile({required this.actions, required this.onMade});
+  final CategoryActions actions;
+  final ValueChanged<Category> onMade;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = AppColors.of(context);
+    return FutureBuilder(
+      future: actions.settings,
+      builder: (context, snap) {
+        final full = (snap.data?.own.length ?? 0) >= maxOwnCategories;
+        final enabled = snap.hasData && !full;
+        return Pressable(
+          key: const ValueKey('pick-new'),
+          onTap: enabled
+              ? () async {
+                  final made = await makeCategory(context, actions);
+                  if (made != null && context.mounted) onMade(made);
+                }
+              : null,
+          child: Semantics(
+            label: full ? 'New category: at most $maxOwnCategories of your own' : null,
+            child: Opacity(
+              opacity: enabled || !snap.hasData ? 1 : 0.5,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: Space.sm, vertical: Space.md),
+                decoration: BoxDecoration(color: fillOn(context), borderRadius: BorderRadius.circular(Radii.tile)),
+                child: Column(
+                  children: [
+                    Container(
+                      width: Sizes.avatar,
+                      height: Sizes.avatar,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(color: c.muted, width: 1.5),
+                      ),
+                      child: Icon(Icons.add, color: c.text),
+                    ),
+                    const SizedBox(height: Space.sm),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        'New category',
+                        style: t.labelLarge?.copyWith(fontWeight: FontWeight.w500),
+                        textAlign: TextAlign.center,
+                        maxLines: 1,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
 
 /// A category in the picker: its tinted badge over its name, on the sheet's
 /// raised fill; the current one ringed in the accent with a check.

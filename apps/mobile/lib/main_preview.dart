@@ -13,6 +13,7 @@ import 'app/groups.dart' show Groups;
 import 'app/insights.dart' show AskVocabulary;
 import 'app/item_split.dart';
 import 'app/model_notes.dart';
+import 'app/model_nudge.dart';
 import 'app/jobs/job_runner.dart';
 import 'app/kv.dart';
 import 'app/links.dart';
@@ -37,7 +38,7 @@ import 'features/activity/receipt_viewer.dart';
 import 'features/activity/receipts_section.dart' show showAddReceiptSheet;
 import 'features/activity/transactions_page.dart';
 import 'features/activity/txn_sheet.dart';
-import 'features/categories/categories_page.dart' show CategoriesPage;
+import 'features/categories/categories_page.dart' show CategoriesPage, showCategoryEditSheet;
 import 'features/budgets/budgets_page.dart';
 import 'features/entry/entry_sheet.dart';
 import 'features/overview/overview_page.dart';
@@ -45,6 +46,8 @@ import 'features/quick_labels/quick_labels_page.dart';
 import 'features/model_notes/model_notes_page.dart';
 import 'features/review/review_page.dart';
 import 'features/setup/first_run_page.dart';
+import 'features/setup/intro_carousel.dart';
+import 'features/setup/model_nudge_sheet.dart';
 import 'features/splits/group_sheets.dart';
 import 'features/splits/item_split_sheet.dart';
 import 'features/splits/remind.dart';
@@ -232,6 +235,23 @@ class _PreviewAppState extends State<PreviewApp> {
     now: () => _sampleNow,
   );
   late var _firstRun = widget.firstRun ?? Uri.base.queryParameters['state'] == 'firstrun';
+
+  // First run's sample actions; the intro slides come first (?state=firstrun).
+  final _setup = SampleSetup();
+
+  // The local model: installed, unless ?model=none (Overview's card) or on
+  // first run (setup's model step, then the sheet once after it).
+  late final _localModel = SampleModel(installed: Uri.base.queryParameters['model'] != 'none' && !_firstRun);
+  late final _modelNudge = ModelNudge(prefs: _prefs, model: _localModel);
+
+  Future<void> _firstRunDone() async {
+    setState(() => _firstRun = false);
+    if (await _setup.hasModel()) _localModel.installed = true;
+    if (await _modelNudge.takeAfterSetup()) {
+      final context = _nav.currentContext;
+      if (context != null && context.mounted) await showModelNudgeSheet(context, nudge: _modelNudge);
+    }
+  }
   final _nav = GlobalKey<NavigatorState>();
 
   @override
@@ -244,6 +264,8 @@ class _PreviewAppState extends State<PreviewApp> {
     activeStatements = _statements;
     activeMoves = _source;
     activeFixes = SampleMessageFixes(notes: _modelNotes);
+    activeCategories = _categoryActions;
+    unawaited(_modelNudge.refresh());
     // ?open=statements|stmtrunning|stmtfailed|stmtresults|stmtresults-unchecked|stmtpassword|stmtpassword-wrong
     // |stmtsheet|stmtmap|stmtconfirm|stmtambiguous|stmtchecks|stmtchecksfailed|stmtoverlap (F4f; ?review=statements on tab 3)
     // |move|cash (F4h; ?review=moves on tab 3)
@@ -255,6 +277,7 @@ class _PreviewAppState extends State<PreviewApp> {
     // |note (F5: the note editor over the first payment's sheet)
     // |categories (own and hidden categories)
     // |whatsoff|deletewhy (wave 1: "Something wrong?" and Delete on a payment read from a message)
+    // |newcategory (the picker's New category sheet)|intro (the slides before setup)|modelnudge (the local model's sheet, as once after setup)
     // (&scroll=receipts on txn; &receipt=<n> on receipt)
     // opens that page or sheet (screenshots).
     final open = Uri.base.queryParameters['open'];
@@ -548,6 +571,16 @@ class _PreviewAppState extends State<PreviewApp> {
             ),
           ),
         );
+      case 'intro':
+        unawaited(
+          Navigator.of(context).push(
+            MaterialPageRoute<void>(
+              builder: (page) => IntroCarousel(onDone: () => Navigator.of(page).pop()),
+            ),
+          ),
+        );
+      case 'modelnudge':
+        await showModelNudgeSheet(context, nudge: _modelNudge);
       case 'quicklabels':
         unawaited(showQuickLabels(context, prefs: _prefs));
       case 'categories':
@@ -623,6 +656,13 @@ class _PreviewAppState extends State<PreviewApp> {
           payee: Uri.base.queryParameters['payee'],
           now: () => _sampleNow,
         );
+      case 'newcategory':
+        // The payment's category picker, then its "New category" sheet.
+        showCategoryPicker(context, data.txns.first);
+        final settings = await _categoryActions.settings;
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+        final top = _nav.currentContext;
+        if (top != null && top.mounted) await showCategoryEditSheet(top, settings: settings);
       case 'entry' || 'category':
         // A payment entered by hand (Edit, Delete), or a payee's category.
         final txn = what == 'entry' ? data.txns.firstWhere((t) => t.byHand) : data.txns.first;
@@ -722,6 +762,8 @@ class _PreviewAppState extends State<PreviewApp> {
     _prefs.dispose();
     _activity.dispose();
     _updates.dispose();
+    _modelNudge.dispose();
+    if (activeCategories == _categoryActions) activeCategories = null;
     super.dispose();
   }
 
@@ -796,7 +838,7 @@ class _PreviewAppState extends State<PreviewApp> {
         ),
       ),
       home: _firstRun
-          ? FirstRunPage(actions: SampleSetup(), backup: _backup, onDone: () => setState(() => _firstRun = false))
+          ? FirstRunPage(actions: _setup, backup: _backup, prefs: _prefs, onDone: _firstRunDone)
           : AppShell(
               initialTab: _sampleFilters(Uri.base.queryParameters['open']).isEmpty
                   ? int.tryParse(Uri.base.queryParameters['tab'] ?? '') ?? 0
@@ -831,6 +873,7 @@ class _PreviewAppState extends State<PreviewApp> {
                       onAsk: () => _opener(context, const AskRoute()),
                       reminders: _source.reminders,
                       studio: _studio,
+                      modelNudge: _modelNudge,
                     ),
                   ),
                 ),

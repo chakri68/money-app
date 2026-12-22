@@ -3,9 +3,11 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/backup/backup_service.dart';
 import '../../app/backup/restore_page.dart';
 import '../../app/controls.dart';
+import '../../app/prefs.dart';
 import '../../app/setup_actions.dart';
 import '../../app/surfaces.dart';
 import '../../app/theme.dart';
+import 'intro_carousel.dart';
 import 'sms_disclosure.dart';
 
 /// First-run setup for a new install: SMS permission → Track from → import
@@ -18,10 +20,24 @@ import 'sms_disclosure.dart';
 /// access, the import of the bank messages since the backup was made (the
 /// ones it does not hold; Track from is skipped) and the model.
 /// Capture-free, so the preview shows it with sample actions.
+///
+/// With [prefs], the intro slides ([IntroCarousel]) come first, until they
+/// are seen once (`Prefs.introSeen`); the SMS step and its disclosure
+/// still come right before the permission prompt.
 class FirstRunPage extends StatefulWidget {
-  const FirstRunPage({super.key, required this.actions, required this.onDone, this.backup, this.onRestored});
+  const FirstRunPage({
+    super.key,
+    required this.actions,
+    required this.onDone,
+    this.backup,
+    this.onRestored,
+    this.prefs,
+  });
   final SetupActions actions;
   final VoidCallback onDone;
+
+  /// Where the intro's "seen" is kept; null: no intro (tests).
+  final Prefs? prefs;
 
   /// A restore finished: every screen and setting reads again.
   final VoidCallback? onRestored;
@@ -67,9 +83,40 @@ class _FirstRunPageState extends State<FirstRunPage> {
 
   SetupActions get _a => widget.actions;
 
+  /// The intro shows (null: not read yet).
+  bool? _intro;
+
+  Future<void> _readIntro() async {
+    final prefs = widget.prefs;
+    var show = false;
+    if (prefs != null) {
+      try {
+        show = !await prefs.read(Prefs.introSeen);
+      } on Object catch (e) {
+        debugPrint('Intro state unknown: ${e.runtimeType}');
+      }
+    }
+    if (mounted) setState(() => _intro = show);
+  }
+
+  /// Skip or Get started: on to setup, and never shown again.
+  Future<void> _introDone() async {
+    setState(() => _intro = false);
+    try {
+      await widget.prefs?.write(Prefs.introSeen, true);
+    } on Object catch (e) {
+      debugPrint('Intro not saved: ${e.runtimeType}');
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    if (widget.prefs == null) {
+      _intro = false;
+    } else {
+      _readIntro();
+    }
     _guard(() async {
       final granted = await _a.smsGranted();
       final model = await _a.hasModel();
@@ -180,6 +227,13 @@ class _FirstRunPageState extends State<FirstRunPage> {
 
   @override
   Widget build(BuildContext context) {
+    switch (_intro) {
+      case null:
+        return const Scaffold(body: SizedBox.expand());
+      case true:
+        return IntroCarousel(onDone: _introDone);
+      case false:
+    }
     final t = Theme.of(context).textTheme;
     final c = AppColors.of(context);
     final (title, body, primary, skip) = switch (_step) {

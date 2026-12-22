@@ -233,6 +233,27 @@ class _CategoriesPageState extends State<CategoriesPage> {
   }
 }
 
+/// "New category" from a picker (a payment's category, the add sheet):
+/// the same sheet as Settings → Categories, then the category made, or null
+/// when closed (or it could not be made: said in a snackbar).
+Future<Category?> makeCategory(BuildContext context, CategoryActions actions) async {
+  try {
+    final s = await actions.settings;
+    if (!context.mounted) return null;
+    final edit = await showCategoryEditSheet(context, settings: s);
+    if (edit == null || edit.remove) return null;
+    return await actions.add(edit.label, icon: edit.icon, colour: edit.colour);
+  } on Object catch (e) {
+    debugPrint('Category not made: ${e.runtimeType}');
+    if (context.mounted) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+        SnackBar(content: Text(e is ArgumentError ? '${e.message}' : "Couldn't add it. Try again."), persist: false),
+      );
+    }
+    return null;
+  }
+}
+
 /// What the edit sheet gives back: a name, icon and colour, or [remove].
 typedef CategoryEdit = ({String label, int icon, int colour, bool remove});
 
@@ -317,6 +338,7 @@ class _CategoryEditSheetState extends State<CategoryEditSheet> {
                         key: ValueKey('category-icon-$i'),
                         selected: i == _icon,
                         onTap: () => setState(() => _icon = i),
+                        semantics: ownCategoryIconNames[i],
                         child: Icon(icon, color: preview.colorIn(context)),
                       ),
                   ],
@@ -390,7 +412,7 @@ class _CategoryEditSheetState extends State<CategoryEditSheet> {
   }
 }
 
-/// A round choice: ringed in the accent when [selected].
+/// A round choice: ringed in the accent when [selected]; fades while pressed.
 class _Choice extends StatelessWidget {
   const _Choice({super.key, required this.selected, required this.onTap, required this.child, this.semantics});
   final bool selected;
@@ -405,9 +427,9 @@ class _Choice extends StatelessWidget {
       button: true,
       selected: selected,
       label: semantics,
-      child: InkResponse(
+      // No ripple: the ring says which is picked.
+      child: Pressable(
         onTap: onTap,
-        radius: Sizes.target / 2,
         child: Container(
           width: Sizes.target,
           height: Sizes.target,

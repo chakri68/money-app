@@ -38,9 +38,9 @@ class FormatFixed {
   /// What the owner is told: only what is known (the apply job does not
   /// count what changed).
   String get said {
-    if (ignored) return messages == 1 ? 'Got it. Messages like this are ignored.' : 'Got it. $messages messages like this are ignored.';
-    if (messages <= 1) return 'Learned this format. Messages like it are read this way from now on.';
-    return 'Learned this format. Re-reading $messages similar messages in the background.';
+    if (ignored) return messages == 1 ? 'Done. Messages like this are skipped from now on.' : 'Done. $messages messages like this are skipped from now on.';
+    if (messages <= 1) return 'Saved. Messages like this are read this way from now on.';
+    return 'Saved. $messages similar messages are being read again this way.';
   }
 }
 
@@ -53,12 +53,12 @@ MessageFixes? activeFixes;
 /// What "What's off?" offers. One vocabulary on the payment sheet, its
 /// Delete and Review.
 enum OffChoice {
-  wrongName('Wrong name', 'Rename it, for every payment to them', Icons.edit_outlined),
-  wrongCategory('Wrong category', 'Pick the right one', Icons.category_outlined),
-  wrongDetails('Wrong amount or details', 'Show it the right words in the message', Icons.text_fields),
-  notPayment('Not a payment', "Hide it. It won't come back", Icons.block),
-  duplicate('Duplicate', 'Count it once', Icons.copy_all_outlined),
-  tellAi('Something else', 'Tell the AI in your words', Icons.auto_awesome_outlined);
+  wrongName('Wrong name', 'Change the name for every payment to them', Icons.edit_outlined),
+  wrongCategory('Wrong category', 'Choose a different category', Icons.category_outlined),
+  wrongDetails('Wrong amount or details', 'Point out the amount, name and account in the message', Icons.text_fields),
+  notPayment('Not a payment', 'Hide this payment. It stays hidden', Icons.block),
+  duplicate('Duplicate', 'Already counted in another payment', Icons.copy_all_outlined),
+  tellAi('Something else', 'Leave a note for the AI model', Icons.auto_awesome_outlined);
 
   const OffChoice(this.label, this.detail, this.icon);
   final String label;
@@ -83,9 +83,9 @@ String sourceTitle(LinkedMessage m) => switch (m.kind) {
 
 /// How a payment was read, in a line under its message.
 String howRead(TxnSource source, {required bool verified}) => switch (source) {
-  TxnSource.rule => 'Read by your format.',
-  TxnSource.ai => verified ? 'Read by AI and checked against the text.' : 'Read by AI. Not checked yet.',
-  TxnSource.parser => verified ? 'Read by the basic reader and checked.' : 'Read by the basic reader. Not checked yet.',
+  TxnSource.rule => 'Read using a format you set up.',
+  TxnSource.ai => verified ? 'Read by the AI model, and checked against the message.' : 'Read by the AI model.',
+  TxnSource.parser => verified ? 'Read by the app\'s built-in reader, and checked against the message.' : 'Read by the app\'s built-in reader.',
   TxnSource.statement => 'Read from your statement.',
   TxnSource.manual => 'Entered by you.',
 };
@@ -247,6 +247,6 @@ String notePrefill({String? payee, bool credit = false, String? sender}) {
 /// for.
 String noteSaidFor(NotesStart started) => switch (started) {
   NotesStart.started => 'Saved. Payments from the last $notesRereadDays days are read again with your note.',
-  NotesStart.busy => 'Saved. Recent payments are read again with your note once the AI is free.',
-  NotesStart.unavailable => 'Saved. New payments are read with your note.',
+  NotesStart.busy => 'Saved. Recent payments are read again with your note once the AI model is free.',
+  NotesStart.unavailable => 'Saved. The AI model uses your note when it reads messages.',
 };

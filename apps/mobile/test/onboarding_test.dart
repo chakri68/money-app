@@ -78,7 +78,7 @@ void main() {
         await t.tap(find.text('Next'));
         await t.pumpAndSettle();
       }
-      expect(find.text('Optional AI that reads new formats'), findsOneWidget);
+      expect(find.text('An optional AI model'), findsOneWidget);
       expect(find.text('Skip'), findsOneWidget);
       await t.tap(find.text('Get started'));
       await t.pumpAndSettle();

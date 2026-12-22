@@ -21,7 +21,7 @@ How to edit (scripts/changelog.py reads this file; keep the shape):
 
 - Activity rows don't flash grey when tapped. — from tester feedback
 - Settings opens faster: latest readings load only when opened. — from tester feedback
-- Delete any payment. If it came from an SMS, it asks why, to learn. — from tester feedback
+- Delete any payment. For one read from an SMS, it asks why first. — from tester feedback
 - "Something wrong?" on every payment: fix it or tell the AI, and similar messages are read again. — from tester feedback
 - See the bank message behind each payment, what was read highlighted. — from tester feedback
 - Make your own categories from the picker, with more icons. — from tester feedback

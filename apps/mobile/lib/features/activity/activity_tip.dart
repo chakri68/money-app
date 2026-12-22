@@ -13,8 +13,8 @@ class ActivityTip extends StatefulWidget {
   final Prefs prefs;
 
   static const text =
-      'Payments appear here as your bank texts arrive. Tap one to see its message, and fix anything it got '
-      'wrong. It learns.';
+      'Payments read from your bank messages show up here. Tap one to see the message it came from, '
+      'or to fix anything that looks wrong.';
 
   @override
   State<ActivityTip> createState() => _ActivityTipState();

@@ -100,7 +100,9 @@ class _Bar extends StatelessWidget {
             style: FilledButton.styleFrom(
               backgroundColor: c.accent,
               foregroundColor: c.onAccent,
-              minimumSize: const Size(Sizes.minButtonWidth, Sizes.control),
+              // A little under the row's height, so it sits inside the pill with even room around it.
+              minimumSize: const Size(Sizes.minButtonWidth, Sizes.control - Space.xs),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
             child: Text(action),
           );
@@ -120,7 +122,7 @@ class _Bar extends StatelessWidget {
         child: Frosted(
           borderRadius: BorderRadius.circular(Radii.pill),
           child: Padding(
-            padding: EdgeInsets.fromLTRB(Space.lg, Space.xs, Space.xs, stacked ? Space.md : Space.xs),
+            padding: EdgeInsets.fromLTRB(Space.lg, Space.sm, Space.xs, stacked ? Space.md : Space.sm),
             // Large text: the action goes under the label, the width's own.
             child: stacked
                 ? Column(

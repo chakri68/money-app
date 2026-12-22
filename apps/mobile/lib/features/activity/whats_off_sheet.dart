@@ -38,7 +38,7 @@ class WhatsOffSheet extends StatelessWidget {
         children: [
           SheetHeader(
             title: deleting ? 'Why delete it?' : "What's off?",
-            subtitle: Text(deleting ? 'So it reads the next one right.' : 'Pick one. It learns from your fix.'),
+            subtitle: Text(deleting ? 'Pick a reason.' : 'Pick what needs fixing.'),
           ),
           GroupedRows(
             indent: Sizes.icon + Space.md,
@@ -48,7 +48,7 @@ class WhatsOffSheet extends StatelessWidget {
                   key: ValueKey('off-${choice.name}'),
                   icon: choice.icon,
                   title: deleting && choice == OffChoice.wrongDetails ? 'Wrong details' : choice.label,
-                  detail: deleting && choice == OffChoice.wrongDetails ? 'Fix how it was read instead' : choice.detail,
+                  detail: deleting && choice == OffChoice.wrongDetails ? 'Fix it instead of deleting it' : choice.detail,
                   onTap: () => Navigator.of(context).pop(choice),
                 ),
             ],
@@ -57,7 +57,7 @@ class WhatsOffSheet extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.fromLTRB(Space.xs, Space.md, Space.xs, 0),
               child: Text(
-                'Payments read from a message are hidden, not erased: the message stays, and Undo brings it back.',
+                'The payment is hidden, not erased. You can undo it right after.',
                 style: t.bodySmall?.copyWith(color: c.muted),
               ),
             ),
@@ -121,8 +121,8 @@ Future<(Txn?,)?> showDuplicatePicker(BuildContext context, List<Txn> candidates)
             title: 'Same payment as…',
             subtitle: Text(
               candidates.isEmpty
-                  ? 'No other payment of this amount near this day.'
-                  : 'Pick the one it repeats. It then counts once.',
+                  ? 'No other payment with this amount around this date.'
+                  : 'Pick the payment this one repeats. Only one of them is counted.',
             ),
           ),
           if (candidates.isNotEmpty)

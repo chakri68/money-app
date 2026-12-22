@@ -31,18 +31,18 @@ const List<_Slide> _slides = [
   (
     _SmsPicture(),
     'Your spending, from your bank SMS',
-    'Payments show up on their own as your bank, card and wallet messages arrive.',
+    'Once you allow SMS access, payments show up as your bank, card and wallet messages arrive.',
   ),
   (
     _PhonePicture(),
     'Everything stays on your phone',
-    'No internet permission, so nothing is uploaded.',
+    'The app has no internet access, so nothing is uploaded.',
   ),
   (_SplitPicture(), 'Split bills and track trips', 'Share a payment with friends and see who owes what.'),
   (
     _ModelPicture(),
-    'Optional AI that reads new formats',
-    "A model on this phone reads messages the app doesn't know yet.",
+    'An optional AI model',
+    "It runs on your phone and reads bank messages the app doesn't recognise yet. You can add it later.",
   ),
 ];
 

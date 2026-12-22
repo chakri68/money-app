@@ -28,7 +28,7 @@ Future<String?> _import(BuildContext context, ModelNudge nudge) async {
     messenger?.hideCurrentSnackBar();
     messenger?.showSnackBar(
       SnackBar(
-        content: Text(name == null ? 'No file chosen.' : 'Model added. It reads your messages while the phone charges.'),
+        content: Text(name == null ? 'No file chosen.' : 'Model added. Large batches of messages are read while your phone charges.'),
         persist: false,
       ),
     );
@@ -90,7 +90,7 @@ class _ModelNudgeSheetState extends State<ModelNudgeSheet> {
                 ),
                 const ModelFact(
                   Icons.auto_awesome_outlined,
-                  "Reads bank messages the app doesn't know yet, and receipts.",
+                  "Reads bank messages the app doesn't recognise yet, and receipt photos.",
                 ),
                 const SizedBox(height: Space.md),
                 const ModelFact(Icons.phone_android, 'Runs on this phone, offline. Nothing is uploaded.'),
@@ -216,8 +216,8 @@ class _ModelNudgeCardState extends State<ModelNudgeCard> {
                           Text('Add the AI model', style: t.titleSmall),
                           const SizedBox(height: Space.xxs),
                           Text(
-                            'Reads new message formats and receipts, offline on this phone. '
-                            'One download, $modelDownloadSize: use Wi-Fi.',
+                            "Reads bank messages the app doesn't recognise yet, and receipts. Works offline. "
+                            'The download is $modelDownloadSize, so use Wi-Fi.',
                             style: t.bodySmall?.copyWith(color: c.muted),
                           ),
                         ],

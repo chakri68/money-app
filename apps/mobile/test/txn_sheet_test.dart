@@ -115,7 +115,7 @@ void main() {
     expect(inSheet(find.text("From your bank's message")), findsOneWidget);
     expect(inSheet(find.text('Test Bank · XX-TESTBK · 3 Dec 19:42')), findsOneWidget);
     expect(inSheet(find.text(body)), findsOneWidget);
-    expect(inSheet(find.text('Read by AI. Not checked yet.')), findsOneWidget);
+    expect(inSheet(find.text('Read by the AI model.')), findsOneWidget);
     // What was read is marked: the amount and the account (the payee is
     // not in this text).
     expect(inSheet(find.text('Amount')), findsOneWidget);
@@ -136,7 +136,7 @@ void main() {
     await t.pumpAndSettle();
     expect(inSheet(find.text('+₹1,00,000.00')), findsOneWidget);
     expect(inSheet(find.text('Received')), findsOneWidget);
-    expect(inSheet(find.text('Read by your format.')), findsOneWidget);
+    expect(inSheet(find.text('Read using a format you set up.')), findsOneWidget);
     // No last 4 digits: the linked message names a card.
     expect(inSheet(find.text('Test Bank card')), findsOneWidget);
     expect(inSheet(find.text('Account not named')), findsNothing);

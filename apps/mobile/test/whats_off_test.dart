@@ -155,11 +155,11 @@ void main() {
   });
 
   test('wording: how it was read, the note to finish, a learned format', () {
-    expect(howRead(TxnSource.rule, verified: true), 'Read by your format.');
-    expect(howRead(TxnSource.parser, verified: false), 'Read by the basic reader. Not checked yet.');
+    expect(howRead(TxnSource.rule, verified: true), 'Read using a format you set up.');
+    expect(howRead(TxnSource.parser, verified: false), 'Read by the app\'s built-in reader.');
     expect(notePrefill(payee: 'Testmart'), 'Payments to Testmart are ');
     expect(notePrefill(payee: ' ', credit: true, sender: 'Test Bank'), 'Messages from Test Bank like this are ');
-    expect(const FormatFixed(messages: 14).said, 'Learned this format. Re-reading 14 similar messages in the background.');
+    expect(const FormatFixed(messages: 14).said, 'Saved. 14 similar messages are being read again this way.');
     expect(const FormatFixed(messages: 1).said, isNot(contains('1 similar')));
   });
 
@@ -210,7 +210,7 @@ void main() {
     testWidgets('shows where it came from, with how it was read', (t) async {
       await open(t);
       expect(find.text("From your bank's message"), findsOneWidget);
-      expect(find.text('Read by AI and checked against the text.'), findsOneWidget);
+      expect(find.text('Read by the AI model, and checked against the message.'), findsOneWidget);
       expect(find.text('Payee'), findsOneWidget, reason: 'the key to the marks');
     });
 
@@ -273,7 +273,7 @@ void main() {
       await t.pumpAndSettle();
       expect(fixes.asked, ['sms:7']);
       expect(
-        find.text('Learned this format. Re-reading 14 similar messages in the background.'),
+        find.text('Saved. 14 similar messages are being read again this way.'),
         findsOneWidget,
       );
     });
@@ -333,7 +333,7 @@ void main() {
     expect(find.text(OffChoice.notPayment.label), findsWidgets);
     await t.tap(find.byKey(const ValueKey('off-wrongDetails')));
     await t.pumpAndSettle();
-    expect(find.text('Learned this format. Re-reading 14 similar messages in the background.'), findsOneWidget);
+    expect(find.text('Saved. 14 similar messages are being read again this way.'), findsOneWidget);
   });
 
   group("Activity's tip", () {

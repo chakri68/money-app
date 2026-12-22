@@ -591,6 +591,13 @@ void main() {
     await t.pumpAndSettle();
     links.open(const TxnRoute('sample-8'));
     await t.pumpAndSettle();
+    // The sheet's message card comes first: the unusual card may be below
+    // the fold of the test screen.
+    await t.scrollUntilVisible(
+      find.text('Unusual: new payee'),
+      200,
+      scrollable: find.descendant(of: find.byKey(const ValueKey('txn-sheet-list')), matching: find.byType(Scrollable)).first,
+    );
     expect(find.text('Unusual: new payee'), findsOneWidget);
     expect(notifier.cancelled, [NudgeCenter.notificationId(NudgeKind.unusual, 'unusual:sample-8')]);
   });

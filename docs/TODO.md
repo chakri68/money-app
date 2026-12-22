@@ -18,7 +18,9 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   a payment: only this one, all with its payee, or this one and new ones (earlier ones
   pinned as they show; a payee hidden all or from a day on, Settings → Hidden payees).
   (7) A note for the AI from a payment re-reads only messages that mention its payee
-  (`NotesReread.terms`). Phone checks: a name given to a payment with no payee
+  (`NotesReread.terms`). (8) Re-reads with notes keep the backlog's pace: more than
+  `backlogThreshold` only while charging with the screen off (was: always at once, fix
+  wave M3); "Read now" asks first ("Read now?", the time it takes). Phone checks: a name given to a payment with no payee
   survives a re-read and restart; Ask "hill trip"-style questions on the device's model.
 - **Tester feedback, wave 1 (2026-12-22)**, the reading-and-fixing part: **done** (`b234a45`).
   A payment's sheet opens with its message (what was read marked in place, how it was read),

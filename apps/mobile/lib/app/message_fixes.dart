@@ -246,11 +246,11 @@ String notePrefill({String? payee, bool credit = false, String? sender}) {
 /// What "Tell the AI" says once the note is saved and the re-read asked
 /// for.
 String noteSaidFor(NotesStart started, {String? about}) => switch (started) {
-  NotesStart.started when about != null =>
-    'Saved. Messages about $about from the last $notesRereadDays days are read again with your note.',
-  NotesStart.busy when about != null =>
-    'Saved. Recent messages about $about are read again with your note once the AI model is free.',
-  NotesStart.started => 'Saved. Payments from the last $notesRereadDays days are read again with your note.',
-  NotesStart.busy => 'Saved. Recent payments are read again with your note once the AI model is free.',
+  NotesStart.started || NotesStart.busy when about != null =>
+    'Saved. Recent messages about $about are read again with your note. '
+        'If there are many, that waits until your phone is charging and not in use.',
+  NotesStart.started || NotesStart.busy =>
+    'Saved. Recent payments are read again with your note. '
+        'If there are many, that waits until your phone is charging and not in use.',
   NotesStart.unavailable => 'Saved. The AI model uses your note when it reads messages.',
 };

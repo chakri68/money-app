@@ -230,7 +230,7 @@ void main() {
     await t.pumpAndSettle();
     expect(jobs.rereads, 1);
     await scrollTo(t, find.byKey(const ValueKey('model-notes-message')), up: true);
-    expect(find.textContaining('Reading the last 30 days again'), findsOneWidget);
+    expect(find.textContaining('The last 30 days are read again'), findsOneWidget);
   });
 
   testWidgets('leaving with unsaved changes asks first', (t) async {

@@ -48,10 +48,11 @@ class DeviceNotesJobs implements NotesJobs {
     if (jobs.runningKind(notesTryJob)) await jobs.cancel(notesTryJob);
   }
 
-  /// "Read now": the owner asked, so the polite backlog rules do not hold
-  /// it back.
+  /// An ordinary read: a few messages are read again at once, a long
+  /// re-read waits for charging with the screen off (the backlog's pace;
+  /// Settings → AI reading's "Read now" can start it at once).
   @override
-  Future<bool> startReread() => jobs.start('read', now: true);
+  Future<bool> startReread() => jobs.start('read');
 }
 
 /// The last [notesTryCount] payments the active model read (newest first):

@@ -225,9 +225,9 @@ class _ModelNotesPageState extends State<ModelNotesPage> {
       _busy = false;
       final how = (_saved ?? const []).isEmpty ? 'without notes' : 'with your notes';
       _message = switch (r) {
-        NotesStart.started =>
-          'Reading the last $notesRereadDays days again $how. Settings → AI reading shows how far it got.',
-        NotesStart.busy => 'The model is busy. Your payments are read again $how as soon as it is free.',
+        NotesStart.started || NotesStart.busy =>
+          'The last $notesRereadDays days are read again $how: a few right away, the rest while your phone '
+              'is charging and not in use, so it never slows you down. Settings → AI reading shows how far it got.',
         NotesStart.unavailable => "The model can't run here.",
       };
     });

@@ -601,16 +601,44 @@ void main() {
       expect(await log.current(ownerNotesSignature(notes)), isNotNull);
     });
 
-    test('M3: a re-read the owner asked for never waits for charging, however the read was started', () async {
+    test('a long re-read keeps the backlog pace: in use it waits; charging with the screen off it reads', () async {
+      // Owner, 2026-12-22 (replaces fix wave M3): a month of re-reads at
+      // once made the phone lag.
       final api = NotesApi([for (var i = 1; i <= 8; i++) event(i, acmeMart, at: DateTime(2026, 12, i))]);
       await runReadJob(api, now: true);
       api.calls.clear();
       await api.saveNotes(notes);
       await NotesRereadLog(KvOf(api)).save(since1Nov(notes));
-      // An auto read (chained after another model job), phone in use.
-      await runReadJob(api);
+      api.device = () => const DeviceState(screenOn: true, charging: false);
+      await runReadJob(api, pause: (_) async {});
+      expect(api.notesCalls, 0);
+      expect(api.defers, 1, reason: 'queued again for charging and screen off');
+      api.device = () => const DeviceState(screenOn: false, charging: true);
+      await runReadJob(api, pause: (_) async {});
       expect(api.notesCalls, 8);
+    });
+
+    test('a short re-read (a few messages) is read at once, phone in use or not', () async {
+      final api = NotesApi([for (var i = 1; i <= 3; i++) event(i, acmeMart, at: DateTime(2026, 12, i))]);
+      await runReadJob(api, now: true);
+      api.calls.clear();
+      await api.saveNotes(notes);
+      await NotesRereadLog(KvOf(api)).save(since1Nov(notes));
+      api.device = () => const DeviceState(screenOn: true, charging: false);
+      await runReadJob(api);
+      expect(api.notesCalls, 3);
       expect(api.defers, 0);
+    });
+
+    test('"Read now" re-reads at once even when it is long', () async {
+      final api = NotesApi([for (var i = 1; i <= 8; i++) event(i, acmeMart, at: DateTime(2026, 12, i))]);
+      await runReadJob(api, now: true);
+      api.calls.clear();
+      await api.saveNotes(notes);
+      await NotesRereadLog(KvOf(api)).save(since1Nov(notes));
+      api.device = () => const DeviceState(screenOn: true, charging: false);
+      await runReadJob(api, now: true);
+      expect(api.notesCalls, 8);
     });
 
     test('M7: a read stopped after its first call skips the notes pass; the next run makes only the pass', () async {

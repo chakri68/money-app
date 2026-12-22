@@ -47,8 +47,13 @@ void main() {
     expect(jobs.modelBusy, isFalse, reason: 'a waiting read does not lock the model');
 
     await tester.tap(find.text('Read now'));
+    await tester.pumpAndSettle();
+    expect(find.text('Read now?'), findsOneWidget, reason: 'a long read warns first');
+    await tester.tap(find.byKey(const ValueKey('read-now-go')));
+    await tester.pumpAndSettle();
     expect(api.starts, [('read', true)]);
-    await tester.tap(find.text('Stop'));
+    // Stop, on the read now running.
+    await tester.tap(find.byIcon(Icons.stop));
     await tester.pump();
     expect(api.cancels, ['read']);
     jobs.dispose();
@@ -76,6 +81,10 @@ void main() {
     final jobs = await pump(tester, api, const ReadStats(10, 50));
     await tester.tap(find.text('Read 40 messages while charging'));
     await tester.tap(find.text('Read now'));
+    await tester.pumpAndSettle();
+    expect(find.text('Read now?'), findsOneWidget, reason: 'a long read warns first');
+    await tester.tap(find.byKey(const ValueKey('read-now-go')));
+    await tester.pumpAndSettle();
     expect(api.starts, [('read', false), ('read', true)]);
     jobs.dispose();
   });
@@ -93,7 +102,10 @@ void main() {
     final api = CardApi([])..accept = false;
     final jobs = await pump(tester, api, const ReadStats(10, 50));
     await tester.tap(find.text('Read now'));
-    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(find.text('Read now?'), findsOneWidget, reason: 'a long read warns first');
+    await tester.tap(find.byKey(const ValueKey('read-now-go')));
+    await tester.pumpAndSettle();
     expect(find.textContaining('busy'), findsOneWidget);
     jobs.dispose();
   });

@@ -397,10 +397,10 @@ Future<bool> _read(
     final total = readStats(events, reads, book, model, from: from).total;
     var done = total - todo.length;
     // Messages read already that need only their notes pass (a re-read the
-    // owner asked for, or a pass a stop cut): read now, however the run was
-    // started (a read chained after another model job is an auto read).
-    // Everything else keeps its pace: a big unread backlog still waits for
-    // the charger.
+    // owner asked for, or a pass a stop cut). A few are read at once; more
+    // than [backlogThreshold] keep the backlog's pace like everything else
+    // (owner, 2026-12-22: a month of re-reads made the phone lag): only
+    // while charging with the screen off, unless "Read now".
     bool notesOnly(StoredEvent e) {
       final r = reads[e.id];
       return r != null && r.isCurrent(model) && notesStale(e, r, reread: notes.reread, notes: notes.signature);
@@ -450,9 +450,19 @@ Future<bool> _read(
       return failures < maxReadFailures;
     }
 
+    final againBacklog = readPace(again.length, now: now) == ReadPace.backlog;
     for (final e in again) {
       if (await api.jobCancelled()) return readAny;
-      if (!await readOne(e)) return readAny;
+      if (againBacklog && !(await api.deviceState()).allowsBacklog) {
+        await _readFresh(api, model, clock, skipped, readOne);
+        await api.jobDefer();
+        return readAny;
+      }
+      if (!await readOne(e)) {
+        if (againBacklog && readAny) await api.jobDefer();
+        return readAny;
+      }
+      if (againBacklog) await pause(backlogPause);
     }
     // A backlog reads [backlogRound] messages, then plans again.
     final round = backlog ? rest.take(backlogRound) : rest;

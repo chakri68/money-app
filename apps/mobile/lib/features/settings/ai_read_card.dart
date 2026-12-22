@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/surfaces.dart';
+import '../../app/theme.dart';
 import '../../capture/ai_jobs.dart';
 import '../../capture/ai_read.dart';
 
@@ -34,6 +36,8 @@ class AiReadCard extends StatelessWidget {
       onPressed: jobs.modelBusy
           ? null
           : () async {
+              // A long read at once keeps the phone busy: say so first.
+              if (!await confirmReadNow(context, messages: left, minutes: minutes) || !context.mounted) return;
               // False when the model lane is busy (e.g. a read just started).
               if (!await jobs.start('read', now: true) && context.mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
@@ -120,4 +124,54 @@ class AiReadCard extends StatelessWidget {
       ),
     );
   }
+}
+
+/// "Read now" on a long read: the model keeps the phone busy for
+/// [minutes], so it can feel slow and get warm; otherwise the read waits
+/// for charging with the screen off. True to read now.
+Future<bool> confirmReadNow(BuildContext context, {required int messages, required int minutes}) async {
+  final go = await showAppSheet<bool>(
+    context,
+    builder: (context) {
+      final t = Theme.of(context).textTheme;
+      return SheetFrame(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.xl),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SheetHeader(
+                title: 'Read now?',
+                subtitle: Text(
+                  'Reading $messages messages takes about $minutes min. Meanwhile your phone may feel slow '
+                  'and get warm. If you wait, it reads them while the phone is charging and not in use.',
+                ),
+              ),
+              Text('You can keep using the app either way.', style: t.bodySmall),
+              const SizedBox(height: Space.lg),
+              Wrap(
+                alignment: WrapAlignment.end,
+                spacing: Space.sm,
+                runSpacing: Space.sm,
+                children: [
+                  TextButton(
+                    key: const ValueKey('read-now-wait'),
+                    onPressed: () => Navigator.of(context).pop(false),
+                    child: const Text('Wait for charging'),
+                  ),
+                  FilledButton(
+                    key: const ValueKey('read-now-go'),
+                    onPressed: () => Navigator.of(context).pop(true),
+                    child: const Text('Read now'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+  return go ?? false;
 }

@@ -6,6 +6,17 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
 
 ## Next
 
+- **Tester feedback, wave 1 (2026-12-22)**, the reading-and-fixing part: **done** (`b234a45`).
+  A payment's sheet opens with its message (what was read marked in place, how it was read),
+  "Something wrong?" → "What's off?" (name, category, "Show it the right words" on this
+  message's format, not a payment, duplicate, a note for the AI), Delete on payments read from
+  a message ("Why delete it?"), the same sheet on Review, a one-time tip on Activity
+  (decisions.md, wave 1). Phone checks: "Show it the right words" from a payment opens its
+  format and the re-read follows (Settings → AI reading shows the apply job); Not a payment
+  and Duplicate survive "Re-read" and an app restart; Undo of each; a statement row's
+  Duplicate (a "Same as" on a row no longer waiting is refused: says "Couldn't change it");
+  the tip at the phone's font size. The other wave-1 items (categories, model download,
+  intro carousel, Settings lag) are separate.
 - **Google Play (capture app, India): local prep done** (`3312142`, `docs/play.md`):
   the AAB in the release workflow, a 64-bit-only capture app, the shared SMS disclosure
   (first run and Settings), the privacy page at thingsintheory.com/money/privacy/ (site

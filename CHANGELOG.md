@@ -1,0 +1,73 @@
+# What's changed in money.
+
+What changed in each version, newest first. These same notes appear on the
+[GitHub releases](https://github.com/chakri68/money-app/releases), on
+[thingsintheory.com/money/changes/](https://thingsintheory.com/money/changes/)
+and in Google Play's "What's new". Lines marked "from tester feedback" came
+from people testing the app: thank you.
+
+<!--
+How to edit (scripts/changelog.py reads this file; keep the shape):
+- One section per version: "## 1.2.3 (22 December 2026)", or
+  "## 1.2.3 (unreleased)" until it ships. Give it its date before tagging:
+  the release workflow refuses an unreleased or missing section.
+- One "- " line per change, in plain words a user would use. End it with
+  " — from tester feedback" if a tester asked for it. Never name testers.
+- Check: python3 scripts/changelog.py check
+- Website page: python3 scripts/changelog.py html <site>/public/money/changes/index.html
+-->
+
+## 1.0.7 (unreleased)
+
+- Activity rows don't flash grey when tapped. — from tester feedback
+- Settings opens faster: latest readings load only when opened. — from tester feedback
+- Delete any payment. If it came from an SMS, it asks why, to learn. — from tester feedback
+- "Something wrong?" on every payment: fix it or tell the AI, and similar messages are read again. — from tester feedback
+- See the bank message behind each payment, what was read highlighted. — from tester feedback
+- Make your own categories from the picker, with more icons. — from tester feedback
+- A short intro before setup. — from tester feedback
+- Suggests the optional AI model, with a download link. — from tester feedback
+
+## 1.0.6 (22 December 2026)
+
+- money. is on Google Play, as a closed test for early testers.
+- Installs from GitHub update from Google Play and keep their data.
+- The SMS app now runs on 64-bit phones only, which the on-phone AI model needs.
+- One clear note on why the app reads SMS, shown before Android asks, at setup and in Settings.
+
+## 1.0.5 (20 December 2026)
+
+- Switching tabs glides: the highlight slides across and the screens slide in over each other.
+- Each tab keeps its place when you come back to it.
+- Overview ends with the studio's signature; pull past the end for a small surprise.
+- A new loading animation.
+
+## 1.0.4 (20 December 2026)
+
+- The end of Settings shows who makes the app, with a link to thingsintheory.com.
+- Screens that are loading show a gently breathing mark instead of a spinner.
+
+## 1.0.3 (20 December 2026)
+
+- Make your own categories (up to 12), each with a name, icon and colour, in Settings → Categories.
+- Hide the built-in categories you don't use.
+- Removing a category can be undone.
+- Settings scrolls more smoothly.
+- One notification per payment: a question about a payment replaces its "new payment" notification.
+
+## 1.0.2 (18 December 2026)
+
+- A Gifts category.
+- Rename a payee right from a payment; the new name shows on every payment to them.
+- Receipts with struck-through prices are read at the price you paid.
+- A receipt with a free item is no longer thrown away.
+
+## 1.0.1 (8 December 2026)
+
+- The first release. Reads payment SMS from any bank, card or wallet in the background, on your phone, with no internet access.
+- A small AI model on your phone reads each message, and the app checks every detail before it counts.
+- Import bank and card statements (CSV, XLS, XLSX, password-protected too) for whatever SMS missed.
+- Split bills with people and groups, and send reminders with UPI pay links.
+- Attach receipt photos, add notes, and filter Activity any way you like.
+- App lock, encrypted storage and encrypted backups.
+- Fixes 1.0.0, which closed as soon as it opened.

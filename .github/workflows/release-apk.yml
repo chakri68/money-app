@@ -12,6 +12,11 @@
 #   MONEY_KEY_ALIAS          key alias
 #   MONEY_KEY_PASSWORD       key password
 # Keep the keystore backed up: every update must be signed with the same key.
+#
+# Release notes come from CHANGELOG.md (scripts/changelog.py): the tag's
+# section is the GitHub release body, and Play's "What's new" for it goes
+# into the play-bundle artifact as whatsnew-en-US.txt. The run fails early
+# if the section is missing or still "(unreleased)".
 name: Release APKs
 
 on:
@@ -47,6 +52,14 @@ jobs:
         run: |
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+].*)?$ ]] || { echo "Tag must look like v1.2.3, got $TAG"; exit 1; }
           [ -n "$KS" ] || { echo "MONEY_KEYSTORE_BASE64 secret is missing; refusing to ship a debug-signed APK"; exit 1; }
+
+      - name: Release notes from CHANGELOG.md
+        run: |
+          python3 ../../scripts/changelog.py check
+          mkdir -p "$RUNNER_TEMP/play"
+          python3 ../../scripts/changelog.py notes "$TAG" > "$RUNNER_TEMP/changes.md"
+          python3 ../../scripts/changelog.py whatsnew "$TAG" > "$RUNNER_TEMP/play/whatsnew-en-US.txt"
+          cat "$RUNNER_TEMP/play/whatsnew-en-US.txt"
 
       - uses: actions/setup-java@v4
         with:
@@ -95,14 +108,18 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: play-bundle-${{ env.TAG }}
-          path: ${{ runner.temp }}/play/*.aab
+          path: |
+            ${{ runner.temp }}/play/*.aab
+            ${{ runner.temp }}/play/whatsnew-en-US.txt
           if-no-files-found: error
 
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cat > "$RUNNER_TEMP/notes.md" <<'EOF'
+          cp "$RUNNER_TEMP/changes.md" "$RUNNER_TEMP/notes.md"
+          cat >> "$RUNNER_TEMP/notes.md" <<'EOF'
+
           **Which APK?**
           - `capture`: the full app, reads bank SMS in the background. Play Protect blocks it when opened on the phone (it asks for SMS access); install it from a computer with `adb install`. Steps: https://github.com/chakri68/money-app#blocked-by-play-protect
           - `core`: no SMS access; installs from the phone like any APK.

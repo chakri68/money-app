@@ -27,6 +27,7 @@ How to edit (scripts/changelog.py reads this file; keep the shape):
 - Make your own categories from the picker, with more icons. — from tester feedback
 - A short intro before setup. — from tester feedback
 - Suggests the optional AI model, with a download link. — from tester feedback
+- The app tells you when an update is ready on Google Play, so you can update from inside it.
 
 ## 1.0.6 (22 December 2026)
 

@@ -165,16 +165,15 @@ PAGE_HEAD = """<!doctype html>
     <svg class="tester-m" viewBox="0 0 108 108" aria-hidden="true"><path d="M30.74,70.96 V48.35 C30.74,33.49 52.06,33.49 54,48.35 V70.96 M54,48.35 C55.94,33.49 77.26,33.49 77.26,48.35 V70.96"/></svg>
     <p class="tester-kicker">What's changed</p>
     <h1 class="tester-word">money.</h1>
-    <p class="tester-thanks">Better because people tested it.</p>
-    <p class="tester-sub">Every version, newest first.</p>
+    <p class="tester-thanks">Release notes</p>
   </header>
 
-  <p>Thank you to everyone testing money. This is how it gets better: you test it, you tell us what's wrong or missing, we fix it, and you get the update. Then round again.</p>
+  <p>Every update to money. is listed here, newest first. If you're testing it, your feedback goes straight into this list.</p>
   <p class="policy-note">Changes marked <span class="changes-tag">From testers</span> came from your feedback. The same notes are on <a href="https://github.com/chakri68/money-app/releases">GitHub</a> and in Google Play's "What's new".</p>
 """
 
 PAGE_FOOT = """
-  <p class="tester-signoff">Keep it coming.<span>Chakradhar, things in theory</span></p>
+  <p class="changes-foot">Found a problem or have an idea? <a href="https://forms.gle/Ng6nFHBTjVrpYwU59">Send feedback</a>.</p>
 </main>
 </body>
 </html>

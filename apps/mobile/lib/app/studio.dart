@@ -17,8 +17,9 @@ import 'motion.dart';
 import 'share.dart';
 import 'theme.dart';
 
-/// The studio's site, as the footer shows it. `Share.kt` opens only this
-/// (`openStudio`); the app opens no other web page.
+/// The studio's site, as the footer shows it. `Share.kt` opens it at a
+/// fixed address (`openStudio`); the only other web page the app opens is
+/// the local model's download (`openModelDownload`).
 const studioSite = 'thingsintheory.com';
 
 /// The studio's mark: two soft, tilted shapes, the overlap cut out

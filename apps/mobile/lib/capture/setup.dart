@@ -1,7 +1,9 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
+import '../app/model_nudge.dart';
 import '../app/prefs.dart';
+import '../app/share.dart' show ModelDownloadOpener, PlatformTextSharer;
 import '../app/setup_actions.dart';
 import 'capture_api.dart';
 import 'capture_kv.dart';
@@ -111,6 +113,27 @@ class DeviceSetup implements SetupActions {
 
   @override
   Future<void> finish() => prefsOf(api).write(Prefs.setupDone, true);
+}
+
+/// The local model on the phone, for the model's sheet and card: none in a
+/// core build (no capture, so nothing for it to read); the import is
+/// setup's ([DeviceSetup.importModel]: it starts the read job).
+class DeviceModel implements LocalModel {
+  DeviceModel(this.api, {this.opener = const PlatformTextSharer()});
+  final CaptureApi api;
+  final ModelDownloadOpener opener;
+
+  @override
+  Future<ModelState> state() async {
+    if (!(await api.capabilities()).supported) return ModelState.unavailable;
+    return (await api.llmModels()).any((m) => m.active) ? ModelState.installed : ModelState.missing;
+  }
+
+  @override
+  Future<void> openDownload() => opener.openModelDownload();
+
+  @override
+  Future<String?> importModel() => DeviceSetup(api).importModel();
 }
 
 /// The SMS permission dialog, which also asks for notifications (new

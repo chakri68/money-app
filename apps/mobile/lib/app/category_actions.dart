@@ -127,3 +127,9 @@ class CategoryActions {
     s.apply();
   }
 }
+
+/// The app's category actions while it runs, for the category pickers'
+/// "New category" (a payment's sheet and the add sheet, opened from many
+/// places): set by the device shell and the preview, null in tests that do
+/// not set it (then the pickers offer no new one).
+CategoryActions? activeCategories;

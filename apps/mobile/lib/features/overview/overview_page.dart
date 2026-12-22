@@ -14,6 +14,7 @@ import '../../app/controls.dart';
 import '../../app/insights.dart' show daysBetween;
 import '../../app/entry_actions.dart';
 import '../../app/receipts.dart';
+import '../../app/model_nudge.dart' show ModelNudge;
 import '../../app/money_view.dart';
 import '../../app/motion.dart';
 import '../../app/payee_memory.dart';
@@ -29,6 +30,7 @@ import '../activity/txn_row.dart';
 import '../budgets/budget_widgets.dart';
 import '../activity/txn_sheet.dart';
 import '../entry/entry_sheet.dart';
+import '../setup/model_nudge_sheet.dart' show ModelNudgeCard;
 import '../../app/share.dart' show StudioSiteOpener;
 import '../../app/studio.dart';
 
@@ -70,6 +72,7 @@ class OverviewPage extends StatelessWidget {
     this.onAsk,
     this.studio,
     this.reminders,
+    this.modelNudge,
   });
   final MoneySnapshot data;
   final VoidCallback? onSeeAll;
@@ -124,6 +127,10 @@ class OverviewPage extends StatelessWidget {
   /// Opens the studio's site from the sign-off at the end; null: the
   /// sign-off is not a link (tests).
   final StudioSiteOpener? studio;
+
+  /// The card offering the local model until one is installed (capture
+  /// builds); null: no card.
+  final ModelNudge? modelNudge;
 
   void _add(BuildContext context) => showEntrySheet(
     context,
@@ -197,6 +204,7 @@ class OverviewPage extends StatelessWidget {
               ],
             ),
           ),
+          if (modelNudge case final nudge?) ModelNudgeCard(nudge: nudge, top: Space.lg),
         ],
       );
     }
@@ -244,6 +252,9 @@ class OverviewPage extends StatelessWidget {
             SizedBox(height: onAsk != null ? Space.md : Space.xxl),
             _ReviewNudge(count: toLookAt, onTap: onReview),
           ],
+          // Until a model is installed, or the card is closed.
+          if (modelNudge case final nudge?)
+            ModelNudgeCard(nudge: nudge, top: onAsk != null || toLookAt > 0 ? Space.md : Space.xxl),
           SectionHeading(
             'Recent',
             action: TextButton(key: const ValueKey('overview-see-all'), onPressed: onSeeAll, child: const Text('See all')),

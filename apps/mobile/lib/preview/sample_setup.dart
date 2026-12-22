@@ -1,4 +1,6 @@
+import '../app/model_nudge.dart';
 import '../app/setup_actions.dart';
+import '../app/share.dart' show MemoryTextSharer;
 
 /// The preview's first-run actions (`?state=firstrun`): made-up answers, a
 /// short pause where the phone would wait, nothing saved.
@@ -47,4 +49,31 @@ class SampleSetup implements SetupActions {
 
   @override
   Future<void> finish() async {}
+}
+
+/// The preview's local model (`?model=none`: none installed, so Overview
+/// shows its card); Download opens nothing, Import "installs" a sample
+/// file after a short pause.
+class SampleModel implements LocalModel {
+  SampleModel({required this.installed, this.pause = const Duration(milliseconds: 600)});
+  final Duration pause;
+
+  /// A model is installed.
+  bool installed;
+
+  /// What Download would have opened.
+  final opener = MemoryTextSharer();
+
+  @override
+  Future<ModelState> state() async => installed ? ModelState.installed : ModelState.missing;
+
+  @override
+  Future<void> openDownload() => opener.openModelDownload();
+
+  @override
+  Future<String?> importModel() async {
+    await Future<void>.delayed(pause);
+    installed = true;
+    return 'sample-model.litertlm';
+  }
 }

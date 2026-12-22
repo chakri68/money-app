@@ -58,6 +58,15 @@ class Prefs extends ChangeNotifier {
     unreadable: true,
   );
 
+  /// The intro slides before setup were seen (or skipped): not shown again.
+  static final introSeen = Pref.flag('setup.introSeen', false);
+
+  /// The sheet offering the local model, once after setup, was shown.
+  static final modelSheetShown = Pref.flag('model.sheetShown', false);
+
+  /// Overview's card offering the local model was closed.
+  static final modelCardClosed = Pref.flag('model.cardClosed', false);
+
   /// Whether a nudge of this kind may show at all.
   static Pref<bool> nudgeOn(NudgeKind kind) => _nudgeOn[kind]!;
   static final _nudgeOn = {for (final k in NudgeKind.values) k: Pref.flag('nudge.${k.name}', true)};

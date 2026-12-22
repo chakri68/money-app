@@ -20,7 +20,9 @@ import java.net.URLEncoder
  * `ACTION_SEND` to WhatsApp: the user picks a group; else the share sheet),
  * and WhatsApp itself (`openWhatsApp`, its launcher activity: Payments →
  * Split). The studio's site, a fixed address (`openStudio`, Settings'
- * footer). No `<queries>` are needed
+ * footer), and the local model's download, another (`openModelDownload`:
+ * the browser downloads it; the app has no internet permission). No
+ * `<queries>` are needed
  * (starting an activity is not limited by package visibility); nothing is
  * logged or stored here.
  */
@@ -76,20 +78,32 @@ object Share {
                 }
             }
             "openStudio" ->
-                if (openStudio(activity)) result.success("site") else result.error("NO_APP", "No browser", null)
+                if (openPage(activity, STUDIO_SITE)) result.success("site") else result.error("NO_APP", "No browser", null)
+            "openModelDownload" ->
+                if (openPage(activity, MODEL_DOWNLOAD)) result.success("site") else result.error("NO_APP", "No browser", null)
             else -> return false
         }
         return true
     }
 
     /**
-     * The studio's site (Settings' footer, "made by things in theory"). The
-     * only web page the app opens: a fixed address, nothing taken from Dart.
+     * The studio's site (Settings' footer, "made by things in theory"). One
+     * of the two web pages the app opens: fixed addresses, nothing taken
+     * from Dart.
      */
     const val STUDIO_SITE = "https://thingsintheory.com/"
 
-    private fun openStudio(activity: Activity): Boolean {
-        val view = Intent(Intent.ACTION_VIEW, Uri.parse(STUDIO_SITE)).addCategory(Intent.CATEGORY_BROWSABLE)
+    /**
+     * The local model's file (Gemma 4 E2B for LiteRT-LM, about 2.5 GB), at
+     * its publisher's page on Hugging Face: the browser downloads it, then
+     * the owner imports it (tester feedback 2026-12-22).
+     */
+    const val MODEL_DOWNLOAD =
+        "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm?download=true"
+
+    /** Opens [url] (one of the fixed addresses above) in the browser. */
+    private fun openPage(activity: Activity, url: String): Boolean {
+        val view = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)
         return try {
             activity.startActivity(view)
             true

@@ -21,7 +21,12 @@ import 'package:money_app/app/studio.dart' show StudioLoader;
 
 /// The native side of a capture build with nothing pending and no jobs.
 class _Api extends CaptureApi {
-  final kv = <String, String>{Prefs.trackFrom.key: Prefs.trackFrom.encode(DateTime(2026, 12))!};
+  final kv = <String, String>{
+    Prefs.trackFrom.key: Prefs.trackFrom.encode(DateTime(2026, 12))!,
+    // No model here, but Overview's card offering one was closed (its own
+    // tests: first_run_test, onboarding_test), so the page reads as before.
+    Prefs.modelCardClosed.key: Prefs.modelCardClosed.encode(true)!,
+  };
   final started = <String>[];
 
   @override

@@ -31,36 +31,33 @@ Nothing below is done in Play Console by an agent: the owner clicks each step.
 
 ## Releasing from CI
 
-With the repository secret `PLAY_SERVICE_ACCOUNT_JSON` set, a `v*` tag
-uploads the AAB to the closed testing track (`alpha`) with its "What's new",
-status completed, sent for review: no Console steps. Without the secret the
-step is skipped with a notice, and the artifact is uploaded by hand as before.
-The upload runs after the GitHub release, so a Play failure never holds that
-back (re-run the job, or upload the artifact by hand).
+A `v*` tag uploads the AAB to the closed testing track (`alpha`) with its
+"What's new", status completed, sent for review: no Console steps. The
+upload runs after the GitHub release, so a Play failure never holds that back
+(re-run the job, or upload the `play-bundle` artifact by hand). To skip it,
+set the repository variable `PLAY_UPLOAD` to `off`.
 
-Setting up the key (owner, once; the key can publish the app, so it never
-goes in the repo or a chat):
+No key or secret: the thingsintheory.com organisation blocks service account
+keys (`iam.managed.disableServiceAccountKeyCreation`, left on). Instead the
+run signs in with GitHub's OIDC token through Workload Identity Federation
+(set up 2026-12-22, all free):
 
-1. Google Cloud console: a project (any), with the **Google Play Android
-   Developer API** enabled.
-2. IAM → Service accounts: create one (no Cloud roles needed), then Keys →
-   Add key → JSON.
-3. Play Console → Users and permissions → Invite new users: the service
-   account's email, app permissions for money. only: release to testing
-   tracks (and production, later), manage testing tracks.
-4. GitHub → the repo's Settings → Secrets and variables → Actions → New
-   secret `PLAY_SERVICE_ACCOUNT_JSON`, the JSON file's whole text. Then delete
-   the downloaded file (or keep it only in `~/.money-release/`).
+- Google Cloud project `money-play-ci` (number 670366787940), with the
+  Google Play Android Developer API on.
+- Service account `play-release@money-play-ci.iam.gserviceaccount.com`, no
+  Cloud roles. Play Console → Users and permissions gives it release rights on
+  money. only.
+- Pool `github`, OIDC provider `money-app` (issuer
+  `https://token.actions.githubusercontent.com`), mapping `google.subject =
+  assertion.sub`, `attribute.repository = assertion.repository`, condition
+  `assertion.repository == 'chakri68/money-app'`.
+- The pool's principals with `attribute.repository/chakri68/money-app` may act
+  as play-release (Workload Identity User on the service account).
 
-The action (`r0adkll/upload-google-play`) is pinned to a commit, since it is
-handed the key; bump the pin deliberately. A run started by hand (Actions →
-Release APKs → Run workflow) can set the **in-app update priority** (0–5) and
-the track.
-- The capture app is 64-bit only (arm64-v8a, x86_64): LiteRT-LM has no 32-bit
-  build. Each flavour lists its own CPUs (`app/build.gradle.kts`;
-  `disable-abi-filtering` in `gradle.properties`).
-- targetSdk comes from Flutter (36 in Flutter 3.50.1). That's Play's minimum
-  for new apps and updates from 31 August 2026.
+Both actions (`google-github-actions/auth`, `r0adkll/upload-google-play`)
+are pinned to commits, since they handle the credentials; bump the pins
+deliberately. A run started by hand (Actions → Release APKs → Run workflow)
+can set the **in-app update priority** (0–5) and the track.
 
 ## Release notes
 
@@ -179,12 +176,10 @@ is added (the merged-manifest test pins the list).
 
 **Marking a release urgent.** The priority (0–5, default 0) is set only
 through the Play Developer API, when the release is created, and can't be
-changed afterwards; Play Console has no field for it. With CI releasing
-(above): Actions → Release APKs → Run workflow, the tag, and
-`update_priority` 4 or 5. By hand, through the API instead of the Console's
-"Create release". You need a
-Google Cloud service account invited in Play Console (Users and permissions)
-with release rights, and its key file (keep it out of the repo):
+changed afterwards; Play Console has no field for it. Use CI: Actions →
+Release APKs → Run workflow, the tag, and `update_priority` 4 or 5. (The
+calls below are what it amounts to; by hand they need a key file, which the
+organisation's policy blocks, so they're kept only for reference.)
 
 ```sh
 gcloud auth activate-service-account --key-file="$HOME/.money-release/play-api.json"

@@ -1,8 +1,8 @@
 # Builds signed release APKs (both flavors) and attaches them to a GitHub
 # Release, and the capture app's Play bundle (AAB) with the same version
 # code, kept as a workflow artifact (an AAB can't be installed, so it isn't
-# a release asset) and, when PLAY_SERVICE_ACCOUNT_JSON is set, uploaded to
-# Play's closed testing track (Alpha) and sent for review. One version-code
+# a release asset) and uploaded to Play's closed testing track (Alpha), sent
+# for review. One version-code
 # sequence (the run number) for GitHub and Play, so neither is ever a
 # downgrade of the other. Trigger: push a tag like v1.2.0 (`git tag v1.2.0 && git push origin
 # v1.2.0`), or run it by hand from the Actions tab with a tag name.
@@ -14,11 +14,12 @@
 #   MONEY_KEY_PASSWORD       key password
 # Keep the keystore backed up: every update must be signed with the same key.
 #
-# Optional, for the Play upload (docs/play.md, "Releasing from CI"):
-#   PLAY_SERVICE_ACCOUNT_JSON  the JSON key of a Google Cloud service account
-#                              with the Play Android Developer API enabled and
-#                              release rights on money. in Play Console.
-# Without it the Play step is skipped: upload the play-bundle artifact by hand.
+# The Play upload needs no secret (docs/play.md, "Releasing from CI"): the
+# run proves it is this repo to Google (GitHub OIDC, Workload Identity
+# Federation in the money-play-ci project) and acts as the service account
+# play-release, which Play Console lets release money.; no key exists to
+# leak. Repository variable PLAY_UPLOAD=off skips the step (upload the
+# play-bundle artifact by hand).
 # A run started by hand can set the in-app update priority (0-5; 4 or more
 # makes the update one the app requires, lib/app/updates/app_updates.dart).
 #
@@ -47,6 +48,7 @@ on:
 
 permissions:
   contents: write
+  id-token: write # GitHub's OIDC token, for the Play upload (no key)
 
 concurrency:
   group: release-${{ github.ref }}
@@ -154,31 +156,33 @@ jobs:
 
       # Play: the same AAB to the closed testing track, with "What's new"
       # from CHANGELOG.md, sent for review. After the GitHub release, so a
-      # Play problem never holds that back. The action is pinned to a commit
-      # (v1.1.5): it is handed the service account's key.
-      - name: Check for the Play key
+      # Play problem never holds that back. Actions pinned to commits: they
+      # handle the Play credentials.
+      - name: Prepare the Play upload
         id: play
+        if: vars.PLAY_UPLOAD != 'off'
         env:
-          PLAY_KEY: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
           PRIORITY: ${{ inputs.update_priority || '0' }}
         run: |
-          if [ -z "$PLAY_KEY" ]; then
-            echo "::notice::PLAY_SERVICE_ACCOUNT_JSON is not set: upload the play-bundle artifact to Play by hand."
-            echo "upload=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
           [[ "$PRIORITY" =~ ^[0-5]$ ]] || { echo "update_priority must be 0-5, got $PRIORITY"; exit 1; }
           mkdir -p "$RUNNER_TEMP/whatsnew"
           # The action wants files named whatsnew-<locale>, no extension.
           cp "$RUNNER_TEMP/play/whatsnew-en-US.txt" "$RUNNER_TEMP/whatsnew/whatsnew-en-US"
-          echo "upload=true" >> "$GITHUB_OUTPUT"
           echo "priority=$PRIORITY" >> "$GITHUB_OUTPUT"
 
+      - name: Sign in to Google as play-release (no key)
+        id: gcp
+        if: vars.PLAY_UPLOAD != 'off'
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: projects/670366787940/locations/global/workloadIdentityPools/github/providers/money-app
+          service_account: play-release@money-play-ci.iam.gserviceaccount.com
+
       - name: Upload to Play
-        if: steps.play.outputs.upload == 'true'
+        if: vars.PLAY_UPLOAD != 'off'
         uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
         with:
-          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT_JSON }}
+          serviceAccountJson: ${{ steps.gcp.outputs.credentials_file_path }}
           packageName: app.money.money_app
           releaseFiles: ${{ runner.temp }}/play/*.aab
           releaseName: ${{ env.TAG }} (${{ github.run_number }})

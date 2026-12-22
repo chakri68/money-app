@@ -66,6 +66,8 @@ import 'preview/sample_security.dart';
 import 'preview/sample_settings.dart';
 import 'preview/sample_setup.dart';
 import 'preview/sample_source.dart';
+import 'preview/sample_updates.dart';
+import 'app/updates/app_updates.dart';
 import 'app/share.dart' show MemoryTextSharer;
 
 /// UI preview with made-up data, for working on screens without a phone:
@@ -154,6 +156,10 @@ class _PreviewAppState extends State<PreviewApp> {
 
   // The app lock with a sample unlock (always succeeds); it waits for
   // "Unlock" instead of asking at once.
+  /// ?update=ready|downloading|downloaded: the Play update bar above the
+  /// tab bar at that stage (Update "downloads" in two seconds).
+  late final _updates = AppUpdates(SampleUpdatePlatform(Uri.base.queryParameters['update']));
+
   late final AppLock _lock = AppLock(prefs: _prefs, platform: SampleLockPlatform(), autoPrompt: false)
     ..start().then((_) {
       if (Uri.base.queryParameters['lock'] == 'on') _lock.unlock();
@@ -660,6 +666,7 @@ class _PreviewAppState extends State<PreviewApp> {
     _lock.dispose();
     _prefs.dispose();
     _activity.dispose();
+    _updates.dispose();
     super.dispose();
   }
 
@@ -743,6 +750,7 @@ class _PreviewAppState extends State<PreviewApp> {
               onRoute: _opener.call,
               gate: _lock.gate,
               prefs: _prefs,
+              updates: _updates,
               pages: (go) => [
                 Builder(
                   builder: (context) => MoneyView(

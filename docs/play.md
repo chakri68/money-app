@@ -110,6 +110,58 @@ Record on an emulator (release build, capture), with made-up messages only:
 Upload to YouTube as **unlisted**. Reviewer steps: no sign-in needed; the
 model is optional (payments are recorded without one).
 
+## Forcing an update
+
+The capture app asks Play for its own updates (Google Play in-app updates,
+`lib/app/updates/app_updates.dart`, `InAppUpdates.kt`), so testers don't need
+a message each release. Only a copy installed from Play is offered one; a
+GitHub copy gets "unavailable" from Play and shows nothing. The core app
+has none of it. Play answers over IPC to the Play Store app: no permission
+is added (the merged-manifest test pins the list).
+
+- **Flexible** (the default): a small bar above the tab bar, "Update ready",
+  with Update. Play downloads in the background; then "Update downloaded",
+  with Restart. Restart is always the tester's tap, and the bar sits under
+  open sheets, so nothing typed is lost. "Not now" hides it for the session.
+- **Forced** (Play's full-screen flow) when the release's in-app update
+  priority is **4 or 5**, or when the update has waited **3 days** on that
+  phone (Play's `clientVersionStalenessDays`). It waits until no sheet or page
+  is open over the tabs. Cancelled, it asks again the next time the app comes
+  back to the foreground.
+- Checked when the tabs show and on resume, at most once an hour.
+
+**Marking a release urgent.** The priority (0–5, default 0) is set only
+through the Play Developer API, when the release is created, and can't be
+changed afterwards; Play Console has no field for it. So an urgent release is
+made through the API instead of the Console's "Create release". You need a
+Google Cloud service account invited in Play Console (Users and permissions)
+with release rights, and its key file (keep it out of the repo):
+
+```sh
+gcloud auth activate-service-account --key-file="$HOME/.money-release/play-api.json"
+TOKEN=$(gcloud auth print-access-token --scopes=https://www.googleapis.com/auth/androidpublisher)
+API=https://androidpublisher.googleapis.com/androidpublisher/v3/applications/app.money.money_app
+UPLOAD=https://androidpublisher.googleapis.com/upload/androidpublisher/v3/applications/app.money.money_app
+EDIT=$(curl -s -X POST -H "Authorization: Bearer $TOKEN" "$API/edits" | jq -r .id)
+# The workflow's play-bundle AAB; note the versionCode it answers with.
+curl -s -X POST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/octet-stream" \
+  --data-binary @app-capture-release.aab "$UPLOAD/edits/$EDIT/bundles?uploadType=media"
+# TRACK: the closed track's id ("alpha" for the default closed track; list
+# them with GET "$API/edits/$EDIT/tracks"). 4 or 5 forces the update.
+curl -s -X PUT -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"track":"alpha","releases":[{"versionCodes":["VERSION_CODE"],"status":"completed","inAppUpdatePriority":5}]}' \
+  "$API/edits/$EDIT/tracks/alpha"
+curl -s -X POST -H "Authorization: Bearer $TOKEN" "$API/edits/$EDIT:commit"
+```
+
+The release then goes to review like any other. Without a priority, the
+3-day rule still forces every update in the end.
+
+**Testing it.** In-app updates work only in a copy installed by Play: install
+a build from the closed track (or internal app sharing), then publish a
+higher version code to the same track and open the app (Play may take a
+while to see the new version; clearing the Play Store's cache speeds it up).
+
 ## Closed test (new personal account)
 
 At least 12 testers must stay opted in for 14 days in a row before production

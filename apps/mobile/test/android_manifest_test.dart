@@ -37,4 +37,36 @@ void main() {
     },
     skip: File(merged).existsSync() ? false : 'no merged release manifest built',
   );
+
+  // Google Play in-app updates (capture only): an IPC client of the Play
+  // Store app, so it must add no permission. The merged list is pinned: a
+  // new one is a privacy decision, not a side effect of a library.
+  test(
+    'capture release, merged: exactly the permissions decided (in-app updates add none)',
+    () {
+      final m = File(merged).readAsStringSync();
+      final perms = RegExp(r'<uses-permission\s+android:name="([^"]+)"').allMatches(m).map((x) => x.group(1)!).toSet();
+      expect(perms, {
+        'android.permission.ACCESS_NETWORK_STATE',
+        'android.permission.FOREGROUND_SERVICE',
+        'android.permission.FOREGROUND_SERVICE_DATA_SYNC',
+        'android.permission.POST_NOTIFICATIONS',
+        'android.permission.READ_SMS',
+        'android.permission.RECEIVE_BOOT_COMPLETED',
+        'android.permission.RECEIVE_SMS',
+        'android.permission.USE_BIOMETRIC',
+        'android.permission.WAKE_LOCK',
+        'app.money.money_app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION',
+      });
+    },
+    skip: File(merged).existsSync() ? false : 'no merged release manifest built',
+  );
+
+  test('in-app updates are in the capture app only (core is not on Play)', () {
+    final gradle = File('android/app/build.gradle.kts').readAsStringSync();
+    expect(gradle, contains('"captureImplementation"("com.google.android.play:app-update:'));
+    expect(gradle, isNot(contains('"implementation"("com.google.android.play:app-update')));
+    expect(File('android/app/src/capture/kotlin/app/money/money_app/CaptureBridge.kt').readAsStringSync(), contains('InAppUpdates.attach'));
+    expect(File('android/app/src/core/kotlin/app/money/money_app/CaptureBridge.kt').readAsStringSync(), isNot(contains('InAppUpdates')));
+  });
 }

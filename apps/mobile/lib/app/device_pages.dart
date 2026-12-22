@@ -19,6 +19,8 @@ import 'routes.dart';
 import 'security/lock_screen.dart';
 import 'setup_actions.dart';
 import 'shell.dart';
+import 'updates/app_updates.dart';
+import 'updates/play_updates.dart';
 import 'share.dart' show PlatformTextSharer;
 
 /// The device app: the four tabs on the ledger, and Settings from the
@@ -54,6 +56,10 @@ class _DeviceShellState extends State<DeviceShell> {
   PlatformLinks? _platformLinks;
   late final LinkSource _links = widget.links ?? (_platformLinks = PlatformLinks());
   final _activity = RouteFocus<ActivityRoute>();
+
+  /// Google Play in-app updates (capture app from Play only; quiet elsewhere).
+  final _play = PlayUpdates();
+  late final _updates = AppUpdates(_play);
   late final _opener = RouteOpener(
     money: _money,
     details: _session.source,
@@ -119,6 +125,8 @@ class _DeviceShellState extends State<DeviceShell> {
     _lifecycle.dispose();
     _platformLinks?.dispose();
     _activity.dispose();
+    _updates.dispose();
+    _play.dispose();
     _model?.dispose();
     if (widget.session == null) _session.dispose();
     super.dispose();
@@ -154,6 +162,7 @@ class _DeviceShellState extends State<DeviceShell> {
     // Every route waits for the app lock (T15).
     gate: AppLockScope.maybeOf(context)?.gate,
     prefs: _session.prefs,
+    updates: _updates,
     pages: (go) => [
       Builder(
         builder: (context) => MoneyView(

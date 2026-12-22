@@ -667,6 +667,7 @@ Then:
 ## Done
 
 - One changelog (`CHANGELOG.md`) for GitHub releases, Play's "What's new" (workflow artifact) and thingsintheory.com/money/changes/ (`scripts/changelog.py`); tester-led changes marked. Owner: date 1.0.7 before tagging, review and deploy the site's changes page (`b008815`)
+- Play in-app updates: quiet "Update ready" bar with Restart; forced at priority 4+ or 3 days stale; capture only, no new permissions (`ddc0d27`). Verify on a Play install (closed track or internal app sharing, then a higher version code)
 - Studio signature: Settings footer linking to thingsintheory.com, the breathing loader (`3568b44`)
 - Studio signature in its own face, Overview colophon and pull-past-the-end finale, orbit loader (`7887285`)
 - Studio finale, owner's pass: never by accident (pull from the end, plays on release), longer pull with the mark rising out of its line, orbit, tap to go back with a pressing-finger hint, no ripple on the signature (`3622051`, `77e6390`, `2141a87`)

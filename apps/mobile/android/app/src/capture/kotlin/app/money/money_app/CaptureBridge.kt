@@ -21,6 +21,8 @@ object CaptureBridge {
 
     fun attach(activity: Activity, messenger: BinaryMessenger) {
         CaptureMethodHandler(activity.applicationContext, activity).attach(messenger)
+        // Google Play in-app updates: only this flavour is on Play.
+        InAppUpdates.attach(activity, messenger)
         // Cheap no-op once everything is migrated.
         CryptoMigrationWorker.schedule(activity.applicationContext)
         // The model's read (it waits for charging and screen off unless
@@ -43,6 +45,7 @@ object CaptureBridge {
         Documents.onDestroy()
         Receipts.onDestroy()
         Statements.onDestroy()
+        InAppUpdates.detach()
     }
 
     fun onPermissionsResult(requestCode: Int, grantResults: IntArray) {
@@ -67,6 +70,7 @@ object CaptureBridge {
         if (Documents.onActivityResult(activity, requestCode, resultCode, data)) return
         if (Receipts.onActivityResult(activity, requestCode, resultCode, data)) return
         if (Statements.onActivityResult(activity, requestCode, resultCode, data)) return
+        if (InAppUpdates.onActivityResult(requestCode)) return
         if (requestCode != CaptureMethodHandler.PICK_MODEL_REQUEST) return
         val r = pendingImportResult ?: return
         pendingImportResult = null

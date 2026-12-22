@@ -127,6 +127,10 @@ dependencies {
     // download, works offline). Its network permissions and start-up
     // provider are removed in the capture manifest.
     "captureImplementation"("com.google.mlkit:text-recognition:16.0.1")
+    // Google Play in-app updates (the capture app is the one on Play): an
+    // IPC client of the Play Store app, no permissions of its own (checked
+    // in the merged release manifest, android_manifest_test.dart).
+    "captureImplementation"("com.google.android.play:app-update:2.1.0")
     // JVM unit tests for the pure capture code (SmsFilter).
     "testCaptureImplementation"("junit:junit:4.13.2")
     // The real org.json for JVM tests (android.jar's is a stub): the privacy

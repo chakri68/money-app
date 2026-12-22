@@ -11,6 +11,8 @@ import 'routes.dart';
 import 'security/privacy.dart';
 import 'surfaces.dart';
 import 'theme.dart';
+import 'updates/app_updates.dart';
+import 'updates/update_bar.dart';
 
 /// Builds the four tab pages; [go] switches tab (e.g. Overview → Review).
 typedef ShellPages = List<Widget> Function(void Function(int tab) go);
@@ -55,6 +57,7 @@ class AppShell extends StatefulWidget {
     this.onRoute,
     this.gate,
     this.prefs,
+    this.updates,
   });
   final ShellPages pages;
   final int initialTab;
@@ -69,6 +72,10 @@ class AppShell extends StatefulWidget {
   /// Privacy mode is `Prefs.privacyMode` when given (saved, shared with the
   /// widget and the tile); else this session only (tests).
   final Prefs? prefs;
+
+  /// Google Play in-app updates: the bar above the tab bar, checked from
+  /// when the tabs show (`updates/app_updates.dart`); null: none (tests).
+  final AppUpdates? updates;
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -252,6 +259,27 @@ class _AppShellState extends State<AppShell> with SingleTickerProviderStateMixin
                 child: TopBar(offset: _offset[_index] ?? 0, title: _tabs[_index].$3, height: 44),
               ),
             ),
+            if (widget.updates case final updates?)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                // Just above the tab bar (the body's bottom padding).
+                child: Builder(
+                  builder: (context) {
+                    final insets = MediaQuery.paddingOf(context);
+                    return Padding(
+                      padding: EdgeInsets.fromLTRB(
+                        insets.left + Space.page,
+                        0,
+                        insets.right + Space.page,
+                        insets.bottom + Space.sm,
+                      ),
+                      child: UpdateBar(updates: updates),
+                    );
+                  },
+                ),
+              ),
           ],
         ),
         bottomNavigationBar: FrostedNavBar(index: _index, onSelect: _select, items: _tabs),

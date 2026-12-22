@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import '../capture/session.dart';
 import 'own_moves.dart' show activeMoves;
 import 'statements.dart' show activeStatements;
+import 'device_fixes.dart';
+import 'message_fixes.dart' show activeFixes;
 import '../capture/setup.dart';
 import '../features/activity/transactions_page.dart';
 import '../features/overview/overview_page.dart';
@@ -91,6 +93,8 @@ class _DeviceShellState extends State<DeviceShell> {
     // The payment sheet's statement-row actions (F4f) find these.
     activeStatements = _session.statements;
     activeMoves = _session.source;
+    // "Something wrong?" on a payment and on Review (wave 1).
+    activeFixes = DeviceMessageFixes(api: _session.api, jobs: _session.jobs, notes: _session.modelNotes);
     final state = WidgetsBinding.instance.lifecycleState;
     _session.foreground = state == null || state == AppLifecycleState.resumed;
     _lifecycle = AppLifecycleListener(
@@ -209,6 +213,7 @@ class _DeviceShellState extends State<DeviceShell> {
           focus: _activity,
           groups: data.groups,
           reminders: _session.source.reminders,
+          prefs: _session.prefs,
         ),
       ),
       MoneyView(

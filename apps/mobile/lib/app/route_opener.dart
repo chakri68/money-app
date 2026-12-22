@@ -118,6 +118,7 @@ class RouteOpener {
     openCategory: openCategory,
     groups: data.groups,
     reminders: reminders,
+    payments: data.txns,
   );
 
   Future<void> call(BuildContext context, AppRoute route) async {

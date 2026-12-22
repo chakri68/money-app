@@ -285,8 +285,14 @@ class SampleMoneySource extends ChangeNotifier
       for (final MapEntry(:key, value: (input, deleted)) in _entries.entries)
         if (!deleted) _entryTxn(key, input),
     ];
+    // A payment whose message the owner settled from its sheet (Not a
+    // payment, Duplicate) leaves the lists, as on the ledger.
+    bool hidden(Txn t) => switch (_decisions[sampleMessageId(t.id)]?.kind) {
+      SettleKind.notPayment || SettleKind.sameAs => true,
+      _ => false,
+    };
     final listed = [
-      for (final t in [...paid, ...entries, ...s.txns]..sort((a, b) => b.at.compareTo(a.at)))
+      for (final t in [...paid, ...entries, ...s.txns.where((t) => !hidden(t))]..sort((a, b) => b.at.compareTo(a.at)))
         _chosen(_labelled(t.id != null && _splits.containsKey(t.id) ? t.withSplit(_splits[t.id]) : t, labels))
             .copyWith(
               note: () => _notes[t.id],

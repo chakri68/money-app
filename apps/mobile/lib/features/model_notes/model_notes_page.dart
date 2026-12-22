@@ -672,23 +672,34 @@ class _ChangeRow extends StatelessWidget {
 /// [ownerNotesMaxTotal] in all, and not one of them). Completes with the
 /// note (cleaned as it will be saved), `null` in a record for "Delete", or
 /// null when closed.
-Future<(String?,)?> showModelNoteSheet(BuildContext context, {String? note, List<String> others = const []}) =>
-    showAppSheet<(String?,)>(
-      context,
-      builder: (_) => ModelNoteSheet(note: note, others: others),
-    );
+/// [prefill] starts a new note with words of the owner's to finish ("Tell
+/// the AI" from a payment: "Payments to Zepto are ").
+Future<(String?,)?> showModelNoteSheet(
+  BuildContext context, {
+  String? note,
+  List<String> others = const [],
+  String? prefill,
+}) => showAppSheet<(String?,)>(
+  context,
+  builder: (_) => ModelNoteSheet(note: note, others: others, prefill: prefill),
+);
 
 class ModelNoteSheet extends StatefulWidget {
-  const ModelNoteSheet({super.key, this.note, this.others = const []});
+  const ModelNoteSheet({super.key, this.note, this.others = const [], this.prefill});
   final String? note;
   final List<String> others;
+
+  /// A new note's first words (not an edit: no Delete).
+  final String? prefill;
 
   @override
   State<ModelNoteSheet> createState() => _ModelNoteSheetState();
 }
 
 class _ModelNoteSheetState extends State<ModelNoteSheet> {
-  late final _text = TextEditingController(text: widget.note ?? '');
+  late final _text = TextEditingController(text: widget.note ?? widget.prefill ?? '')
+    // The cursor after the given words, to finish them.
+    ..selection = TextSelection.collapsed(offset: (widget.note ?? widget.prefill ?? '').length);
 
   @override
   void dispose() {

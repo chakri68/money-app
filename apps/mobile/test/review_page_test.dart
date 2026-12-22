@@ -242,6 +242,8 @@ void main() {
     );
     await t.tapAt(const Offset(600, 40));
     await t.pumpAndSettle();
+    await t.ensureVisible(find.text('Same'));
+    await t.pumpAndSettle();
     await t.tap(find.text('Same'));
     await t.pumpAndSettle();
     expect(find.text('Possible duplicate'), findsNothing);

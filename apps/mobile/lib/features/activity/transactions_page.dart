@@ -17,11 +17,13 @@ import '../../app/reminders.dart' show Reminders;
 import '../../app/snapshot.dart';
 import '../../app/split_actions.dart';
 import '../../app/theme.dart';
+import '../../app/prefs.dart';
 import '../../app/txn_detail.dart';
 import '../entry/entry_sheet.dart';
 import '../overview/overview_page.dart' show shortDate;
 import '../splits/split_editor.dart';
 import 'activity_filters.dart';
+import 'activity_tip.dart';
 import 'filter_sheet.dart';
 import 'txn_row.dart';
 import 'txn_sheet.dart';
@@ -53,8 +55,13 @@ class TransactionsPage extends StatefulWidget {
     this.reminders,
     this.initialFilters = ActivityFilters.none,
     this.openFilters = false,
+    this.prefs,
   });
   final List<Txn> txns;
+
+  /// Settings (F5): the one-time tip remembers it was dismissed; null: no
+  /// tip.
+  final Prefs? prefs;
 
   /// The filters at the start (the preview's screenshots; a link still
   /// replaces them).
@@ -441,6 +448,7 @@ class _TransactionsPageState extends State<TransactionsPage> with WidgetsBinding
           sliver: SliverList.list(
             children: [
               PageHeader('Activity', actions: [if (widget.entries != null) addPaymentButton(() => _add(context))]),
+              if (widget.prefs case final prefs?) ActivityTip(prefs: prefs),
               const SizedBox(height: Space.md),
               TextField(
                 controller: _search,
@@ -608,6 +616,7 @@ class _TransactionsPageState extends State<TransactionsPage> with WidgetsBinding
                             trackedFrom: widget.trackedFrom,
                             groups: widget.groups,
                             reminders: widget.reminders,
+                            payments: widget.txns,
                           ),
                           onLongPress: widget.splits == null || tx.id == null ? null : () => _split(context, tx),
                         ),

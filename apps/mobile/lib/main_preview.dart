@@ -59,6 +59,9 @@ import 'preview/sample_receipts.dart';
 import 'preview/sample_statements.dart';
 import 'preview/sample_moves.dart';
 import 'app/own_moves.dart' show activeMoves;
+import 'app/message_fixes.dart' show activeFixes;
+import 'app/controls.dart' show TonalButton;
+import 'preview/sample_fixes.dart';
 import 'app/statements.dart';
 import 'features/statements/import_flow.dart';
 import 'features/statements/statements_page.dart';
@@ -145,6 +148,8 @@ class _PreviewAppState extends State<PreviewApp> {
     // Notes for the model (F3): three sample notes; ?open=modelnotes-try
     // adds a finished try of them.
     ...sampleModelNotesEntries(Uri.base.queryParameters['open'], _sampleNow),
+    // Activity's one-time tip: dismissed, unless ?tip=activity (screenshots).
+    if (Uri.base.queryParameters['tip'] != 'activity') Prefs.activityTipSeen.key: Prefs.activityTipSeen.encode(true)!,
     // Quick labels (T20): the defaults and two more, one remembering its UPI ID.
     Prefs.quickLabels.key: Prefs.quickLabels.encode([
       ...QuickLabel.defaults,
@@ -238,6 +243,7 @@ class _PreviewAppState extends State<PreviewApp> {
     _prefs.addListener(_categoriesChanged);
     activeStatements = _statements;
     activeMoves = _source;
+    activeFixes = SampleMessageFixes(notes: _modelNotes);
     // ?open=statements|stmtrunning|stmtfailed|stmtresults|stmtresults-unchecked|stmtpassword|stmtpassword-wrong
     // |stmtsheet|stmtmap|stmtconfirm|stmtambiguous|stmtchecks|stmtchecksfailed|stmtoverlap (F4f; ?review=statements on tab 3)
     // |move|cash (F4h; ?review=moves on tab 3)
@@ -248,6 +254,7 @@ class _PreviewAppState extends State<PreviewApp> {
     // |filters|filtered|nomatch (Activity, set up by the page itself)
     // |note (F5: the note editor over the first payment's sheet)
     // |categories (own and hidden categories)
+    // |whatsoff|deletewhy (wave 1: "Something wrong?" and Delete on a payment read from a message)
     // (&scroll=receipts on txn; &receipt=<n> on receipt)
     // opens that page or sheet (screenshots).
     final open = Uri.base.queryParameters['open'];
@@ -320,6 +327,51 @@ class _PreviewAppState extends State<PreviewApp> {
         final top = _nav.currentContext;
         if (top == null || !top.mounted) return;
         unawaited(showNoteSheet(top, note: data.txns.first.note));
+      case 'whatsoff' || 'deletewhy' when data.txns.any((t) => !t.byHand && t.id != null):
+        // A payment read from a message, then "Something wrong?" or Delete
+        // tapped (wave 1).
+        final txn = data.txns.firstWhere((t) => !t.byHand && t.id != null);
+        showTxnSheet(
+          context,
+          txn,
+          details: _source,
+          decisions: _source,
+          splits: _source,
+          knownPeople: data.knownPeople,
+          entries: _source,
+          payees: _source,
+          payeeMemory: data.payees,
+          groups: data.groups,
+          payments: data.txns,
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 700));
+        final top = _nav.currentContext;
+        if (top == null || !top.mounted) return;
+        final key = ValueKey(what == 'whatsoff' ? 'txn-whats-off' : 'txn-delete');
+        // The list builds lazily: step down until the button is built.
+        for (var step = 0; step < 12; step++) {
+          if (!top.mounted) return;
+          final button = _find(top, key)?.widget;
+          if (button is TonalButton) {
+            button.onPressed?.call();
+            return;
+          }
+          ScrollableState? list;
+          void visit(Element e) {
+            if (list != null) return;
+            if (e is StatefulElement && e.state is ScrollableState) {
+              list = e.state as ScrollableState;
+              return;
+            }
+            e.visitChildren(visit);
+          }
+
+          _find(top, const ValueKey('txn-sheet-list'))?.visitChildElements(visit);
+          final p = list?.position;
+          if (p == null) return;
+          p.jumpTo((p.pixels + p.viewportDimension * 0.7).clamp(0, p.maxScrollExtent));
+          await Future<void>.delayed(const Duration(milliseconds: 150));
+        }
       case 'txn' when data.txns.isNotEmpty:
         showTxnSheet(
           context,
@@ -330,9 +382,12 @@ class _PreviewAppState extends State<PreviewApp> {
           knownPeople: data.knownPeople,
           entries: _source,
           receipts: _receipts,
+          payees: _source,
+          payeeMemory: data.payees,
           groups: data.groups,
           // Its equal split offers "Split on WhatsApp" (F6).
           reminders: _source.reminders,
+          payments: data.txns,
         );
         if (Uri.base.queryParameters['scroll'] == 'receipts') {
           // Screenshots: the sheet scrolled to its receipts (built: they
@@ -804,6 +859,7 @@ class _PreviewAppState extends State<PreviewApp> {
                     // filters nothing matches (F1 screenshots).
                     initialFilters: _sampleFilters(Uri.base.queryParameters['open']),
                     openFilters: Uri.base.queryParameters['open'] == 'filters',
+                    prefs: _prefs,
                   ),
                 ),
                 MoneyView(

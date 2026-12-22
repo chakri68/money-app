@@ -152,6 +152,7 @@ class OverviewPage extends StatelessWidget {
       trackedFrom: data.trackedFrom,
       groups: data.groups,
       reminders: reminders,
+      payments: data.txns,
     ),
   );
 

@@ -103,7 +103,7 @@ class LinkedMessage {
 String readerLabel(TxnSource s) => switch (s) {
   TxnSource.ai => 'AI',
   TxnSource.rule => 'Your format',
-  TxnSource.parser => 'Parser',
+  TxnSource.parser => 'Basic reader',
   TxnSource.manual => 'Entered by you',
   TxnSource.statement => 'Statement',
 };

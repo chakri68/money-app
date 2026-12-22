@@ -209,14 +209,17 @@ void main() {
     expect(row('Chai stall'), findsOneWidget);
   });
 
-  testWidgets('a payment read from a message has no Edit or Delete', (t) async {
+  testWidgets('a payment read from a message has no Edit; its Delete asks why', (t) async {
     await preview(t);
     await tab(t, 'Activity');
     await t.tap(row('Rapido'));
     await t.pumpAndSettle();
+    await scrollSheetTo(t, find.byKey(const ValueKey('txn-delete')));
     expect(find.byKey(const ValueKey('txn-category')), findsOneWidget);
     expect(find.byKey(const ValueKey('txn-edit')), findsNothing);
-    expect(find.byKey(const ValueKey('txn-delete')), findsNothing);
+    await t.tap(find.byKey(const ValueKey('txn-delete')));
+    await t.pumpAndSettle();
+    expect(find.text('Why delete it?'), findsOneWidget);
   });
 
   testWidgets("change a category: remembered for the payee, Undo, and the app's pick again", (t) async {
@@ -231,7 +234,7 @@ void main() {
     expect(badge('Swiggy').icon, Category.food.icon);
     await t.tap(row('Swiggy'));
     await t.pumpAndSettle();
-    await t.tap(find.byKey(const ValueKey('txn-category')));
+    await tapInSheet(t, const ValueKey('txn-category'));
     await t.pumpAndSettle();
     expect(find.text('For every payment to Swiggy. Gifts: this payment only.'), findsOneWidget);
     await t.tap(find.byKey(const ValueKey('pick-groceries')));
@@ -259,7 +262,7 @@ void main() {
     // The app's pick again.
     await t.tap(row('Swiggy').last);
     await t.pumpAndSettle();
-    await t.tap(find.byKey(const ValueKey('txn-category')));
+    await tapInSheet(t, const ValueKey('txn-category'));
     await t.pumpAndSettle();
     await t.tap(find.byKey(const ValueKey('pick-auto')));
     await t.pumpAndSettle();
@@ -273,7 +276,7 @@ void main() {
     await tab(t, 'Activity');
     await t.tap(row('Swiggy'));
     await t.pumpAndSettle();
-    await t.tap(find.byKey(const ValueKey('txn-category')));
+    await tapInSheet(t, const ValueKey('txn-category'));
     await t.pumpAndSettle();
     await t.ensureVisible(find.byKey(const ValueKey('pick-gifts')));
     await t.tap(find.byKey(const ValueKey('pick-gifts')));
@@ -299,7 +302,7 @@ void main() {
     await tab(t, 'Activity');
     await t.tap(row('Swiggy'));
     await t.pumpAndSettle();
-    await t.tap(find.byKey(const ValueKey('txn-name')));
+    await tapInSheet(t, const ValueKey('txn-name'));
     await t.pumpAndSettle();
     expect(t.widget<FilledButton>(find.byKey(const ValueKey('rename-save'))).onPressed, isNull, reason: 'nothing changed yet');
     await t.enterText(find.byKey(const ValueKey('rename-text')), '  Late dinners ');
@@ -319,7 +322,7 @@ void main() {
     // Named again: the list shows the name.
     await t.tap(row('Swiggy'));
     await t.pumpAndSettle();
-    await t.tap(find.byKey(const ValueKey('txn-name')));
+    await tapInSheet(t, const ValueKey('txn-name'));
     await t.pumpAndSettle();
     await t.enterText(find.byKey(const ValueKey('rename-text')), 'Late dinners');
     await t.pumpAndSettle();
@@ -334,7 +337,7 @@ void main() {
     // And back to the app's name.
     await t.tap(row('Late dinners'));
     await t.pumpAndSettle();
-    await t.tap(find.byKey(const ValueKey('txn-name')));
+    await tapInSheet(t, const ValueKey('txn-name'));
     await t.pumpAndSettle();
     await t.tap(find.byKey(const ValueKey('rename-reset')));
     await t.pumpAndSettle();
@@ -657,4 +660,21 @@ class _Settle implements ReviewActions {
   Future<void> settle(String messageId, Settlement settlement) async => settled.add(settlement);
   @override
   Future<void> undo(String messageId) async {}
+}
+
+/// Scrolls the payment sheet's lazy list until [f] is built and on screen.
+Future<void> scrollSheetTo(WidgetTester t, Finder f) async {
+  await t.scrollUntilVisible(
+    f,
+    200,
+    scrollable: find.descendant(of: find.byType(TxnSheet), matching: find.byType(Scrollable)).first,
+  );
+  await t.pumpAndSettle();
+}
+
+/// Taps the sheet's row [key], scrolled into view first (the message card
+/// sits above the rows).
+Future<void> tapInSheet(WidgetTester t, Key key) async {
+  await scrollSheetTo(t, find.byKey(key));
+  await t.tap(find.byKey(key));
 }

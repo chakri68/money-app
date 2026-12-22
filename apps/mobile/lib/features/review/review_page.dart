@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
 import '../../app/controls.dart';
+import '../../app/message_fixes.dart';
 import '../../app/money_view.dart';
 import '../../app/own_moves.dart';
 import '../../app/review_actions.dart';
@@ -11,6 +12,7 @@ import '../../app/surfaces.dart';
 import '../../app/theme.dart';
 import '../../app/txn_detail.dart';
 import '../activity/txn_sheet.dart' show shortDateTime, showMessageSheet;
+import '../activity/whats_off_sheet.dart';
 import '../statements/statements_page.dart' show confirmStatementAddAll;
 
 /// Review (spec §7): things that need a person, designed to be cleared in
@@ -149,7 +151,7 @@ class _ReviewPageState extends State<ReviewPage> {
         (_) => Padding(
           padding: const EdgeInsets.fromLTRB(Space.xs, 0, Space.xs, Space.md),
           child: Text(
-            'The basic parser could not read these. The model reads them on the charger and may settle '
+            'The basic reader could not read these. The model reads them on the charger and may settle '
             'them; you can settle them now.',
             style: t.bodySmall?.copyWith(color: c.muted),
           ),
@@ -307,6 +309,49 @@ class _ReviewCardState extends State<_ReviewCard> {
     if (mounted) setState(() => _busy = false);
   }
 
+  /// What "What's off?" offers for this message: the payment sheet's
+  /// words (one vocabulary), for a message not yet a payment.
+  List<OffChoice> get _choices {
+    final fixes = activeFixes;
+    final id = widget.item.id;
+    // Not a payment alone is the card's own button already.
+    if (id == null || widget.messages == null || fixes == null) return const [];
+    return [
+      if (fixes.canFix(id)) OffChoice.wrongDetails,
+      if (widget.actions != null) OffChoice.notPayment,
+      if (fixes.notes != null) OffChoice.tellAi,
+    ];
+  }
+
+  /// "Something wrong?": the same sheet as on a payment.
+  Future<void> _whatsOff() async {
+    final id = widget.item.id!;
+    final fixes = activeFixes;
+    final choice = await showWhatsOffSheet(context, choices: _choices);
+    if (choice == null || !mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    String? said;
+    switch (choice) {
+      case OffChoice.notPayment:
+        await _settle(const Settlement.notPayment(), 'Marked as not a payment.');
+        return;
+      case OffChoice.wrongDetails when fixes != null:
+        said = await fixTheFormat(context, fixes, id);
+      case OffChoice.tellAi when fixes?.notes != null:
+        LinkedMessage? m;
+        try {
+          m = await widget.messages?.message(id);
+        } on Object catch (e) {
+          debugPrint('Message read failed: ${e.runtimeType}');
+        }
+        if (!mounted) return;
+        said = await tellTheAi(context, fixes!.notes!, prefill: notePrefill(sender: m?.institution ?? m?.sender));
+      default:
+        return;
+    }
+    if (said != null) messenger?.showSnackBar(SnackBar(content: Text(said)));
+  }
+
   @override
   Widget build(BuildContext context) {
     final item = widget.item;
@@ -372,12 +417,25 @@ class _ReviewCardState extends State<_ReviewCard> {
           if (messages != null)
             Padding(
               padding: const EdgeInsets.only(left: _indent - Space.sm),
-              // Quiet: the message shows only when asked for.
-              child: TextButton.icon(
-                style: TextButton.styleFrom(foregroundColor: c.muted, minimumSize: const Size(0, Sizes.target)),
-                onPressed: () => showMessageSheet(context, () => messages.message(item.id!)),
-                icon: const Icon(Icons.sms_outlined, size: 18),
-                label: const Text('Show message'),
+              // Quiet: the message shows only when asked for; "Something
+              // wrong?" opens the payment sheet's fixes.
+              child: Wrap(
+                children: [
+                  TextButton.icon(
+                    style: TextButton.styleFrom(foregroundColor: c.muted, minimumSize: const Size(0, Sizes.target)),
+                    onPressed: () => showMessageSheet(context, () => messages.message(item.id!)),
+                    icon: const Icon(Icons.sms_outlined, size: 18),
+                    label: const Text('Show message'),
+                  ),
+                  if (_choices.isNotEmpty)
+                    TextButton.icon(
+                      key: ValueKey('review-whats-off-${item.id}'),
+                      style: TextButton.styleFrom(foregroundColor: c.muted, minimumSize: const Size(0, Sizes.target)),
+                      onPressed: _busy ? null : _whatsOff,
+                      icon: const Icon(Icons.flag_outlined, size: 18),
+                      label: const Text('Something wrong?'),
+                    ),
+                ],
               ),
             ),
           if (actions != null) ...[

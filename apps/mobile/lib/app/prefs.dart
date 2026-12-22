@@ -327,6 +327,10 @@ class Prefs extends ChangeNotifier {
     },
   );
 
+  /// Activity's one-time tip (how payments arrive, and that a tap shows
+  /// the message to fix) was dismissed.
+  static final activityTipSeen = Pref.flag('tips.activity', false);
+
   static final _version = Pref<int>('version', 0, (v) => {'v': v}, (j) => switch (j) {
     {'v': final int v} => v,
     _ => 0,

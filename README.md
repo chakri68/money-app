@@ -79,7 +79,7 @@ Updates install over the previous release and keep your data (`adb install -r` f
 
 ## Docs
 
-[`spec.md`](spec.md) (the product spec), [`docs/TODO.md`](docs/TODO.md) (work list), [`docs/architecture/decisions.md`](docs/architecture/decisions.md) and the ADRs next to it.
+[`CHANGELOG.md`](CHANGELOG.md) (what changed in each version), [`spec.md`](spec.md) (the product spec), [`docs/TODO.md`](docs/TODO.md) (work list), [`docs/architecture/decisions.md`](docs/architecture/decisions.md) and the ADRs next to it.
 
 ## Layout
 ```
@@ -111,7 +111,7 @@ flutter pub get                                       # resolves the whole works
 
 ## Releasing
 
-Push a tag like `v1.2.0` and [`release-apk.yml`](.github/workflows/release-apk.yml) builds both APKs, signs them with the release key (repo secrets) and puts them on a GitHub Release. Locally, release builds use `apps/mobile/android/key.properties` (git-ignored) if it's there, otherwise the debug key.
+Push a tag like `v1.2.0` and [`release-apk.yml`](.github/workflows/release-apk.yml) builds both APKs, signs them with the release key (repo secrets) and puts them on a GitHub Release, with that version's notes from [`CHANGELOG.md`](CHANGELOG.md) (date its section first; [`docs/play.md`](docs/play.md#release-notes)). Locally, release builds use `apps/mobile/android/key.properties` (git-ignored) if it's there, otherwise the debug key.
 
 ## Rules
 - Money is `int` minor units (paise). No `double` anywhere near amounts.

@@ -34,6 +34,25 @@ Nothing below is done in Play Console by an agent: the owner clicks each step.
 - targetSdk comes from Flutter (36 in Flutter 3.50.1). That's Play's minimum
   for new apps and updates from 31 August 2026.
 
+## Release notes
+
+One changelog, [`CHANGELOG.md`](../CHANGELOG.md), for GitHub, the website and
+Play; see its header for how to write it.
+
+- Before tagging, give the version its date (`## 1.2.3 (22 December 2026)`
+  instead of `(unreleased)`). The workflow refuses a tag whose section is
+  missing or undated.
+- The workflow uses the section as the GitHub release body and writes Play's
+  "What's new" to `whatsnew-en-US.txt` in the same `play-bundle-<tag>`
+  artifact as the AAB (`scripts/changelog.py whatsnew`: the lines as
+  bullets, at most 500 characters; if they don't all fit, whole lines and a
+  link to the changes page).
+- When uploading the bundle to the closed track in Play Console, paste that
+  file's text into the release notes, between `<en-US>` and `</en-US>`.
+- Website: regenerate the page with `python3 scripts/changelog.py html
+  <site repo>/public/money/changes/index.html` and deploy the site.
+- `python3 scripts/changelog.py check` checks the file (and the script).
+
 ## Signing: the GitHub key stays the app's key
 
 Installed GitHub copies update from Play with their data, because Play signs

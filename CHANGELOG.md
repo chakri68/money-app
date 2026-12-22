@@ -17,6 +17,14 @@ How to edit (scripts/changelog.py reads this file; keep the shape):
 - Website page: python3 scripts/changelog.py html <site>/public/money/changes/index.html
 -->
 
+## 1.0.8 (unreleased)
+
+- A payment's message and "Something wrong?" now sit at the bottom of its page. — from tester feedback
+- Every fix, rename or category change says what it did right there, with Undo. — from tester feedback
+- Change the name on any payment, and see its current name as you do its category. — from tester feedback
+- The new category screen lines up its icons and colours evenly. — from tester feedback
+- Ask about your payments by what your notes say, like "how much did the hill trip cost". — from tester feedback
+
 ## 1.0.7 (22 December 2026)
 
 - Activity rows don't flash grey when tapped. — from tester feedback

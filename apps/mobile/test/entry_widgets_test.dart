@@ -80,6 +80,13 @@ class FakeEntries implements EntryActions {
 
   @override
   Future<void> unlabelPayment(Txn txn) async => unlabelled.add(txn.id);
+
+  final named = <(String?, String)>[];
+  @override
+  Future<Undo> namePayment(Txn txn, String name) async {
+    named.add((txn.id, name));
+    return () async {};
+  }
 }
 
 void main() {
@@ -214,8 +221,8 @@ void main() {
     await tab(t, 'Activity');
     await t.tap(row('Rapido'));
     await t.pumpAndSettle();
-    await scrollSheetTo(t, find.byKey(const ValueKey('txn-delete')));
     expect(find.byKey(const ValueKey('txn-category')), findsOneWidget);
+    await scrollSheetTo(t, find.byKey(const ValueKey('txn-delete')));
     expect(find.byKey(const ValueKey('txn-edit')), findsNothing);
     await t.tap(find.byKey(const ValueKey('txn-delete')));
     await t.pumpAndSettle();
@@ -239,7 +246,7 @@ void main() {
     expect(find.text('For every payment to Swiggy. Gifts: this payment only.'), findsOneWidget);
     await t.tap(find.byKey(const ValueKey('pick-groceries')));
     await t.pumpAndSettle();
-    expect(find.text('Groceries for every payment to Swiggy.'), findsOneWidget);
+    expect(find.text('Category set to Groceries for every payment to Swiggy.'), findsOneWidget);
     expect(find.text('Your choice'), findsOneWidget);
     await t.tapAt(const Offset(200, 40)); // close the sheet
     await t.pumpAndSettle();
@@ -281,7 +288,7 @@ void main() {
     await t.ensureVisible(find.byKey(const ValueKey('pick-gifts')));
     await t.tap(find.byKey(const ValueKey('pick-gifts')));
     await t.pumpAndSettle();
-    expect(find.text('Gifts.'), findsOneWidget, reason: 'not "for every payment to Swiggy"');
+    expect(find.text('Category set to Gifts for this payment.'), findsOneWidget, reason: 'not "for every payment to Swiggy"');
     await t.tapAt(const Offset(200, 40)); // close the sheet
     await t.pumpAndSettle();
     await settle(t);
@@ -309,11 +316,14 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.byKey(const ValueKey('rename-save')));
     await t.pumpAndSettle();
+    // Said in the sheet, under the rows, with Undo; the row shows the name.
     expect(find.text('Renamed for every payment to them.'), findsOneWidget);
     expect(find.text('Your name for every payment to them'), findsOneWidget);
-    await t.tapAt(const Offset(200, 40)); // close the sheet; Undo is under it
+    expect(find.descendant(of: find.byKey(const ValueKey('txn-name')), matching: find.text('Late dinners')), findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('txn-said-undo')));
     await t.pumpAndSettle();
-    await t.tap(find.text('Undo'));
+    expect(find.text('Undone.'), findsOneWidget);
+    await t.tapAt(const Offset(200, 40)); // close the sheet
     await t.pumpAndSettle();
     await settle(t);
     expect(row('Swiggy'), findsOneWidget);

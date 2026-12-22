@@ -53,7 +53,7 @@ MessageFixes? activeFixes;
 /// What "What's off?" offers. One vocabulary on the payment sheet, its
 /// Delete and Review.
 enum OffChoice {
-  wrongName('Wrong name', 'Change the name for every payment to them', Icons.edit_outlined),
+  wrongName('Wrong name', 'Change the name it shows', Icons.edit_outlined),
   wrongCategory('Wrong category', 'Choose a different category', Icons.category_outlined),
   wrongDetails('Wrong amount or details', 'Point out the amount, name and account in the message', Icons.text_fields),
   notPayment('Not a payment', 'Hide this payment. It stays hidden', Icons.block),

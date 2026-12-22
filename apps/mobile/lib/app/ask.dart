@@ -44,7 +44,8 @@ List<AskName> get askCategories => List<AskName>.unmodifiable([
 /// What a question's names may resolve to, from the payments the screens
 /// list: payees most frequent first (their newest name, the raw
 /// counterparty and a name the owner gave as aliases), the app's
-/// categories, the people payments are split with, accounts and groups.
+/// categories, the people payments are split with, accounts and groups,
+/// and the owner's notes on payments (each once, newest first).
 AskVocabulary askVocabularyOf(MoneySnapshot data) {
   final payees = <String, ({String name, Set<String> aliases, int count})>{};
   for (final t in data.txns) {
@@ -73,7 +74,12 @@ AskVocabulary askVocabularyOf(MoneySnapshot data) {
       people.putIfAbsent(personKey(s.name), () => s.name);
     }
   }
+  final notes = <String>{};
+  for (final t in [...data.txns]..sort((a, b) => b.at.compareTo(a.at))) {
+    if (t.note?.trim() case final n? when n.isNotEmpty) notes.add(n);
+  }
   return AskVocabulary(
+    notes: notes.toList(),
     payees: [for (final e in ranked) AskName(e.key, e.value.name, aliases: e.value.aliases.toList())],
     categories: askCategories,
     people: [for (final e in people.entries) AskName(e.key, e.value)],
@@ -96,6 +102,7 @@ String askModelMessage(String question, AskVocabulary vocab, {required DateTime 
   today: today,
   categories: [for (final c in vocab.categories) c.key],
   payees: [for (final p in vocab.payees) p.name],
+  notes: vocab.notes,
 );
 
 /// The model's answer as a spec, or null when it is not one (no JSON, a

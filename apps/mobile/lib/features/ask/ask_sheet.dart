@@ -568,6 +568,7 @@ class _Unknowns extends StatelessWidget {
       AskTerm.person => spec.copyWith(person: () => name),
       AskTerm.account => spec.copyWith(account: () => name),
       AskTerm.group => spec.copyWith(group: () => name),
+      AskTerm.note => spec.copyWith(note: () => name),
     };
   }
 
@@ -577,6 +578,7 @@ class _Unknowns extends StatelessWidget {
     AskTerm.person => 'person',
     AskTerm.account => 'account or card',
     AskTerm.group => 'group',
+    AskTerm.note => 'note',
   };
 
   @override
@@ -605,6 +607,8 @@ class _Unknowns extends StatelessWidget {
                       Text(
                         u.ambiguous
                             ? '“${u.text}” could be more than one ${_kind(u.term)}'
+                            : u.term == AskTerm.note
+                            ? 'No note says “${u.text}”'
                             : "I don't know the ${_kind(u.term)} “${u.text}”",
                         style: t.titleMedium,
                       ),
@@ -612,6 +616,8 @@ class _Unknowns extends StatelessWidget {
                       Text(
                         u.ambiguous
                             ? 'Which one did you mean?'
+                            : u.suggestions.isEmpty && u.term == AskTerm.note
+                            ? 'None of your notes on payments have those words. Check the spelling, or leave it out.'
                             : u.suggestions.isEmpty
                             ? 'It isn\'t in your payments. Check the spelling, or leave it out.'
                             : 'Did you mean:',
@@ -967,6 +973,7 @@ class _Chips extends StatelessWidget {
           (AskPart.person, () => spec.copyWith(person: () => null)),
           (AskPart.account, () => spec.copyWith(account: () => null)),
           (AskPart.group, () => spec.copyWith(group: () => null)),
+          (AskPart.note, () => spec.copyWith(note: () => null)),
           (AskPart.amount, () => spec.copyWith(minMinor: () => null, maxMinor: () => null)),
         ])
           if (chip(part).isNotEmpty)

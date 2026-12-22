@@ -219,11 +219,6 @@ class _TxnSheetState extends State<TxnSheet> {
     },
   };
 
-  /// Its payee can be named here: a payee's payment (every payment to them
-  /// takes the name), not one a quick label names, nor one entered by hand
-  /// (its own edit names it).
-  bool get _canRename =>
-      widget.payees != null && widget.txn.payeeRef != null && !widget.txn.byHand && _label == null && widget.txn.label == null;
 
   /// The name shown: the label's, else the payee's.
   String get _title => switch (_label) {
@@ -295,89 +290,184 @@ class _TxnSheetState extends State<TxnSheet> {
 
   /// Picks a category for the payment (remembered for its payee); Undo puts
   /// back the user's earlier choice, or the app's pick.
-  Future<void> _changeCategory(BuildContext context) async {
+  Future<void> _changeCategory(BuildContext context, {_SaidAt at = _SaidAt.rows}) async {
     final remember = _remember;
     if (remember == null) return;
-    final messenger = ScaffoldMessenger.maybeOf(context);
     final shown = _label != null && widget.txn.label == null ? widget.txn.labelledAs(_label!) : widget.txn;
     final picked = await showCategoryPicker(context, shown.copyWith(category: _category, categoryChosen: _chosen));
     if (picked == null || !mounted) return;
     final (category,) = picked;
+    final (was, wasChosen) = (_category, _chosen);
     final Undo undo;
     try {
       undo = await remember(category);
     } on Object catch (e) {
       debugPrint('Category change failed: ${e.runtimeType}');
-      messenger?.showSnackBar(const SnackBar(content: Text("Couldn't change the category. Try again.")));
+      _say("Couldn't change the category. Try again.", at: at);
       return;
     }
     if (!mounted) return;
+    final who = widget.txn.payeeRef != null && _label == null && widget.txn.label == null && !_giftOnly(category)
+        ? ' for every payment ${widget.txn.credit ? 'from' : 'to'} $_title'
+        : ' for this payment';
     // "The app's pick" shows once the screens reload.
     setState(() {
       if (category != null) _category = category;
       _chosen = category != null;
     });
-    final who = widget.txn.payeeRef != null && _label == null && widget.txn.label == null && !_giftOnly(category)
-        ? ' for every payment ${widget.txn.credit ? 'from' : 'to'} $_title'
-        : '';
-    messenger?.showSnackBar(
-      SnackBar(
-        content: Text(category == null ? "Back to the app's category." : '${category.label}$who.'),
-        // Goes after a while like any snackbar (one with an action stays by default).
-        persist: false,
-        duration: const Duration(seconds: 6),
-        action: SnackBarAction(
-          label: 'Undo',
-          onPressed: () async {
-            try {
-              await undo();
-            } on Object catch (e) {
-              debugPrint('Category undo failed: ${e.runtimeType}');
-            }
-          },
-        ),
-      ),
+    _say(
+      category == null ? "Back to the app's category." : 'Category set to ${category.label}$who.',
+      at: at,
+      undo: () async {
+        await undo();
+        if (mounted) {
+          setState(() {
+            _category = was;
+            _chosen = wasChosen;
+          });
+        }
+      },
     );
   }
 
-  /// Names its payee (payee memory): every payment to them shows the name;
-  /// "Use the app's name" forgets it. Undo in a snackbar.
-  Future<void> _rename(BuildContext context) async {
-    final (payees, payee) = (widget.payees, widget.txn.payeeRef);
-    if (payees == null || payee == null) return;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    final before = _given;
-    final picked = await showRenameSheet(context, name: _title, given: before, credit: widget.txn.credit);
+  /// How "Name" names this payment, or null when it cannot: its payee
+  /// (every payment to them), the UPI id a label was remembered for, this
+  /// payment alone (no payee to name, or labelled), or its own edit (one
+  /// entered by hand).
+  _NameScope? get _nameScope {
+    final txn = widget.txn;
+    if (txn.byHand) return widget.entries == null ? null : _NameScope.entry;
+    if (widget.payees != null) {
+      if (_label case TxnLabel(remembered: true, payee: _?)) return _NameScope.upi;
+      if (_label == null && txn.label == null && txn.payeeRef != null) return _NameScope.payee;
+    }
+    if (widget.entries != null && txn.id != null && (_label == null || !_label!.remembered)) return _NameScope.payment;
+    return null;
+  }
+
+  /// What the Name row says under the name: whose name it is.
+  String? _nameDetail(_NameScope scope) {
+    final toThem = widget.txn.credit ? 'from' : 'to';
+    return switch (scope) {
+      _NameScope.payee when _given != null => 'Your name for every payment $toThem them',
+      _NameScope.upi => 'Your name for every payment $toThem this UPI ID',
+      _NameScope.payment when _label?.nameOnly ?? false => 'Your name for this payment',
+      _ => null,
+    };
+  }
+
+  /// Changes the name it shows ([_nameScope]): its payee's in payee
+  /// memory, the remembered UPI id's, or this payment's alone; one entered
+  /// by hand opens its edit. What happened is said in the sheet, with Undo.
+  Future<void> _rename(BuildContext context, {_SaidAt at = _SaidAt.rows}) async {
+    final scope = _nameScope;
+    if (scope == null) return;
+    if (scope == _NameScope.entry) return _edit(context);
+    final txn = widget.txn;
+    final toThem = txn.credit ? 'from' : 'to';
+    final label = _label;
+    final picked = await showRenameSheet(
+      context,
+      name: _title,
+      given: switch (scope) {
+        _NameScope.payee => _given,
+        _ => label?.name,
+      },
+      about: switch (scope) {
+        _NameScope.payee => 'Every payment $toThem them shows this name.',
+        _NameScope.upi => 'Every payment $toThem this UPI ID shows this name.',
+        _ => 'Only this payment shows this name.',
+      },
+    );
     if (picked == null || !mounted) return;
     final (name,) = picked;
     try {
-      await payees.rename(payee, name);
-    } on Object catch (e) {
-      debugPrint('Rename failed: ${e.runtimeType}');
-      messenger?.showSnackBar(const SnackBar(content: Text("Couldn't change the name. Try again.")));
-      return;
-    }
-    if (!mounted) return;
-    setState(() => _renamed = (name,));
-    messenger?.showSnackBar(
-      SnackBar(
-        content: Text(name == null ? "Back to the app's name." : 'Renamed for every payment ${widget.txn.credit ? 'from' : 'to'} them.'),
-        persist: false,
-        duration: const Duration(seconds: 6),
-        action: SnackBarAction(
-          label: 'Undo',
-          onPressed: () async {
-            try {
+      switch (scope) {
+        case _NameScope.payee:
+          final (payees, payee, before) = (widget.payees!, txn.payeeRef!, _given);
+          await payees.rename(payee, name);
+          if (!mounted) return;
+          setState(() => _renamed = (name,));
+          _say(
+            name == null ? "Back to the app's name." : 'Renamed for every payment $toThem them.',
+            at: at,
+            undo: () async {
               await payees.rename(payee, before);
               if (mounted) setState(() => _renamed = (before,));
-            } on Object catch (e) {
-              debugPrint('Rename undo failed: ${e.runtimeType}');
-            }
-          },
-        ),
-      ),
-    );
+            },
+          );
+        case _NameScope.upi:
+          final payee = label!.payee!;
+          await widget.payees!.rename(payee, name);
+          if (!mounted) return;
+          setState(() => _label = name == null ? null : TxnLabel(name, payee: payee, remembered: true));
+          _say(
+            name == null ? "Back to the app's name." : 'Renamed for every payment $toThem this UPI ID.',
+            at: at,
+            undo: () async {
+              await widget.payees!.rename(payee, label.name);
+              if (mounted) setState(() => _label = label);
+            },
+          );
+        case _NameScope.payment:
+          if (name == null) {
+            if (!context.mounted) return;
+            await _undoLabel(context);
+            _say("Back to the app's name.", at: at);
+            return;
+          }
+          final undo = await widget.entries!.namePayment(txn, name);
+          if (!mounted) return;
+          setState(
+            () => _label = TxnLabel(name, payee: label?.payee, nameOnly: label == null || label.nameOnly),
+          );
+          _say(
+            'Renamed for this payment only.',
+            at: at,
+            undo: () async {
+              await undo();
+              if (mounted) setState(() => _label = label);
+            },
+          );
+        case _NameScope.entry:
+          return;
+      }
+    } on Object catch (e) {
+      debugPrint('Rename failed: ${e.runtimeType}');
+      _say("Couldn't change the name. Try again.", at: at);
+    }
   }
+
+  /// What the last change here did, said in the sheet (a snackbar would sit
+  /// under it): under the rows, or under "Something wrong?" ([at]), with
+  /// Undo when it can be taken back.
+  ({String text, _SaidAt at, Undo? undo})? _said;
+
+  void _say(String text, {required _SaidAt at, Undo? undo}) {
+    if (mounted) setState(() => _said = (text: text, at: at, undo: undo));
+  }
+
+  Future<void> _undoSaid() async {
+    final undo = _said?.undo;
+    if (undo == null) return;
+    final at = _said!.at;
+    try {
+      await undo();
+      _say('Undone.', at: at);
+    } on Object catch (e) {
+      debugPrint('Undo failed: ${e.runtimeType}');
+      _say("Couldn't undo that. Try again.", at: at);
+    }
+  }
+
+  /// [_said] when it belongs [at] here.
+  Widget _saidHere(_SaidAt at) => switch (_said) {
+    final s? when s.at == at => Padding(
+      padding: const EdgeInsets.only(top: Space.sm),
+      child: SaidLine(s.text, onUndo: s.undo == null ? null : _undoSaid),
+    ),
+    _ => const SizedBox.shrink(),
+  };
 
   /// A note can be written here: the payment has an id and the sheet can
   /// save (F5).
@@ -612,11 +702,6 @@ class _TxnSheetState extends State<TxnSheet> {
     );
   }
 
-  /// What the last fix from "Something wrong?" did (a format learned, a
-  /// note saved), said under the message (a snackbar would sit under the
-  /// sheet).
-  String? _fixSaid;
-
   /// The fixes "What's off?" offers for this payment, from its loaded
   /// [detail]; from Delete ([deleting]) only those that take it away, and
   /// fixing its details instead.
@@ -631,7 +716,7 @@ class _TxnSheetState extends State<TxnSheet> {
       ];
     }
     return [
-      if (_canRename) OffChoice.wrongName,
+      if (_nameScope case final s? when s != _NameScope.entry) OffChoice.wrongName,
       if (_remember != null) OffChoice.wrongCategory,
       if (canFix) OffChoice.wrongDetails,
       if (canHide) ...[OffChoice.notPayment, OffChoice.duplicate],
@@ -663,14 +748,14 @@ class _TxnSheetState extends State<TxnSheet> {
     final fixes = activeFixes;
     switch (choice) {
       case OffChoice.wrongName:
-        await _rename(context);
+        await _rename(context, at: _SaidAt.fix);
       case OffChoice.wrongCategory:
-        await _changeCategory(context);
+        await _changeCategory(context, at: _SaidAt.fix);
       case OffChoice.wrongDetails:
         final id = _fixableMessage(detail);
         if (fixes == null || id == null) return;
         final said = await fixTheFormat(context, fixes, id);
-        if (said != null && mounted) setState(() => _fixSaid = said);
+        if (said != null) _say(said, at: _SaidAt.fix);
       case OffChoice.notPayment:
         await _hide(context, detail, const Settlement.notPayment(), 'Hidden: not a payment.');
       case OffChoice.duplicate:
@@ -695,7 +780,7 @@ class _TxnSheetState extends State<TxnSheet> {
             sender: source?.institution ?? source?.sender,
           ),
         );
-        if (said != null && mounted) setState(() => _fixSaid = said);
+        if (said != null) _say(said, at: _SaidAt.fix);
     }
   }
 
@@ -878,11 +963,7 @@ class _TxnSheetState extends State<TxnSheet> {
             onPressed: _busy ? null : () => _whatsOff(context),
           ),
         ],
-        if (_fixSaid case final said?)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(Space.xs, Space.sm, Space.xs, 0),
-            child: Text(said, key: const ValueKey('txn-fix-said'), style: t.bodySmall?.copyWith(color: c.muted)),
-          ),
+        _saidHere(_SaidAt.fix),
       ],
     );
   }
@@ -1038,16 +1119,6 @@ class _TxnSheetState extends State<TxnSheet> {
               ),
             // No message backs it (yet): the owner's own entry.
             if (txn.byHand) Text('Entered by you', key: const ValueKey('txn-by-hand'), style: muted),
-            // Where it came from, at the top: the message with what was read
-            // marked, how it was read, and "Something wrong?". A payment
-            // entered by hand has no message.
-            if (!txn.byHand) ...[
-              const SizedBox(height: Space.xl),
-              FutureBuilder<TxnDetail>(
-                future: _detail,
-                builder: (context, snap) => _source(context, snap),
-              ),
-            ],
             if (txn.unusual case final mark?) ...[
               const SizedBox(height: Space.xl),
               UnusualCard(
@@ -1061,7 +1132,10 @@ class _TxnSheetState extends State<TxnSheet> {
             ],
             // Quick labels (T20, T21): offered on a person-like UPI payment or
             // a spend left as Other; a labelled one says so, with Undo.
-            if (widget.entries != null && txn.id != null && (_label != null || txn.labelOptions.isNotEmpty)) ...[
+            if (widget.entries != null &&
+                txn.id != null &&
+                !(_label?.nameOnly ?? false) &&
+                (_label != null || txn.labelOptions.isNotEmpty)) ...[
               const SizedBox(height: Space.lg),
               QuickLabelCard(
                 label: _label,
@@ -1074,14 +1148,15 @@ class _TxnSheetState extends State<TxnSheet> {
             const SizedBox(height: Space.xl),
             GroupedRows(
               children: [
-                if (_canRename)
+                // The name it shows, as Category shows its category: tap to
+                // change it.
+                if (_nameScope case final scope?)
                   DetailRow(
                     key: const ValueKey('txn-name'),
                     icon: Icons.edit_outlined,
                     label: 'Name',
-                    // The name itself is the sheet's title.
-                    value: Text('Change name', style: TextStyle(color: c.accent)),
-                    detail: _given != null ? 'Your name for every payment ${txn.credit ? 'from' : 'to'} them' : null,
+                    value: _title,
+                    detail: _nameDetail(scope),
                     onTap: () => _rename(context),
                   ),
                 DetailRow(
@@ -1143,6 +1218,7 @@ class _TxnSheetState extends State<TxnSheet> {
                   ),
               ],
             ),
+            _saidHere(_SaidAt.rows),
             if (txn.split case final split?)
               _SplitSection(
                 txn: txn,
@@ -1174,6 +1250,16 @@ class _TxnSheetState extends State<TxnSheet> {
                 future: _detail,
                 builder: (context, snap) => _linked(context, snap.data),
               ),
+            // Where it came from, last (tester feedback): the
+            // message with what was read marked, how it was read, and
+            // "Something wrong?". A payment entered by hand has no message.
+            if (!txn.byHand) ...[
+              const SizedBox(height: Space.xl),
+              FutureBuilder<TxnDetail>(
+                future: _detail,
+                builder: (context, snap) => _source(context, snap),
+              ),
+            ],
           ],
         ),
       ),
@@ -1695,6 +1781,43 @@ class SourceMessageCard extends StatelessWidget {
               ),
             ],
           ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Where a change's [_TxnSheetState._said] shows: under the rows, or under
+/// "Something wrong?".
+enum _SaidAt { rows, fix }
+
+/// How "Name" names a payment ([_TxnSheetState._nameScope]).
+enum _NameScope { payee, upi, payment, entry }
+
+/// A change just made, said in the sheet: a tick, what it did and Undo
+/// ([onUndo]; null: none).
+class SaidLine extends StatelessWidget {
+  const SaidLine(this.text, {super.key, this.onUndo});
+  final String text;
+  final VoidCallback? onUndo;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = Theme.of(context).textTheme;
+    final c = AppColors.of(context);
+    return Surface(
+      key: const ValueKey('txn-fix-said'),
+      level: SurfaceLevel.raised,
+      padding: EdgeInsets.fromLTRB(Space.md, Space.sm, onUndo == null ? Space.md : Space.xs, Space.sm),
+      child: Row(
+        children: [
+          Icon(Icons.check_circle_outline, size: 18, color: c.accent),
+          const SizedBox(width: Space.sm),
+          Expanded(child: Text(text, style: t.bodyMedium)),
+          if (onUndo case final undo?) ...[
+            const SizedBox(width: Space.xs),
+            TextButton(key: const ValueKey('txn-said-undo'), onPressed: undo, child: const Text('Undo')),
+          ],
         ],
       ),
     );

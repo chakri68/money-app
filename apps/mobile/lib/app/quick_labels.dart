@@ -278,6 +278,7 @@ final class PaymentLabel {
     this.remembered,
     this.payeeNameBefore,
     this.payeeCategoryBefore,
+    this.nameOnly = false,
   });
 
   final String txnId;
@@ -293,6 +294,10 @@ final class PaymentLabel {
   final String? payeeNameBefore;
   final Category? payeeCategoryBefore;
 
+  /// A name the owner gave this payment alone ("Name" on its sheet, a
+  /// payment with no payee to name): its category was never touched.
+  final bool nameOnly;
+
   /// The record is about the payment listed with [amountMinor] at [paidAt].
   bool matches({required int amountMinor, required DateTime paidAt}) =>
       amountMinor == this.amountMinor && paidAt.millisecondsSinceEpoch == this.paidAt.millisecondsSinceEpoch;
@@ -304,6 +309,7 @@ final class PaymentLabel {
     'paid': paidAt.millisecondsSinceEpoch,
     'amount': amountMinor,
     'before': ?categoryBefore?.name,
+    if (nameOnly) 'only': 'name',
     if (remembered case final p?)
       'remember': {'payee': p.key, 'raw': ?p.raw, 'name': ?payeeNameBefore, 'cat': ?payeeCategoryBefore?.name},
   };
@@ -334,6 +340,7 @@ final class PaymentLabel {
         remembered: payee,
         payeeNameBefore: payee != null && r['name'] is String ? r['name'] as String : null,
         payeeCategoryBefore: payee == null ? null : Category.byName(r['cat']),
+        nameOnly: j['only'] == 'name',
       );
     }
     return null;
@@ -393,7 +400,7 @@ TxnLabel? labelFor({
 }) {
   if (byHand) return null;
   if (record != null && record.matches(amountMinor: amountMinor, paidAt: paidAt)) {
-    return TxnLabel(record.name, payee: payee);
+    return TxnLabel(record.name, payee: payee, nameOnly: record.nameOnly);
   }
   final name = stored?.displayName?.trim();
   if (payee == null || name == null || name.isEmpty) return null;
@@ -466,6 +473,39 @@ Future<PaymentLabel> applyLabel(
   return record;
 }
 
+/// Names payment [txn] [name], this payment alone ("Name" on its sheet):
+/// its own label's name changes (its category and what it remembered
+/// stay); else a name-only record, its category untouched. Completes with
+/// the Undo: the record as it was, or none.
+Future<Future<void> Function()> applyName(
+  PaymentLabels log,
+  Txn txn,
+  String name, {
+  required DateTime now,
+}) async {
+  final id = txn.id ?? (throw ArgumentError.value(txn, 'txn', 'no id'));
+  final clean = name.trim().replaceAll(RegExp(r'\s+'), ' ');
+  if (clean.isEmpty) throw ArgumentError.value(name, 'name');
+  final had = await log.of(id);
+  final mine = had != null && had.matches(amountMinor: txn.amountMinor, paidAt: txn.at) ? had : null;
+  await log.save(
+    PaymentLabel(
+      txnId: id,
+      name: clean,
+      category: mine?.category ?? txn.category,
+      at: now,
+      paidAt: txn.at,
+      amountMinor: txn.amountMinor,
+      categoryBefore: mine?.categoryBefore,
+      remembered: mine?.remembered,
+      payeeNameBefore: mine?.payeeNameBefore,
+      payeeCategoryBefore: mine?.payeeCategoryBefore,
+      nameOnly: mine?.nameOnly ?? true,
+    ),
+  );
+  return () => mine == null ? log.delete(id) : log.save(mine);
+}
+
 /// Undo of a label on [txn], back to how it was: its own label's record
 /// puts back the payment's category and, if it was remembered, the payee's
 /// stored name and category, then goes; a label remembered for its UPI id
@@ -480,6 +520,8 @@ Future<void> removeLabel(LabelWrites writes, PaymentLabels log, Txn txn) async {
   if (id == null) return;
   final record = await log.of(id);
   if (record != null && record.matches(amountMinor: txn.amountMinor, paidAt: txn.at)) {
+    // A name alone: its category was never the label's.
+    if (record.nameOnly) return log.delete(id);
     await writes.setPaymentCategory(id, record.categoryBefore);
     if (record.remembered case final p?) {
       await writes.setPayeeName(p, record.payeeNameBefore);

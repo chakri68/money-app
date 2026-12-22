@@ -334,7 +334,8 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.text('Rapido'));
     await t.pumpAndSettle();
-    expect(inSheet(find.text('Rapido')), findsOneWidget);
+    // The title and the Name row.
+    expect(inSheet(find.text('Rapido')), findsNWidgets(2));
     // The sheet's list is lazy: scroll down to the messages.
     final list = find.descendant(of: find.byType(TxnSheet), matching: find.byType(Scrollable)).first;
     await t.scrollUntilVisible(inSheet(find.textContaining('RAPIDO')), 200, scrollable: list);

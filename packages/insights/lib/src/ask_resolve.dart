@@ -44,6 +44,7 @@ final class AskVocabulary {
     this.people = const [],
     this.accounts = const [],
     this.groups = const [],
+    this.notes = const [],
   });
 
   /// Most frequent first (the prompt takes the first ones).
@@ -53,12 +54,15 @@ final class AskVocabulary {
   final List<AskName> accounts;
   final List<AskGroupName> groups;
 
+  /// The owner's notes on payments, each once, newest first.
+  final List<String> notes;
+
   /// The category named [key], if any.
   AskName? category(String key) => categories.where((c) => c.key == key).firstOrNull;
 }
 
 /// The kinds of name a spec gives.
-enum AskTerm { payee, category, person, account, group }
+enum AskTerm { payee, category, person, account, group, note }
 
 /// A name the ledger does not clearly know: [suggestions] are the names it
 /// might mean ([ambiguous]: it matches each of them equally; else the
@@ -88,7 +92,7 @@ final class AskUnknown {
 }
 
 /// One part of the query as the answer shows it (a chip).
-enum AskPart { measure, period, payee, category, person, account, amount, group, groupBy }
+enum AskPart { measure, period, payee, category, person, account, amount, group, note, groupBy }
 
 final class AskChip {
   const AskChip(this.part, this.label);
@@ -145,6 +149,7 @@ List<AskChip> _summaryOrder(List<AskChip> chips) => [
     AskPart.person,
     AskPart.account,
     AskPart.group,
+    AskPart.note,
     AskPart.amount,
     AskPart.period,
     AskPart.measure,
@@ -190,6 +195,16 @@ AskResolution resolveAsk(QuerySpec spec, AskVocabulary vocab, {required DateTime
         );
     }
   }
+  // Words from the owner's notes: some note must have them all, else it is
+  // asked back (the notes that share a word as suggestions).
+  if (spec.note case final n? when !vocab.notes.any((x) => noteHas(x, n))) {
+    final asked = noteWords(n).where((w) => w.length >= 3).toList();
+    final near = [
+      for (final x in vocab.notes)
+        if (asked.any((w) => noteHas(x, w))) x,
+    ].take(4).toList();
+    unknowns.add(AskUnknown(AskTerm.note, n, suggestions: near));
+  }
   if (unknowns.isNotEmpty) return AskUnresolved(spec, List.unmodifiable(unknowns));
 
   final canonical = spec.copyWith(
@@ -228,6 +243,7 @@ AskResolution resolveAsk(QuerySpec spec, AskVocabulary vocab, {required DateTime
     person: person?.key,
     accounts: accounts == null ? null : {for (final a in accounts) a.key},
     ids: group?.ids,
+    note: spec.note,
     minMinor: spec.minMinor,
     maxMinor: spec.maxMinor,
     top: plain ? null : canonical.limit,
@@ -245,6 +261,7 @@ AskResolution resolveAsk(QuerySpec spec, AskVocabulary vocab, {required DateTime
     if (person != null) AskChip(AskPart.person, 'With ${person.name}'),
     if (accounts != null) AskChip(AskPart.account, accounts.map((a) => a.name).join(', ')),
     if (group != null) AskChip(AskPart.group, group.name),
+    if (spec.note case final n?) AskChip(AskPart.note, 'Note: $n'),
     if (amountLabel(spec.minMinor, spec.maxMinor) case final a?) AskChip(AskPart.amount, a),
     if (spec.groupBy != AskGroupBy.none) AskChip(AskPart.groupBy, groupByLabel(spec.groupBy, canonical.limit)),
   ];
@@ -483,4 +500,5 @@ Payment _asTransfer(Payment p) => Payment(
   mandate: p.mandate,
   timeKnown: p.timeKnown,
   paysCard: p.paysCard,
+  note: p.note,
 );

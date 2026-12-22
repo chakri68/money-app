@@ -329,9 +329,7 @@ class _CategoryEditSheetState extends State<CategoryEditSheet> {
                 const SizedBox(height: Space.lg),
                 Text('Icon', style: t.titleSmall),
                 const SizedBox(height: Space.sm),
-                Wrap(
-                  spacing: Space.sm,
-                  runSpacing: Space.sm,
+                _EvenGrid(
                   children: [
                     for (final (i, icon) in ownCategoryIcons.indexed)
                       _Choice(
@@ -346,14 +344,14 @@ class _CategoryEditSheetState extends State<CategoryEditSheet> {
                 const SizedBox(height: Space.lg),
                 Text('Colour', style: t.titleSmall),
                 const SizedBox(height: Space.sm),
-                Wrap(
-                  spacing: Space.sm,
-                  runSpacing: Space.sm,
+                _EvenGrid(
+                  cell: _colourCell,
                   children: [
                     for (final (i, (light, darkTone)) in CategoryColors.own.indexed)
                       _Choice(
                         key: ValueKey('category-colour-$i'),
                         selected: i == _colour,
+                        size: _colourCell,
                         onTap: () => setState(() => _colour = i),
                         semantics: 'Colour ${i + 1}',
                         child: Container(
@@ -412,10 +410,56 @@ class _CategoryEditSheetState extends State<CategoryEditSheet> {
   }
 }
 
+/// A colour's choice: smaller than an icon's, so all of them fit one row
+/// on a phone.
+const _colourCell = Sizes.target - Space.sm;
+
+/// Choices ([cell] square) in even columns edge to edge: as many
+/// a row as fit, rows as full as each other (8 colours: two rows of 4), the
+/// last row's gaps kept so every column lines up.
+class _EvenGrid extends StatelessWidget {
+  const _EvenGrid({required this.children, this.cell = Sizes.target});
+  final List<Widget> children;
+  final double cell;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      final n = children.length;
+      final fit = ((box.maxWidth + Space.xxs) / (cell + Space.xxs)).floor().clamp(1, n);
+      final rows = (n / fit).ceil();
+      final cols = (n / rows).ceil();
+      return Column(
+        children: [
+          for (var r = 0; r < rows; r++)
+            Padding(
+              padding: EdgeInsets.only(top: r == 0 ? 0 : Space.sm),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  for (var i = r * cols; i < (r + 1) * cols; i++)
+                    i < n ? children[i] : SizedBox(width: cell, height: cell),
+                ],
+              ),
+            ),
+        ],
+      );
+    },
+  );
+}
+
 /// A round choice: ringed in the accent when [selected]; fades while pressed.
 class _Choice extends StatelessWidget {
-  const _Choice({super.key, required this.selected, required this.onTap, required this.child, this.semantics});
+  const _Choice({
+    super.key,
+    required this.selected,
+    required this.onTap,
+    required this.child,
+    this.semantics,
+    this.size = Sizes.target,
+  });
   final bool selected;
+  final double size;
   final VoidCallback onTap;
   final Widget child;
   final String? semantics;
@@ -431,8 +475,8 @@ class _Choice extends StatelessWidget {
       child: Pressable(
         onTap: onTap,
         child: Container(
-          width: Sizes.target,
-          height: Sizes.target,
+          width: size,
+          height: size,
           alignment: Alignment.center,
           decoration: BoxDecoration(
             shape: BoxShape.circle,

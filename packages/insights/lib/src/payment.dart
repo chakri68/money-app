@@ -60,6 +60,7 @@ final class Payment {
     this.mandate = false,
     this.timeKnown = true,
     this.paysCard,
+    this.note,
   }) : at = at.toLocal() {
     if (amountMinor < 0) throw ArgumentError.value(amountMinor, 'amountMinor', 'must be >= 0');
   }
@@ -116,6 +117,10 @@ final class Payment {
   /// (statements): then the time is not judged (no "odd hour").
   final bool timeKnown;
 
+  /// The owner's own note on the payment ("Goa trip"), if any: Ask
+  /// matches questions against it ([noteHas]). Never logged.
+  final String? note;
+
   /// Spend (a debit).
   bool get isSpend => flow == MoneyFlow.spend;
 
@@ -124,6 +129,20 @@ final class Payment {
     final others = shares.fold(0, (a, s) => a + s.amountMinor);
     return others >= amountMinor ? 0 : amountMinor - others;
   }
+}
+
+/// The words of [text], lower case (letters and digits).
+List<String> noteWords(String text) => [for (final m in RegExp(r'[\p{L}\p{N}]+', unicode: true).allMatches(text.toLowerCase())) m[0]!];
+
+/// [note] has every word of [words] ("goa trip" in "Trip to Goa with
+/// friends"), each as a whole word or the start of one ("trip" in
+/// "trips"); words of one or two letters must match whole.
+bool noteHas(String? note, String words) {
+  if (note == null) return false;
+  final asked = noteWords(words);
+  if (asked.isEmpty) return false;
+  final have = noteWords(note);
+  return asked.every((w) => have.any((h) => h == w || (w.length >= 3 && h.startsWith(w))));
 }
 
 /// Orders payments oldest first, ties by id: the one order every

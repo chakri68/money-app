@@ -75,6 +75,7 @@ final class SpendQuery {
     this.accounts,
     this.person,
     this.ids,
+    this.note,
     this.excludeCategories = const {},
     this.excludePayees = const {},
     this.excludeAccounts = const {},
@@ -106,6 +107,9 @@ final class SpendQuery {
   /// Only these payments ([Payment.id]): a group's or trip's (Ask, T18).
   final Set<String>? ids;
 
+  /// Only payments whose own note has these words ([noteHas]; Ask).
+  final String? note;
+
   final Set<String> excludeCategories;
   final Set<String> excludePayees;
   final Set<String> excludeAccounts;
@@ -130,6 +134,7 @@ final class SpendQuery {
       (accounts == null || (p.account != null && accounts!.contains(p.account))) &&
       (person == null || p.shares.any((s) => s.personId == person)) &&
       (ids == null || ids!.contains(p.id)) &&
+      (note == null || noteHas(p.note, note!)) &&
       !excludeCategories.contains(p.category) &&
       (p.payeeKey == null || !excludePayees.contains(p.payeeKey)) &&
       (p.account == null || !excludeAccounts.contains(p.account)) &&
@@ -149,6 +154,7 @@ final class SpendQuery {
       if (accounts case final s?) 'account in ${set(s)}',
       if (person case final p?) 'with $p',
       if (ids case final s?) 'id in ${set(s)}',
+      if (note case final n?) 'note has "$n"',
       if (excludeCategories.isNotEmpty) 'category not in ${set(excludeCategories)}',
       if (excludePayees.isNotEmpty) 'payee not in ${set(excludePayees)}',
       if (excludeAccounts.isNotEmpty) 'account not in ${set(excludeAccounts)}',

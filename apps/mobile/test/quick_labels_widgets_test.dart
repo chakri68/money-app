@@ -73,7 +73,8 @@ void main() {
     await t.pumpAndSettle();
     expect(entries.unlabelled, ['txn-ride']);
     expect(find.text('What was it?'), findsOneWidget);
-    expect(find.text('Ramesh Kumar'), findsOneWidget);
+    // The title and the Name row.
+    expect(find.text('Ramesh Kumar'), findsNWidgets(2));
   });
 
   testWidgets('a labelled payment says so with Undo; a business payment offers nothing', (t) async {
@@ -84,7 +85,7 @@ void main() {
     await t.tap(find.byKey(const ValueKey('txn-label-undo')));
     await t.pumpAndSettle();
     expect(entries.unlabelled, ['txn-ride']);
-    expect(find.text('Ramesh Kumar'), findsOneWidget, reason: "the payee's own name again");
+    expect(find.text('Ramesh Kumar'), findsNWidgets(2), reason: "the payee's own name again (title, Name row)");
   });
 
   for (final labelHere in [false, true]) {
@@ -106,10 +107,62 @@ void main() {
         await t.pumpAndSettle();
         expect(entries.paymentCategories, [('txn-ride', Category.food)]);
         expect(payees.chosen, isEmpty);
-        expect(find.text('Food.'), findsOneWidget, reason: 'no "for every payment to Rapido"');
+        expect(
+          find.text('Category set to Food for this payment.'),
+          findsOneWidget,
+          reason: 'no "for every payment to Rapido"',
+        );
       },
     );
   }
+
+  group('Name, on every payment (tester feedback)', () {
+    final unnamed = Txn(
+      id: 'txn-atm',
+      at: DateTime(2026, 12, 15, 11, 30),
+      title: 'Payment',
+      amountMinor: 50000,
+      category: Category.other,
+      named: false,
+    );
+
+    testWidgets('a payment with no payee is named for itself alone, said in the sheet with Undo', (t) async {
+      final entries = FakeEntries();
+      await sheet(t, unnamed, entries, payees: FakePayees());
+      final name = find.byKey(const ValueKey('txn-name'));
+      expect(find.descendant(of: name, matching: find.text('Payment')), findsOneWidget, reason: 'the name it shows');
+      await t.tap(name);
+      await t.pumpAndSettle();
+      expect(find.text('Only this payment shows this name.'), findsOneWidget);
+      await t.enterText(find.byKey(const ValueKey('rename-text')), 'Rent cash');
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('rename-save')));
+      await t.pumpAndSettle();
+      expect(entries.named, [('txn-atm', 'Rent cash')]);
+      expect(find.text('Rent cash'), findsNWidgets(2), reason: 'the title and the Name row');
+      expect(find.text('Renamed for this payment only.'), findsOneWidget);
+      expect(find.text('Your name for this payment'), findsOneWidget);
+      expect(find.byKey(const ValueKey('txn-quick-label')), findsNothing, reason: 'a name is not a label');
+      await t.tap(find.byKey(const ValueKey('txn-said-undo')));
+      await t.pumpAndSettle();
+      expect(find.text('Payment'), findsNWidgets(2));
+      expect(find.text('Undone.'), findsOneWidget);
+    });
+
+    testWidgets('a labelled payment renames its label, this payment only', (t) async {
+      final entries = FakeEntries();
+      await sheet(t, ride.copyWith(labelOptions: const []).labelledAs(const TxnLabel('Rapido')), entries, payees: FakePayees());
+      await t.tap(find.byKey(const ValueKey('txn-name')));
+      await t.pumpAndSettle();
+      expect(find.text('Only this payment shows this name.'), findsOneWidget);
+      await t.enterText(find.byKey(const ValueKey('rename-text')), 'Rapido bike');
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const ValueKey('rename-save')));
+      await t.pumpAndSettle();
+      expect(entries.named, [('txn-ride', 'Rapido bike')]);
+      expect(find.text('Labelled Rapido bike'), findsOneWidget);
+    });
+  });
 
   testWidgets('no card without labels offered or without a source', (t) async {
     await sheet(t, ride.copyWith(labelOptions: const []), FakeEntries());

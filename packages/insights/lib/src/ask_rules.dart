@@ -8,6 +8,7 @@ library;
 
 import 'ask_query.dart';
 import 'ask_resolve.dart';
+import 'payment.dart' show noteHas;
 
 /// Words that carry no filter.
 const _filler = {
@@ -333,7 +334,16 @@ QuerySpec? askByRules(String question, AskVocabulary vocab) {
     for (final (i, w) in words.indexed)
       if (!used[i] && !_filler.contains(w) && int.tryParse(w) == null) w,
   ];
-  if (left.isNotEmpty && payees.length < askMaxNames) {
+  // Words of the owner's own notes ("the goa trip"): the payments noted so.
+  String? note;
+  if (left.isNotEmpty) {
+    final words = left.take(4).join(' ');
+    if (vocab.notes.any((x) => noteHas(x, words))) {
+      note = words;
+      understood = true;
+    }
+  }
+  if (note == null && left.isNotEmpty && payees.length < askMaxNames) {
     final name = left.take(4).join(' ');
     if (name.length <= askMaxNameLength) {
       payees.add(name);
@@ -348,6 +358,7 @@ QuerySpec? askByRules(String question, AskVocabulary vocab) {
     categories: categories.take(askMaxNames).toList(),
     direction: measure.takesDirection ? direction : null,
     person: person,
+    note: note,
     minMinor: min,
     maxMinor: max,
     groupBy: groupBy,

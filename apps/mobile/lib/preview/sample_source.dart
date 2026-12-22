@@ -437,6 +437,16 @@ class SampleMoneySource extends ChangeNotifier
   }
 
   @override
+  Future<Undo> namePayment(Txn txn, String name) async {
+    final undo = await applyName(_labels, txn, name, now: sampleSnapshot().asOf);
+    notifyListeners();
+    return () async {
+      await undo();
+      notifyListeners();
+    };
+  }
+
+  @override
   Future<void> unlabelPayment(Txn txn) async {
     await removeLabel(_SampleLabelWrites(this), _labels, txn);
     notifyListeners();

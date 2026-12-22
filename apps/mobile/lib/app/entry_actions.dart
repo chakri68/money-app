@@ -51,6 +51,11 @@ abstract interface class EntryActions {
   /// id, forgets it for that payee.
   Future<void> unlabelPayment(Txn txn);
 
+  /// Names payment [txn] [name], this payment alone (one with no payee to
+  /// name, or labelled): titled and keyed by it, its category untouched.
+  /// [unlabelPayment] takes it back. Completes with the Undo.
+  Future<Undo> namePayment(Txn txn, String name);
+
   /// Sets the owner's note on payment [txnId] (F5, any payment: read from
   /// a message or a statement, entered by hand, a move); null or blank
   /// clears it. At most [maxNoteLength] characters. The note follows the

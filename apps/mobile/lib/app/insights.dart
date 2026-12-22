@@ -27,6 +27,8 @@ Payment paymentOf(Txn t, {int index = 0}) {
     account: t.account,
     mandate: t.mandate,
     paysCard: t.paysCard,
+    // The owner's note (F5): Ask finds payments by it.
+    note: t.note,
     shares: [
       for (final x in t.split?.shares ?? const <SplitShare>[])
         Share(personId: personKey(x.name), amountMinor: x.amountMinor, paidMinor: x.paidMinor),

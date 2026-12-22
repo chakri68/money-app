@@ -1838,6 +1838,17 @@ class LedgerMoneySource extends ChangeNotifier
     await _paymentsChanged();
   }
 
+  @override
+  Future<Undo> namePayment(Txn txn, String name) async {
+    final undo = await applyName(_labels, txn, name, now: now());
+    // Its title and payee key change: insights follows.
+    await _paymentsChanged();
+    return () async {
+      await undo();
+      await _paymentsChanged();
+    };
+  }
+
   PaymentLabels get _labels => PaymentLabels(CaptureKeyValueStore(api));
 
   // Notes (F5): the owner's text on one payment; no figure changes.

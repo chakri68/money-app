@@ -330,6 +330,7 @@ final class QuerySpec {
     this.minMinor,
     this.maxMinor,
     this.group,
+    this.note,
     this.groupBy = AskGroupBy.none,
     this.limit,
   });
@@ -357,6 +358,9 @@ final class QuerySpec {
 
   /// Only the payments in this group or trip.
   final String? group;
+
+  /// Only payments whose own note has these words ("goa trip").
+  final String? note;
   final AskGroupBy groupBy;
 
   /// The most groups shown ([groupBy] payee or category).
@@ -380,6 +384,7 @@ final class QuerySpec {
     int? Function()? minMinor,
     int? Function()? maxMinor,
     String? Function()? group,
+    String? Function()? note,
     AskGroupBy? groupBy,
     int? Function()? limit,
   }) => QuerySpec(
@@ -393,6 +398,7 @@ final class QuerySpec {
     minMinor: minMinor == null ? this.minMinor : minMinor(),
     maxMinor: maxMinor == null ? this.maxMinor : maxMinor(),
     group: group == null ? this.group : group(),
+    note: note == null ? this.note : note(),
     groupBy: groupBy ?? this.groupBy,
     limit: limit == null ? this.limit : limit(),
   );
@@ -411,6 +417,7 @@ final class QuerySpec {
     if (minMinor case final m?) 'min': _rupeesJson(m),
     if (maxMinor case final m?) 'max': _rupeesJson(m),
     'group': ?group,
+    'note': ?note,
     if (groupBy != AskGroupBy.none) 'group_by': groupBy.name,
     'limit': ?limit,
   };
@@ -465,6 +472,8 @@ final class QuerySpec {
     if (!accountOk) return bad('account');
     final (group, groupOk) = _name(json['group']);
     if (!groupOk) return bad('group');
+    final (note, noteOk) = _name(json['note']);
+    if (!noteOk) return bad('note');
 
     final min = json['min'] == null ? null : rupeesToMinor(json['min']);
     if (json['min'] != null && min == null) return bad('min');
@@ -495,6 +504,7 @@ final class QuerySpec {
         minMinor: min,
         maxMinor: max,
         group: group,
+        note: note,
         groupBy: groupBy,
         limit: groupBy == AskGroupBy.payee || groupBy == AskGroupBy.category ? limit : null,
       ),
@@ -524,6 +534,7 @@ const _fields = {
   'min',
   'max',
   'group',
+  'note',
   'group_by',
   'groupBy',
   'limit',

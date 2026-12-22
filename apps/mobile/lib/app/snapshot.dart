@@ -459,10 +459,13 @@ class Txn {
 /// UPI id's own payee memory entry (`upiPayeeOf`), which Remember writes
 /// and Forget clears; null when the payment names no UPI id.
 final class TxnLabel {
-  const TxnLabel(this.name, {this.payee, this.remembered = false});
+  const TxnLabel(this.name, {this.payee, this.remembered = false, this.nameOnly = false});
   final String name;
   final PayeeRef? payee;
   final bool remembered;
+
+  /// A name given on its sheet for this payment alone (no category with it).
+  final bool nameOnly;
 
   @override
   String toString() => 'TxnLabel(${remembered ? 'remembered' : 'payment'})';

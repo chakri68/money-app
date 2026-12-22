@@ -15,17 +15,19 @@ Future<(String?,)?> showRenameSheet(
   BuildContext context, {
   required String name,
   String? given,
-  required bool credit,
+  required String about,
 }) => showAppSheet<(String?,)>(
   context,
-  builder: (_) => RenameSheet(name: name, given: given, credit: credit),
+  builder: (_) => RenameSheet(name: name, given: given, about: about),
 );
 
 class RenameSheet extends StatefulWidget {
-  const RenameSheet({super.key, required this.name, this.given, required this.credit});
+  const RenameSheet({super.key, required this.name, this.given, required this.about});
   final String name;
   final String? given;
-  final bool credit;
+
+  /// Which payments show the name ("Every payment to them shows this name.").
+  final String about;
 
   @override
   State<RenameSheet> createState() => _RenameSheetState();
@@ -59,7 +61,7 @@ class _RenameSheetState extends State<RenameSheet> {
               children: [
                 SheetHeader(
                   title: 'Name',
-                  subtitle: Text('Every payment ${widget.credit ? 'from' : 'to'} them shows this name.'),
+                  subtitle: Text(widget.about),
                 ),
                 TextField(
                   key: const ValueKey('rename-text'),

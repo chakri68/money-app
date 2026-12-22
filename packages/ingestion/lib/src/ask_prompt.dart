@@ -6,11 +6,16 @@
 library;
 
 /// The most characters the system prompt and the message may have together.
-const askPromptMaxChars = 3300;
+const askPromptMaxChars = 3500;
 
 /// The most payee names a message lists, and their longest length.
 const askPromptMaxPayees = 40;
 const askPromptMaxPayeeLength = 28;
+
+/// The most of the owner's payment notes a message lists, and their
+/// longest length.
+const askPromptMaxNotes = 6;
+const askPromptMaxNoteLength = 24;
 
 /// The longest question sent.
 const askQuestionMaxChars = 200;
@@ -27,6 +32,7 @@ Fields (leave out what the question does not say):
 - account: a card's or account's last digits.
 - min, max: rupee amounts the question gives ("over 500" is min 500).
 - group: a group or trip name.
+- note: words from the Notes line (the user's notes on payments) the question asks about ("goa trip").
 - group_by: "payee", "category", "month" or "day" (for "top", "which", "by", "per").
 - limit: how many ("top 3").
 
@@ -46,12 +52,15 @@ const _weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Satu
 
 /// The message for [question] asked on [today]: the date, the category
 /// keys, up to [askPromptMaxPayees] payee names (most frequent first; long
-/// ones cut) and the question (cut to [askQuestionMaxChars]).
+/// ones cut), up to [askPromptMaxNotes] of the owner's payment [notes]
+/// (newest first; long ones cut; none: no Notes line) and the question
+/// (cut to [askQuestionMaxChars]).
 String askMessage(
   String question, {
   required DateTime today,
   required List<String> categories,
   required List<String> payees,
+  List<String> notes = const [],
 }) {
   String two(int n) => n.toString().padLeft(2, '0');
   String clean(String s, int max) {
@@ -65,8 +74,15 @@ String askMessage(
     if (n.isNotEmpty && !names.contains(n)) names.add(n);
     if (names.length == askPromptMaxPayees) break;
   }
+  final noted = <String>[];
+  for (final x in notes) {
+    final n = clean(x.replaceAll(';', ' '), askPromptMaxNoteLength);
+    if (n.isNotEmpty && !noted.contains(n)) noted.add(n);
+    if (noted.length == askPromptMaxNotes) break;
+  }
   return 'Today: ${today.year}-${two(today.month)}-${two(today.day)} (${_weekdays[today.weekday - 1]})\n'
       'Categories: ${categories.join(', ')}\n'
       'Payees: ${names.join(', ')}\n'
+      '${noted.isEmpty ? '' : 'Notes: ${noted.join('; ')}\n'}'
       'Q: ${clean(question, askQuestionMaxChars)}';
 }

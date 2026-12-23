@@ -17,7 +17,7 @@ How to edit (scripts/changelog.py reads this file; keep the shape):
 - Website page: python3 scripts/changelog.py html <site>/public/money/changes/index.html
 -->
 
-## 1.0.8 (unreleased)
+## 1.0.8 (23 December 2026)
 
 - A payment's message and "Something wrong?" now sit at the bottom of its page. — from tester feedback
 - Every fix, rename or category change says what it did right there, with Undo. — from tester feedback

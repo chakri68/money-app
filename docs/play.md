@@ -43,7 +43,8 @@ run signs in with GitHub's OIDC token through Workload Identity Federation
 (set up 2026-12-22, all free):
 
 - Google Cloud project `money-play-ci` (number 670366787940), with the
-  Google Play Android Developer API on.
+  Google Play Android Developer API and the IAM Service Account Credentials
+  API on (the sign-in needs the second).
 - Service account `play-release@money-play-ci.iam.gserviceaccount.com`, no
   Cloud roles. Play Console → Users and permissions gives it release rights on
   money. only.

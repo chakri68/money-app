@@ -20,8 +20,11 @@ import '../overview/overview_page.dart' show shortDate, splitsEmptyText;
 import 'group_sheets.dart' show showGroupEditor;
 import 'remind.dart';
 
-/// Splits (spec §7): who owes whom. Each person's balance over their open
-/// shares, and the split payments under them, each with Settle (and Undo).
+/// Splits (spec §7): who owes whom. Groups, then one row per person with
+/// where they stand; their split payments (each with Settle and Undo) and
+/// group lines are on their sheet (owner, 2026-12-24: the page was
+/// cluttered). Someone whose only dealings are in groups is listed there,
+/// not again under People.
 /// A payment no longer recorded keeps its split, marked, until the user
 /// deletes it. Reads the snapshot only; settling is one small write.
 class SplitsPage extends StatelessWidget {
@@ -139,34 +142,64 @@ class SplitsPage extends StatelessWidget {
                     if (id != null && context.mounted) await openGroup!(context, id);
                   },
           ),
-          if (people.isNotEmpty && groups.isNotEmpty) const SectionHeading('People'),
-          for (final (i, p) in people.indexed) ...[
-            if (i > 0 || groups.isEmpty) const SizedBox(height: Space.md),
-            _PersonCard(
-              person: p,
-              reminders: reminders,
-              onOpen: actions?.people == null
-                  ? null
-                  // Their sheet (F7): balance and Remind, rename, phone,
-                  // UPI ids, merge.
-                  : () => showSplitsPerson(
-                      context,
-                      people: actions!.people!,
-                      name: p.name,
-                      balance: p,
-                      reminders: reminders,
-                      paybacks: actions!.paybacks,
-                    ),
+          if (_listed.isNotEmpty) ...[
+            if (groups.isNotEmpty) const SectionHeading('People') else const SizedBox(height: Space.md),
+            GroupedRows(
+              indent: Sizes.avatar + Space.md,
               children: [
-                for (final g in p.groups)
-                  _GroupLineRow(line: g, onOpen: openGroup == null ? null : () => openGroup!(context, g.groupId)),
-                for (final s in p.loosePayments)
-                  _ShareRow(person: p.name, share: s, actions: actions, onOpen: () => _open(context, s.payment)),
+                for (final p in _listed)
+                  _PersonRow(person: p, reminders: reminders, onOpen: () => _openPerson(context, p)),
               ],
             ),
           ],
         ],
       ],
+    );
+  }
+
+  /// People listed under People: everyone but those whose only dealings
+  /// with the owner are in groups (their groups show them).
+  List<PersonBalance> get _listed => [
+    for (final p in people)
+      if (p.loosePayments.isNotEmpty || p.groups.isEmpty || p.suggestions.isNotEmpty) p,
+  ];
+
+  /// [p]'s rows on their sheet: group lines, then payments with Settle.
+  List<Widget> _rowsOf(BuildContext context, PersonBalance p) => [
+    for (final g in p.groups)
+      _GroupLineRow(line: g, onOpen: openGroup == null ? null : () => openGroup!(context, g.groupId)),
+    for (final s in p.loosePayments)
+      _ShareRow(person: p.name, share: s, actions: actions, onOpen: () => _open(context, s.payment)),
+  ];
+
+  /// Their sheet (F7): balance and Remind, their splits, rename, phone,
+  /// UPI ids, merge; without the people actions, their splits alone.
+  Future<void> _openPerson(BuildContext context, PersonBalance p) async {
+    final rows = _rowsOf(context, p);
+    if (actions?.people case final people?) {
+      await showSplitsPerson(
+        context,
+        people: people,
+        name: p.name,
+        balance: p,
+        reminders: reminders,
+        paybacks: actions!.paybacks,
+        splits: rows,
+      );
+      return;
+    }
+    await showAppSheet<void>(
+      context,
+      builder: (_) => SheetFrame(
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.fromLTRB(Space.xl, Space.md, Space.xl, Space.xl),
+          children: [
+            SheetHeader(title: p.name, subtitle: Text(_standing(p))),
+            if (rows.isNotEmpty) PersonSplits(rows: rows),
+          ],
+        ),
+      ),
     );
   }
 
@@ -393,14 +426,20 @@ class _GroupRow extends StatelessWidget {
   }
 }
 
-/// A person on the Spaces tab: their initial, name and where they stand
-/// (opens their sheet), their net (owed in positive, owing muted), then
-/// their group lines and payments with Settle.
-class _PersonCard extends StatelessWidget {
-  const _PersonCard({required this.person, required this.children, this.onOpen, this.reminders});
+/// "owes you", "you owe" or "settled up".
+String _standing(PersonBalance p) => p.amountMinor > 0
+    ? 'owes you'
+    : p.amountMinor < 0
+    ? 'you owe'
+    : 'settled up';
+
+/// A person on the Spaces tab, one row: their initial, name, where they
+/// stand and how many splits; their net (owed in positive, owing muted).
+/// Opens their sheet, where the splits are.
+class _PersonRow extends StatelessWidget {
+  const _PersonRow({required this.person, required this.onOpen, this.reminders});
   final PersonBalance person;
-  final List<Widget> children;
-  final VoidCallback? onOpen;
+  final VoidCallback onOpen;
   final Reminders? reminders;
 
   @override
@@ -409,66 +448,53 @@ class _PersonCard extends StatelessWidget {
     final c = AppColors.of(context);
     final p = person;
     final owes = p.amountMinor > 0;
+    final open = p.loosePayments.where((s) => !s.settled && !s.payment.orphaned).length + p.groups.length;
     // At large text the net goes under the name.
     final large = largeText(context);
     final amount = Amount(
       p.amountMinor.abs(),
       credit: owes,
-      style: rowAmountStyle(context).copyWith(color: p.amountMinor < 0 ? c.muted : null),
+      style: rowAmountStyle(context).copyWith(color: p.amountMinor <= 0 ? c.muted : null),
     );
-    return Surface(
-      key: ValueKey('person-card-${p.name}'),
-      padding: const EdgeInsets.fromLTRB(Space.lg, Space.md, Space.lg, Space.xs),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          InkWell(
-            onTap: onOpen,
-            borderRadius: BorderRadius.circular(Radii.tile),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: Sizes.target),
-              child: Row(
-                children: [
-                  PersonAvatar(p.name, color: owes ? c.positive : c.muted),
-                  const SizedBox(width: Space.md),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(p.name, style: t.titleMedium),
-                        Text(
-                          [
-                            owes
-                                ? 'owes you'
-                                : p.amountMinor < 0
-                                ? 'you owe'
-                                : 'settled up',
-                            // Money they sent that waits on their sheet (T13).
-                            if (p.suggestions.isNotEmpty)
-                              '${inlineAmount(context, p.suggestions.fold(0, (a, x) => a + x.amountMinor))} to match',
-                            if (owes && p.remindedAt != null)
-                              remindedLabel(p.remindedAt!, reminders?.now() ?? DateTime.now()),
-                          ].join(' · '),
-                          style: t.bodySmall?.copyWith(color: c.muted),
-                          maxLines: large ? 3 : 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        if (large) amount,
-                      ],
+    return InkWell(
+      key: ValueKey('person-row-${p.name}'),
+      onTap: onOpen,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: Sizes.target),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: Space.md),
+          child: Row(
+            children: [
+              PersonAvatar(p.name, color: owes ? c.positive : c.muted),
+              const SizedBox(width: Space.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(p.name, style: t.titleMedium, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    Text(
+                      [
+                        _standing(p),
+                        if (open > 0) '$open ${open == 1 ? 'split' : 'splits'}',
+                        // Money they sent that waits on their sheet (T13).
+                        if (p.suggestions.isNotEmpty)
+                          '${inlineAmount(context, p.suggestions.fold(0, (a, x) => a + x.amountMinor))} to match',
+                        if (owes && p.remindedAt != null)
+                          remindedLabel(p.remindedAt!, reminders?.now() ?? DateTime.now()),
+                      ].join(' · '),
+                      style: t.bodySmall?.copyWith(color: c.muted),
+                      maxLines: large ? 3 : 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
-                  ),
-                  if (!large) ...[const SizedBox(width: Space.sm), amount],
-                  if (onOpen != null) Icon(Icons.chevron_right, color: c.muted),
-                ],
+                    if (large) amount,
+                  ],
+                ),
               ),
-            ),
+              if (!large) ...[const SizedBox(width: Space.sm), amount],
+              Icon(Icons.chevron_right, color: c.muted),
+            ],
           ),
-          if (children.isNotEmpty) ...[
-            const SizedBox(height: Space.sm),
-            const Divider(height: 1),
-            RowGroup(children: children),
-          ],
-        ],
+        ),
       ),
     );
   }
@@ -560,6 +586,25 @@ class _ShareRow extends StatefulWidget {
 class _ShareRowState extends State<_ShareRow> {
   var _busy = false;
 
+  /// Settled (true) or opened again (false) from this row: the sheet it is
+  /// on is not rebuilt by the reload, so it says so itself.
+  bool? _here;
+
+  /// Takes back a Settle made here: what was paid before comes back.
+  Future<void> Function()? _takeBack;
+
+  Future<void> _undoHere() async {
+    final back = _takeBack;
+    if (back == null) return;
+    if (mounted) {
+      setState(() {
+        _here = false;
+        _takeBack = null;
+      });
+    }
+    await back();
+  }
+
   /// Undo of a share a friend's payment paid (T13): takes back what that
   /// payment paid, and it is never applied again.
   Future<void> _undoPayback(String creditId) async {
@@ -569,6 +614,7 @@ class _ShareRowState extends State<_ShareRow> {
     setState(() => _busy = true);
     try {
       final reverted = await paybacks.undo(creditId);
+      if (mounted) setState(() => _here = false);
       messenger?.showSnackBar(SnackBar(content: Text(paybackUndone(reverted))));
     } on Object catch (e) {
       debugPrint('Payback undo failed: ${e.runtimeType}');
@@ -598,19 +644,21 @@ class _ShareRowState extends State<_ShareRow> {
       } else {
         await actions.settleShare(txnId, person, settled: settled);
       }
+      if (mounted) {
+        setState(() {
+          _here = settled;
+          _takeBack = settled
+              ? () => actions.payShare(txnId, person, before - amount, expectedPaid: amount).then<void>(
+                  (_) {},
+                  onError: (Object e) => debugPrint('Settle undo failed: ${e.runtimeType}'),
+                )
+              : null;
+        });
+      }
       messenger?.showSnackBar(
         SnackBar(
           content: Text(settled ? 'Settled with $person.' : 'Open again.'),
-          action: settled
-              ? SnackBarAction(
-                  label: 'Undo',
-                  onPressed: () =>
-                      actions.payShare(txnId, person, before - amount, expectedPaid: amount).catchError((Object e) {
-                        debugPrint('Settle undo failed: ${e.runtimeType}');
-                        return const ShareChange(appliedMinor: 0, paidMinor: 0, amountMinor: 0, changed: false);
-                      }),
-                )
-              : null,
+          action: settled ? SnackBarAction(label: 'Undo', onPressed: _undoHere) : null,
         ),
       );
     } on Object catch (e) {
@@ -629,6 +677,8 @@ class _ShareRowState extends State<_ShareRow> {
     final s = widget.share;
     final p = s.payment;
     final at = p.at;
+    final settled = _here ?? s.settled;
+    final byPayment = _here == null && s.settledByPayment;
     final note = p.orphaned
         ? 'No longer recorded, not counted'
         : p.changed
@@ -636,15 +686,15 @@ class _ShareRowState extends State<_ShareRow> {
         : null;
     final meta = [
       if (at != null) shortDate(at),
-      if (s.partPaid)
+      if (s.partPaid && _here == null)
         '${inlineAmount(context, s.paidMinor)} of ${inlineAmount(context, s.amountMinor)} paid back'
-      else if (s.settledBy case final by? when s.settledByPayment)
+      else if (s.settledBy case final by? when byPayment)
         'Paid back ${shortDate(by.at)}'
-      else if (s.settled)
+      else if (settled)
         'Settled',
     ].join(' · ');
     // Not counted in any balance: muted, and deleted rather than settled.
-    final quiet = s.settled || p.orphaned;
+    final quiet = settled || p.orphaned;
     final info = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -676,7 +726,7 @@ class _ShareRowState extends State<_ShareRow> {
     final trailing = [
       // What is still owed: a part paid shows its rest.
       Amount(
-        s.partPaid ? s.openMinor : s.amountMinor,
+        s.partPaid && _here == null ? s.openMinor : s.amountMinor,
         credit: !quiet && !p.credit,
         style: t.bodyMedium?.copyWith(color: quiet ? c.muted : null),
       ),
@@ -686,11 +736,13 @@ class _ShareRowState extends State<_ShareRow> {
         // are quiet.
         if (p.orphaned)
           TextButton(onPressed: widget.onOpen, child: const Text('Delete'))
-        else if (s.settled)
+        else if (settled)
           TextButton(
             onPressed: _busy
                 ? null
-                : s.settledByPayment
+                : _takeBack != null && _here == true
+                ? _undoHere
+                : byPayment
                 ? () => _undoPayback(s.settledBy!.creditId)
                 : () => _settle(false),
             child: const Text('Undo'),

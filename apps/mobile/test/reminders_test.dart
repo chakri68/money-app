@@ -457,7 +457,7 @@ void main() {
           home: Scaffold(body: SplitsPage(people: reminded, reminders: reminders)),
         ),
       );
-      expect(find.text('owes you · Reminded 2 days ago'), findsOneWidget);
+      expect(find.textContaining(RegExp(r'^owes you · (\d+ splits? · )?Reminded 2 days ago$')), findsOneWidget);
     });
   });
 

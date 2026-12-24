@@ -459,8 +459,13 @@ void main() {
       expect(find.text('New group'), findsOneWidget);
       await t.tap(find.text('Goa trip').first);
       expect(opened, data.groups.first.id);
-      // Zoya's row: her line in the trip, nothing loose.
-      expect(find.text('Owes you in the group'), findsNWidgets(2));
+      // Zoya owes only in the trip: listed under it, not again under People.
+      final groupOnly = [for (final p in data.people) if (p.groups.isNotEmpty && p.loosePayments.isEmpty) p.name];
+      expect(groupOnly, isNotEmpty);
+      for (final name in groupOnly) {
+        expect(find.byKey(ValueKey('person-row-$name')), findsNothing);
+      }
+
     });
 
     testWidgets('add payments: the days\' payments with checkboxes', (t) async {

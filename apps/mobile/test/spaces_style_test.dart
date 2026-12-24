@@ -255,12 +255,23 @@ void main() {
       await t.pumpAndSettle();
     }
 
+    // A part paid back shows on the person's sheet (their splits).
+    final partPaid = data.people.firstWhere((p) => p.loosePayments.any((s) => s.partPaid)).name;
+    Future<void> openPartPaid() async {
+      await t.tap(find.byKey(ValueKey('person-row-$partPaid')));
+      await t.pumpAndSettle();
+    }
+
     await showWith(false);
     expect(find.textContaining(RegExp(r'₹[\d,]+ to match')), findsWidgets);
+    await openPartPaid();
     expect(find.textContaining(RegExp(r'₹[\d,]+ of ₹[\d,]+ paid back')), findsWidgets);
+    await t.tapAt(const Offset(10, 10));
+    await t.pumpAndSettle();
     await showWith(true);
     expect(find.textContaining(RegExp(r'₹[\d,]+ to match')), findsNothing);
     expect(find.textContaining('₹••• to match'), findsWidgets);
+    await openPartPaid();
     expect(find.textContaining('₹••• of ₹••• paid back'), findsWidgets);
   });
 

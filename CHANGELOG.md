@@ -23,6 +23,7 @@ How to edit (scripts/changelog.py reads this file; keep the shape):
 - The message with it is short: who owes what and your UPI ID, no links. — from tester feedback
 - The WhatsApp buttons find WhatsApp again when it's installed. — from tester feedback
 - Renaming a payment sticks now. Names given to payments in a category you made were lost. — from tester feedback
+- Spaces is tidier: groups first, then one line per person. Tap someone to see and settle their splits. People who only owe you inside a group show up under that group. — from tester feedback
 
 ## 1.0.8 (23 December 2026)
 

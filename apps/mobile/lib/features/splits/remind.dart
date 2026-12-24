@@ -19,7 +19,9 @@ import '../../app/studio.dart';
 /// A person's sheet from the Splits tab (their row, or
 /// `money://splits/<id>`): the people sheet (F7) with their balance on top
 /// and, when they owe the owner, Remind ([showRemindSheet]); under it what
-/// their payments settled and their payments to settle ([PaybacksCard], T13).
+/// their payments settled and their payments to settle ([PaybacksCard], T13),
+/// then [splits]: their group lines and split payments, each with Settle
+/// (the Spaces tab's rows; owner 2026-12-24: the tab lists people only).
 Future<PersonChange?> showSplitsPerson(
   BuildContext context, {
   required People people,
@@ -27,6 +29,7 @@ Future<PersonChange?> showSplitsPerson(
   PersonBalance? balance,
   Reminders? reminders,
   Paybacks? paybacks,
+  List<Widget> splits = const [],
 }) => showPersonSheet(
   context,
   people: people,
@@ -41,9 +44,33 @@ Future<PersonChange?> showSplitsPerson(
               const SizedBox(height: Space.md),
               PaybacksCard(balance: balance, paybacks: paybacks),
             ],
+            if (splits.isNotEmpty) PersonSplits(rows: splits),
           ],
         ),
 );
+
+/// A person's split payments and group lines on their sheet: "Splits",
+/// then the rows on a raised card.
+class PersonSplits extends StatelessWidget {
+  const PersonSplits({super.key, required this.rows});
+  final List<Widget> rows;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    key: const ValueKey('person-splits'),
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      const SizedBox(height: Space.lg),
+      const SectionTitle('Splits'),
+      Surface(
+        level: SurfaceLevel.raised,
+        radius: Radii.tile,
+        padding: const EdgeInsets.symmetric(horizontal: Space.lg, vertical: Space.xs),
+        child: RowGroup(children: rows),
+      ),
+    ],
+  );
+}
 
 /// A person's balance with the owner and, when they owe, Remind; under it,
 /// when they were last reminded.

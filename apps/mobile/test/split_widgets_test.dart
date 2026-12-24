@@ -86,6 +86,12 @@ void main() {
     );
   }
 
+  /// Taps [name]'s row on the Spaces tab: their sheet, with their splits.
+  Future<void> openPerson(WidgetTester t, String name) async {
+    await t.tap(find.byKey(ValueKey('person-row-$name')));
+    await t.pumpAndSettle();
+  }
+
   Future<void> openSheet(WidgetTester t, Txn txn, {List<String> known = const []}) async {
     await host(
       t,
@@ -294,16 +300,29 @@ void main() {
     await host(t, (_) => SplitsPage(people: people, txns: [dinner.withSplit(_split)], actions: splits));
     await t.pumpAndSettle();
     expect(find.text('Asha'), findsOneWidget);
+    expect(find.text('owes you · 1 split'), findsOneWidget);
     expect(find.text('settled up'), findsOneWidget, reason: "Ravi's only share is settled");
+    expect(find.text('Dinner Place'), findsNothing, reason: 'payments are on the sheet');
+    await openPerson(t, 'Asha');
     await t.tap(find.widgetWithText(TonalButton, 'Settle'));
     await t.pumpAndSettle();
     expect(splits.settled, [('txn-1', 'Asha', true)]);
     expect(find.text('Settled with Asha.'), findsOneWidget);
-    await t.tap(find.widgetWithText(SnackBarAction, 'Undo'));
+    // The sheet is not rebuilt by the reload: the row says it itself.
+    expect(find.widgetWithText(TonalButton, 'Settle'), findsNothing);
+    await t.tap(
+      find.descendant(of: find.byKey(const ValueKey('person-splits')), matching: find.widgetWithText(TextButton, 'Undo')),
+    );
     await t.pumpAndSettle();
     // Back to what was paid before (nothing): only while it is still paid in full.
     expect(splits.paid.single, ('txn-1', 'Asha', -30000, 30000));
-    await t.tap(find.widgetWithText(TextButton, 'Undo'));
+    expect(find.widgetWithText(TonalButton, 'Settle'), findsOneWidget);
+    await t.tapAt(const Offset(10, 10));
+    await t.pumpAndSettle();
+    await openPerson(t, 'Ravi');
+    await t.tap(
+      find.descendant(of: find.byKey(const ValueKey('person-splits')), matching: find.widgetWithText(TextButton, 'Undo')),
+    );
     await t.pumpAndSettle();
     expect(splits.settled.last, ('txn-1', 'Ravi', false));
   });
@@ -336,9 +355,13 @@ void main() {
     );
     await host(t, (_) => SplitsPage(people: people, txns: [txn], actions: splits));
     await t.pumpAndSettle();
-    expect(find.text('₹660.00'), findsNothing, reason: "Ravi's row shows his open ₹460, not his ₹660 part");
-    expect(find.text('₹460.00'), findsNWidgets(3), reason: 'the row, his balance and owed to you');
+    expect(find.text('₹460.00'), findsNWidgets(2), reason: 'his row and owed to you');
+    await openPerson(t, 'Ravi');
+    expect(find.text('₹660.00'), findsNothing, reason: "Ravi's split shows his open ₹460, not his ₹660 part");
     expect(find.textContaining('₹200 of ₹660 paid back'), findsOneWidget);
+    await t.tapAt(const Offset(10, 10));
+    await t.pumpAndSettle();
+    await openPerson(t, 'Asha');
     expect(find.textContaining('Paid back 3 Dec'), findsNothing, reason: 'the hand settled it, not the payment');
     await t.tap(find.widgetWithText(TextButton, 'Undo'));
     await t.pumpAndSettle();
@@ -360,7 +383,8 @@ void main() {
     expect(owedToYou(people), 30000);
     await host(t, (_) => SplitsPage(people: people, actions: splits));
     await t.pumpAndSettle();
-    expect(find.textContaining('No longer recorded, not counted'), findsNWidgets(2));
+    await openPerson(t, 'Asha');
+    expect(find.textContaining('No longer recorded, not counted'), findsOneWidget);
     // An orphan is deleted, not settled: only the live open share has Settle.
     expect(find.widgetWithText(TonalButton, 'Settle'), findsOneWidget);
     await t.tap(find.widgetWithText(TextButton, 'Delete').first);
@@ -420,16 +444,21 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.descendant(of: find.byType(FrostedNavBar), matching: find.text('Spaces')));
     await t.pumpAndSettle();
-    await t.scrollUntilVisible(find.text('Kabir'), 200, scrollable: find.byType(Scrollable).first);
-    final kabir = find.ancestor(of: find.text('Kabir'), matching: find.byType(Surface)).first;
-    final settle = find.descendant(of: kabir, matching: find.text('Settle'));
-    await t.scrollUntilVisible(settle, 100, scrollable: find.byType(Scrollable).first);
+    final kabir = find.byKey(const ValueKey('person-row-Kabir'));
+    await t.scrollUntilVisible(kabir, 200, scrollable: find.byType(Scrollable).first);
     // Clear of the floating tab bar.
     await t.drag(find.byType(Scrollable).first, const Offset(0, -200));
+    await t.pumpAndSettle();
+    await t.tap(kabir);
+    await t.pumpAndSettle();
+    final settle = find.descendant(of: find.byKey(const ValueKey('person-splits')), matching: find.text('Settle'));
+    await t.ensureVisible(settle);
     await t.pumpAndSettle();
     await t.tap(settle);
     await t.pumpAndSettle();
     expect(find.text('Settled with Kabir.'), findsOneWidget);
+    await t.tapAt(const Offset(10, 10));
+    await t.pumpAndSettle();
     expect(find.descendant(of: kabir, matching: find.text('settled up')), findsOneWidget);
   });
 }

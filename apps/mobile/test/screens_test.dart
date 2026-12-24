@@ -359,15 +359,24 @@ void main() {
       expect(find.text('Check'), findsNothing);
     });
 
-    testWidgets('Splits lists balances, the payments under each person, and orphaned splits', (t) async {
-      await show(t, SplitsPage(people: sampleSnapshot().people));
+    testWidgets('Splits lists one row per person; their payments and orphaned splits are on their sheet', (t) async {
+      final people = sampleSnapshot().people;
+      await show(t, SplitsPage(people: people));
       expect(find.text('Meera'), findsOneWidget);
       expect(find.text('Ravi'), findsOneWidget);
-      expect(find.text('owes you'), findsWidgets);
+      expect(find.textContaining(RegExp(r'^owes you')), findsWidgets);
+      expect(find.text('Concert tickets'), findsNothing, reason: 'payments are on the sheet');
+      final concert = people.firstWhere((p) => p.loosePayments.any((s) => s.payment.title == 'Concert tickets'));
+      await t.tap(find.byKey(ValueKey('person-row-${concert.name}')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const ValueKey('person-splits')), findsOneWidget);
       expect(find.text('Concert tickets'), findsOneWidget);
+      await t.tapAt(const Offset(10, 10));
+      await t.pumpAndSettle();
+      final orphan = people.firstWhere((p) => p.loosePayments.any((s) => s.payment.orphaned));
+      await t.tap(find.byKey(ValueKey('person-row-${orphan.name}')));
+      await t.pumpAndSettle();
       expect(find.textContaining('No longer recorded'), findsOneWidget);
-      await t.scrollUntilVisible(find.text('Asha'), 200, scrollable: find.byType(Scrollable).first);
-      expect(find.text('Asha'), findsOneWidget);
     });
 
     testWidgets('a wide preview window floats the theme switch outside the phone', (t) async {

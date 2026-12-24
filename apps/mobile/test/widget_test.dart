@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:money_app/app/money_view.dart';
+import 'package:money_app/app/prefs.dart';
 import 'package:money_app/main.dart';
 
 void main() {
@@ -9,7 +10,10 @@ void main() {
     // No native side in widget tests: behave like the core flavor.
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('money/capture'),
-      (call) async => {'supported': false},
+      // Settings: past the intro (its own tests: onboarding_test).
+      (call) async => call.method == 'aiGet'
+          ? {Prefs.introSeen.key: Prefs.introSeen.encode(true)}
+          : {'supported': false},
     );
     tester.view.physicalSize = const Size(412 * 2, 915 * 2);
     tester.view.devicePixelRatio = 2;

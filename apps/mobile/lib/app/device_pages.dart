@@ -14,6 +14,7 @@ import '../features/overview/overview_page.dart';
 import '../features/review/review_page.dart';
 import '../features/settings/settings_page.dart';
 import '../features/setup/first_run_page.dart';
+import '../features/setup/intro_carousel.dart' show showIntroOnce;
 import '../features/setup/model_nudge_sheet.dart';
 import '../features/splits/splits_page.dart';
 import 'links.dart';
@@ -130,6 +131,10 @@ class _DeviceShellState extends State<DeviceShell> {
     setState(() => _setup = s);
     if (_ready) {
       unawaited(_modelNudge.refresh());
+      // Set up before the intro existed: shown once, over the tabs.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(showIntroOnce(context, _session.prefs));
+      });
       await _session.catchUp();
     }
   }

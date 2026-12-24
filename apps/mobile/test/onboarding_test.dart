@@ -38,6 +38,35 @@ class _Model implements LocalModel {
 }
 
 void main() {
+  testWidgets('an app set up before the intro shows it once, with Done; then never again', (t) async {
+    final prefs = Prefs(MemoryKeyValueStore());
+    Future<void> open() async {
+      await t.pumpWidget(
+        MaterialApp(
+          theme: buildTheme(Brightness.dark),
+          home: Builder(
+            builder: (context) => TextButton(onPressed: () => showIntroOnce(context, prefs), child: const Text('app')),
+          ),
+        ),
+      );
+      await t.tap(find.text('app'));
+      await t.pumpAndSettle();
+    }
+
+    await open();
+    expect(find.byType(IntroCarousel), findsOneWidget);
+    expect(await prefs.read(Prefs.introSeen), isTrue, reason: 'seen when it opens');
+    for (var i = 0; i < 3; i++) {
+      await t.tap(find.text('Next'));
+      await t.pumpAndSettle();
+    }
+    await t.tap(find.text('Done'));
+    await t.pumpAndSettle();
+    expect(find.byType(IntroCarousel), findsNothing);
+    await open();
+    expect(find.byType(IntroCarousel), findsNothing);
+  });
+
   void phone(WidgetTester t, {double width = 412}) {
     t.view.physicalSize = Size(width * 2, 915 * 2);
     t.view.devicePixelRatio = 2;

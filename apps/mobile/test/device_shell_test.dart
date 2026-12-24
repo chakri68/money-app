@@ -26,6 +26,8 @@ class _Api extends CaptureApi {
     // No model here, but Overview's card offering one was closed (its own
     // tests: first_run_test, onboarding_test), so the page reads as before.
     Prefs.modelCardClosed.key: Prefs.modelCardClosed.encode(true)!,
+    // Past the intro (its own tests: onboarding_test).
+    Prefs.introSeen.key: Prefs.introSeen.encode(true)!,
   };
   final started = <String>[];
 

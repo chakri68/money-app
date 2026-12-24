@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/controls.dart';
 import '../../app/motion.dart';
+import '../../app/prefs.dart';
 import '../../app/snapshot.dart' show Category;
 import '../../app/surfaces.dart';
 import '../../app/theme.dart';
@@ -15,10 +16,14 @@ import '../activity/txn_row.dart' show CategoryBadge;
 /// setup's first step right before the permission prompt (Play policy):
 /// this only says what the app is.
 class IntroCarousel extends StatefulWidget {
-  const IntroCarousel({super.key, required this.onDone});
+  const IntroCarousel({super.key, required this.onDone, this.doneLabel = 'Get started'});
 
   /// Skip or Get started.
   final VoidCallback onDone;
+
+  /// The last slide's button: "Get started" before setup, "Done" over an
+  /// app already set up ([showIntroOnce]).
+  final String doneLabel;
 
   @override
   State<IntroCarousel> createState() => _IntroCarouselState();
@@ -141,7 +146,7 @@ class _IntroCarouselState extends State<IntroCarousel> {
                 FilledButton(
                   key: const ValueKey('intro-next'),
                   onPressed: _last ? widget.onDone : () => _goTo(_at + 1),
-                  child: Text(_last ? 'Get started' : 'Next'),
+                  child: Text(_last ? widget.doneLabel : 'Next'),
                 ),
               ],
             ),
@@ -392,4 +397,25 @@ class _ModelPicture extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The intro, once per install, over an app set up before it existed
+/// (owner, 2026-12-24): a new install sees it before setup
+/// ([Prefs.introSeen]), so this shows nothing there. Seen when it opens, so
+/// a closed app never shows it twice. Never throws.
+Future<void> showIntroOnce(BuildContext context, Prefs prefs) async {
+  try {
+    if (await prefs.read(Prefs.introSeen)) return;
+    await prefs.write(Prefs.introSeen, true);
+  } on Object catch (e) {
+    debugPrint('Intro state unknown: ${e.runtimeType}');
+    return;
+  }
+  if (!context.mounted) return;
+  await Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      fullscreenDialog: true,
+      builder: (page) => IntroCarousel(doneLabel: 'Done', onDone: () => Navigator.of(page).pop()),
+    ),
+  );
 }

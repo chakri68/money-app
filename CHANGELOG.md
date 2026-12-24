@@ -22,6 +22,7 @@ How to edit (scripts/changelog.py reads this file; keep the shape):
 - "Split on WhatsApp" sends a picture of the split: the total, who owes what, and a QR code to pay you. Payment apps block pay links between people, but scanning a QR works. — from tester feedback
 - The message with it is short: who owes what and your UPI ID, no links. — from tester feedback
 - The WhatsApp buttons find WhatsApp again when it's installed. — from tester feedback
+- Renaming a payment sticks now. Names given to payments in a category you made were lost. — from tester feedback
 
 ## 1.0.8 (23 December 2026)
 

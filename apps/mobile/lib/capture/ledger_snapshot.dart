@@ -1119,6 +1119,11 @@ class LedgerMoneySource extends ChangeNotifier
       throw coreBuild;
     }
     if (!status.supported) throw coreBuild;
+    // The owner's categories, in this isolate (the worker's own), before
+    // anything that names one is read (budgets, labels): a payment's name
+    // saved with an own category was dropped when read before them
+    // (2026-12-24).
+    await useCategoryPrefs(prefsOf(api));
     final trackFrom = await loadTrackFrom(api, now: now);
     final model = await modelInstalled(api);
     final lastAccount = await _lastEntryAccount();
@@ -1128,8 +1133,6 @@ class LedgerMoneySource extends ChangeNotifier
     final paid = await _paybackRecords();
     final unusual = await _unusualRecords();
     final (:labels, :quickLabels, :ownUpiId) = await quickLabelState(api);
-    // The owner's categories, in this isolate (the worker's own).
-    await useCategoryPrefs(prefsOf(api));
     return _read((store) async {
       final s = await snapshotFromLedger(
         store,

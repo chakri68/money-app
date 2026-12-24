@@ -323,9 +323,13 @@ final class PaymentLabel {
       'paid': final int paid,
       'amount': final int amount,
     }) {
-      final category = Category.byName(cat);
+      final m = j as Map;
+      final nameOnly = m['only'] == 'name';
+      // A name given to one payment keeps it whatever its category: a
+      // category deleted since (or not known yet) never loses the name.
+      final category = Category.byName(cat) ?? (nameOnly ? Category.other : null);
       if (category == null || name.trim().isEmpty) return null;
-      final r = (j as Map)['remember'];
+      final r = m['remember'];
       final payee = r is Map && r['payee'] is String
           ? PayeeRef.named(r['payee'] as String, credit: false, raw: r['raw'] is String ? r['raw'] as String : null)
           : null;
@@ -340,7 +344,7 @@ final class PaymentLabel {
         remembered: payee,
         payeeNameBefore: payee != null && r['name'] is String ? r['name'] as String : null,
         payeeCategoryBefore: payee == null ? null : Category.byName(r['cat']),
-        nameOnly: j['only'] == 'name',
+        nameOnly: nameOnly,
       );
     }
     return null;

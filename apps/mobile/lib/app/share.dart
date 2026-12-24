@@ -21,6 +21,10 @@ abstract interface class TextSharer {
   /// Opens the share sheet with [text].
   Future<void> share(String text);
 
+  /// A picture ([png]) with [text] to WhatsApp's chat picker (the owner
+  /// picks the chat), else the share sheet (F6, "Split on WhatsApp").
+  Future<SharedVia> whatsAppImage(String text, Uint8List png);
+
   /// Opens WhatsApp's chat with [phone] (E.164) with [text] typed in; when
   /// WhatsApp is not installed, the share sheet instead (as [share]).
   Future<SharedVia> whatsApp(String phone, String text);
@@ -74,6 +78,20 @@ class PlatformTextSharer implements TextSharer, PayLinkOpener, StudioSiteOpener,
   @override
   Future<SharedVia> whatsApp(String phone, String text) async =>
       await _call('whatsApp', {'phone': phone, 'text': text}) == 'whatsapp' ? SharedVia.whatsApp : SharedVia.shareSheet;
+
+  @override
+  Future<SharedVia> whatsAppImage(String text, Uint8List png) async {
+    try {
+      final r = await _ch.invokeMethod<String>('whatsAppImage', {'text': text, 'png': png});
+      return r == 'whatsapp' ? SharedVia.whatsApp : SharedVia.shareSheet;
+    } on MissingPluginException {
+      throw const ShareUnavailable();
+    } on PlatformException catch (e) {
+      // The code only: never the text or the picture.
+      debugPrint('Share failed: ${e.code}');
+      throw const ShareUnavailable();
+    }
+  }
 
   @override
   Future<SharedVia> whatsAppChats(String text) async =>
@@ -159,6 +177,17 @@ class MemoryTextSharer implements TextSharer, PayLinkOpener, StudioSiteOpener, M
   Future<SharedVia> whatsAppChats(String text) async {
     final via = whatsAppInstalled ? SharedVia.whatsApp : SharedVia.shareSheet;
     shared.add((via, null, text));
+    return via;
+  }
+
+  /// Pictures shared, in order (their text is in [shared]).
+  final images = <Uint8List>[];
+
+  @override
+  Future<SharedVia> whatsAppImage(String text, Uint8List png) async {
+    final via = whatsAppInstalled ? SharedVia.whatsApp : SharedVia.shareSheet;
+    shared.add((via, null, text));
+    images.add(png);
     return via;
   }
 

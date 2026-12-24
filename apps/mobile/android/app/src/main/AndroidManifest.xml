@@ -47,6 +47,13 @@
         </activity>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
+        <!-- The split picture handed to WhatsApp (ShareFiles.kt): not
+             exported, read only, granted per share. -->
+        <provider
+            android:name=".ShareFiles"
+            android:authorities="${applicationId}.share"
+            android:exported="false"
+            android:grantUriPermissions="true" />
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
@@ -56,7 +63,13 @@
          https://developer.android.com/reference/android/content/Intent#ACTION_PROCESS_TEXT.
 
          In particular, this is used by the Flutter engine in io.flutter.plugin.text.ProcessTextPlugin. -->
+    <!-- WhatsApp and WhatsApp Business (Share.kt): from Android 11 an app
+         sees only the apps it names, and an intent aimed at an unseen
+         package finds nothing ("WhatsApp isn't installed" with WhatsApp
+         installed). Names only: no permission. -->
     <queries>
+        <package android:name="com.whatsapp"/>
+        <package android:name="com.whatsapp.w4b"/>
         <intent>
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>

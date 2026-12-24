@@ -1,6 +1,7 @@
 // All names, phone numbers, UPI ids and amounts in this file are synthetic
 // test data.
 import 'dart:async';
+import 'dart:typed_data' show Uint8List;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -621,6 +622,8 @@ class _Broken implements TextSharer {
   Future<SharedVia> whatsApp(String phone, String text) async => throw const ShareUnavailable();
   @override
   Future<SharedVia> whatsAppChats(String text) async => throw const ShareUnavailable();
+  @override
+  Future<SharedVia> whatsAppImage(String text, Uint8List png) async => throw const ShareUnavailable();
   @override
   Future<bool> openWhatsApp() async => false;
 }

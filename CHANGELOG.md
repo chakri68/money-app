@@ -17,6 +17,12 @@ How to edit (scripts/changelog.py reads this file; keep the shape):
 - Website page: python3 scripts/changelog.py html <site>/public/money/changes/index.html
 -->
 
+## 1.0.9 (unreleased)
+
+- "Split on WhatsApp" sends a picture of the split: the total, who owes what, and a QR code to pay you. Payment apps block pay links between people, but scanning a QR works. — from tester feedback
+- The message with it is short: who owes what and your UPI ID, no links. — from tester feedback
+- The WhatsApp buttons find WhatsApp again when it's installed. — from tester feedback
+
 ## 1.0.8 (23 December 2026)
 
 - A payment's message and "Something wrong?" now sit at the bottom of its page. — from tester feedback

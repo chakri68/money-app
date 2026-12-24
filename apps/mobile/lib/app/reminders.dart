@@ -14,9 +14,10 @@
 library;
 
 import 'dart:convert';
+import 'dart:typed_data' show Uint8List;
 
 import 'package:flutter/foundation.dart' show debugPrint;
-import 'package:money_domain/money_domain.dart' show SplitMethod, UpiLink, formatInr;
+import 'package:money_domain/money_domain.dart' show UpiLink, formatInr;
 
 import 'kv.dart';
 import 'pay_page.dart';
@@ -245,29 +246,104 @@ final class GroupReminder {
   bool get tooLong => text.length > maxText;
 }
 
-/// Whether [txn]'s split can go to WhatsApp's own split (F6): a payment the
-/// owner made (not money received, not a move), split equally, nobody
-/// having paid any of it back yet: WhatsApp splits the whole total again,
-/// so after a payback it would ask that person twice (F6 review M5).
-/// Uneven splits (by items, amounts or shares) are reminded instead:
-/// WhatsApp splits evenly.
+/// Whether [txn]'s split offers "Split on WhatsApp" (F6): a payment the
+/// owner made (not money received, not a move), not in a group (a group's
+/// members are asked by its settle-up plan, which nets their parts), with
+/// someone still owing part of it.
 bool offersWhatsAppSplit(Txn txn) {
   final split = txn.split;
   return split != null &&
-      split.method == SplitMethod.equal &&
+      split.groupId == null &&
       !txn.credit &&
       !txn.transfer &&
-      split.shares.isNotEmpty &&
-      split.shares.every((x) => x.paidMinor == 0);
+      split.shares.any((x) => x.paidMinor < x.amountMinor);
 }
 
-/// What "Split on WhatsApp" copies (F6): "`<note> ₹<total>`", the payment's
-/// note (F5), else its name, and the amount split, exact. Pasted in
-/// WhatsApp's Payments → Split.
-String whatsAppSplitText(Txn txn) {
+/// What a payment is called in a split message: its note (F5), else its
+/// name, on one line.
+String splitAbout(Txn txn) {
   final note = txn.note?.trim().replaceAll(RegExp(r'\s+'), ' ');
-  final about = note == null || note.isEmpty ? txn.title : note;
-  return '$about ${SplitReminder.rupees(txn.split?.totalMinor ?? txn.amountMinor)}';
+  return note == null || note.isEmpty ? txn.title : note;
+}
+
+/// "Split on WhatsApp" (F6; owner, 2026-12-24): WhatsApp has no split
+/// another app can start, and UPI apps refuse a person-to-person pay link
+/// with an amount ("UPI risk policy": pay by number or by scanning their
+/// QR), so a picture ([SplitCard]: the payment, each share, a UPI QR) with
+/// a short message: who owes what and the owner's UPI id, no links.
+final class SplitCard {
+  const SplitCard({
+    required this.title,
+    required this.at,
+    required this.totalMinor,
+    required this.ways,
+    required this.owing,
+    required this.yourMinor,
+    this.payTo,
+    this.qr,
+  });
+
+  /// The note, else the payment's name.
+  final String title;
+  final DateTime at;
+  final int totalMinor;
+
+  /// How many people it is split between, the owner counted.
+  final int ways;
+
+  /// Who still owes, with what is still open, in order.
+  final List<(String, int)> owing;
+  final int yourMinor;
+
+  /// Whom the QR pays; null: no UPI id yet (no QR).
+  final PayTo? payTo;
+
+  /// The QR's link: with the amount when everyone owes the same, else
+  /// without (each types their own, read off the card).
+  final UpiLink? qr;
+
+  /// The amount the QR asks, when it asks one.
+  int? get qrAmountMinor => qr?.amountMinor;
+
+  /// The message sent with the picture.
+  String get text {
+    final lines = <String>[
+      '$title · ${SplitReminder.rupees(totalMinor)}, split $ways ways',
+      owing.map((o) => '${o.$1} ${SplitReminder.rupees(o.$2)}').join(' · '),
+      if (payTo case final p?) 'Pay me by UPI: ${SplitReminder.upiText(p)}, or scan the QR.',
+    ];
+    return lines.join('\n');
+  }
+
+  /// Null when nobody owes any of [txn]'s split.
+  static SplitCard? of(Txn txn, {PayTo? payTo}) {
+    final split = txn.split;
+    if (split == null) return null;
+    final owing = [
+      for (final x in split.shares)
+        if (x.amountMinor - x.paidMinor > 0) (x.name.trim(), x.amountMinor - x.paidMinor),
+    ];
+    if (owing.isEmpty) return null;
+    final title = splitAbout(txn);
+    final same = owing.every((o) => o.$2 == owing.first.$2);
+    return SplitCard(
+      title: title,
+      at: txn.at,
+      totalMinor: split.totalMinor,
+      ways: split.shares.length + (split.yourMinor > 0 ? 1 : 0),
+      owing: List.unmodifiable(owing),
+      yourMinor: split.yourMinor,
+      payTo: payTo,
+      qr: payTo == null
+          ? null
+          : UpiLink(
+              payee: payTo.vpa,
+              payeeName: payTo.name ?? payTo.vpa,
+              amountMinor: same ? owing.first.$2 : null,
+              note: SplitReminder.shortNote(title),
+            ),
+    );
+  }
 }
 
 /// When each person was last reminded, by person id: one entry per person
@@ -387,9 +463,31 @@ final class Reminders {
     return (via, at);
   }
 
-  /// Opens WhatsApp (F6: "Split on WhatsApp", after the text is copied);
-  /// false when it is not installed.
+  /// Opens WhatsApp at its start screen; false when it is not installed.
   Future<bool> openWhatsApp() => sharer.openWhatsApp();
+
+  /// "Split on WhatsApp" (F6): [txn]'s [SplitCard], drawn by [draw], with
+  /// its text to WhatsApp's chat picker, else the share sheet; then
+  /// remembers the people in it as reminded. Null when nobody owes any of
+  /// it; else where it went and whether the card has a QR. Throws
+  /// [ShareUnavailable] when nothing could be opened.
+  Future<(SharedVia, bool qr)?> sendSplit(Txn txn, {required Future<Uint8List> Function(SplitCard) draw}) async {
+    final card = SplitCard.of(txn, payTo: await payTo());
+    if (card == null) return null;
+    final via = await sharer.whatsAppImage(card.text, await draw(card));
+    final at = now();
+    for (final x in txn.split!.shares) {
+      final id = x.personId;
+      if (id == null || x.paidMinor >= x.amountMinor) continue;
+      try {
+        await log.mark(id, at);
+      } on Object catch (e) {
+        debugPrint('Reminder not remembered: ${e.runtimeType}');
+      }
+    }
+    onSent?.call();
+    return (via, card.qr != null);
+  }
 }
 
 /// "Reminded today", "Reminded yesterday", "Reminded 3 days ago", or

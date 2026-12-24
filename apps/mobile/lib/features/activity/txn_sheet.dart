@@ -8,7 +8,6 @@ import 'whats_off_sheet.dart';
 
 import 'dart:ui' show ImageFilter;
 
-import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 
 import '../../app/amount.dart';
@@ -20,7 +19,9 @@ import '../../app/payee_memory.dart';
 import '../../app/prefs.dart' show QuickLabel;
 import '../../app/quick_labels.dart' show upiPayeeOf;
 import '../../app/receipts.dart';
-import '../../app/reminders.dart' show Reminders, SplitReminder, offersWhatsAppSplit, whatsAppSplitText;
+import '../../app/reminders.dart' show Reminders, SplitReminder, offersWhatsAppSplit;
+import '../../app/share.dart' show SharedVia;
+import '../../app/split_card.dart';
 import '../../app/review_actions.dart';
 import '../../app/snapshot.dart';
 import '../../app/split_actions.dart';
@@ -1037,8 +1038,9 @@ class _TxnSheetState extends State<TxnSheet> {
     }
   }
 
-  /// "Split on WhatsApp" (F6): copies "`<note> ₹<total>`" and opens WhatsApp,
-  /// where the owner pastes it in the group's Payments → Split.
+  /// "Split on WhatsApp" (F6): a picture of the split with a UPI QR and a
+  /// short message, to the chat the owner picks in WhatsApp (else the share
+  /// sheet).
   /// What happened, said under the button (a snackbar would sit under the
   /// sheet).
   Future<void> _splitOnWhatsApp() async {
@@ -1046,14 +1048,19 @@ class _TxnSheetState extends State<TxnSheet> {
     if (reminders == null) return;
     String said;
     try {
-      await Clipboard.setData(ClipboardData(text: whatsAppSplitText(widget.txn)));
-      said = await reminders.openWhatsApp()
-          ? "Copied. Paste it in WhatsApp's Payments → Split."
-          : "Copied. WhatsApp isn't installed.";
+      final colors = AppColors.of(context);
+      final sent = await reminders.sendSplit(widget.txn, draw: (card) => drawSplitCard(card, colors: colors));
+      said = switch (sent) {
+        null => 'Nobody owes any of it.',
+        (SharedVia.whatsApp, true) => 'Sent to WhatsApp with a QR to pay you. Pick the chat and send it there.',
+        (SharedVia.whatsApp, false) => 'Sent to WhatsApp. Add your UPI ID in Settings to put a QR in it.',
+        (_, true) => "WhatsApp isn't installed, so pick an app to send it with.",
+        (_, false) => "WhatsApp isn't installed, so pick an app to send it with. Add your UPI ID in Settings for a QR.",
+      };
     } on Object catch (e) {
       // The type only: never the note or the amount.
       debugPrint('WhatsApp split not started: ${e.runtimeType}');
-      said = "Couldn't open WhatsApp. Try again.";
+      said = "Couldn't open WhatsApp or another app. Try again.";
     }
     if (mounted) setState(() => _whatsAppSaid = said);
   }
@@ -1738,7 +1745,7 @@ class _SplitSection extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.fromLTRB(Space.xs, Space.sm, Space.xs, 0),
             child: Text(
-              whatsAppSaid ?? "Copies the note and total. Paste in WhatsApp's Payments → Split in the group's chat.",
+              whatsAppSaid ?? 'Sends a picture of the split, with a QR to pay you, to the chat you pick.',
               key: const ValueKey('txn-split-whatsapp-hint'),
               style: t.bodySmall?.copyWith(color: c.muted),
             ),

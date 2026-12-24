@@ -2,10 +2,12 @@ package app.money.money_app
 
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
+import java.io.File
 import java.net.URLEncoder
 
 /**
@@ -21,10 +23,11 @@ import java.net.URLEncoder
  * and WhatsApp itself (`openWhatsApp`, its launcher activity: Payments →
  * Split). The studio's site, a fixed address (`openStudio`, Settings'
  * footer), and the local model's download, another (`openModelDownload`:
- * the browser downloads it; the app has no internet permission). No
- * `<queries>` are needed
- * (starting an activity is not limited by package visibility); nothing is
- * logged or stored here.
+ * the browser downloads it; the app has no internet permission). F6,
+ * "Split on WhatsApp": a picture with its text (`whatsAppImage`, through
+ * [ShareFiles]; else the share sheet). WhatsApp's two packages are named in
+ * the manifest's `<queries>` (package visibility, Android 11+). Nothing is
+ * logged; only the picture is stored, in the cache, replaced each time.
  */
 object Share {
     /** WhatsApp, then WhatsApp Business. */
@@ -35,6 +38,9 @@ object Share {
      * group's, F6, a line per member).
      */
     const val MAX_TEXT = 4000
+
+    /** Largest picture handed over (a split card is a few hundred KB). */
+    const val MAX_IMAGE = 8 * 1024 * 1024
 
     fun handle(activity: Activity, call: MethodCall, result: MethodChannel.Result): Boolean {
         when (call.method) {
@@ -65,6 +71,26 @@ object Share {
                     whatsAppChats(activity, text) -> result.success("whatsapp")
                     shareSheet(activity, text) -> result.success("share")
                     else -> result.error("NO_APP", "Nothing to share with", null)
+                }
+            }
+            "whatsAppImage" -> {
+                val text = text(call.argument<String>("text"))
+                val png = call.argument<ByteArray>("png")
+                when {
+                    text == null || png == null || png.isEmpty() || png.size > MAX_IMAGE -> result.error("BAD_ARGS", "No text or picture", null)
+                    else -> {
+                        val uri = try {
+                            savePicture(activity, png)
+                        } catch (e: java.io.IOException) {
+                            null
+                        }
+                        when {
+                            uri == null -> result.error("NO_FILE", "Picture not saved", null)
+                            whatsAppImage(activity, uri, text) -> result.success("whatsapp")
+                            imageSheet(activity, uri, text) -> result.success("share")
+                            else -> result.error("NO_APP", "Nothing to share with", null)
+                        }
+                    }
                 }
             }
             "openWhatsApp" ->
@@ -200,8 +226,11 @@ object Share {
     private fun whatsAppChats(activity: Activity, text: String): Boolean =
         whatsAppChatsSpecs(text).any { start(activity, it.toIntent()) }
 
+    /** Its launcher (seen through the manifest's `<queries>`), else the spec. */
     private fun openWhatsApp(activity: Activity): Boolean =
-        openWhatsAppSpecs().any { start(activity, it.toIntent()) }
+        whatsAppPackages.any { pkg ->
+            activity.packageManager.getLaunchIntentForPackage(pkg)?.let { start(activity, it) } ?: false
+        } || openWhatsAppSpecs().any { start(activity, it.toIntent()) }
 
     /** Starts [intent]; false when no app takes it (not installed). */
     private fun start(activity: Activity, intent: Intent): Boolean =
@@ -211,6 +240,28 @@ object Share {
         } catch (e: ActivityNotFoundException) {
             false
         }
+
+    /** [png] as [ShareFiles]' one file; its address. */
+    private fun savePicture(activity: Activity, png: ByteArray): Uri {
+        val dir = ShareFiles.dir(activity).apply { mkdirs() }
+        File(dir, ShareFiles.NAME).writeBytes(png)
+        return ShareFiles.uri(activity)
+    }
+
+    private fun imageIntent(uri: Uri, text: String): Intent =
+        Intent(Intent.ACTION_SEND)
+            .setType("image/png")
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .putExtra(Intent.EXTRA_TEXT, text)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            .apply { clipData = ClipData.newRawUri(null, uri) }
+
+    /** The picture and [text] from WhatsApp, then Business: its chat picker. */
+    private fun whatsAppImage(activity: Activity, uri: Uri, text: String): Boolean =
+        whatsAppPackages.any { start(activity, imageIntent(uri, text).setPackage(it)) }
+
+    private fun imageSheet(activity: Activity, uri: Uri, text: String): Boolean =
+        start(activity, Intent.createChooser(imageIntent(uri, text), null).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
 
     private fun shareSheet(activity: Activity, text: String): Boolean {
         val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)

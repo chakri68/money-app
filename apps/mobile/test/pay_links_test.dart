@@ -1,6 +1,7 @@
 // Pay links, group reminders and "Split on WhatsApp" (F6). Every name, UPI
 // id, address and amount in this file is synthetic test data.
-import 'package:flutter/services.dart';
+import 'dart:typed_data' show Uint8List;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:money_app/app/groups.dart';
@@ -11,6 +12,7 @@ import 'package:money_app/app/prefs.dart';
 import 'package:money_app/app/reminders.dart';
 import 'package:money_app/app/share.dart';
 import 'package:money_app/app/snapshot.dart';
+import 'package:money_app/app/split_card.dart';
 import 'package:money_app/app/theme.dart';
 import 'package:money_app/features/activity/txn_sheet.dart';
 import 'package:money_app/features/splits/group_page.dart';
@@ -304,18 +306,40 @@ void main() {
       ),
     );
 
-    test('equal splits of a payment you made, someone still owing', () {
+    test('offered for a payment you made with someone still owing, any split, not in a group', () {
       expect(offersWhatsAppSplit(txn()), isTrue);
-      expect(offersWhatsAppSplit(txn(method: SplitMethod.amounts)), isFalse, reason: 'by items or amounts');
-      expect(offersWhatsAppSplit(txn(method: SplitMethod.shares)), isFalse);
+      expect(offersWhatsAppSplit(txn(method: SplitMethod.amounts)), isTrue, reason: 'each gets their own amount');
       expect(offersWhatsAppSplit(txn(credit: true)), isFalse);
       expect(offersWhatsAppSplit(txn(transfer: true)), isFalse);
       expect(offersWhatsAppSplit(txn(settled: true)), isFalse);
+      final t = txn();
+      final inGroup = Txn(id: t.id, at: t.at, title: t.title, amountMinor: t.amountMinor, category: t.category, split: t.split!.inGroup(4));
+      expect(offersWhatsAppSplit(inGroup), isFalse, reason: "the group's settle-up plan asks them");
     });
 
-    test('not once anyone paid some back: WhatsApp would ask them again (review M5)', () {
+    test('the card: who still owes, a QR with the amount when all owe the same; a short text, no links', () {
+      const pay = PayTo('me@okexample', name: 'Sam');
+      final c = SplitCard.of(txn(note: '  Friday   dinner '), payTo: pay)!;
+      expect(c.title, 'Friday dinner');
+      expect(c.ways, 3);
+      expect(c.owing, [('Asha', 40016), ('Ravi', 40016)]);
+      expect(c.qrAmountMinor, 40016);
+      expect(c.qr.toString(), allOf(startsWith('upi://pay?'), contains('pa=me@okexample'), contains('am=400.16')));
+      expect(
+        c.text,
+        'Friday dinner · ₹1,200.50, split 3 ways\nAsha ₹400.16 · Ravi ₹400.16\nPay me by UPI: me@okexample (Sam), or scan the QR.',
+      );
+      expect(c.text, isNot(contains('://')));
+      // Without a UPI id: no QR, no UPI line.
+      final bare = SplitCard.of(txn())!;
+      expect(bare.qr, isNull);
+      expect(bare.text, 'Dinner Place · ₹1,200.50, split 3 ways\nAsha ₹400.16 · Ravi ₹400.16');
+      expect(SplitCard.of(txn(settled: true)), isNull);
+    });
+
+    test('a part paid back in part asks only for the rest; paid in full, left out; amounts differ: a QR without one', () {
       final t = txn();
-      final paidSome = Txn(
+      final some = Txn(
         id: t.id,
         at: t.at,
         title: t.title,
@@ -325,30 +349,33 @@ void main() {
           totalMinor: 120050,
           method: SplitMethod.equal,
           yourMinor: 40018,
-          shares: [SplitShare('Asha', 40016, paidMinor: 100), SplitShare('Ravi', 40016)],
+          shares: [SplitShare('Asha', 40016, paidMinor: 16), SplitShare('Ravi', 40016, settled: true), SplitShare('Zoya', 100)],
         ),
       );
-      expect(offersWhatsAppSplit(paidSome), isFalse);
+      final c = SplitCard.of(some, payTo: const PayTo('me@okexample'))!;
+      expect(c.owing, [('Asha', 40000), ('Zoya', 100)]);
+      expect(c.qr, isNotNull);
+      expect(c.qrAmountMinor, isNull, reason: 'each types their own, read off the card');
     });
 
-    test('copies "<note> ₹<total>": the note, else the name; exact', () {
-      expect(whatsAppSplitText(txn()), 'Dinner Place ₹1,200.50');
-      expect(whatsAppSplitText(txn(note: '  Friday   dinner ')), 'Friday dinner ₹1,200.50');
-    });
-
-    testWidgets('the sheet copies it and opens WhatsApp, with the hint', (t) async {
-      final copied = <String>[];
-      t.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
-        if (call.method == 'Clipboard.setData') copied.add((call.arguments as Map)['text'] as String);
-        return null;
+    testWidgets('the card draws as a PNG, light and dark, with and without a QR', (t) async {
+      await t.runAsync(() async {
+        for (final colors in [AppColors.light, AppColors.dark]) {
+          for (final pay in [null, const PayTo('me@okexample', name: 'Sam')]) {
+            final png = await drawSplitCard(SplitCard.of(txn(), payTo: pay)!, colors: colors);
+            expect(png.sublist(1, 4), 'PNG'.codeUnits);
+          }
+        }
       });
-      addTearDown(() => t.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    });
+
+    testWidgets('the sheet sends it to WhatsApp, says so there, and remembers who was asked', (t) async {
       t.view.physicalSize = const Size(412 * 3, 1400 * 3);
       t.view.devicePixelRatio = 3;
       addTearDown(t.view.reset);
-      final sharer = MemoryTextSharer();
-      final reminders = Reminders(prefs: Prefs(MemoryKeyValueStore()), log: ReminderLog(MemoryKeyValueStore()), sharer: sharer);
       Future<void> open(Txn x, {Reminders? with_}) async {
+        // A fresh app each time: no sheet left open over the button.
+        await t.pumpWidget(const SizedBox());
         await t.pumpWidget(
           MaterialApp(
             theme: buildTheme(Brightness.light),
@@ -366,21 +393,63 @@ void main() {
         await t.pumpAndSettle();
       }
 
-      await open(txn(note: 'Friday dinner'), with_: reminders);
-      final button = find.byKey(const ValueKey('txn-split-whatsapp'));
-      await t.scrollUntilVisible(button, 200, scrollable: find.byType(Scrollable).last);
-      expect(find.textContaining("Paste in WhatsApp's Payments → Split"), findsOneWidget);
-      await t.tap(button);
-      await t.pumpAndSettle();
-      expect(copied, ['Friday dinner ₹1,200.50']);
-      expect(sharer.whatsAppOpened, 1);
-      // Said in the sheet (a snackbar would sit under it).
-      expect(find.text("Copied. Paste it in WhatsApp's Payments → Split."), findsOneWidget);
+      // The card is drawn for real (an image's encoding needs real time).
+      Future<void> drawn() async {
+        for (var i = 0; i < 20; i++) {
+          await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+          await t.pump();
+        }
+        await t.pumpAndSettle();
+      }
 
-      // Uneven: not offered (Remind the group instead).
-      await open(txn(method: SplitMethod.amounts), with_: reminders);
-      expect(find.byKey(const ValueKey('txn-split-whatsapp')), findsNothing);
-      // No reminders (nothing to open WhatsApp with): not offered.
+      Future<void> tapIt() async {
+        final button = find.byKey(const ValueKey('txn-split-whatsapp'));
+        await t.scrollUntilVisible(button, 200, scrollable: find.byType(Scrollable).last);
+        await t.tap(button);
+        await t.pumpAndSettle();
+      }
+
+      final prefs = Prefs(MemoryKeyValueStore());
+      await prefs.setOwnerUpi('me@okexample', name: 'Sam');
+      final sharer = MemoryTextSharer();
+      final log = ReminderLog(MemoryKeyValueStore());
+      final reminders = Reminders(prefs: prefs, log: log, sharer: sharer);
+      final x = txn(note: 'Friday dinner');
+      final withIds = Txn(
+        id: x.id,
+        at: x.at,
+        title: x.title,
+        amountMinor: x.amountMinor,
+        category: x.category,
+        note: x.note,
+        split: TxnSplit(
+          totalMinor: 120050,
+          method: SplitMethod.equal,
+          yourMinor: 40018,
+          shares: [SplitShare('Asha', 40016, personId: 7), SplitShare('Ravi', 40016)],
+        ),
+      );
+      await open(withIds, with_: reminders);
+      expect(find.textContaining('a QR to pay you'), findsOneWidget);
+      await tapIt();
+      await drawn();
+      expect(sharer.shared.single.$1, SharedVia.whatsApp);
+      expect(sharer.shared.single.$3, contains('Asha ₹400.16 · Ravi ₹400.16'));
+      expect(sharer.images, hasLength(1));
+      // Said in the sheet (a snackbar would sit under it).
+      expect(find.textContaining('Sent to WhatsApp with a QR'), findsOneWidget);
+      expect((await log.all()).keys, [7]);
+
+      // No WhatsApp, no UPI id: the share sheet, and the sheet says both.
+      final bare = MemoryTextSharer(whatsAppInstalled: false);
+      await open(txn(), with_: Reminders(prefs: Prefs(MemoryKeyValueStore()), log: log, sharer: bare));
+      await tapIt();
+      await drawn();
+      expect(bare.shared.single.$1, SharedVia.shareSheet);
+      expect(find.textContaining("WhatsApp isn't installed"), findsOneWidget);
+      expect(find.textContaining('Add your UPI ID'), findsOneWidget);
+
+      // No reminders (nothing to send it with): not offered.
       await open(txn());
       expect(find.byKey(const ValueKey('txn-split-whatsapp')), findsNothing);
     });
@@ -557,6 +626,8 @@ class _Broken implements TextSharer {
   Future<SharedVia> whatsApp(String phone, String text) async => throw const ShareUnavailable();
   @override
   Future<SharedVia> whatsAppChats(String text) async => throw const ShareUnavailable();
+  @override
+  Future<SharedVia> whatsAppImage(String text, Uint8List png) async => throw const ShareUnavailable();
   @override
   Future<bool> openWhatsApp() async => false;
 }

@@ -39,7 +39,7 @@ them; in particular, long work goes in a background job ([ADR-002](architecture/
   repo). Owner, in Play Console: create the app, upload the signing key
   (PEPK), fill in the forms, record the demo video, start the closed test (14–15 testers,
   14 days), submit the SMS declaration. **Submitted 2026-12-22** (closed test Alpha,
-  1.0.6 / code 7); **published the same day**; 1.0.7 (code 8) live the same day. Next: 1.0.8 checks the in-app update prompt on a Play install; testers join, 14 days, apply for production.
+  1.0.6 / code 7); **published the same day**; 1.0.7 (code 8) live the same day; 1.0.8 (code 9) uploaded by CI on 2026-12-24 (the first automated upload). Next: 1.0.8 checks the in-app update prompt on a Play install; testers join, 14 days, apply for production.
 - **Tester feedback, wave 1 (2026-12-22), for 1.0.7:** (1) Delete on every payment: one
   read from SMS asks why first (Not a payment / Duplicate / Wrong amount or details) and
   hides it, with Undo; never comes back on a re-read. (2) Activity rows: no grey ripple
